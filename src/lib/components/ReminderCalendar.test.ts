@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tickAppClock } from '#lib/appClock.svelte.js';
 import ReminderCalendarTestWrapper from '../../tests/ReminderCalendarTestWrapper.svelte';
 import type { ReminderDayFilter } from './ReminderCalendar.svelte';
 
@@ -190,6 +191,11 @@ describe('ReminderCalendar daily and range filtering', () => {
 });
 
 describe('ReminderCalendar with a repeating reminder', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		tickAppClock();
+	});
+
 	it('marks every day in view the reminder comes on', () => {
 		const now = new Date();
 		const first = new Date(now.getFullYear(), now.getMonth(), 1, 9).getTime();
@@ -223,7 +229,11 @@ describe('ReminderCalendar with a repeating reminder', () => {
 	});
 
 	it('marks a day red while a reminder on it is overdue', () => {
-		const now = Date.now();
+		// Mid-month so today and today+8 days both sit on the six-week grid.
+		const now = new Date(2026, 10, 15, 12).getTime();
+		vi.useFakeTimers();
+		vi.setSystemTime(now);
+		tickAppClock(now);
 		const base = {
 			title: '',
 			body: '',

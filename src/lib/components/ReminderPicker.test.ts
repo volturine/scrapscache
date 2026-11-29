@@ -52,7 +52,7 @@ describe('ReminderPicker date and time controls', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
 
 		expect(screen.getByRole('grid')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Switch to month view' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'August 2026' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Choose date' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Previous day' })).toBeNull();
 		expect(screen.queryByRole('listbox', { name: 'Minute' })).toBeNull();
@@ -81,12 +81,10 @@ describe('ReminderPicker date and time controls', () => {
 		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Switch to month view' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'August 2026' }));
 		await fireEvent.click(screen.getByText('Oct'));
 
-		expect(screen.getByRole('button', { name: 'Switch to month view' }).textContent).toContain(
-			'October'
-		);
+		expect(screen.getByRole('button', { name: 'October 2026' }).textContent).toContain('October');
 		expect(screen.getByRole('grid')).toBeTruthy();
 	});
 

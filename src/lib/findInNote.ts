@@ -41,7 +41,7 @@ export function replaceInRow(
 	replacement: string
 ): string {
 	let next = row;
-	for (const match of [...matches].sort((a, b) => b.start - a.start)) {
+	for (const match of matches.toSorted((a, b) => b.start - a.start)) {
 		next = next.slice(0, match.start) + replacement + next.slice(match.end);
 	}
 	return next;

@@ -82,7 +82,7 @@ function mergeTimes(
 
 /** Attachments in the order they were added, identical on every device. */
 export function sortAttachments(images: NoteImage[]): NoteImage[] {
-	return [...images].sort(
+	return images.toSorted(
 		(left, right) =>
 			(left.createdAt || 0) - (right.createdAt || 0) || left.id.localeCompare(right.id)
 	);

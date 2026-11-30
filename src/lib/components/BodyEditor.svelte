@@ -3331,9 +3331,7 @@
 			const previousIndent = line.indent;
 			const next = Math.max(0, Math.min(MAX_TASK_INDENT, line.indent + delta));
 			if (delta > 0) {
-				const previous = [...lines.slice(0, index)]
-					.reverse()
-					.find((candidate) => candidate.isCheck);
+				const previous = lines.slice(0, index).findLast((candidate) => candidate.isCheck);
 				line.indent = Math.min(next, previous ? previous.indent + 1 : 0, MAX_TASK_INDENT);
 			} else {
 				line.indent = next;

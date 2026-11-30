@@ -66,7 +66,7 @@
 	});
 	const allPinned = $derived(notes.length > 0 && notes.every((note) => note.pinned));
 	const labels = $derived(
-		[...notesStore.labels].sort((a, b) =>
+		notesStore.labels.toSorted((a, b) =>
 			a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 		)
 	);

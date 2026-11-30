@@ -1,5 +1,5 @@
 import { markdownTable } from 'markdown-table';
-import stringWidth from 'string-width';
+import { eastAsianWidth } from 'get-east-asian-width';
 import { parseBody, type BodySegment } from './checklistBody';
 import { parsePhotoMarker } from './photoMarker';
 
@@ -470,6 +470,22 @@ function delimiterAlignment(cell: string): 'l' | 'c' | 'r' | '' {
 	return left ? 'l' : '';
 }
 
+const graphemes = new Intl.Segmenter();
+const emojiPresentation = /\p{Emoji_Presentation}|\uFE0F/u;
+
+/**
+ * Terminal columns a cell takes in monospace: emoji and wide East Asian text
+ * count two. Built on `u`-flag regexes and Intl.Segmenter because iOS 16.4
+ * WebKit rejects the `v` flag that string-width 9 compiles at import.
+ */
+function displayWidth(text: string): number {
+	let width = 0;
+	for (const { segment } of graphemes.segment(text)) {
+		width += emojiPresentation.test(segment) ? 2 : eastAsianWidth(segment.codePointAt(0) ?? 0);
+	}
+	return width;
+}
+
 /**
  * Pretty-print a GFM table (header, delimiter, body rows): every column is
  * padded to its widest cell, measured in terminal columns so emoji and CJK
@@ -480,7 +496,7 @@ export function formatMarkdownTable(rows: readonly string[]): string[] {
 	const indent = header.match(/^[ \t]*/)?.[0] ?? '';
 	return markdownTable([markdownTableCells(header), ...body.map(markdownTableCells)], {
 		align: markdownTableCells(delimiter).map(delimiterAlignment),
-		stringLength: stringWidth
+		stringLength: displayWidth
 	})
 		.split('\n')
 		.map((line) => indent + line);

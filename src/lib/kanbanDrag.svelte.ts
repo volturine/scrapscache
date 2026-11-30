@@ -177,7 +177,7 @@ export function pagedScrollLeft(
 	direction: 1 | -1
 ): number | null {
 	const settled = 4;
-	const starts = [...columnStarts].sort((a, b) => a - b);
+	const starts = columnStarts.toSorted((a, b) => a - b);
 	const next =
 		direction === 1
 			? starts.find((start) => start > scrollLeft + settled)

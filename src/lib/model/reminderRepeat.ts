@@ -102,7 +102,7 @@ function daysInMonth(year: number, month: number): number {
 /** The weekdays a weekly repeat comes on, Monday first. */
 function weekdaysOf(repeat: ReminderRepeat, firstDay: number): number[] {
 	const days = repeat.weekdays?.length ? repeat.weekdays : [weekday(firstDay)];
-	return [...days].sort((left, right) => ((left + 6) % 7) - ((right + 6) % 7));
+	return days.toSorted((left, right) => ((left + 6) % 7) - ((right + 6) % 7));
 }
 
 /** The calendar days (days since 1970-01-01) a repeat comes on, from about `fromDay` on. */

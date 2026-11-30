@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Check, Copy } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
+	import { writeClipboardText } from '#lib/utils.js';
 
 	let { text, label }: { text: () => string; label: 'table' | 'code' } = $props();
 	let copied = $state(false);
@@ -13,24 +14,7 @@
 
 	async function copyBlock(event: MouseEvent) {
 		event.stopPropagation();
-		const value = text();
-		let succeeded = false;
-		try {
-			await navigator.clipboard.writeText(value);
-			succeeded = true;
-		} catch {
-			const textarea = document.createElement('textarea');
-			textarea.value = value;
-			textarea.style.position = 'fixed';
-			textarea.style.opacity = '0';
-			document.body.appendChild(textarea);
-			textarea.select();
-			try {
-				succeeded = document.execCommand('copy');
-			} catch {}
-			document.body.removeChild(textarea);
-		}
-		if (!succeeded) return;
+		if (!(await writeClipboardText(text()))) return;
 		copied = true;
 		if (resetTimer !== null) clearTimeout(resetTimer);
 		resetTimer = setTimeout(() => {

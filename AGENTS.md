@@ -21,6 +21,10 @@ npm run validate            # check + format + tests + production build + browse
 - Prefer the existing npm scripts over ad-hoc scripts.
 - Use two browser profiles when developing or testing device pairing and sync.
 
+## Browser support
+
+The iPhone app runs in WKWebView from iOS 16.4 (`IPHONEOS_DEPLOYMENT_TARGET`), so Safari 16.4 is the floor. A web platform feature that shipped in Safari after 16.4 (for example `Promise.withResolvers`, the Popover API, anchor positioning or `<dialog closedby>`) needs feature detection with a working fallback, or must not be used.
+
 ## Styling
 
 - Treat Panda semantic tokens in `panda.config.ts` as the source of truth for colors, radii, shadows, typography, spacing, border widths, tracking, and shared interaction states. Do not add raw palette colors, parallel CSS custom properties, or component-level light/dark pairs.

@@ -220,18 +220,16 @@ export class ReminderStore {
 		window.addEventListener('focus', onWake);
 		this.listenForNotificationClicks();
 		// Another window syncing a workspace changes its notes and history here too.
-		if (typeof BroadcastChannel !== 'undefined') {
-			this.channel = new BroadcastChannel(SYNC_CHANNEL);
-			this.channel.onmessage = (event) => {
-				// A hidden window re-reads nothing here: the browser may freeze it in the
-				// middle of the read and hold other windows' writes until it thaws. It
-				// refreshes every workspace when shown again, and checks a reminder
-				// against storage before notifying.
-				if (document.visibilityState === 'hidden') return;
-				const pid = (event.data as { type?: string; pid?: unknown } | null)?.pid;
-				if (typeof pid === 'string' && pid !== this.activePid) void this.refreshWorkspace(pid);
-			};
-		}
+		this.channel = new BroadcastChannel(SYNC_CHANNEL);
+		this.channel.onmessage = (event) => {
+			// A hidden window re-reads nothing here: the browser may freeze it in the
+			// middle of the read and hold other windows' writes until it thaws. It
+			// refreshes every workspace when shown again, and checks a reminder
+			// against storage before notifying.
+			if (document.visibilityState === 'hidden') return;
+			const pid = (event.data as { type?: string; pid?: unknown } | null)?.pid;
+			if (typeof pid === 'string' && pid !== this.activePid) void this.refreshWorkspace(pid);
+		};
 		void this.refreshOthers();
 		void registerAllReminderDevices();
 		return () => {

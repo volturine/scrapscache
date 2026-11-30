@@ -132,19 +132,16 @@ export class SyncScheduler {
 
 	constructor() {
 		if (typeof window === 'undefined') return;
-		if ('BroadcastChannel' in window) {
-			this.channel = new BroadcastChannel(SYNC_CHANNEL);
-			this.channel.onmessage = (event) => {
-				const type: unknown = event.data?.type;
-				const pid: unknown = event.data?.pid;
-				if (typeof pid !== 'string') return;
-				if (type === 'local-sync-complete')
-					for (const heard of this.syncedListeners) void heard(pid);
-				else if (type === 'rewritten') for (const heard of this.rewrittenListeners) void heard(pid);
-				// Another window is rewriting the workspace and waits for its lock.
-				else if (type === 'rewrite') this.giveWay(this.lanes.get(pid));
-			};
-		}
+		this.channel = new BroadcastChannel(SYNC_CHANNEL);
+		this.channel.onmessage = (event) => {
+			const type: unknown = event.data?.type;
+			const pid: unknown = event.data?.pid;
+			if (typeof pid !== 'string') return;
+			if (type === 'local-sync-complete') for (const heard of this.syncedListeners) void heard(pid);
+			else if (type === 'rewritten') for (const heard of this.rewrittenListeners) void heard(pid);
+			// Another window is rewriting the workspace and waits for its lock.
+			else if (type === 'rewrite') this.giveWay(this.lanes.get(pid));
+		};
 		window.addEventListener('online', () => {
 			// A request sent before the connection came back is not going to be answered
 			// on the new one: the rounds are given up and their lanes go again.

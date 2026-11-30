@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { friendlySyncError } from '#lib/syncAttention.js';
+	import { composing } from '#lib/imeEnter.js';
 	import ChoiceCard from './ChoiceCard.svelte';
 	import { progressMeter, syncStyles as styles } from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
@@ -1001,9 +1002,10 @@
 								placeholder="Workspace name (optional)"
 								maxlength="60"
 								class={input({ variant: 'outline', size: 'md' })}
-								aria-label="Sync key name"
+								aria-label="Workspace name (optional)"
+								enterkeyhint="go"
 								aria-invalid={Boolean(error)}
-								onkeydown={(event) => event.key === 'Enter' && void create()}
+								onkeydown={(event) => event.key === 'Enter' && !composing(event) && void create()}
 							/>
 							{#if turnstileOrigin}
 								<TurnstileWidget
@@ -1109,9 +1111,13 @@
 							placeholder="XXXX-XXXX-XXXX-XXXX"
 							maxlength="19"
 							spellcheck="false"
+							autocapitalize="characters"
+							autocorrect="off"
+							enterkeyhint="go"
+							aria-label="Pairing code"
 							aria-invalid={Boolean(error)}
 							class={cx(input({ variant: 'outline', size: 'md' }), styles.pairingInput)}
-							onkeydown={(event) => event.key === 'Enter' && void beginLink()}
+							onkeydown={(event) => event.key === 'Enter' && !composing(event) && void beginLink()}
 						/>{#if error}<p class={syncDanger} role="alert">{error}</p>{/if}<button
 							type="button"
 							onclick={() => void beginLink()}

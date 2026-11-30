@@ -28,6 +28,7 @@
 	import CanvasEditor from '#lib/components/CanvasEditor.svelte';
 	import LinkBadge from '#lib/components/LinkBadge.svelte';
 	import PhotoFullscreen from '#lib/components/PhotoFullscreen.svelte';
+	import AppDialog from './AppDialog.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import type { NoteColor, NoteImage } from '#lib/types.js';
 	import {
@@ -576,7 +577,6 @@
 	let dragStartY = 0;
 	let dragStartHeight = 0;
 	let panelEl = $state<HTMLElement | null>(null);
-	let toggleDragMoved = false;
 
 	function getMaxPanelHeight(): number {
 		if (typeof window === 'undefined') return 600;
@@ -608,14 +608,8 @@
 		panelHeight = Math.round(next);
 	}
 
-	function onResizePointerUp(e: PointerEvent) {
-		if (!dragging) return;
+	function onResizePointerUp() {
 		dragging = false;
-		try {
-			(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-		} catch {
-			/* ignore */
-		}
 	}
 
 	function resetPanelHeight() {
@@ -645,50 +639,6 @@
 			e.preventDefault();
 			resetPanelHeight();
 		}
-	}
-
-	function onTogglePointerDown(e: PointerEvent) {
-		if (e.button !== 0 && e.pointerType === 'mouse') return;
-		if (!previewsExpanded || !panelEl || fillPhotos) return;
-		toggleDragMoved = false;
-		dragStartY = e.clientY;
-		dragStartHeight = panelEl.getBoundingClientRect().height;
-		dragging = true;
-		try {
-			(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		} catch {
-			/* ignore */
-		}
-	}
-
-	function onTogglePointerMove(e: PointerEvent) {
-		if (!dragging || !panelEl) return;
-		const dy = Math.abs(e.clientY - dragStartY);
-		if (dy > 4) toggleDragMoved = true;
-		if (toggleDragMoved) {
-			const deltaY = dragStartY - e.clientY;
-			const maxH = getMaxPanelHeight();
-			const next = Math.max(MIN_PANEL_HEIGHT, Math.min(maxH, dragStartHeight + deltaY));
-			panelHeight = Math.round(next);
-		}
-	}
-
-	function onTogglePointerUp(e: PointerEvent) {
-		if (!dragging) return;
-		dragging = false;
-		try {
-			(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-		} catch {
-			/* ignore */
-		}
-	}
-
-	function onToggleClick() {
-		if (toggleDragMoved) {
-			toggleDragMoved = false;
-			return;
-		}
-		previewsExpanded = !previewsExpanded;
 	}
 </script>
 
@@ -731,7 +681,7 @@
 							noteSurface({ color })
 						)}
 				style={!fillPhotos && panelHeight != null
-					? `height: ${panelHeight}px; max-height: none;${dragging ? ' transition: none; user-select: none;' : ''}`
+					? `height: ${panelHeight}px; max-height: none;${dragging ? ' transition: none; user-select: none; -webkit-user-select: none;' : ''}`
 					: undefined}
 				transition:slide={{
 					duration: prefersReducedMotion.current ? 0 : 200,
@@ -742,11 +692,11 @@
 				{#if !fillPhotos}
 					<div
 						role="slider"
-						aria-orientation="horizontal"
+						aria-orientation="vertical"
 						aria-label="Resize preview panel"
 						aria-valuenow={panelHeight ?? 240}
 						aria-valuemin={MIN_PANEL_HEIGHT}
-						aria-valuemax={600}
+						aria-valuemax={Math.round(getMaxPanelHeight())}
 						tabindex="0"
 						class={noteEditorStyles.previewResizeHandle}
 						onpointerdown={onResizePointerDown}
@@ -913,77 +863,70 @@
 {/if}
 
 {#if filesAwaitingQuality}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) filesAwaitingQuality = null;
-		}}
-		preventScroll={false}
-	>
-		<Dialog.Backdrop class={d.backdrop} />
-		<Dialog.Positioner
-			class={css({
+		onClose={() => (filesAwaitingQuality = null)}
+		classes={{
+			backdrop: d.backdrop,
+			positioner: css({
 				position: 'fixed',
 				inset: 0,
 				zIndex: 101,
 				display: 'grid',
 				placeItems: 'center',
 				p: 'lg'
+			}),
+			panel: cx(d.panel, css({ w: 'full', maxW: 'sm', p: 'lg' }))
+		}}
+	>
+		<div
+			class={flex({
+				mb: 'md',
+				align: 'flex-start',
+				justify: 'space-between',
+				gap: 'md'
 			})}
 		>
-			<Dialog.Content class={cx(d.panel, css({ w: 'full', maxW: 'sm', p: 'lg' }))}>
-				<div
-					class={flex({
-						mb: 'md',
-						align: 'flex-start',
-						justify: 'space-between',
-						gap: 'md'
-					})}
+			<div>
+				<Dialog.Title
+					id="photo-quality-title"
+					class={cx(d.title, css({ textStyle: 'subtitleStrong' }))}
 				>
-					<div>
-						<Dialog.Title
-							id="photo-quality-title"
-							class={cx(d.title, css({ textStyle: 'subtitleStrong' }))}
-						>
-							Photo quality
-						</Dialog.Title>
-						<p class={cx(d.description, css({ mt: '3xs', textStyle: 'caption' }))}>
-							Choose once for {filesAwaitingQuality.length === 1
-								? 'this attachment'
-								: `these ${filesAwaitingQuality.length} attachments`}.
-						</p>
-					</div>
-					<Dialog.CloseTrigger
-						type="button"
-						class={iconButton({ variant: 'ghost', size: 'compact' })}
-						aria-label="Cancel attachments"
-					>
-						<X size={16} aria-hidden="true" />
-					</Dialog.CloseTrigger>
-				</div>
-				<div class={grid({ columns: 2, gap: 'sm' })}>
-					<button
-						type="button"
-						class={cx(button({ variant: 'primary' }), qualityCompressedCard.root)}
-						onclick={() => chooseImageQuality('compressed')}
-					>
-						<span class={qualityCompressedCard.title}>Compressed</span>
-						<span class={qualityCompressedCard.description}>
-							Small file · A4 text stays readable
-						</span>
-					</button>
-					<button
-						type="button"
-						class={cx(button({ variant: 'secondary' }), qualityHdCard.root)}
-						onclick={() => chooseImageQuality('hd')}
-					>
-						<span class={qualityHdCard.title}>HD</span>
-						<span class={qualityHdCard.description}> Sharper image · larger file </span>
-					</button>
-				</div>
-			</Dialog.Content>
-		</Dialog.Positioner>
-	</Dialog.Root>
+					Photo quality
+				</Dialog.Title>
+				<p class={cx(d.description, css({ mt: '3xs', textStyle: 'caption' }))}>
+					Choose once for {filesAwaitingQuality.length === 1
+						? 'this attachment'
+						: `these ${filesAwaitingQuality.length} attachments`}.
+				</p>
+			</div>
+			<Dialog.CloseTrigger
+				type="button"
+				class={iconButton({ variant: 'ghost', size: 'compact' })}
+				aria-label="Cancel attachments"
+			>
+				<X size={16} aria-hidden="true" />
+			</Dialog.CloseTrigger>
+		</div>
+		<div class={grid({ columns: 2, gap: 'sm' })}>
+			<button
+				type="button"
+				class={cx(button({ variant: 'primary' }), qualityCompressedCard.root)}
+				onclick={() => chooseImageQuality('compressed')}
+			>
+				<span class={qualityCompressedCard.title}>Compressed</span>
+				<span class={qualityCompressedCard.description}> Small file · A4 text stays readable </span>
+			</button>
+			<button
+				type="button"
+				class={cx(button({ variant: 'secondary' }), qualityHdCard.root)}
+				onclick={() => chooseImageQuality('hd')}
+			>
+				<span class={qualityHdCard.title}>HD</span>
+				<span class={qualityHdCard.description}> Sharper image · larger file </span>
+			</button>
+		</div>
+	</AppDialog>
 {/if}
 
 {#snippet footerButton(

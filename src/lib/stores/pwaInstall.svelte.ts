@@ -40,10 +40,9 @@ export class PwaInstallStore {
 
 	get isIOS(): boolean {
 		if (typeof navigator === 'undefined') return false;
-		return (
-			/iPad|iPhone|iPod/.test(navigator.userAgent) &&
-			!(window as unknown as { MSStream?: unknown }).MSStream
-		);
+		// The same test as static/boot.js: iPadOS reports itself as a Mac, touch points tell it apart.
+		const ua = navigator.userAgent;
+		return /iP(hone|od|ad)/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 	}
 
 	get canPrompt(): boolean {

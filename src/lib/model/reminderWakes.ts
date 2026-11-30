@@ -3,6 +3,7 @@
 // devices that do not hold a note yet are still woken when it comes due.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { reminderDueAt, reminderTimesBetween, type ReminderRepeat } from './reminderRepeat.js';
+import { bytesToBase64url } from './base64url.js';
 
 export type ReminderWake = {
 	id: string;
@@ -30,15 +31,9 @@ export const RELAY_REPEAT_AHEAD_MS = 60 * 24 * 60 * 60 * 1000;
 /** A repeat that comes less often than the stretch still sends its next times. */
 const RELAY_REPEAT_MIN = 2;
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
 /** Stable across synced devices without exposing the random note id to the relay. */
 export function reminderWakeId(noteId: string, reminder: number): string {
-	return bytesToBase64Url(sha256(new TextEncoder().encode(`${WAKE_DOMAIN}${noteId}\0${reminder}`)));
+	return bytesToBase64url(sha256(new TextEncoder().encode(`${WAKE_DOMAIN}${noteId}\0${reminder}`)));
 }
 
 /**

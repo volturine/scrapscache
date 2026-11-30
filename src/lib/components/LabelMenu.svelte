@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
+	import { composing } from '#lib/imeEnter.js';
 	import { labelMenuStyles as styles, popover } from '$panda/styles';
 	import { Checkbox } from '@ark-ui/svelte/checkbox';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
@@ -71,6 +72,7 @@
 
 	function onQueryKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
+			if (composing(event)) return;
 			event.preventDefault();
 			submitQuery();
 			return;
@@ -112,6 +114,8 @@
 			type="text"
 			bind:value={query}
 			placeholder="Search or create a label…"
+			aria-label="Search labels"
+			enterkeyhint="done"
 			onkeydown={onQueryKeydown}
 			class={cx(input({ variant: 'outline', size: 'md' }), styles.searchInput)}
 		/>

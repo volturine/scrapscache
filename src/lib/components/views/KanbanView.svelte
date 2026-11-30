@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AppDialog from '../AppDialog.svelte';
 	import KanbanCard from '#lib/components/KanbanCard.svelte';
 	import KanbanCardBody from '#lib/components/KanbanCardBody.svelte';
 	import {
@@ -10,15 +11,12 @@
 		slotPosition,
 		type KanbanColumn
 	} from '#lib/kanban.js';
-	import {
-		boardColumnStarts,
-		kanbanDrag,
-		prefersReducedMotion,
-		type KanbanDropTarget
-	} from '#lib/kanbanDrag.svelte.js';
+	import { boardColumnStarts, kanbanDrag, type KanbanDropTarget } from '#lib/kanbanDrag.svelte.js';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { moveCardToColumn, type MoveTargets } from '#lib/kanbanMove.js';
 	import { applyBoardTemplate, BOARD_TEMPLATES, labelNamed } from '#lib/kanbanTemplates.js';
-	import { portalToAppOverlay, portalToBody } from '#lib/appViewport.js';
+	import { PHONE_MEDIA, portalToBody } from '#lib/appViewport.js';
+	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { kanbanStore } from '#lib/stores/kanban.svelte.js';
@@ -79,7 +77,7 @@
 	 * On a phone the board rests on one column at a time, with a tab per column
 	 * above it: the lit tab is the column in view, and a tab brings its column up.
 	 */
-	const mobile = new MediaQuery('max-width: 767px');
+	const mobile = new MediaQuery(PHONE_MEDIA);
 	let activeColumnId = $state<string | null>(null);
 	const activeColumn = $derived(
 		board.columns.find((column) => column.id === activeColumnId) ?? board.columns[0]
@@ -117,7 +115,7 @@
 		// A slide a swipe interrupts may never arrive, and without a scroll end to
 		// say so nothing else would hand the tabs back.
 		slideHold = setTimeout(endSlide, SLIDE_HOLD_MS);
-		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 	}
 
 	let followFrame = 0;
@@ -518,10 +516,11 @@
 				type="text"
 				aria-label="Board name"
 				placeholder="Untitled board"
+				enterkeyhint="done"
 				class={cx(inputRecipe({ variant: 'unstyled' }), k.boardInput)}
 				onblur={commitBoardName}
 				onkeydown={(event) => {
-					if (event.key === 'Enter') commitBoardName();
+					if (event.key === 'Enter' && !composing(event)) commitBoardName();
 					if (event.key === 'Escape') cancelRename();
 				}}
 			/>
@@ -810,122 +809,102 @@
 </div>
 
 {#if newLabelOpen}
-	<Dialog.Root
-		open
-		onOpenChange={(details) => !details.open && (newLabelOpen = false)}
-		preventScroll={false}
-	>
-		<div {@attach portalToAppOverlay} class={newLabelDialog.portal} role="presentation">
-			<Dialog.Backdrop class={newLabelDialog.backdrop} />
-			<Dialog.Positioner class={newLabelDialog.positioner}>
-				<Dialog.Content class={newLabelDialog.panel}>
-					<form
-						onsubmit={(event) => {
-							event.preventDefault();
-							createLabelColumn();
-						}}
+	<AppDialog open onClose={() => (newLabelOpen = false)} classes={newLabelDialog}>
+		<form
+			onsubmit={(event) => {
+				event.preventDefault();
+				createLabelColumn();
+			}}
+		>
+			<div class={newLabelDialog.header}>
+				<Dialog.Title class={newLabelDialog.title}>New label column</Dialog.Title>
+			</div>
+			<div class={newLabelDialog.body}>
+				<p class={newLabelDialog.description}>
+					The label is created and gets a column on this board.
+				</p>
+				<input
+					{@attach focusAndSelect}
+					bind:this={newLabelInput}
+					bind:value={newLabelName}
+					type="text"
+					aria-label="Label name"
+					placeholder="Label name"
+					enterkeyhint="done"
+					class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
+				/>
+				<div class={newLabelDialog.footer}>
+					<button
+						type="button"
+						onclick={() => (newLabelOpen = false)}
+						class={button({ variant: 'quiet', size: 'md' })}
 					>
-						<div class={newLabelDialog.header}>
-							<Dialog.Title class={newLabelDialog.title}>New label column</Dialog.Title>
-						</div>
-						<div class={newLabelDialog.body}>
-							<p class={newLabelDialog.description}>
-								The label is created and gets a column on this board.
-							</p>
-							<input
-								{@attach focusAndSelect}
-								bind:this={newLabelInput}
-								bind:value={newLabelName}
-								type="text"
-								aria-label="Label name"
-								placeholder="Label name"
-								class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
-							/>
-							<div class={newLabelDialog.footer}>
-								<button
-									type="button"
-									onclick={() => (newLabelOpen = false)}
-									class={button({ variant: 'quiet', size: 'md' })}
-								>
-									Cancel
-								</button>
-								<!-- A touch press must not blur the field: the keyboard would start closing. -->
-								<button
-									type="submit"
-									disabled={!newLabelName.trim()}
-									onpointerdown={(event) => {
-										if (event.pointerType === 'touch') event.preventDefault();
-									}}
-									class={button({ variant: 'primary', size: 'md' })}
-								>
-									Create label
-								</button>
-							</div>
-						</div>
-					</form>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+						Cancel
+					</button>
+					<!-- A touch press must not blur the field: the keyboard would start closing. -->
+					<button
+						type="submit"
+						disabled={!newLabelName.trim()}
+						onpointerdown={(event) => {
+							if (event.pointerType === 'touch') event.preventDefault();
+						}}
+						class={button({ variant: 'primary', size: 'md' })}
+					>
+						Create label
+					</button>
+				</div>
+			</div>
+		</form>
+	</AppDialog>
 {/if}
 
 {#if renamingColumn}
-	<Dialog.Root
-		open
-		onOpenChange={(details) => !details.open && (renamingColumn = null)}
-		preventScroll={false}
-	>
-		<div {@attach portalToAppOverlay} class={newLabelDialog.portal} role="presentation">
-			<Dialog.Backdrop class={newLabelDialog.backdrop} />
-			<Dialog.Positioner class={newLabelDialog.positioner}>
-				<Dialog.Content class={newLabelDialog.panel}>
-					<form
-						onsubmit={(event) => {
-							event.preventDefault();
-							commitRenameLabel();
-						}}
+	<AppDialog open onClose={() => (renamingColumn = null)} classes={newLabelDialog}>
+		<form
+			onsubmit={(event) => {
+				event.preventDefault();
+				commitRenameLabel();
+			}}
+		>
+			<div class={newLabelDialog.header}>
+				<Dialog.Title class={newLabelDialog.title}>Rename label</Dialog.Title>
+			</div>
+			<div class={newLabelDialog.body}>
+				<p class={newLabelDialog.description}>
+					The column and every note with this label take the new name.
+				</p>
+				<input
+					{@attach focusAndSelect}
+					bind:this={renameInput}
+					bind:value={renameName}
+					type="text"
+					aria-label="Label name"
+					placeholder="Label name"
+					enterkeyhint="done"
+					class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
+				/>
+				<div class={newLabelDialog.footer}>
+					<button
+						type="button"
+						onclick={() => (renamingColumn = null)}
+						class={button({ variant: 'quiet', size: 'md' })}
 					>
-						<div class={newLabelDialog.header}>
-							<Dialog.Title class={newLabelDialog.title}>Rename label</Dialog.Title>
-						</div>
-						<div class={newLabelDialog.body}>
-							<p class={newLabelDialog.description}>
-								The column and every note with this label take the new name.
-							</p>
-							<input
-								{@attach focusAndSelect}
-								bind:this={renameInput}
-								bind:value={renameName}
-								type="text"
-								aria-label="Label name"
-								placeholder="Label name"
-								class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
-							/>
-							<div class={newLabelDialog.footer}>
-								<button
-									type="button"
-									onclick={() => (renamingColumn = null)}
-									class={button({ variant: 'quiet', size: 'md' })}
-								>
-									Cancel
-								</button>
-								<button
-									type="submit"
-									disabled={!renameName.trim()}
-									onpointerdown={(event) => {
-										if (event.pointerType === 'touch') event.preventDefault();
-									}}
-									class={button({ variant: 'primary', size: 'md' })}
-								>
-									Rename
-								</button>
-							</div>
-						</div>
-					</form>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+						Cancel
+					</button>
+					<button
+						type="submit"
+						disabled={!renameName.trim()}
+						onpointerdown={(event) => {
+							if (event.pointerType === 'touch') event.preventDefault();
+						}}
+						class={button({ variant: 'primary', size: 'md' })}
+					>
+						Rename
+					</button>
+				</div>
+			</div>
+		</form>
+	</AppDialog>
 {/if}
 
 {#if draggedNote}
@@ -944,46 +923,40 @@
 {/if}
 
 {#if pendingDelete}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => !details.open && (pendingDelete = false)}
-		preventScroll={false}
+		onClose={() => (pendingDelete = false)}
+		classes={{
+			portal: css({ position: 'absolute', inset: 0, zIndex: 80 }),
+			backdrop: d.backdrop,
+			positioner: k.deletePositioner,
+			panel: d.panel
+		}}
 	>
-		<div
-			{@attach portalToAppOverlay}
-			class={css({ position: 'absolute', inset: 0, zIndex: 80 })}
-			role="presentation"
-		>
-			<Dialog.Backdrop class={d.backdrop} />
-			<Dialog.Positioner class={k.deletePositioner}>
-				<Dialog.Content class={d.panel}>
-					<Dialog.Title class={d.title}>Delete “{board.name}”?</Dialog.Title>
-					<p class={d.description}>
-						{#if kanbanStore.boards.length === 1}
-							Its columns and card order will be removed and a new empty board created. Your notes
-							and labels stay as they are.
-						{:else}
-							Its columns and card order will be removed. Your notes and labels stay as they are.
-						{/if}
-					</p>
-					<div class={vstack({ gap: 'sm', mt: 'lg' })}>
-						<button
-							type="button"
-							onclick={confirmDeleteBoard}
-							class={button({ variant: 'destructive', size: 'md' })}
-						>
-							Delete board
-						</button>
-						<button
-							type="button"
-							onclick={() => (pendingDelete = false)}
-							class={button({ variant: 'ghost', size: 'md' })}
-						>
-							Cancel
-						</button>
-					</div>
-				</Dialog.Content>
-			</Dialog.Positioner>
+		<Dialog.Title class={d.title}>Delete “{board.name}”?</Dialog.Title>
+		<p class={d.description}>
+			{#if kanbanStore.boards.length === 1}
+				Its columns and card order will be removed and a new empty board created. Your notes and
+				labels stay as they are.
+			{:else}
+				Its columns and card order will be removed. Your notes and labels stay as they are.
+			{/if}
+		</p>
+		<div class={vstack({ gap: 'sm', mt: 'lg' })}>
+			<button
+				type="button"
+				onclick={confirmDeleteBoard}
+				class={button({ variant: 'destructive', size: 'md' })}
+			>
+				Delete board
+			</button>
+			<button
+				type="button"
+				onclick={() => (pendingDelete = false)}
+				class={button({ variant: 'ghost', size: 'md' })}
+			>
+				Cancel
+			</button>
 		</div>
-	</Dialog.Root>
+	</AppDialog>
 {/if}

@@ -9,7 +9,7 @@
 	import { iconButton, input } from 'styled-system/recipes';
 	import { hstack } from 'styled-system/patterns';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
-	import { portalToColumnActions } from '#lib/appViewport.js';
+	import { PHONE_MEDIA, portalToColumnActions } from '#lib/appViewport.js';
 	import { sideColumn } from '#lib/sideColumn.svelte.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
@@ -71,7 +71,7 @@
 
 	let searchField: HTMLInputElement | undefined;
 
-	const mobile = new MediaQuery('max-width: 767px');
+	const mobile = new MediaQuery(PHONE_MEDIA);
 	const VIEW_TITLES: Record<Exclude<View, 'label'>, string> = {
 		notes: 'Notes',
 		kanban: 'Kanban',

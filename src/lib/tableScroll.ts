@@ -1,7 +1,6 @@
 /** The wide table under a gallery card. The card shield covers it, so hit testing has to look through the shield. */
 export function overflowingTable(root: HTMLElement, x: number, y: number): HTMLElement | null {
-	const stack =
-		typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : [];
+	const stack = document.elementsFromPoint(x, y);
 	for (const el of stack) {
 		if (!root.contains(el)) continue;
 		const scroll = el.closest('[data-markdown-table-container]');

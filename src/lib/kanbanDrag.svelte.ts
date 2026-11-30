@@ -8,6 +8,8 @@
  * so every device gets the same picked-up card and the same drop preview.
  */
 
+import { prefersReducedMotion } from 'svelte/motion';
+
 export type KanbanDropTarget = { columnId: string; index: number };
 
 /** Touch and pen pick a card up by holding still; a plain swipe still scrolls. */
@@ -476,7 +478,7 @@ class KanbanDragController {
 		if (goal === null) return;
 
 		this.#pagedAt = now;
-		el.scrollTo({ left: goal, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+		el.scrollTo({ left: goal, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 	}
 
 	#tick = (): void => {
@@ -588,7 +590,7 @@ class KanbanDragController {
 			boardColumnStarts(el),
 			swiped
 		);
-		el.scrollTo({ left: goal, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+		el.scrollTo({ left: goal, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 		// Switched back on mid-glide, the snapping would jump the board to a column.
 		const until = performance.now() + SETTLE_MS;
 		const arrive = (): void => {
@@ -627,10 +629,6 @@ class KanbanDragController {
 
 function preventDefault(event: Event): void {
 	event.preventDefault();
-}
-
-export function prefersReducedMotion(): boolean {
-	return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export const kanbanDrag = new KanbanDragController();

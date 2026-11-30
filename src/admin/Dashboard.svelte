@@ -392,6 +392,8 @@
 					<h2 class={styles.sectionTitle}>Accounts</h2>
 					<input
 						bind:value={search}
+						type="search"
+						aria-label="Search accounts by id"
 						placeholder="Account id starts with…"
 						class={compactInput}
 						oninput={() => {

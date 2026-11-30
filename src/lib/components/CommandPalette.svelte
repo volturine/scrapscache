@@ -12,7 +12,7 @@
 	} from '$panda/styles';
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { Dialog } from '@ark-ui/svelte/dialog';
+	import { composing } from '#lib/imeEnter.js';
 	import { goto } from '$app/navigation';
 	import {
 		AlarmClock,
@@ -33,7 +33,7 @@
 		Trash2,
 		type LucideIcon
 	} from '@lucide/svelte';
-	import { PHONE_MEDIA, portalToAppOverlay } from '#lib/appViewport.js';
+	import { PHONE_MEDIA } from '#lib/appViewport.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { plainLine } from '#lib/noteLine.js';
 	import { pagePanLock } from '#lib/pagePanLock.js';
@@ -47,6 +47,7 @@
 	import { pathForView } from '#lib/viewRoutes.js';
 	import { cx } from 'styled-system/css';
 	import { dialog, iconButton, input, noteSurface } from 'styled-system/recipes';
+	import AppDialog from './AppDialog.svelte';
 
 	let { onClose, onBackup }: { onClose: () => void; onBackup: () => void } = $props();
 
@@ -293,7 +294,7 @@
 	}
 
 	function onKeydown(event: KeyboardEvent) {
-		if (event.isComposing) return;
+		if (composing(event)) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			event.preventDefault();
 			const count = entries.length;
@@ -317,11 +318,8 @@
 	{/each}
 {/snippet}
 
-<Dialog.Root
-	open
-	onOpenChange={(details) => {
-		if (!details.open) onClose();
-	}}
+<AppDialog
+	{onClose}
 	onInteractOutside={(event) => {
 		// iPhone Duo's column stands outside the dialog: its places decide for
 		// themselves (a place leaves, Search toggles), so the tap is not a dismissal.
@@ -329,112 +327,107 @@
 		if (target instanceof Element && target.closest('[data-column-stack]')) event.preventDefault();
 	}}
 	initialFocusEl={() => field}
-	preventScroll={false}
+	classes={{
+		...d,
+		positioner: cx(d.positioner, phone.current && styles.phonePositioner),
+		panel: cx(d.panel, styles.panel, phone.current && styles.phonePanel)
+	}}
+	label="Search notes, labels and actions"
 	lazyMount
 	unmountOnExit
 >
-	<div {@attach portalToAppOverlay} class={d.portal} role="presentation">
-		<Dialog.Backdrop class={d.backdrop} />
-		<Dialog.Positioner class={cx(d.positioner, phone.current && styles.phonePositioner)}>
-			<Dialog.Content
-				class={cx(d.panel, styles.panel, phone.current && styles.phonePanel)}
-				aria-label="Search notes, labels and actions"
+	<div class={styles.inputRow}>
+		{#if phone.current}
+			<button
+				type="button"
+				class={iconButton({ variant: 'ghost', size: 'compact' })}
+				onclick={onClose}
+				aria-label="Close search"
 			>
-				<div class={styles.inputRow}>
-					{#if phone.current}
-						<button
-							type="button"
-							class={iconButton({ variant: 'ghost', size: 'compact' })}
-							onclick={onClose}
-							aria-label="Close search"
-						>
-							<ArrowLeft class={iconMd} aria-hidden="true" />
-						</button>
-					{:else}
-						<Search class={styles.searchIcon} aria-hidden="true" />
-					{/if}
-					<input
-						bind:this={field}
-						bind:value={query}
-						oninput={() => (active = 0)}
-						onkeydown={onKeydown}
-						type="text"
-						role="combobox"
-						aria-expanded="true"
-						aria-controls={listId}
-						aria-autocomplete="list"
-						aria-activedescendant={entries.length > 0 ? optionId(current) : undefined}
-						aria-label="Search notes, labels and actions"
-						placeholder="Search notes, labels and actions"
-						autocomplete="off"
-						autocapitalize="off"
-						spellcheck="false"
-						enterkeyhint="go"
-						class={cx(input({ variant: 'unstyled' }), styles.input)}
-					/>
-					{#if !phone.current}<kbd class={styles.kbd}>esc</kbd>{/if}
-				</div>
-				<!-- The phone's sheet has the keys up: a drag scrolls this list, never the page under it. -->
-				<div class={styles.results} {@attach phone.current && pagePanLock}>
-					<div id={listId} role="listbox" aria-label="Results">
-						{#each groups as group (group.name)}
-							<div role="group" aria-labelledby={`${id}-${group.name}`} class={styles.group}>
-								<div id={`${id}-${group.name}`} class={styles.groupLabel}>{group.name}</div>
-								{#each group.items as { entry, index } (entry.key)}
-									<!-- svelte-ignore a11y_click_events_have_key_events -- the field's arrows and Enter drive the list -->
-									<div
-										id={optionId(index)}
-										role="option"
-										tabindex="-1"
-										aria-selected={index === current}
-										class={styles.option}
-										onpointermove={(event) => {
-											// A finger scrolling the list must not drag the highlight along; a tap picks its row.
-											if (event.pointerType === 'mouse') active = index;
-										}}
-										onmousedown={(event) => event.preventDefault()}
-										onclick={() => choose(entry)}
-									>
-										{#if entry.note}
-											<span
-												class={cx(styles.dot, noteSurface({ color: entry.note.color }))}
-												aria-hidden="true"
-											></span>
-										{:else if entry.icon}
-											<span class={styles.iconBox} aria-hidden="true">
-												<entry.icon class={styles.icon} />
-											</span>
-										{/if}
-										<span class={styles.text}>
-											<span class={styles.title}>{@render marked(entry.title)}</span>
-											{#if entry.detail.length > 0}
-												<span class={styles.detail}>{@render marked(entry.detail)}</span>
-											{/if}
-										</span>
-										{#if entry.badge}<span class={styles.badge}>{entry.badge}</span>{/if}
-										{#if index === current && !phone.current}
-											<CornerDownLeft class={styles.enter} aria-hidden="true" />
-										{/if}
-									</div>
-								{/each}
-							</div>
-						{/each}
-					</div>
-					{#if needle && entries.length === 0}
-						<p class={styles.empty} role="status">Nothing matches “{q}”.</p>
-					{:else if entries.length === 0}
-						<p class={styles.empty}>The notes you open show up here.</p>
-					{/if}
-				</div>
-				{#if !phone.current}
-					<div class={styles.footer} aria-hidden="true">
-						<span><kbd class={styles.kbd}>↑</kbd><kbd class={styles.kbd}>↓</kbd> move</span>
-						<span><kbd class={styles.kbd}>↵</kbd> open</span>
-						<span><kbd class={styles.kbd}>esc</kbd> close</span>
-						<span class={styles.footerNote}>Archived and trashed notes are marked</span>
-					</div>
-				{/if}
-			</Dialog.Content>
-		</Dialog.Positioner>
+				<ArrowLeft class={iconMd} aria-hidden="true" />
+			</button>
+		{:else}
+			<Search class={styles.searchIcon} aria-hidden="true" />
+		{/if}
+		<input
+			bind:this={field}
+			bind:value={query}
+			oninput={() => (active = 0)}
+			onkeydown={onKeydown}
+			type="text"
+			role="combobox"
+			aria-expanded="true"
+			aria-controls={listId}
+			aria-autocomplete="list"
+			aria-activedescendant={entries.length > 0 ? optionId(current) : undefined}
+			aria-label="Search notes, labels and actions"
+			placeholder="Search notes, labels and actions"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
+			enterkeyhint="go"
+			class={cx(input({ variant: 'unstyled' }), styles.input)}
+		/>
+		{#if !phone.current}<kbd class={styles.kbd}>esc</kbd>{/if}
 	</div>
-</Dialog.Root>
+	<!-- The phone's sheet has the keys up: a drag scrolls this list, never the page under it. -->
+	<div class={styles.results} {@attach phone.current && pagePanLock}>
+		<div id={listId} role="listbox" aria-label="Results">
+			{#each groups as group (group.name)}
+				<div role="group" aria-labelledby={`${id}-${group.name}`} class={styles.group}>
+					<div id={`${id}-${group.name}`} class={styles.groupLabel}>{group.name}</div>
+					{#each group.items as { entry, index } (entry.key)}
+						<!-- svelte-ignore a11y_click_events_have_key_events -- the field's arrows and Enter drive the list -->
+						<div
+							id={optionId(index)}
+							role="option"
+							tabindex="-1"
+							aria-selected={index === current}
+							class={styles.option}
+							onpointermove={(event) => {
+								// A finger scrolling the list must not drag the highlight along; a tap picks its row.
+								if (event.pointerType === 'mouse') active = index;
+							}}
+							onmousedown={(event) => event.preventDefault()}
+							onclick={() => choose(entry)}
+						>
+							{#if entry.note}
+								<span
+									class={cx(styles.dot, noteSurface({ color: entry.note.color }))}
+									aria-hidden="true"
+								></span>
+							{:else if entry.icon}
+								<span class={styles.iconBox} aria-hidden="true">
+									<entry.icon class={styles.icon} />
+								</span>
+							{/if}
+							<span class={styles.text}>
+								<span class={styles.title}>{@render marked(entry.title)}</span>
+								{#if entry.detail.length > 0}
+									<span class={styles.detail}>{@render marked(entry.detail)}</span>
+								{/if}
+							</span>
+							{#if entry.badge}<span class={styles.badge}>{entry.badge}</span>{/if}
+							{#if index === current && !phone.current}
+								<CornerDownLeft class={styles.enter} aria-hidden="true" />
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/each}
+		</div>
+		{#if needle && entries.length === 0}
+			<p class={styles.empty} role="status">Nothing matches “{q}”.</p>
+		{:else if entries.length === 0}
+			<p class={styles.empty}>The notes you open show up here.</p>
+		{/if}
+	</div>
+	{#if !phone.current}
+		<div class={styles.footer} aria-hidden="true">
+			<span><kbd class={styles.kbd}>↑</kbd><kbd class={styles.kbd}>↓</kbd> move</span>
+			<span><kbd class={styles.kbd}>↵</kbd> open</span>
+			<span><kbd class={styles.kbd}>esc</kbd> close</span>
+			<span class={styles.footerNote}>Archived and trashed notes are marked</span>
+		</div>
+	{/if}
+</AppDialog>

@@ -11,8 +11,8 @@
 	import { css, cx } from 'styled-system/css';
 	import { iconButton, menuItem, noteSurface } from 'styled-system/recipes';
 	import { Menu } from '@ark-ui/svelte/menu';
-	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
+	import AppDialog from './AppDialog.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { reminderStore } from '#lib/stores/reminders.svelte.js';
@@ -334,57 +334,53 @@
 </Menu.Root>
 
 {#if labelDialogOpen}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) labelDialogOpen = false;
+		onClose={() => (labelDialogOpen = false)}
+		label="Labels"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
-		preventScroll={false}
+		panel={{ onclick: (e) => e.stopPropagation() }}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })} onclick={(e) => e.stopPropagation()}>
-					<LabelMenu
-						noteId={note.id}
-						onClose={() => {
-							labelDialogOpen = false;
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<LabelMenu
+			noteId={note.id}
+			onClose={() => {
+				labelDialogOpen = false;
+			}}
+		/>
+	</AppDialog>
 {/if}
 
 {#if reminderDialogOpen}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) reminderDialogOpen = false;
+		onClose={() => (reminderDialogOpen = false)}
+		label="Reminder"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
+		panel={{ onclick: (e) => e.stopPropagation() }}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
-		preventScroll={false}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })} onclick={(e) => e.stopPropagation()}>
-					<ReminderPicker
-						bind:this={reminderPicker}
-						reminder={note.reminder}
-						repeat={note.repeat}
-						onApply={(r, repeat) => {
-							notesStore.setReminder(note.id, r, repeat);
-							reminderStore.sync(notesStore.notes);
-							reminderDialogOpen = false;
-						}}
-						onClose={() => {
-							reminderDialogOpen = false;
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<ReminderPicker
+			bind:this={reminderPicker}
+			reminder={note.reminder}
+			repeat={note.repeat}
+			onApply={(r, repeat) => {
+				notesStore.setReminder(note.id, r, repeat);
+				reminderStore.sync(notesStore.notes);
+				reminderDialogOpen = false;
+			}}
+			onClose={() => {
+				reminderDialogOpen = false;
+			}}
+		/>
+	</AppDialog>
 {/if}

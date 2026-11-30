@@ -16,6 +16,7 @@ import {
 	WORKSPACES_STORE
 } from '#lib/db/names.js';
 import { isReminderTime, normalizeRepeat } from '#lib/model/reminderRepeat.js';
+import { reminderWakeId } from '#lib/model/reminderWakes.js';
 
 /** What one build of the app needs offline. */
 export interface Build {
@@ -38,7 +39,6 @@ const FIRED_KEY = 'scrapscache-fired-reminders';
 const HISTORY_KEY = 'scrapscache-reminder-history';
 const RECEIPT_CHANNEL_KEY = 'scrapscache-reminder-channel';
 const WAKE_ID_RE = /^[A-Za-z0-9_-]{43}$/;
-const WAKE_DOMAIN = 'scraps-cache-reminder-wake:v1\0';
 const LOOKUP_BUDGET_MS = 1_500;
 
 type Workspace = { id: string; tag: string | null };
@@ -72,19 +72,11 @@ function idbTransaction(transaction: IDBTransaction): Promise<void> {
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error('timeout')), ms);
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error: unknown) => {
-				clearTimeout(timer);
-				reject(error);
-			}
-		);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error('timeout')), ms);
 	});
+	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function reminderPreview(note: StoredNote): string {
@@ -123,12 +115,6 @@ export function cacheName(build: Build): string {
 		hash = Math.imul(hash ^ 0x0a, 0x01000193);
 	}
 	return `${CACHE_PREFIX}${build.version}-${(hash >>> 0).toString(16)}`;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 
 function notePath(data: Record<string, unknown>): string {
@@ -346,11 +332,6 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 		});
 	}
 
-	async function reminderWakeId(noteId: string, reminder: number): Promise<string> {
-		const bytes = new TextEncoder().encode(WAKE_DOMAIN + noteId + '\0' + reminder);
-		return bytesToBase64Url(new Uint8Array(await sw.crypto.subtle.digest('SHA-256', bytes)));
-	}
-
 	/** The note a wake belongs to in one workspace, and whether any device already handled it. */
 	async function findInWorkspace(workspace: Workspace, wake: Wake): Promise<Found | null> {
 		const db = await openWorkspaceDb(workspace.id);
@@ -368,7 +349,7 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 					repeat: normalizeRepeat(candidate.repeat)
 				};
 				if (!isReminderTime(schedule, wake.fireAt)) continue;
-				if ((await reminderWakeId(String(candidate.id), wake.fireAt)) === wake.id) {
+				if (reminderWakeId(String(candidate.id), wake.fireAt) === wake.id) {
 					note = candidate;
 					break;
 				}

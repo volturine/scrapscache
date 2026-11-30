@@ -5,7 +5,6 @@
 	// or trashed; trashed ones restored or deleted for good. A mix of active and
 	// archived notes (a search in Notes that reaches into the archive) shares only
 	// Move to trash.
-	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import {
 		Archive,
@@ -33,6 +32,7 @@
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER, type NoteColor } from '#lib/types.js';
+	import AppDialog from './AppDialog.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import Tooltip from './Tooltip.svelte';
 
@@ -311,30 +311,28 @@
 </div>
 
 {#if reminderOpen}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) reminderOpen = false;
+		onClose={() => (reminderOpen = false)}
+		label="Reminder"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
+		panel={{ onclick: (e) => e.stopPropagation() }}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
-		preventScroll={false}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })} onclick={(e) => e.stopPropagation()}>
-					<ReminderPicker
-						bind:this={reminderPicker}
-						reminder={null}
-						onApply={(reminder, repeat) => {
-							notesStore.setReminderMany(ids, reminder, repeat);
-							reminderStore.sync(notesStore.notes);
-							reminderOpen = false;
-						}}
-						onClose={() => (reminderOpen = false)}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<ReminderPicker
+			bind:this={reminderPicker}
+			reminder={null}
+			onApply={(reminder, repeat) => {
+				notesStore.setReminderMany(ids, reminder, repeat);
+				reminderStore.sync(notesStore.notes);
+				reminderOpen = false;
+			}}
+			onClose={() => (reminderOpen = false)}
+		/>
+	</AppDialog>
 {/if}

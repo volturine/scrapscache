@@ -174,8 +174,8 @@ export function writeNotesMirror(notes: Note[], pid: string): boolean {
 	}
 	// The full mirror exceeded the quota. Keep the most recent notes for a fast
 	// boot instead of letting the mirror go entirely stale.
-	const recent = [...notes]
-		.sort((left, right) => right.updatedAt - left.updatedAt)
+	const recent = notes
+		.toSorted((left, right) => right.updatedAt - left.updatedAt)
 		.slice(0, MIRROR_FALLBACK_LIMIT)
 		.map(noteForLocalStorage);
 	return writeJson(key, recent);

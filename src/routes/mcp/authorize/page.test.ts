@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
-import { bytesToBase64Url } from '#lib/mcpHandshake.js';
+import { bytesToBase64url } from '#lib/model/base64url.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import AuthorizePage from './+page.svelte';
 
@@ -124,7 +124,7 @@ describe('MCP workspace authorization', () => {
 	it('names the callback host and withholds the key until the user confirms it', async () => {
 		syncStore.profiles = syncStore.profiles.filter((profile) => profile.id !== 'second');
 		// The handshake seals the grant to the MCP server's key, so it must be a real one.
-		const mcpPublicKey = bytesToBase64Url(
+		const mcpPublicKey = bytesToBase64url(
 			x25519.getPublicKey(crypto.getRandomValues(new Uint8Array(32)))
 		);
 		pageState.url = new URL(AUTHORIZE_URL);

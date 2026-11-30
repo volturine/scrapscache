@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { ArrowLeft, ShieldCheck, Sparkles, AlertCircle } from '@lucide/svelte';
-	import { cx } from 'styled-system/css';
+	import { css, cx } from 'styled-system/css';
 	import { iconSizeMd, iconSizeSm, mcpAuthorizeStyles as styles } from '$panda/styles';
 	import { button } from 'styled-system/recipes';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
@@ -266,8 +266,8 @@
 						</div>
 					</div>
 					{#if notReady.length > 0 || localOnly.length > 0}
-						<fieldset class={styles.workspaces} aria-labelledby="mcp-workspace-label">
-							<span id="mcp-workspace-label" class={styles.legend}>Workspace status</span>
+						<fieldset class={styles.workspaces}>
+							<legend class={cx(styles.legend, css({ p: '0' }))}>Workspace status</legend>
 							<p id="mcp-workspace-hint" class={styles.fine}>
 								Only synced workspaces with a reachable cloud account can be selected.
 							</p>
@@ -325,10 +325,10 @@
 						</p>
 					{/if}
 
-					<fieldset class={styles.workspaces} aria-labelledby="mcp-workspace-label">
-						<span id="mcp-workspace-label" class={styles.legend}>
+					<fieldset class={styles.workspaces}>
+						<legend class={cx(styles.legend, css({ p: '0' }))}>
 							Workspace for this connection
-						</span>
+						</legend>
 						<p id="mcp-workspace-hint" class={styles.fine}>
 							Choose one synced workspace. To connect another workspace, create a separate MCP
 							connection.

@@ -30,7 +30,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { attachSyncCloudIndicator } from '#lib/syncCloudIndicator.js';
-	import { attachAppViewport } from '#lib/appViewport.js';
+	import { attachAppViewport, PHONE_MEDIA } from '#lib/appViewport.js';
 	import { isNativeApp } from '#lib/native.js';
 	import { sideColumn } from '#lib/sideColumn.svelte.js';
 	import { dayKey, dayKeySpan, reminderTimeForDay } from '#lib/utils.js';
@@ -52,7 +52,7 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	const mobile = new MediaQuery('max-width: 767px');
+	const mobile = new MediaQuery(PHONE_MEDIA);
 	const nativeApp = isNativeApp();
 	/** The server question was put away for this launch. */
 	let serverAsked = $state(false);
@@ -514,7 +514,6 @@
 			>
 				<Drawer.Backdrop
 					data-sidebar-backdrop
-					aria-label="Close sidebar"
 					class={styles.backdrop}
 					onclick={closeMobileSidebar}
 				/>
@@ -522,7 +521,6 @@
 					<Drawer.Content
 						draggable={false}
 						class={styles.drawer}
-						role="navigation"
 						aria-label="Sidebar"
 						data-sidebar-drawer
 					>

@@ -1,5 +1,6 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { argon2idAsync } from '@noble/hashes/argon2.js';
+import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -47,21 +48,14 @@ function randomBytes(length: number): Uint8Array {
 	return value;
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
+/** Backup files come from storage or another device: only the base64url alphabet is accepted. */
+function strictBase64urlToBytes(value: string): Uint8Array {
 	if (!/^[A-Za-z0-9_-]*$/.test(value)) throw new Error('Backup contains invalid encoded data');
-	const padded =
-		value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (value.length % 4)) % 4);
-	return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+	return base64urlToBytes(value);
 }
 
 function validateKdf(kdf: BackupKdf): void {
-	const saltBytes = base64UrlToBytes(kdf.salt);
+	const saltBytes = strictBase64urlToBytes(kdf.salt);
 	if (kdf.name !== 'argon2id' || saltBytes.length < 16 || saltBytes.length > 64) {
 		throw new Error('Backup has invalid key settings');
 	}
@@ -83,7 +77,7 @@ function validateKdf(kdf: BackupKdf): void {
 async function deriveKey(passphrase: string, kdf: BackupKdf): Promise<Uint8Array> {
 	if (!passphrase) throw new Error('Backup passphrase is required');
 	validateKdf(kdf);
-	return argon2idAsync(passphrase, base64UrlToBytes(kdf.salt), {
+	return argon2idAsync(passphrase, strictBase64urlToBytes(kdf.salt), {
 		t: kdf.iterations,
 		m: kdf.memoryKiB,
 		p: kdf.parallelism,
@@ -130,7 +124,7 @@ export async function encryptBackup(
 	}
 	const kdf: BackupKdf = {
 		name: 'argon2id',
-		salt: bytesToBase64Url(randomBytes(16)),
+		salt: bytesToBase64url(randomBytes(16)),
 		memoryKiB: options.memoryKiB ?? 19_456,
 		iterations: options.iterations ?? 2,
 		parallelism: options.parallelism ?? 1
@@ -148,8 +142,8 @@ export async function encryptBackup(
 			part
 		);
 		chunks.push({
-			nonce: bytesToBase64Url(nonce),
-			ciphertext: bytesToBase64Url(ciphertext)
+			nonce: bytesToBase64url(nonce),
+			ciphertext: bytesToBase64url(ciphertext)
 		});
 	}
 	key.fill(0);
@@ -181,13 +175,13 @@ export async function decryptBackup(
 			if (!chunk || typeof chunk.nonce !== 'string' || typeof chunk.ciphertext !== 'string') {
 				throw new Error('Backup is incomplete');
 			}
-			const nonce = base64UrlToBytes(chunk.nonce);
+			const nonce = strictBase64urlToBytes(chunk.nonce);
 			if (nonce.length !== 24) throw new Error('Backup contains an invalid nonce');
 			const plaintext = xchacha20poly1305(
 				key,
 				nonce,
 				chunkAad(backup.kdf, index, backup.chunkCount)
-			).decrypt(base64UrlToBytes(chunk.ciphertext));
+			).decrypt(strictBase64urlToBytes(chunk.ciphertext));
 			totalBytes += plaintext.length;
 			if (totalBytes > 2 * 1024 * 1024 * 1024) throw new Error('Backup is too large');
 			parts.push(plaintext);

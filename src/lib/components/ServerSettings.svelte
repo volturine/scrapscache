@@ -110,10 +110,10 @@
 			class={cx(input(), styles.serverField)}
 			onkeydown={(event) => event.stopPropagation()}
 			type="url"
-			inputmode="url"
 			autocapitalize="off"
 			autocomplete="off"
 			spellcheck="false"
+			enterkeyhint="go"
 			placeholder={DEFAULT_SERVER_ORIGIN}
 			aria-label="Server address"
 			aria-invalid={rejected || undefined}

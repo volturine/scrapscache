@@ -11,6 +11,7 @@
 		parseCheckLine,
 		toggleCheckEntries
 	} from '#lib/checklistBody.js';
+	import { composing as composingKey } from '#lib/imeEnter.js';
 	import { offsetNearestX, sameVisualLine, type CaretStop } from '#lib/caretLines.js';
 	import { revealEditorField, scrollTopForReveal } from '#lib/editorVisibility.js';
 	import {
@@ -654,6 +655,7 @@
 
 	function onCodeLanguageKeydown(event: KeyboardEvent, block: EditorCodeBlock) {
 		event.stopPropagation();
+		if (event.key === 'Enter' && composingKey(event)) return;
 		if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== 'ArrowUp') return;
 		event.preventDefault();
 		if (event.key === 'ArrowUp') {
@@ -1779,11 +1781,7 @@
 		const start = caretNode(startLine, startOffset);
 		const end = caretNode(endLine, endOffset);
 		if (!container || !start || !end) return;
-		try {
-			container.focus({ preventScroll: true });
-		} catch {
-			container.focus();
-		}
+		container.focus({ preventScroll: true });
 		const selection = window.getSelection();
 		if (reversed) selection?.setBaseAndExtent(end.node, end.offset, start.node, start.offset);
 		else selection?.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
@@ -2387,19 +2385,15 @@
 	const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 	function graphemeBefore(text: string, offset: number): number {
-		let previous = 0;
-		for (const { index } of graphemes.segment(text)) {
-			if (index >= offset) break;
-			previous = index;
-		}
-		return previous;
+		if (offset <= 0) return 0;
+		const segment = graphemes.segment(text).containing(Math.min(offset, text.length) - 1);
+		return segment?.index ?? 0;
 	}
 
 	function graphemeAfter(text: string, offset: number): number {
-		for (const { index, segment } of graphemes.segment(text)) {
-			if (index + segment.length > offset) return index + segment.length;
-		}
-		return text.length;
+		const segment =
+			offset < text.length ? graphemes.segment(text).containing(Math.max(0, offset)) : undefined;
+		return segment ? segment.index + segment.segment.length : text.length;
 	}
 
 	const WORD_BEFORE_RE = /(?:[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]+)?\s*$/u;
@@ -3008,9 +3002,7 @@
 			const previousIndent = line.indent;
 			const next = Math.max(0, Math.min(MAX_TASK_INDENT, line.indent + delta));
 			if (delta > 0) {
-				const previous = [...lines.slice(0, index)]
-					.reverse()
-					.find((candidate) => candidate.isCheck);
+				const previous = lines.slice(0, index).findLast((candidate) => candidate.isCheck);
 				line.indent = Math.min(next, previous ? previous.indent + 1 : 0, MAX_TASK_INDENT);
 			} else {
 				line.indent = next;
@@ -3200,7 +3192,7 @@
 	function handleKeydown(event: KeyboardEvent) {
 		cancelCaretLock();
 		const primaryModifier = event.ctrlKey || event.metaKey;
-		if (composing || event.isComposing) return;
+		if (composing || event.isComposing || (event.key === 'Enter' && composingKey(event))) return;
 		const cursorShortcut = multiCursorShortcut(event, applePlatform);
 		if (cursorShortcut) {
 			event.preventDefault();
@@ -3802,6 +3794,8 @@
 							contenteditable="false"
 							spellcheck="false"
 							autocomplete="off"
+							autocapitalize="off"
+							autocorrect="off"
 							aria-label="Code language"
 							placeholder="language"
 							data-code-language={block.lineIndex}

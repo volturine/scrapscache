@@ -9,12 +9,12 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { css, cx } from 'styled-system/css';
 	import { button, iconButton, noteSurface } from 'styled-system/recipes';
-	import { Dialog } from '@ark-ui/svelte/dialog';
 	import {
 		iconSizeMd as iconMd,
 		noteComposerStyles as styles,
 		pickerDialogStyles as picker
 	} from '$panda/styles';
+	import AppDialog from './AppDialog.svelte';
 	import BodyEditor from './BodyEditor.svelte';
 	import ColorPalette from './ColorPalette.svelte';
 	import FileDropHint from './FileDropHint.svelte';
@@ -23,7 +23,7 @@
 	import ReminderLabel from './ReminderLabel.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import Tooltip from './Tooltip.svelte';
-	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import type { NotePatch, ReminderRepeat } from '#lib/model/index.js';
 	import { splitPastedHeading } from '#lib/checklistBody.js';
@@ -242,7 +242,7 @@
 	}
 
 	function onTitleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey) {
+		if (event.key === 'Enter' && !event.shiftKey && !composing(event)) {
 			event.preventDefault();
 			bodyEditor?.focusDefault();
 		}
@@ -471,6 +471,7 @@
 				bind:this={titleInput}
 				class={styles.title}
 				placeholder="Title"
+				enterkeyhint="next"
 				rows="1"
 				bind:value={title}
 				oninput={() => {
@@ -567,78 +568,69 @@
 </section>
 
 {#if paletteOpen}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) paletteOpen = false;
+		onClose={() => (paletteOpen = false)}
+		label="Colour"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
-		preventScroll={false}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })}>
-					<ColorPalette
-						{color}
-						onSelect={(next) => {
-							color = next;
-							paletteOpen = false;
-							notesStore.updateNote(ensureNote(), { color: next });
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<ColorPalette
+			{color}
+			onSelect={(next) => {
+				color = next;
+				paletteOpen = false;
+				notesStore.updateNote(ensureNote(), { color: next });
+			}}
+		/>
+	</AppDialog>
 {/if}
 
 {#if labelOpen && draftId}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) labelOpen = false;
+		onClose={() => (labelOpen = false)}
+		label="Labels"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
-		preventScroll={false}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })}>
-					<LabelMenu noteId={draftId} onClose={() => (labelOpen = false)} />
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<LabelMenu noteId={draftId} onClose={() => (labelOpen = false)} />
+	</AppDialog>
 {/if}
 
 {#if reminderOpen}
-	<Dialog.Root
+	<AppDialog
 		open
-		onOpenChange={(details) => {
-			if (!details.open) reminderOpen = false;
+		onClose={() => (reminderOpen = false)}
+		label="Reminder"
+		classes={{
+			portal: picker.layer,
+			backdrop: picker.backdrop,
+			positioner: picker.positioner,
+			panel: css({ outline: 'none' })
 		}}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
-		preventScroll={false}
 	>
-		<div {@attach portalToAppOverlay} class={picker.layer} role="presentation">
-			<Dialog.Backdrop class={picker.backdrop} />
-			<Dialog.Positioner class={picker.positioner}>
-				<Dialog.Content class={css({ outline: 'none' })}>
-					<ReminderPicker
-						bind:this={reminderPicker}
-						reminder={shownReminder}
-						repeat={shownRepeat}
-						onApply={(at, next) => {
-							reminder = at;
-							repeat = next;
-							reminderOpen = false;
-							notesStore.setReminder(ensureNote(), at, next);
-							reminderStore.sync(notesStore.notes);
-						}}
-						onClose={() => (reminderOpen = false)}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</div>
-	</Dialog.Root>
+		<ReminderPicker
+			bind:this={reminderPicker}
+			reminder={shownReminder}
+			repeat={shownRepeat}
+			onApply={(at, next) => {
+				reminder = at;
+				repeat = next;
+				reminderOpen = false;
+				notesStore.setReminder(ensureNote(), at, next);
+				reminderStore.sync(notesStore.notes);
+			}}
+			onClose={() => (reminderOpen = false)}
+		/>
+	</AppDialog>
 {/if}

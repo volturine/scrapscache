@@ -153,15 +153,11 @@ html:not(.editor-open) [contenteditable] * {
 	}
 }
 
-html,
-body {
+html {
 	background-color: var(--colors-scrapscache-bg);
 }
 html {
 	color-scheme: light;
-}
-html.dark {
-	color-scheme: dark;
 }
 
 /* Suppress browser tap highlights and focus outlines throughout the app. */
@@ -290,7 +286,6 @@ body {
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-x: none;
-	overscroll-behavior-y: auto;
 }
 
 /* Respect system motion preferences while retaining the final UI state. */
@@ -330,7 +325,6 @@ body {
 
 /* Allow touch scrolling on elements that opt in. */
 .scrollable {
-	-webkit-overflow-scrolling: touch;
 	touch-action: pan-y;
 	overscroll-behavior: contain;
 }

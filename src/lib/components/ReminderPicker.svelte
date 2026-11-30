@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { reminderPickerStyles as styles } from '$panda/styles';
 	import { createSubscriber, MediaQuery } from 'svelte/reactivity';
+	import { composing } from '#lib/imeEnter.js';
 	import { CalendarDate } from '@internationalized/date';
 	import { DatePicker, type DatePickerValueChangeDetails } from '@ark-ui/svelte/date-picker';
 	import { Menu } from '@ark-ui/svelte/menu';
@@ -347,7 +348,7 @@
 	}
 
 	function onPhraseKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Enter' || event.isComposing || !reading) return;
+		if (event.key !== 'Enter' || composing(event) || !reading) return;
 		event.preventDefault();
 		void save();
 	}

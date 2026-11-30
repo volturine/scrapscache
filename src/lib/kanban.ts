@@ -267,7 +267,7 @@ export function noteMatchesBacklog(board: KanbanBoard, note: Note): boolean {
 export function orderColumnNotes(notes: Note[], order: string[]): Note[] {
 	if (order.length === 0) return notes;
 	const rank = new Map(order.map((id, index) => [id, index]));
-	return [...notes].sort((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1));
+	return notes.toSorted((a, b) => (rank.get(a.id) ?? -1) - (rank.get(b.id) ?? -1));
 }
 
 /**

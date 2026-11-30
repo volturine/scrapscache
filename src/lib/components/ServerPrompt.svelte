@@ -3,7 +3,6 @@
 	// until it is answered, here or under Settings › Server. "Decide later" keeps
 	// the hosted service for this launch and asks again at the next.
 	import { Dialog } from '@ark-ui/svelte/dialog';
-	import { portalToAppOverlay } from '#lib/appViewport.js';
 	import {
 		DEFAULT_SERVER_ORIGIN,
 		normalizeServerOrigin,
@@ -13,6 +12,7 @@
 	import { serverPromptStyles as styles } from '$panda/styles';
 	import { cx } from 'styled-system/css';
 	import { button, dialog, input } from 'styled-system/recipes';
+	import AppDialog from './AppDialog.svelte';
 
 	let { onClose }: { onClose: () => void } = $props();
 
@@ -82,93 +82,84 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(details) => !details.open && onClose()} preventScroll={false}>
-	<div {@attach portalToAppOverlay} class={d.portal} role="presentation">
-		<Dialog.Backdrop class={d.backdrop} />
-		<Dialog.Positioner class={d.positioner}>
-			<Dialog.Content class={d.panel}>
-				<div class={d.header}>
-					<Dialog.Title class={d.title}>Where should your notes sync?</Dialog.Title>
-				</div>
-				<div class={d.body}>
-					<Dialog.Description class={d.description}>
-						Notes live on this device either way. Pick the server this app talks to when you turn
-						sync on. You can change it any time under Settings › Server.
-					</Dialog.Description>
-					<div class={styles.choices} role="radiogroup" aria-label="Server">
-						<label class={styles.option}>
-							<input
-								type="radio"
-								name="{id}-server"
-								value="hosted"
-								class={styles.radio}
-								bind:group={choice}
-							/>
-							<span class={styles.optionText}>
-								<span class={styles.optionName}>Scraps Cache</span>
-								<span class={styles.optionCaption}>{hostedHost}, the hosted service.</span>
-							</span>
-						</label>
-						<label class={styles.option}>
-							<input
-								type="radio"
-								name="{id}-server"
-								value="own"
-								class={styles.radio}
-								bind:group={choice}
-							/>
-							<span class={styles.optionText}>
-								<span class={styles.optionName}>My own server</span>
-								<span class={styles.optionCaption}>
-									A self-hosted Scraps Cache relay, over https.
-								</span>
-								{#if choice === 'own'}
-									<!-- svelte-ignore a11y_autofocus -->
-									<input
-										class={cx(input(), styles.field)}
-										type="url"
-										inputmode="url"
-										autocapitalize="off"
-										autocomplete="off"
-										spellcheck="false"
-										placeholder="https://notes.example.org"
-										aria-label="Server address"
-										aria-invalid={draft.trim() !== '' && !origin ? true : undefined}
-										autofocus
-										bind:value={draft}
-									/>
-									{#if draft.trim() !== '' && !origin}
-										<span class={cx(styles.status, styles.statusBad)} role="alert">
-											Enter an https address, such as https://notes.example.org.
-										</span>
-									{:else if probe?.state === 'checking'}
-										<span class={styles.status} role="status">Checking…</span>
-									{:else if probe?.state === 'ok'}
-										<span class={cx(styles.status, styles.statusOk)} role="status">
-											✓ Scraps Cache is answering there.
-										</span>
-									{:else if probe?.state === 'off'}
-										<span class={cx(styles.status, styles.statusWarn)} role="status">
-											No Scraps Cache server answered there. You can still use it.
-										</span>
-									{/if}
-								{/if}
-							</span>
-						</label>
-					</div>
-					<div class={styles.actions}>
-						<button type="button" class={styles.later} onclick={onClose}>Decide later</button>
-						<button
-							type="button"
-							class={button({ variant: 'primary', size: 'md' })}
-							disabled={!origin}
-							onclick={confirm}
-						>
-							{choice === 'hosted' ? 'Use Scraps Cache' : 'Use this server'}
-						</button>
-					</div>
-				</div>
-			</Dialog.Content>
-		</Dialog.Positioner>
+<AppDialog {onClose} classes={d}>
+	<div class={d.header}>
+		<Dialog.Title class={d.title}>Where should your notes sync?</Dialog.Title>
 	</div>
-</Dialog.Root>
+	<div class={d.body}>
+		<Dialog.Description class={d.description}>
+			Notes live on this device either way. Pick the server this app talks to when you turn sync on.
+			You can change it any time under Settings › Server.
+		</Dialog.Description>
+		<div class={styles.choices} role="radiogroup" aria-label="Server">
+			<label class={styles.option}>
+				<input
+					type="radio"
+					name="{id}-server"
+					value="hosted"
+					class={styles.radio}
+					bind:group={choice}
+				/>
+				<span class={styles.optionText}>
+					<span class={styles.optionName}>Scraps Cache</span>
+					<span class={styles.optionCaption}>{hostedHost}, the hosted service.</span>
+				</span>
+			</label>
+			<label class={styles.option}>
+				<input
+					type="radio"
+					name="{id}-server"
+					value="own"
+					class={styles.radio}
+					bind:group={choice}
+				/>
+				<span class={styles.optionText}>
+					<span class={styles.optionName}>My own server</span>
+					<span class={styles.optionCaption}> A self-hosted Scraps Cache relay, over https. </span>
+					{#if choice === 'own'}
+						<!-- svelte-ignore a11y_autofocus -->
+						<input
+							class={cx(input(), styles.field)}
+							type="url"
+							autocapitalize="off"
+							autocomplete="off"
+							spellcheck="false"
+							enterkeyhint="go"
+							placeholder="https://notes.example.org"
+							aria-label="Server address"
+							aria-invalid={draft.trim() !== '' && !origin ? true : undefined}
+							autofocus
+							bind:value={draft}
+						/>
+						{#if draft.trim() !== '' && !origin}
+							<span class={cx(styles.status, styles.statusBad)} role="alert">
+								Enter an https address, such as https://notes.example.org.
+							</span>
+						{:else if probe?.state === 'checking'}
+							<span class={styles.status} role="status">Checking…</span>
+						{:else if probe?.state === 'ok'}
+							<span class={cx(styles.status, styles.statusOk)} role="status">
+								✓ Scraps Cache is answering there.
+							</span>
+						{:else if probe?.state === 'off'}
+							<span class={cx(styles.status, styles.statusWarn)} role="status">
+								No Scraps Cache server answered there. You can still use it.
+							</span>
+						{/if}
+					{/if}
+				</span>
+			</label>
+		</div>
+		<div class={styles.actions}>
+			<button type="button" class={styles.later} onclick={onClose}>Decide later</button>
+			<button
+				type="button"
+				class={button({ variant: 'primary', size: 'md' })}
+				disabled={!origin}
+				onclick={confirm}
+			>
+				{choice === 'hosted' ? 'Use Scraps Cache' : 'Use this server'}
+			</button>
+		</div>
+	</div>
+</AppDialog>

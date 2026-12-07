@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
+import { iosFloorPlugin } from './scripts/iosFloor.ts';
 
 /**
  * Cloudflare Workers builds route server-side modules through Cloudflare-specific
@@ -223,7 +224,8 @@ export default defineConfig({
 					rename: { stripBase: 6 }
 				}
 			]
-		})
+		}),
+		iosFloorPlugin()
 	],
 	build: {
 		// Keep imported fonts as same-origin files to match font-src 'self'.

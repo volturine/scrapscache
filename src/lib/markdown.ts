@@ -472,6 +472,7 @@ function delimiterAlignment(cell: string): 'l' | 'c' | 'r' | '' {
 
 const graphemes = new Intl.Segmenter();
 const emojiPresentation = /\p{Emoji_Presentation}|\uFE0F/u;
+const defaultIgnorable = /^\p{Default_Ignorable_Code_Point}+$/u;
 
 /**
  * Terminal columns a cell takes in monospace: emoji and wide East Asian text
@@ -481,6 +482,7 @@ const emojiPresentation = /\p{Emoji_Presentation}|\uFE0F/u;
 function displayWidth(text: string): number {
 	let width = 0;
 	for (const { segment } of graphemes.segment(text)) {
+		if (defaultIgnorable.test(segment)) continue;
 		width += emojiPresentation.test(segment) ? 2 : eastAsianWidth(segment.codePointAt(0) ?? 0);
 	}
 	return width;

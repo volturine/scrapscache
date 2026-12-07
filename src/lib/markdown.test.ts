@@ -331,6 +331,22 @@ describe('Markdown table formatting', () => {
 		expect(parseMarkdownBlocks(formatted.join('\n'))[0]?.type).toBe('table');
 	});
 
+	it('counts zero-width spaces as zero columns when padding cells', () => {
+		expect(
+			formatMarkdownTable([
+				'| Item | Value |',
+				'| --- | --- |',
+				'| foo\u200Bbar | 1 |',
+				'| abcdef | 2 |'
+			])
+		).toEqual([
+			'| Item   | Value |',
+			'| ------ | ----- |',
+			'| foo\u200Bbar | 1     |',
+			'| abcdef | 2     |'
+		]);
+	});
+
 	it('keeps cells from ragged rows instead of dropping them', () => {
 		expect(formatMarkdownTable(['| a | b |', '| - | - |', '| 1 |', '| 1 | 2 | 3 |'])).toEqual([
 			'| a | b |   |',

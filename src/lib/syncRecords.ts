@@ -394,11 +394,7 @@ function isSyncNote(value: unknown): value is SyncNote {
 		fieldWriters?: unknown;
 	};
 	if (typeof note.title !== 'string' || typeof note.body !== 'string') return false;
-	if (
-		Object.prototype.hasOwnProperty.call(note, 'bodyDoc') &&
-		!isReadableBodyDoc(note.bodyDoc, note.body)
-	)
-		return false;
+	if (Object.hasOwn(note, 'bodyDoc') && !isReadableBodyDoc(note.bodyDoc, note.body)) return false;
 	if (
 		note.imageTombstones != null &&
 		!(

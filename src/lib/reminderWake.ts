@@ -4,6 +4,7 @@
 // own push address and a device id derived for its account. The relay therefore
 // cannot tell that two accounts belong to the same browser.
 import { sha256 } from '@noble/hashes/sha2.js';
+import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 import { relayReminderWakes, type ReminderWake } from '#lib/model/index.js';
 import type { ReminderNote } from '#lib/reminderNotify.js';
 import { relay } from '#lib/relayClient.js';
@@ -39,12 +40,6 @@ export function workspacePushScope(workspaceId: string): string {
 	return `${PUSH_SCOPE_PREFIX}${encodeURIComponent(workspaceId)}/`;
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
 /** A random secret of this browser's; it never leaves the device. */
 function deviceSecret(): string {
 	if (typeof localStorage === 'undefined') return uid();
@@ -60,15 +55,7 @@ export function reminderDeviceId(accountId: string): string {
 	const digest = sha256(
 		new TextEncoder().encode(`scraps-cache-push-device:v1\0${deviceSecret()}\0${accountId}`)
 	);
-	return bytesToBase64Url(digest).slice(0, 32);
-}
-
-function applicationServerKey(publicKey: string): Uint8Array<ArrayBuffer> {
-	const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
-	const raw = atob((publicKey + padding).replace(/-/g, '+').replace(/_/g, '/'));
-	const bytes = new Uint8Array(new ArrayBuffer(raw.length));
-	for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-	return bytes;
+	return bytesToBase64url(digest).slice(0, 32);
 }
 
 function sameKey(left: ArrayBuffer | null, right: Uint8Array<ArrayBuffer>): boolean {
@@ -141,7 +128,7 @@ async function workspaceSubscription(
 	if (!registration?.pushManager) return null;
 	const publicKey = cachedVapidKey ?? (await preloadVapidPublicKey());
 	if (!publicKey) return null;
-	const expectedKey = applicationServerKey(publicKey);
+	const expectedKey = base64urlToBytes(publicKey);
 	let subscription = await registration.pushManager.getSubscription();
 	if (subscription && !sameKey(subscription.options.applicationServerKey, expectedKey)) {
 		await subscription.unsubscribe().catch(() => false);

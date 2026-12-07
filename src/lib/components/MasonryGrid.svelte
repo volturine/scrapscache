@@ -66,8 +66,6 @@
 	let measuredHeights = $state(new Map<string, { h: number; updatedAt: number }>());
 	let gridEl = $state<HTMLDivElement | null>(null);
 
-	const GAP = 10;
-
 	const columns = $derived.by(() => {
 		const cols: Note[][] = Array.from({ length: colCount }, () => []);
 		const heights: number[] = Array.from({ length: colCount }, () => 0);

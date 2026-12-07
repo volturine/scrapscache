@@ -7,8 +7,9 @@
 	import { cx } from 'styled-system/css';
 	import { dialog, iconButton, input, noteSurface } from 'styled-system/recipes';
 	import { hstack, spacer } from 'styled-system/patterns';
-	import { Dialog } from '@ark-ui/svelte/dialog';
+	import { createAttachmentKey } from 'svelte/attachments';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
+	import { composing } from '#lib/imeEnter.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { EditSession } from '#lib/stores/editSession.js';
 	import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
@@ -18,6 +19,7 @@
 	import { mergeHydratedImages } from '#lib/noteAttachmentHydration.js';
 	import type { Note, NoteImage } from '#lib/types.js';
 	import type { NotePatch } from '#lib/model/index.js';
+	import AppDialog from './AppDialog.svelte';
 	import ColorPalette from './ColorPalette.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import { reminderStore } from '#lib/stores/reminders.svelte.js';
@@ -453,11 +455,7 @@
 		// Run the focusing step inside the touch gesture before Safari's default
 		// focus action. The note body is the only scroll owner; the later native
 		// action only places the exact caret, and task focus follows that caret.
-		try {
-			field.focus({ preventScroll: true });
-		} catch {
-			field.focus();
-		}
+		field.focus({ preventScroll: true });
 		lockPageScroll();
 	}
 
@@ -944,6 +942,7 @@
 
 	function handleTitleKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
+			if (composing(event)) return;
 			event.preventDefault();
 			bodyEditor?.focusDefault();
 			return;
@@ -986,6 +985,11 @@
 	const titleField = cx(input({ variant: 'unstyled' }), styles.title);
 	const subDialog = dialog({ size: 'sm' });
 	const dialogBackdrop = cx(subDialog.backdrop, styles.subDialogBackdrop);
+	const editorPopupTouch = {
+		[createAttachmentKey()]: pressOnTouchRelease,
+		onpointerdown: keepEditorFocused,
+		'data-editor-popup': ''
+	};
 </script>
 
 <svelte:window
@@ -1179,6 +1183,9 @@
 														class={styles.historyPreviewImage}
 														src={image.dataUrl}
 														alt={image.name || 'Note attachment'}
+														width={image.width}
+														height={image.height}
+														decoding="async"
 													/>
 												{:else}
 													<span class={styles.historyPreviewAttachment}>
@@ -1201,6 +1208,7 @@
 							<textarea
 								data-note-title
 								placeholder="Title"
+								enterkeyhint="next"
 								bind:value={title}
 								use:growWithText={title}
 								onbeforeinput={handleTitleBeforeInput}
@@ -1286,89 +1294,76 @@
 	</div>
 
 	{#if paletteOpen}
-		<Dialog.Root
+		<AppDialog
 			open
-			onOpenChange={(details) => {
-				if (!details.open) paletteOpen = false;
+			onClose={() => (paletteOpen = false)}
+			label="Colour"
+			classes={{
+				backdrop: dialogBackdrop,
+				positioner: styles.subDialogPositioner,
+				panel: styles.popupContent
 			}}
-			preventScroll={false}
+			positioner={editorPopupTouch}
 			{...popupFocus}
 		>
-			<Dialog.Backdrop class={dialogBackdrop} />
-			<Dialog.Positioner
-				class={styles.subDialogPositioner}
-				data-editor-popup
-				onpointerdown={keepEditorFocused}
-				{@attach pressOnTouchRelease}
-			>
-				<Dialog.Content class={styles.popupContent}>
-					<ColorPalette
-						color={note.color}
-						onSelect={(c) => {
-							commit({ color: c });
-							paletteOpen = false;
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</Dialog.Root>
+			<ColorPalette
+				color={note.color}
+				onSelect={(c) => {
+					commit({ color: c });
+					paletteOpen = false;
+				}}
+			/>
+		</AppDialog>
 	{/if}
 
 	{#if reminderOpen}
-		<Dialog.Root
+		<AppDialog
 			open
-			onOpenChange={(details) => {
-				if (!details.open) reminderOpen = false;
+			onClose={() => (reminderOpen = false)}
+			label="Reminder"
+			classes={{
+				backdrop: dialogBackdrop,
+				positioner: styles.subDialogPositioner,
+				panel: styles.popupContent
 			}}
+			positioner={{ 'data-editor-popup': '' }}
 			initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
-			preventScroll={false}
 		>
-			<Dialog.Backdrop class={dialogBackdrop} />
-			<Dialog.Positioner class={styles.subDialogPositioner} data-editor-popup>
-				<Dialog.Content class={styles.popupContent}>
-					<ReminderPicker
-						bind:this={reminderPicker}
-						reminder={note.reminder}
-						repeat={note.repeat}
-						onApply={(r, repeat) => {
-							commit({ reminder: r, repeat: repeat ?? undefined });
-							reminderStore.sync(notesStore.notes);
-							notesStore.reminderChanged();
-						}}
-						onClose={() => {
-							reminderOpen = false;
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</Dialog.Root>
+			<ReminderPicker
+				bind:this={reminderPicker}
+				reminder={note.reminder}
+				repeat={note.repeat}
+				onApply={(r, repeat) => {
+					commit({ reminder: r, repeat: repeat ?? undefined });
+					reminderStore.sync(notesStore.notes);
+					notesStore.reminderChanged();
+				}}
+				onClose={() => {
+					reminderOpen = false;
+				}}
+			/>
+		</AppDialog>
 	{/if}
 
 	{#if labelOpen}
-		<Dialog.Root
+		<AppDialog
 			open
-			onOpenChange={(details) => {
-				if (!details.open) labelOpen = false;
+			onClose={() => (labelOpen = false)}
+			label="Labels"
+			classes={{
+				backdrop: dialogBackdrop,
+				positioner: styles.subDialogPositioner,
+				panel: styles.popupContent
 			}}
-			preventScroll={false}
+			positioner={editorPopupTouch}
 			{...popupFocus}
 		>
-			<Dialog.Backdrop class={dialogBackdrop} />
-			<Dialog.Positioner
-				class={styles.subDialogPositioner}
-				data-editor-popup
-				onpointerdown={keepEditorFocused}
-				{@attach pressOnTouchRelease}
-			>
-				<Dialog.Content class={styles.popupContent}>
-					<LabelMenu
-						noteId={note.id}
-						onClose={() => {
-							labelOpen = false;
-						}}
-					/>
-				</Dialog.Content>
-			</Dialog.Positioner>
-		</Dialog.Root>
+			<LabelMenu
+				noteId={note.id}
+				onClose={() => {
+					labelOpen = false;
+				}}
+			/>
+		</AppDialog>
 	{/if}
 {/if}

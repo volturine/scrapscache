@@ -14,7 +14,8 @@
 	import { Switch } from '@ark-ui/svelte/switch';
 	import { ArrowLeft, TextWrap, X } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { PHONE_MEDIA, portalToAppOverlay } from '#lib/appViewport.js';
+	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import AppDialog from './AppDialog.svelte';
 	import { CODE_SIZE, TEXT_SIZE, TITLE_SIZE, uiStore } from '#lib/stores/ui.svelte.js';
 
 	let { onClose }: { onClose: () => void } = $props();
@@ -93,95 +94,89 @@
 	onkeydowncapture={() => (pointer = false)}
 />
 
-<Dialog.Root
-	open
-	onOpenChange={(details) => {
-		if (!details.open) onClose();
+<AppDialog
+	{onClose}
+	classes={{
+		...d,
+		positioner: cx(d.positioner, phone.current && styles.phonePositioner),
+		panel: cx(d.panel, styles.panel, phone.current && styles.phonePanel)
 	}}
-	preventScroll={false}
 	lazyMount
 	unmountOnExit
 >
-	<div {@attach portalToAppOverlay} class={d.portal} role="presentation">
-		<Dialog.Backdrop class={d.backdrop} />
-		<Dialog.Positioner class={cx(d.positioner, phone.current && styles.phonePositioner)}>
-			<Dialog.Content class={cx(d.panel, styles.panel, phone.current && styles.phonePanel)}>
-				<div class={cx(styles.header, phone.current && styles.phoneHeader)}>
-					{#if phone.current}
-						<Dialog.CloseTrigger
-							class={iconButton({ variant: 'ghost', size: 'compact' })}
-							aria-label="Back"
-						>
-							<ArrowLeft class={iconMd} aria-hidden="true" />
-						</Dialog.CloseTrigger>
-					{/if}
-					<Dialog.Title class={styles.title}>Text and code</Dialog.Title>
-					{#if !phone.current}
-						<Dialog.CloseTrigger
-							class={iconButton({ variant: 'ghost', size: 'compact' })}
-							aria-label="Close"
-						>
-							<X class={iconMd} aria-hidden="true" />
-						</Dialog.CloseTrigger>
-					{/if}
-				</div>
-
-				<div class={styles.body}>
-					<h3 class={styles.sectionLabel}>Text</h3>
-					<section class={styles.card} aria-label="Text">
-						<div class={styles.preview}>
-							<div class={cx(noteSurface({ color: 'brown' }), styles.sampleNote)}>
-								<span class={styles.sampleTitle}>Groceries</span>
-								<span>Sourdough bread, oat milk and two avocados.</span>
-							</div>
-							<p class={styles.caption}>
-								App text covers menus, labels, headings and what you write in a note.
-							</p>
-						</div>
-						{@render sizeSlider(
-							'App text',
-							uiStore.textSize,
-							TEXT_SIZE,
-							(size) => (uiStore.textSize = size)
-						)}
-						<div class={styles.rowRule}>
-							{@render sizeSlider(
-								'Note titles',
-								uiStore.titleSize,
-								TITLE_SIZE,
-								(size) => (uiStore.titleSize = size)
-							)}
-						</div>
-					</section>
-
-					<h3 class={styles.sectionLabel}>Code blocks</h3>
-					<section class={styles.card} aria-label="Code blocks">
-						<div class={cx(styles.preview, markdownStyles, styles.sampleCode)}>
-							<pre class="markdown-block-surface markdown-code-block note-scrollbar-hidden"><code
-									>{#each codeSample as line (line)}<span class="markdown-code-line">{line}</span
-										>{/each}</code
-								></pre>
-							<p class={styles.caption}>
-								Wrapping is for cards; while you edit a note, long lines always wrap.
-							</p>
-						</div>
-						{@render sizeSlider(
-							'Code size',
-							uiStore.codeSize,
-							CODE_SIZE,
-							(size) => (uiStore.codeSize = size)
-						)}
-						<div class={styles.rowRule}>
-							{@render toggle(
-								'Wrap long lines',
-								TextWrap,
-								uiStore.codeWrap,
-								(on) => (uiStore.codeWrap = on)
-							)}
-						</div>
-					</section>
-				</div>
-			</Dialog.Content>
-		</Dialog.Positioner>
+	<div class={cx(styles.header, phone.current && styles.phoneHeader)}>
+		{#if phone.current}
+			<Dialog.CloseTrigger
+				class={iconButton({ variant: 'ghost', size: 'compact' })}
+				aria-label="Back"
+			>
+				<ArrowLeft class={iconMd} aria-hidden="true" />
+			</Dialog.CloseTrigger>
+		{/if}
+		<Dialog.Title class={styles.title}>Text and code</Dialog.Title>
+		{#if !phone.current}
+			<Dialog.CloseTrigger
+				class={iconButton({ variant: 'ghost', size: 'compact' })}
+				aria-label="Close"
+			>
+				<X class={iconMd} aria-hidden="true" />
+			</Dialog.CloseTrigger>
+		{/if}
 	</div>
-</Dialog.Root>
+
+	<div class={styles.body}>
+		<h3 class={styles.sectionLabel}>Text</h3>
+		<section class={styles.card} aria-label="Text">
+			<div class={styles.preview}>
+				<div class={cx(noteSurface({ color: 'brown' }), styles.sampleNote)}>
+					<span class={styles.sampleTitle}>Groceries</span>
+					<span>Sourdough bread, oat milk and two avocados.</span>
+				</div>
+				<p class={styles.caption}>
+					App text covers menus, labels, headings and what you write in a note.
+				</p>
+			</div>
+			{@render sizeSlider(
+				'App text',
+				uiStore.textSize,
+				TEXT_SIZE,
+				(size) => (uiStore.textSize = size)
+			)}
+			<div class={styles.rowRule}>
+				{@render sizeSlider(
+					'Note titles',
+					uiStore.titleSize,
+					TITLE_SIZE,
+					(size) => (uiStore.titleSize = size)
+				)}
+			</div>
+		</section>
+
+		<h3 class={styles.sectionLabel}>Code blocks</h3>
+		<section class={styles.card} aria-label="Code blocks">
+			<div class={cx(styles.preview, markdownStyles, styles.sampleCode)}>
+				<pre class="markdown-block-surface markdown-code-block note-scrollbar-hidden"><code
+						>{#each codeSample as line (line)}<span class="markdown-code-line">{line}</span
+							>{/each}</code
+					></pre>
+				<p class={styles.caption}>
+					Wrapping is for cards; while you edit a note, long lines always wrap.
+				</p>
+			</div>
+			{@render sizeSlider(
+				'Code size',
+				uiStore.codeSize,
+				CODE_SIZE,
+				(size) => (uiStore.codeSize = size)
+			)}
+			<div class={styles.rowRule}>
+				{@render toggle(
+					'Wrap long lines',
+					TextWrap,
+					uiStore.codeWrap,
+					(on) => (uiStore.codeWrap = on)
+				)}
+			</div>
+		</section>
+	</div>
+</AppDialog>

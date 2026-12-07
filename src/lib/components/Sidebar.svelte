@@ -30,7 +30,8 @@
 		type LucideIcon
 	} from '@lucide/svelte';
 	import { Dialog } from '@ark-ui/svelte/dialog';
-	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import AppDialog from './AppDialog.svelte';
+	import { composing } from '#lib/imeEnter.js';
 	import {
 		createLabelSwipe,
 		labelSwipeStyle,
@@ -190,6 +191,7 @@
 
 	function onCreateKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
+			if (composing(event)) return;
 			event.preventDefault();
 			createLabel();
 		}
@@ -214,7 +216,7 @@
 
 	function onQueryKeydown(event: KeyboardEvent) {
 		// Enter does nothing here: the + above the list is what creates.
-		if (event.key === 'Enter') event.preventDefault();
+		if (event.key === 'Enter' && !composing(event)) event.preventDefault();
 		if (event.key === 'Escape' && query !== '') {
 			event.preventDefault();
 			event.stopPropagation();
@@ -403,6 +405,7 @@
 						type="text"
 						placeholder="Label name"
 						aria-label="New label name"
+						enterkeyhint="done"
 						aria-describedby={createHintId}
 						class={labelInputClass}
 						onkeydown={onCreateKeydown}
@@ -445,11 +448,12 @@
 							bind:this={renameInput}
 							bind:value={renamingName}
 							type="text"
+							enterkeyhint="done"
 							aria-label={`Rename ${label.name}`}
 							class={labelInputClass}
 							onblur={() => saveRename(label)}
 							onkeydown={(event) => {
-								if (event.key === 'Enter') saveRename(label);
+								if (event.key === 'Enter' && !composing(event)) saveRename(label);
 								if (event.key === 'Escape') cancelRename();
 							}}
 						/>
@@ -596,49 +600,47 @@
 <!-- Mounted only while it has something to confirm: its portal covers the app
      frame, so an idle one would swallow every press. -->
 {#if pendingDelete}
-	<Dialog.Root open onOpenChange={(e) => !e.open && cancelDelete()} preventScroll={false}>
-		<div {@attach portalToAppOverlay} class={sidebarStyles.dialogPortal} role="presentation">
-			<Dialog.Backdrop class={d.backdrop} />
-			<Dialog.Positioner class={sidebarStyles.dialogPositioner}>
-				<Dialog.Content class={d.panel} aria-describedby={undefined}>
-					{@const taggedCount = labelCounts.get(pendingDelete.id) ?? 0}
-					<Dialog.Title class={d.title}>
-						Delete “{pendingDelete.name}”?
-					</Dialog.Title>
-					<Dialog.Description class={d.description}>
-						{#if taggedCount > 0}
-							This label is on {taggedCount} note{taggedCount === 1 ? '' : 's'}.
-						{:else}
-							No notes currently use this label.
-						{/if}
-					</Dialog.Description>
-					<div class={cx(d.footer, taggedCount > 0 && sidebarStyles.stackedDialogActions)}>
-						<button
-							type="button"
-							class={button({ variant: 'ghost', size: 'sm' })}
-							onclick={cancelDelete}
-						>
-							Cancel
-						</button>
-						<button
-							type="button"
-							class={button({ variant: 'danger', size: 'sm' })}
-							onclick={confirmDeleteLabelOnly}
-						>
-							Delete label only
-						</button>
-						{#if taggedCount > 0}
-							<button
-								type="button"
-								class={button({ variant: 'danger', size: 'sm' })}
-								onclick={confirmDeleteLabelAndNotes}
-							>
-								Delete label and notes
-							</button>
-						{/if}
-					</div>
-				</Dialog.Content>
-			</Dialog.Positioner>
+	<AppDialog
+		onClose={cancelDelete}
+		classes={{
+			portal: sidebarStyles.dialogPortal,
+			backdrop: d.backdrop,
+			positioner: sidebarStyles.dialogPositioner,
+			panel: d.panel
+		}}
+		panel={{ 'aria-describedby': undefined }}
+	>
+		{@const taggedCount = labelCounts.get(pendingDelete.id) ?? 0}
+		<Dialog.Title class={d.title}>
+			Delete “{pendingDelete.name}”?
+		</Dialog.Title>
+		<Dialog.Description class={d.description}>
+			{#if taggedCount > 0}
+				This label is on {taggedCount} note{taggedCount === 1 ? '' : 's'}.
+			{:else}
+				No notes currently use this label.
+			{/if}
+		</Dialog.Description>
+		<div class={cx(d.footer, taggedCount > 0 && sidebarStyles.stackedDialogActions)}>
+			<button type="button" class={button({ variant: 'ghost', size: 'sm' })} onclick={cancelDelete}>
+				Cancel
+			</button>
+			<button
+				type="button"
+				class={button({ variant: 'danger', size: 'sm' })}
+				onclick={confirmDeleteLabelOnly}
+			>
+				Delete label only
+			</button>
+			{#if taggedCount > 0}
+				<button
+					type="button"
+					class={button({ variant: 'danger', size: 'sm' })}
+					onclick={confirmDeleteLabelAndNotes}
+				>
+					Delete label and notes
+				</button>
+			{/if}
 		</div>
-	</Dialog.Root>
+	</AppDialog>
 {/if}

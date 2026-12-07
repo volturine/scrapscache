@@ -170,8 +170,8 @@ function fold(text: string): string {
 }
 
 function alt(words: string[]): string {
-	return [...words]
-		.sort((a, b) => b.length - a.length)
+	return words
+		.toSorted((a, b) => b.length - a.length)
 		.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'))
 		.join('|');
 }

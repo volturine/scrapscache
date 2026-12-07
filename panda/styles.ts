@@ -102,15 +102,6 @@ const filterPanel = {
 	p: 'sm',
 	fontSize: 'label'
 } as const;
-const filterOption = {
-	display: 'flex',
-	gap: 'sm',
-	...cardRadius,
-	px: '2xs',
-	py: '2xs',
-	...clickable,
-	_hoverable: { bg: 'scrapscache.surfaceSubtle' }
-} as const;
 const workspaceContent = {
 	...rowGapMd,
 	...flexFill,
@@ -274,7 +265,7 @@ const publicBadgeBase = {
 
 /** Shared contracts for the standalone legal, error, and support pages. */
 export const publicPageStyles = {
-	root: css({ minH: '100vh', bg: 'scrapscache.bg', color: 'scrapscache.text' }),
+	root: css({ minH: '100dvh', bg: 'scrapscache.bg', color: 'scrapscache.text' }),
 	header: css(publicHeaderBase),
 	headerInner: hstack({
 		mx: 'auto',
@@ -388,7 +379,7 @@ export const publicPageStyles = {
 		_hoverable: { color: 'scrapscache.text' }
 	}),
 	errorRoot: flex({
-		minH: '100vh',
+		minH: '100dvh',
 		direction: 'column',
 		align: 'center',
 		justify: 'center',
@@ -1355,7 +1346,6 @@ export const kanbanViewStyles = {
 		mx: '-1rem',
 		overflowX: 'auto',
 		overscrollBehaviorX: 'contain',
-		WebkitOverflowScrolling: 'touch',
 		px: 'lg',
 		pb: 'lg',
 		// A phone board rests on a column; a swipe from a card turns it off while it runs.
@@ -1421,17 +1411,7 @@ export const kanbanViewStyles = {
 		textAlign: 'center',
 		textStyle: 'caption'
 	}),
-	backlogGroup: flex({ ...filterPanel, mb: 'sm' }),
-	filterIndent: flex({
-		ml: '2xs',
-		direction: 'column',
-		gap: '2xs',
-		borderLeftWidth: 'strong',
-		borderColor: 'scrapscache.borderSubtle',
-		pl: 'sm'
-	}),
 	addColWrap: css({ position: 'relative', ...kanbanColumnSize, pt: '2xs' }),
-	radioOption: css({ ...filterOption, alignItems: 'flex-start' }),
 	filterHeader: css({ ...rowCenter, justifyContent: 'space-between', gap: 'sm' }),
 	// Show only / Hide: a two-way switch on the panel surface, not a list of options.
 	actionSegment: css({
@@ -1542,9 +1522,6 @@ export const kanbanViewStyles = {
 		...subtleHover
 	}),
 	explain: css({ textStyle: 'caption' }),
-	radioInput: css({ mt: '3xs' }),
-	radioTitle: css({ textStyle: 'button' }),
-	radioSubtitle: css({ mt: '3xs', display: 'block', textStyle: 'caption' }),
 	tagPickerPositioner: css({ zIndex: 20, w: 'var(--reference-width)' }),
 	tagPickerContent: css({ maxH: '16rem', overflowY: 'auto', py: '2xs' }),
 	/** The phone's "+" is a 44 px square, too narrow to size its menu: the menu takes its own width. */
@@ -1623,7 +1600,6 @@ export const workspaceStyles = {
 		'& span': { minW: 0, flex: '1' },
 		'& small': { display: 'block', mt: '3xs', ...mutedText, textStyle: 'caption' }
 	}),
-	manageRowDanger: css({ color: 'scrapscache.danger' }),
 	chevron: css({ display: 'grid', transition: 'transform 160ms ease' }),
 	chevronOpen: css({ transform: 'rotate(180deg)' }),
 	panel: css({
@@ -2087,6 +2063,17 @@ export const reminderAlertStyles = {
 	dismissIcon: iconSmClass
 };
 
+/** A phone sheet's positioner and panel: the panel fills the screen with no card frame. */
+const phonePositionerBase = { p: 0, alignItems: 'stretch' } as const;
+const phonePanelBase = {
+	maxW: 'none',
+	maxH: 'none',
+	h: 'full',
+	rounded: 0,
+	borderWidth: 0,
+	boxShadow: 'none'
+} as const;
+
 /** The command palette: a box over the app on a desktop, the whole screen on a phone. */
 export const commandPaletteStyles = {
 	panel: css({
@@ -2094,16 +2081,8 @@ export const commandPaletteStyles = {
 		maxH: 'min(34rem, calc(100% - var(--app-topbar-height) - 2rem))',
 		overflow: 'hidden'
 	}),
-	phonePositioner: css({ p: 0, alignItems: 'stretch' }),
-	phonePanel: css({
-		maxW: 'none',
-		maxH: 'none',
-		h: 'full',
-		rounded: 0,
-		borderWidth: 0,
-		boxShadow: 'none',
-		bg: 'scrapscache.bg'
-	}),
+	phonePositioner: css(phonePositionerBase),
+	phonePanel: css({ ...phonePanelBase, bg: 'scrapscache.bg' }),
 	inputRow: hstack({
 		flexShrink: 0,
 		h: '3.25rem',
@@ -2332,15 +2311,8 @@ export const settingsPageStyles = {
 		overflow: 'hidden',
 		bg: 'scrapscache.bg'
 	}),
-	phonePositioner: css({ p: 0, alignItems: 'stretch' }),
-	phonePanel: css({
-		maxW: 'none',
-		maxH: 'none',
-		h: 'full',
-		rounded: 0,
-		borderWidth: 0,
-		boxShadow: 'none'
-	}),
+	phonePositioner: css(phonePositionerBase),
+	phonePanel: css(phonePanelBase),
 	header: hstack({
 		flexShrink: 0,
 		h: '3.25rem',
@@ -2635,23 +2607,6 @@ const syncRowBase = {
 
 export const syncStyles = {
 	waitingLayout: vstack({ gap: { base: 'md', sm: 'xl' }, alignItems: 'stretch' }),
-	workspaceRow: hstack({
-		...syncRowBase,
-		position: 'relative',
-		p: 'md',
-		'&.active': { bg: 'scrapscache.interactiveHover' },
-		'&.active::before': {
-			content: '""',
-			position: 'absolute',
-			top: 'list',
-			bottom: 'list',
-			left: 0,
-			w: 'indicator',
-			borderTopRightRadius: 'marker',
-			borderBottomRightRadius: 'marker',
-			bg: 'scrapscache.accent'
-		}
-	}),
 	manageRow: hstack({
 		...syncRowBase,
 		py: 'list',
@@ -3233,7 +3188,7 @@ export const noteEditorStyles = {
 	scrollerPreview: css({ pb: '5rem' }),
 	// Text rows end clear of the history rail, so a tap near a line's end reaches the text
 	// rather than the rail (touch browsers snap taps to nearby buttons).
-	scrollerWithHistory: css({ pr: '2.25rem', '@media (pointer: coarse)': { pr: '3.75rem' } }),
+	scrollerWithHistory: css({ pr: '2.25rem', _touch: { pr: '3.75rem' } }),
 	historyPreviewTitle: css({
 		mb: 'md',
 		w: 'full',
@@ -3463,7 +3418,7 @@ export const historyStyles = {
 		top: '4.5rem',
 		bottom: '4.5rem',
 		right: '2xs',
-		'@media (pointer: coarse)': { right: 0 },
+		_touch: { right: 0 },
 		zIndex: 5,
 		display: 'flex',
 		alignItems: 'center',
@@ -3475,7 +3430,7 @@ export const historyStyles = {
 		pointerEvents: 'auto',
 		w: '1.5rem',
 		// A wider rail with more space between ticks gives fingers a usable scrubbing strip.
-		'@media (pointer: coarse)': { w: '2.25rem', h: 'calc(var(--history-ticks) * 12px + 1.25rem)' },
+		_touch: { w: '2.25rem', h: 'calc(var(--history-ticks) * 12px + 1.25rem)' },
 		// --history-ticks / --history-rows are per-instance counts; the sizes stay here.
 		h: 'calc(var(--history-ticks) * 7px + 1.25rem)',
 		maxH: 'full',
@@ -3515,7 +3470,7 @@ export const historyStyles = {
 		...interactive,
 		// Dragging along the rail scrubs versions instead of scrolling the note.
 		touchAction: 'none',
-		'@media (pointer: coarse)': { gap: '10px' },
+		_touch: { gap: '10px' },
 		// The growing tick under the pointer is the hover feedback, as in T3 Code.
 		rounded: 'card'
 	}),
@@ -3764,33 +3719,9 @@ export const topbarStyles = {
 		textAlign: 'left',
 		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
 	}),
-	markdownLabel: css({ minW: 0, flex: '1' }),
-	markdownCheck: css({
-		...gridCenter,
-		...iconMd,
-		flexShrink: 0,
-		rounded: 'checkbox',
-		...border,
-		color: 'scrapscache.accent'
-	}),
 	searchInput: css({ h: 'full', flex: '1', appearance: 'none', _placeholder: mutedText }),
 	searchIcon: css(mutedText),
 	syncIcon: css({ display: 'block' }),
-	/** The phone top bar names the view; the view's own heading is for assistive technology. */
-	title: css({ textStyle: 'heading', flex: '1', minW: 0, px: 'xs', ...truncateText }),
-	search: css({
-		h: '2.5rem',
-		minH: '2.5rem',
-		maxH: '2.5rem',
-		minW: 0,
-		flex: '1',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		px: { base: 'sm', sm: 'md' },
-		gap: { base: 'xs', sm: 'sm' }
-	}),
 	/** The palette's shortcut at the end of the empty search field. */
 	paletteHint: css({
 		flexShrink: 0,

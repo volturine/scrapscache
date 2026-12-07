@@ -11,6 +11,7 @@
 	import { cx } from 'styled-system/css';
 	import { iconButton, input } from 'styled-system/recipes';
 	import { editorFindStyles as styles } from '$panda/styles';
+	import { composing } from '#lib/imeEnter.js';
 	import { findShortcut, type FindShortcut } from '#lib/findInNote.js';
 	import { isApplePlatform } from '#lib/platform.js';
 
@@ -71,13 +72,13 @@
 	}
 
 	function handleFindKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Enter' || event.isComposing || event.altKey) return;
+		if (event.key !== 'Enter' || composing(event) || event.altKey) return;
 		event.preventDefault();
 		onshortcut(event.shiftKey ? 'previous' : 'next');
 	}
 
 	function handleReplaceKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Enter' || event.isComposing || event.altKey) return;
+		if (event.key !== 'Enter' || composing(event) || event.altKey) return;
 		event.preventDefault();
 		onreplace();
 	}
@@ -115,6 +116,9 @@
 			aria-label="Find"
 			spellcheck="false"
 			autocomplete="off"
+			autocapitalize="off"
+			autocorrect="off"
+			enterkeyhint="search"
 			data-editor-find-query
 			oninput={onquery}
 			onkeydown={handleFindKeydown}
@@ -175,6 +179,8 @@
 				aria-label="Replace"
 				spellcheck="false"
 				autocomplete="off"
+				autocapitalize="off"
+				autocorrect="off"
 				data-editor-find-replacement
 				onkeydown={handleReplaceKeydown}
 			/>

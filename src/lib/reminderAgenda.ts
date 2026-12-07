@@ -49,7 +49,7 @@ function rangeHeading(from: string, to: string): string {
 }
 
 function byTime(entries: AgendaEntry[]): AgendaEntry[] {
-	return [...entries].sort((a, b) => a.at - b.at);
+	return entries.toSorted((a, b) => a.at - b.at);
 }
 
 function entryOf(note: Note, now: number): AgendaEntry | null {

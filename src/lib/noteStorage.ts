@@ -101,12 +101,15 @@ function fromMirror(note: MirroredNote): Note {
 	};
 }
 
-/** The mirrored notes, with every pending write laid over them. */
+/**
+ * The mirrored notes, with every pending write laid over them. Merged by id even
+ * with nothing pending: a copy saved by a build that could list a note twice
+ * would otherwise fail the first render, before the device store is read.
+ */
 export function readNotesMirror(pid: string, journal = readPendingNotes(pid)): Note[] {
 	if (!pid) return [];
 	const mirrored = readJson<MirroredNote>(notesMirrorKey(pid)).map(fromMirror);
-	const pending = Object.values(journal).map(fromMirror);
-	return pending.length ? mergeNoteLists(pending, mirrored) : mirrored;
+	return mergeNoteLists(Object.values(journal).map(fromMirror), mirrored);
 }
 
 /** The fast-boot copy of the notes only makes a start quicker: it goes first when room is short. */

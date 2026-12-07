@@ -73,6 +73,26 @@ describe('fast-boot note mirror', () => {
 		);
 	});
 
+	it('reads a note saved twice in the copy as one note', () => {
+		const note = (id: string): Note => ({
+			id,
+			title: '',
+			body: id,
+			color: 'default',
+			pinned: false,
+			archived: false,
+			trashed: false,
+			trashedAt: null,
+			createdAt: 1,
+			updatedAt: 1,
+			reminder: null,
+			labels: []
+		});
+		writeNotesMirror([note('a'), note('b'), note('b'), note('c')], TEST_WORKSPACE);
+
+		expect(readNotesMirror(TEST_WORKSPACE, {}).map((item) => item.id)).toEqual(['a', 'b', 'c']);
+	});
+
 	it('never writes thumbs or photo bytes into the notes mirror', () => {
 		const note: Note = {
 			id: 'n1',

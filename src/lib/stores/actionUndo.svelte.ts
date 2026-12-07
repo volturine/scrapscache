@@ -1,6 +1,7 @@
 /**
  * Undo for actions that take something out of view, destroy it, or change it with
- * no other feedback: archiving, trashing, deleting a label or board, removing an
+ * no other feedback: moving a note between Notes, Archive and Trash (archiving,
+ * unarchiving, trashing, restoring), deleting a label or board, removing an
  * attachment, moving a Kanban card to another column. Anything the same control
  * visibly reverses (pin, color) is not recorded.
  * The open note keeps its own text history; every step on either side carries a

@@ -264,6 +264,33 @@ test('the viewer’s download saves the photo itself, as an image file', async (
 	expect(head.startsWith('data:')).toBe(false);
 });
 
+test('Export as Markdown downloads the note, as a zip once it has a photo', async ({ page }) => {
+	const { readFileSync } = await import('node:fs');
+	const exportNote = async () => {
+		const download = page.waitForEvent('download');
+		await editor(page).getByRole('button', { name: 'Share' }).click();
+		await page.getByRole('menuitem', { name: 'Export as Markdown', exact: true }).click();
+		return download;
+	};
+	await openEmptyApp(page);
+	await createNote(page, 'Export me', '[ ] one');
+	await openCard(page, 'Export me');
+
+	const markdown = await exportNote();
+	expect(markdown.suggestedFilename()).toBe('Export-me.md');
+	expect(readFileSync((await markdown.path())!, 'utf8')).toBe('# Export me\n\n- [ ] one\n');
+
+	await pickIntoEditor(page, [{ name: 'lake.png', mimeType: 'image/png', buffer: PNG }]);
+	await expect(editor(page).locator('.markdown-token-photo')).toHaveCount(1);
+	const zip = await exportNote();
+	expect(zip.suggestedFilename()).toBe('Export-me.zip');
+	expect(
+		readFileSync((await zip.path())!)
+			.subarray(0, 4)
+			.toString('latin1')
+	).toBe('PK\x03\x04');
+});
+
 test('the multi-photo viewer navigates and crop cancel/apply preserve a usable image', async ({
 	page
 }) => {

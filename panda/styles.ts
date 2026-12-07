@@ -75,6 +75,19 @@ const choiceMenu = css({
 const noteTitleSize = 'var(--title-font-size, token(fontSizes.title))';
 /** An open note's title keeps its share over a card's (display over title, 20:15). */
 const openNoteTitleSize = 'calc(var(--title-font-size, token(fontSizes.title)) * 4 / 3)';
+/**
+ * A note's title field where a note is written: as tall as its text wraps to, with none
+ * of it scrolled out of view, and never squeezed by the column it heads.
+ */
+const growingTitleField = {
+	display: 'block',
+	flexShrink: 0,
+	w: 'full',
+	resize: 'none',
+	overflow: 'hidden',
+	wordBreak: 'break-word',
+	fieldSizing: 'content'
+} as const;
 const kanbanColumnSize = {
 	w: 'min(calc(var(--note-card-width) + 1.5rem), calc(var(--app-frame-width) - 2rem))',
 	flexShrink: 0
@@ -3238,17 +3251,11 @@ export const noteEditorStyles = {
 	historyPreviewMissing: css({ mt: 'md', textStyle: 'caption' }),
 	scrollerFill: css({ flex: 'initial' }),
 	title: css({
+		...growingTitleField,
 		mb: 'md',
-		display: 'block',
-		flexShrink: 0,
-		w: 'full',
-		resize: 'none',
-		overflow: 'hidden',
-		wordBreak: 'break-word',
 		textStyle: 'editorTitle',
 		fontSize: openNoteTitleSize,
 		_placeholder: mutedText,
-		fieldSizing: 'content',
 		transition: 'none'
 	}),
 	subDialogBackdrop: css({ bg: 'scrapscache.backdropSoft', backdropFilter: 'none', zIndex: 60 }),
@@ -4007,7 +4014,8 @@ export const markdownStyles = css({
 		listStyleType: 'none',
 		pl: 0
 	},
-	'& input[type="checkbox"]': {
+	// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
+	'& input[type="checkbox"]:not([data-checklist-toggle])': {
 		accentColor: 'token(colors.scrapscache.accent)',
 		mr: 'xs',
 		verticalAlign: 'middle'
@@ -4652,11 +4660,12 @@ export const noteComposerStyles = {
 		overflow: 'hidden'
 	}),
 	title: css({
-		w: 'full',
+		...growingTitleField,
 		px: 'lg',
 		pt: 'md',
+		// Sets the title off from the first line by about the step between two lines.
+		pb: '2xs',
 		bg: 'transparent',
-		resize: 'none',
 		outline: 'none',
 		textStyle: 'subtitleStrong',
 		color: 'scrapscache.text',

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bytesToBase64Url, randomBytes } from '../src/crypto.js';
+import { bytesToBase64Url, computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
 import { McpSession } from '../src/engine.js';
+import { ScrapscacheSyncClient } from '../src/syncClient.js';
 import { VaultSession } from '../src/vaults.js';
 
 function workspace(name: string) {
@@ -65,6 +66,140 @@ describe('multi-workspace MCP sessions', () => {
 			expect(result.hasMore).toBe(true);
 			expect(result.notes[0].workspace).toBeTruthy();
 			expect(result.workspaces.map((item) => item.noteCount)).toEqual([3, 3]);
+		} finally {
+			mock.mockRestore();
+		}
+	});
+
+	it('finds the workspace of a hidden note opened by id', async () => {
+		const session = new VaultSession('https://scrapscache.example', [
+			workspace('Personal'),
+			workspace('Work')
+		]);
+		let calls = 0;
+		const mock = vi.spyOn(McpSession.prototype, 'callTool').mockImplementation(async () => {
+			if (++calls === 1) throw new Error('Note not found with id: x');
+			return { id: 'x', title: 'Bank things', body: 'kept', secret: true };
+		});
+		try {
+			const args = { id: 'x', title: 'Bank things' };
+			expect(await session.callTool('open_secret_note', args)).toEqual({
+				id: 'x',
+				title: 'Bank things',
+				body: 'kept',
+				secret: true,
+				workspace: 'Work'
+			});
+			expect(mock).toHaveBeenCalledTimes(2);
+			expect(mock).toHaveBeenLastCalledWith('open_secret_note', args);
+		} finally {
+			mock.mockRestore();
+		}
+	});
+
+	it('passes on the refusal for a hidden note instead of reporting it missing', async () => {
+		const personal = workspace('Personal');
+		const work = workspace('Work');
+		const session = new VaultSession('https://scrapscache.example', [personal, work]);
+		const at = Date.now() - 60_000;
+		const slot = computeSlot(work.syncKey, 'note:x');
+		const hidden = {
+			id: 'v1',
+			slot,
+			ciphertext: encryptSyncPayload(
+				work.syncKey,
+				{
+					kind: 'note',
+					value: {
+						id: 'x',
+						title: 'Bank things',
+						body: 'the vault code is HUNTER2-9931',
+						secret: true,
+						labels: [],
+						color: 'default',
+						pinned: false,
+						archived: false,
+						trashed: false,
+						trashedAt: null,
+						reminder: null,
+						createdAt: at,
+						updatedAt: at,
+						fieldTimes: { title: at, body: at, secret: at }
+					}
+				},
+				slot
+			),
+			expectedId: null
+		};
+		const relay = vi
+			.spyOn(ScrapscacheSyncClient.prototype, 'syncDelta')
+			.mockImplementation(async function (this: ScrapscacheSyncClient, cursor: number) {
+				return {
+					cursor: cursor + 1,
+					envelopes: this.getSyncKey() === work.syncKey && cursor === 0 ? [hidden] : [],
+					conflicts: [],
+					hasMore: false,
+					reset: false,
+					writesAccepted: true
+				};
+			});
+		try {
+			const refusal = await session.callTool('open_note', { id: 'x' }).then(
+				() => null,
+				(err: Error) => err.message
+			);
+			expect(refusal).toMatch(/open_secret_note/);
+			expect(refusal).not.toMatch(/not found/i);
+			expect(refusal).not.toMatch(/hunter2|bank things/i);
+
+			expect(
+				await session.callTool('open_secret_note', { id: 'x', title: 'Bank things' })
+			).toMatchObject({
+				body: 'the vault code is HUNTER2-9931',
+				secret: true,
+				workspace: 'Work'
+			});
+			await expect(
+				session.callTool('open_secret_note', { id: 'x', title: 'Shopping' })
+			).rejects.toThrow(/title does not match/);
+
+			await expect(
+				session.callTool('update_note', { id: 'x', toggleChecklistItems: ['no such line'] })
+			).rejects.toThrow(/cannot be ticked by text/);
+			await expect(
+				session.callTool('update_note', { id: 'x', title: 'Groceries' })
+			).rejects.toThrow(/title cannot be changed/);
+
+			expect(await session.listResources()).toEqual({ resources: [] });
+			for (const uri of ['scrapscache://notes/x', 'scrapscache://workspace/Work/notes/x']) {
+				await expect(session.readResource(uri)).rejects.toThrow(/open_secret_note/);
+			}
+		} finally {
+			relay.mockRestore();
+		}
+	});
+
+	it('keeps the hidden marker on rows combined across workspaces', async () => {
+		const session = new VaultSession('https://scrapscache.example', [
+			workspace('Personal'),
+			workspace('Work')
+		]);
+		const row = {
+			id: 'x',
+			title: 'Bank things',
+			preview: '',
+			secret: true,
+			updatedAt: '2026-09-22'
+		};
+		const mock = vi
+			.spyOn(McpSession.prototype, 'callTool')
+			.mockImplementation(async () => ({ notes: [row], total: 1, hasMore: false }));
+		try {
+			const result = (await session.callTool('list_notes', {})) as { notes: unknown[] };
+			expect(result.notes).toEqual([
+				{ ...row, workspace: 'Personal' },
+				{ ...row, workspace: 'Work' }
+			]);
 		} finally {
 			mock.mockRestore();
 		}

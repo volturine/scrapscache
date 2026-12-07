@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import NoteCard from './NoteCard.svelte';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { noteActionsStyles } from '$panda/styles';
@@ -72,6 +73,7 @@ describe('NoteCard actions menu', () => {
 
 	afterEach(() => {
 		notesStore.notes = [];
+		actionUndo.clear();
 		vi.restoreAllMocks();
 	});
 
@@ -342,6 +344,17 @@ describe('NoteCard actions menu', () => {
 			'Restore',
 			'Move to trash'
 		]);
+	});
+
+	it('Restore on an archived card leaves an undo step', async () => {
+		notesStore.notes = [note({ archived: true })];
+		render(NoteCard, { props: { note: notesStore.notes[0], onOpen: vi.fn() } });
+
+		await openMenu();
+		await choose('Restore');
+
+		expect(notesStore.notes[0].archived).toBe(false);
+		expect(actionUndo.bar).toBe('Note restored');
 	});
 
 	it('renders hazy with secret overlay for a secret note while keeping title visible and non-scrollable fixed size', () => {

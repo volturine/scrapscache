@@ -60,6 +60,7 @@
 		ChevronDown,
 		ChevronUp,
 		Copy,
+		Download,
 		Image,
 		Link,
 		Palette,
@@ -90,6 +91,7 @@
 		onOpenTags,
 		onCopy,
 		onShare,
+		onExport,
 		onRestore,
 		onArchive,
 		onDelete,
@@ -119,6 +121,8 @@
 		onCopy?: () => void;
 		/** Shares a link to the note: the system share sheet, or the clipboard without one. */
 		onShare?: () => void;
+		/** Saves the note as a Markdown file; rejects when it could not. */
+		onExport?: () => Promise<void>;
 		onRestore?: () => void;
 		onArchive?: () => void;
 		onDelete?: () => void;
@@ -283,6 +287,15 @@
 	});
 	export function closeMenus() {
 		shareOpen = false;
+	}
+
+	async function exportNote() {
+		attachError = '';
+		try {
+			await onExport?.();
+		} catch (err) {
+			attachError = err instanceof Error ? err.message : 'Could not export the note.';
+		}
 	}
 
 	/** The placement travels with the files, so a pick that adds nothing leaves no stale caret. */
@@ -1104,6 +1117,9 @@
 								{:else}
 									<Link class={iconMd} aria-hidden="true" />Copy link
 								{/if}
+							</Menu.Item>
+							<Menu.Item value="export" class={menuItem()} onSelect={() => void exportNote()}>
+								<Download class={iconMd} aria-hidden="true" />Export as Markdown
 							</Menu.Item>
 						</Menu.Content>
 					</Menu.Positioner>

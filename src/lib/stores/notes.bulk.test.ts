@@ -65,6 +65,12 @@ describe('actions on many notes', () => {
 		expect(byId('b').trashed).toBe(true);
 	});
 
+	it('names a selection of one as a single note', () => {
+		notesStore.notes = [note('a')];
+		notesStore.archiveNotes(['a']);
+		expect(actionUndo.bar).toBe('Note archived');
+	});
+
 	it('records nothing when there is nothing to do', () => {
 		notesStore.notes = [note('a', { archived: true })];
 		notesStore.archiveNotes(['a', 'missing']);

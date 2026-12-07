@@ -184,6 +184,73 @@ test('the composer starts a blank note at the title and leaves the caret alone o
 	await expect(body).toBeFocused();
 });
 
+// A title longer than the sheet is wide wraps to two lines on a desktop and to more on
+// a phone; the field grows to show them all rather than scrolling them inside one row.
+for (const viewport of [
+	{ width: 1280, height: 720 },
+	{ width: 390, height: 844 }
+]) {
+	test(`a long title in the composer shows every line, at ${viewport.width}px`, async ({
+		page
+	}) => {
+		await page.setViewportSize(viewport);
+		await openEmptyApp(page);
+		await composerPrompt(page).click();
+		const bar = composer(page);
+		const title = bar.getByPlaceholder('Title', { exact: true });
+		const body = bar.getByRole('textbox', { name: 'Note body' });
+		const titleBox = () =>
+			title.evaluate((field: HTMLTextAreaElement) => {
+				const style = getComputedStyle(field);
+				return {
+					client: field.clientHeight,
+					scroll: field.scrollHeight,
+					top: field.scrollTop,
+					lineHeight: parseFloat(style.lineHeight),
+					padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+				};
+			});
+
+		await title.fill(
+			'A weekly plan for the allotment with every bed listed, the seed order, the rota for watering and who brings the wheelbarrow this time'
+		);
+		await body.click();
+		await body.pressSequentially('one\ntwo');
+		const long = await titleBox();
+		expect(long.scroll - long.client).toBeLessThanOrEqual(1);
+		expect(long.top).toBe(0);
+		expect(long.client).toBeGreaterThanOrEqual(2 * long.lineHeight);
+
+		// The title's last line sits about as far above the first body line as one body
+		// line sits above the next.
+		const step = await bar.evaluate((sheet) => {
+			const field = sheet.querySelector<HTMLTextAreaElement>('textarea[placeholder="Title"]')!;
+			const style = getComputedStyle(field);
+			const titleLine =
+				field.getBoundingClientRect().bottom -
+				parseFloat(style.paddingBottom) -
+				parseFloat(style.lineHeight) / 2;
+			const [first, second] = [...sheet.querySelectorAll('[data-line-text]')].map((line) => {
+				const box = line.getBoundingClientRect();
+				return box.top + box.height / 2;
+			});
+			return { fromTitle: first - titleLine, betweenLines: second - first };
+		});
+		expect(Math.abs(step.fromTitle - step.betweenLines)).toBeLessThanOrEqual(2);
+
+		// A short title takes one line again.
+		await title.fill('Short');
+		const short = await titleBox();
+		expect(short.client).toBeLessThanOrEqual(short.lineHeight + short.padding + 1);
+
+		// The title is one line of text: Shift+Enter leaves it for the body, as Enter does.
+		await title.click();
+		await page.keyboard.press('Shift+Enter');
+		await expect(body).toBeFocused();
+		expect(await title.inputValue()).not.toContain('\n');
+	});
+}
+
 // The list at phone width puts a card's select check, which hangs off its corner, under
 // the sheet's edge: the sheet must lie over that too.
 for (const { layout, ...viewport } of [
@@ -235,10 +302,10 @@ test('a checklist line toggles from the body', async ({ page }) => {
 	await expect(body).toContainText('eggs');
 	const toggles = editor(page).getByRole('checkbox', { name: 'Toggle item' });
 	await expect(toggles).toHaveCount(2);
-	await expect(toggles.first()).toHaveAttribute('aria-checked', 'false');
+	await expect(toggles.first()).not.toBeChecked();
 	await toggles.first().click();
-	await expect(toggles.first()).toHaveAttribute('aria-checked', 'true');
-	await expect(toggles.last()).toHaveAttribute('aria-checked', 'false');
+	await expect(toggles.first()).toBeChecked();
+	await expect(toggles.last()).not.toBeChecked();
 
 	// The card tells assistive technology the same: each item, with its state.
 	await editor(page).getByRole('button', { name: 'Close note' }).click();
@@ -292,7 +359,7 @@ test('a checked row dims its text and tokens, not the whole row', async ({ page 
 	const sheet = editor(page);
 	const toggle = sheet.getByRole('checkbox', { name: 'Toggle item' }).first();
 	await toggle.click();
-	await expect(toggle).toHaveAttribute('aria-checked', 'true');
+	await expect(toggle).toBeChecked();
 
 	const colour = (target: Locator) => target.evaluate((element) => getComputedStyle(element).color);
 	// A colour token as this note's surface resolves it.
@@ -345,6 +412,13 @@ test('pin, archive, trash and restore move a note between views', async ({ page 
 	await page.goto('/archive');
 	await expect(noteCard(page, 'Travelling note')).toBeVisible();
 	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
+	await expect(page.getByRole('status')).toContainText('Note restored');
+	await expect(noteCard(page, 'Travelling note')).toBeHidden();
+
+	// Undo puts it back in the archive, the list it was taken from.
+	await page.getByRole('button', { name: 'Undo' }).click();
+	await expect(noteCard(page, 'Travelling note')).toBeVisible();
+	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
 	await page.goto('/');
@@ -355,6 +429,7 @@ test('pin, archive, trash and restore move a note between views', async ({ page 
 	await page.goto('/trash');
 	await expect(noteCard(page, 'Travelling note')).toBeVisible();
 	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
+	await expect(page.getByRole('status')).toContainText('Note restored');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
 	await page.goto('/');
@@ -451,6 +526,80 @@ test('extra cursors look like the native caret and selection', async ({ page }) 
 	expect(look.caret).toBe(look.nativeCaret);
 	expect(look.blink).toContain('caretBlink');
 	expect(look.selection).toBe(look.token);
+});
+
+/** The open composer holding a paragraph, a one-line code block and a paragraph. */
+async function composeCodeNote(page: Page): Promise<Locator> {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await body.click();
+	await page.keyboard.type('above');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('```js');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('const a = 1;');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.keyboard.type('below');
+	return body;
+}
+
+test('a selection across a hidden code fence leaves the block whole', async ({ page }) => {
+	const body = await composeCodeNote(page);
+	const block = body.locator('[data-markdown-editor-code-block]');
+	const code = body.locator('[data-markdown-code-line]');
+
+	// One step right from the end of the paragraph selects nothing but the opening fence.
+	await body.getByText('above', { exact: true }).click();
+	await page.keyboard.press('End');
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Backspace');
+	await expect(block).toHaveCount(1);
+	await expect(code).toHaveText(['const a = 1;']);
+
+	// And one step right from the end of the code selects nothing but the closing fence.
+	await code.click();
+	await page.keyboard.press('End');
+	await page.keyboard.press('Shift+ArrowRight');
+	await page.keyboard.press('Backspace');
+	await expect(block).toHaveCount(1);
+	// The paragraph below is still a paragraph: a lost fence would have made it code.
+	await expect(code).toHaveText(['const a = 1;']);
+});
+
+test('deleting the line above a code block leaves the caret in the code', async ({ page }) => {
+	const body = await composeCodeNote(page);
+
+	await body.getByText('above', { exact: true }).click({ clickCount: 3 });
+	await page.keyboard.press('Backspace');
+	await page.keyboard.type('X');
+
+	await expect(body.locator('[data-markdown-code-line]')).toHaveText(['Xconst a = 1;']);
+	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(1);
+	await expect(body.locator('[data-editor-line]:visible').filter({ hasText: '```' })).toHaveCount(
+		0
+	);
+});
+
+test('text pasted into a composer row lands once, even when it redraws the row', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await body.click();
+	await page.keyboard.type('abc');
+
+	// Inline code turns the plain row into a Markdown row, so the row is drawn anew.
+	await body.locator('[data-line-text]').evaluate((row) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData('text/plain', '`x`');
+		row.dispatchEvent(
+			new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
+		);
+	});
+
+	await expect(body.locator('[data-line-text]')).toHaveText(['abc`x`']);
 });
 
 test('search chips narrow the feed, matches are marked, and a miss offers a new note', async ({

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoteImage } from '#lib/types.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
-import { actionUndo } from './actionUndo.svelte';
+import { actionUndo, runUndoChord } from './actionUndo.svelte';
 import { notesStore } from './notes.svelte';
 import { syncScheduler } from './syncScheduler';
 import { syncStore } from './sync.svelte';
@@ -77,18 +77,111 @@ describe('note undo', () => {
 
 	it('does not record actions the same control reverses', () => {
 		const created = notesStore.createNote({ title: 'Note' });
-		notesStore.toggleArchive(created.id);
 		actionUndo.clear();
 
 		notesStore.togglePin(created.id);
 		notesStore.setColor(created.id, 'red');
 		notesStore.toggleSecret(created.id);
 		notesStore.setReminder(created.id, 5_000);
-		notesStore.toggleArchive(created.id);
 
-		expect(note(created.id)).toMatchObject({ pinned: false, color: 'red', archived: false });
+		expect(note(created.id)).toMatchObject({ pinned: true, color: 'red' });
 		expect(actionUndo.past).toHaveLength(0);
 		expect(actionUndo.bar).toBeNull();
+	});
+
+	it('takes a restored note back to the archive', () => {
+		const created = notesStore.createNote({ title: 'Archived' });
+		notesStore.updateNote(created.id, { archived: true });
+
+		notesStore.toggleArchive(created.id);
+
+		expect(note(created.id)?.archived).toBe(false);
+		expect(actionUndo.bar).toBe('Note restored');
+		expect(actionUndo.past).toHaveLength(1);
+
+		actionUndo.undo();
+		expect(note(created.id)?.archived).toBe(true);
+		expect(actionUndo.bar).toBeNull();
+
+		actionUndo.redo();
+		expect(note(created.id)?.archived).toBe(false);
+		expect(actionUndo.bar).toBe('Note restored');
+	});
+
+	it('returns a note restored from the trash, with its countdown', () => {
+		const created = notesStore.createNote({ title: 'Trashed' });
+		notesStore.updateNote(created.id, { trashed: true, trashedAt: 5 });
+
+		notesStore.restoreNote(created.id);
+
+		expect(note(created.id)).toMatchObject({ trashed: false, trashedAt: null });
+		expect(actionUndo.bar).toBe('Note restored');
+
+		actionUndo.undo();
+		expect(note(created.id)).toMatchObject({ trashed: true, trashedAt: 5 });
+
+		actionUndo.redo();
+		expect(note(created.id)?.trashed).toBe(false);
+	});
+
+	it('returns a note archived from the trash', () => {
+		const created = notesStore.createNote({ title: 'Trashed' });
+		notesStore.updateNote(created.id, { trashed: true, trashedAt: 5 });
+
+		notesStore.restoreToArchive(created.id);
+
+		expect(note(created.id)).toMatchObject({ trashed: false, archived: true });
+		expect(actionUndo.bar).toBe('Note archived');
+
+		actionUndo.undo();
+		expect(note(created.id)).toMatchObject({ trashed: true, trashedAt: 5, archived: false });
+
+		actionUndo.redo();
+		expect(note(created.id)).toMatchObject({ trashed: false, archived: true });
+	});
+
+	it('undoes an archive and the restore after it in order', () => {
+		const created = notesStore.createNote({ title: 'Back and forth' });
+
+		notesStore.toggleArchive(created.id);
+		notesStore.toggleArchive(created.id);
+
+		expect(actionUndo.bar).toBe('Note restored');
+		expect(actionUndo.past).toHaveLength(2);
+
+		actionUndo.undo();
+		expect(note(created.id)?.archived).toBe(true);
+		actionUndo.undo();
+		expect(note(created.id)?.archived).toBe(false);
+
+		actionUndo.redo();
+		expect(note(created.id)?.archived).toBe(true);
+	});
+
+	it('does not hand the shortcut to an older step', () => {
+		const old = notesStore.createNote({ title: 'Old' });
+		const archived = notesStore.createNote({ title: 'Archived' });
+		notesStore.updateNote(archived.id, { archived: true });
+		notesStore.trashNote(old.id);
+		notesStore.toggleArchive(archived.id);
+
+		const event = {
+			key: 'z',
+			metaKey: true,
+			ctrlKey: false,
+			altKey: false,
+			shiftKey: false,
+			defaultPrevented: false,
+			target: document.body,
+			preventDefault() {
+				this.defaultPrevented = true;
+			}
+		};
+		runUndoChord(event);
+
+		expect(note(old.id)?.trashed).toBe(true);
+		expect(note(archived.id)?.archived).toBe(true);
+		expect(event.defaultPrevented).toBe(true);
 	});
 
 	it('does not record tagging or creating a label', () => {

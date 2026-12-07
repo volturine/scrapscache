@@ -65,7 +65,7 @@ const STYLE_ORDER: MarkdownStyle[] = [
 	'strikethrough'
 ];
 
-function isEscaped(source: string, index: number): boolean {
+export function isEscaped(source: string, index: number): boolean {
 	let slashes = 0;
 	for (let cursor = index - 1; cursor >= 0 && source[cursor] === '\\'; cursor--) slashes++;
 	return slashes % 2 === 1;

@@ -34,6 +34,8 @@
 	import { appClock } from '#lib/appClock.svelte.js';
 	import { noteActivity, reminderWords, writeClipboardText } from '#lib/utils.js';
 	import { noteShareLink } from '#lib/noteLinks.js';
+	import { saveFile } from '#lib/saveFile.js';
+	import { loadLazyModule } from '#lib/staleModuleReload.js';
 	import { appLinkOrigin } from '#lib/serverOrigin.svelte.js';
 	import ReminderLabel from './ReminderLabel.svelte';
 	import { Bell, Check, ChevronLeft, Eye, EyeOff, Maximize2, Minimize2, Pin } from '@lucide/svelte';
@@ -46,6 +48,7 @@
 		isImageAttachment
 	} from '#lib/noteImages.js';
 	import { matchTrailingEmoticon } from '#lib/emoticons.js';
+	import { growWithText, keepOnOneLine, singleLineTitle } from '#lib/titleField.js';
 	import { isKeyboardField } from '#lib/appViewport.js';
 	import { modalLayer } from '#lib/modalLayer.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
@@ -621,9 +624,10 @@
 		if (!text) return;
 		const start = target.selectionStart ?? title.length;
 		const end = target.selectionEnd ?? start;
-		title = `${title.slice(0, start)}${text}${title.slice(end)}`;
+		const line = singleLineTitle(text);
+		title = `${title.slice(0, start)}${line}${title.slice(end)}`;
 		markTitleEdited();
-		const caret = start + text.length;
+		const caret = start + line.length;
 		void tick().then(() => target.setSelectionRange(caret, caret));
 	}
 
@@ -851,6 +855,13 @@
 		void editSession.send();
 	}
 
+	/** The attachments on screen with their full bytes, which may still be in device storage. */
+	async function loadedImages(id: string): Promise<NoteImage[]> {
+		await notesStore.ensureNoteAttachments(id);
+		const stored = notesStore.notes.find((item) => item.id === id);
+		return stored ? mergeHydratedImages(images, noteAttachments(stored)) : images;
+	}
+
 	async function copyNote() {
 		if (!note) return;
 		bodyEditor?.syncBodyNow?.();
@@ -859,16 +870,22 @@
 		// copy that failed (e.g. insecure origins where the async API is missing).
 		const copied = await writeNoteToClipboard(
 			{ ...note, title, body, images },
-			{
-				// Photo bytes may still be on their way from device storage.
-				loadPhotos: async () => {
-					await notesStore.ensureNoteAttachments(id);
-					const stored = notesStore.notes.find((item) => item.id === id);
-					return stored ? mergeHydratedImages(images, noteAttachments(stored)) : images;
-				}
-			}
+			{ loadPhotos: () => loadedImages(id) }
 		);
 		if (copied) flashCopied();
+	}
+
+	/** Keep the note as it stands on screen as a Markdown file; a failure is the caller's to show. */
+	async function exportNote() {
+		if (!note) return;
+		bodyEditor?.syncBodyNow?.();
+		const shown = { ...note, title, body };
+		// The zip library stays out of the editor's own chunk.
+		const { buildNoteMarkdownFile } = await loadLazyModule(
+			() => import('#lib/notesMarkdownExport.js')
+		);
+		const file = await buildNoteMarkdownFile({ ...shown, images: await loadedImages(shown.id) });
+		await saveFile(file, file.name);
 	}
 
 	/** Share a link that opens this note in its workspace on any device that holds it. */
@@ -939,15 +956,7 @@
 
 	function handleTitleInput(event: Event) {
 		const target = event.target as HTMLTextAreaElement | null;
-		if (title.includes('\n') || title.includes('\r')) {
-			const start = target?.selectionStart ?? 0;
-			const end = target?.selectionEnd ?? 0;
-			title = title.replace(/[\r\n]+/g, ' ');
-			if (target) {
-				target.value = title;
-				target.setSelectionRange(start, end);
-			}
-		}
+		if (target) title = keepOnOneLine(target);
 		// `:)` + space becomes an emoji when the space is typed at the end.
 		if (
 			target &&
@@ -967,29 +976,6 @@
 		markTitleEdited();
 	}
 
-	function autoResizeTitle(node: HTMLTextAreaElement, _value?: string) {
-		const resize = () => {
-			node.style.height = 'auto';
-			if (node.scrollHeight > 0) {
-				node.style.height = `${node.scrollHeight}px`;
-			}
-		};
-		resize();
-		if (typeof requestAnimationFrame !== 'undefined') {
-			requestAnimationFrame(resize);
-		}
-		node.addEventListener('input', resize);
-		window.addEventListener('resize', resize);
-		return {
-			update() {
-				resize();
-			},
-			destroy() {
-				node.removeEventListener('input', resize);
-				window.removeEventListener('resize', resize);
-			}
-		};
-	}
 	const editorDialogClass = $derived(
 		cx(
 			styles.dialogSurface,
@@ -1213,10 +1199,10 @@
 							{/key}
 						{:else}
 							<textarea
-								use:autoResizeTitle={title}
 								data-note-title
 								placeholder="Title"
 								bind:value={title}
+								use:growWithText={title}
 								onbeforeinput={handleTitleBeforeInput}
 								oninput={handleTitleInput}
 								onpaste={handleTitlePaste}
@@ -1272,6 +1258,7 @@
 							onOpenTags={() => openFooterPopup(() => (labelOpen = true))}
 							onCopy={() => void copyNote()}
 							onShare={() => void shareNote()}
+							onExport={exportNote}
 							onRestore={() => {
 								notesStore.restoreNote(note.id);
 								void close();

@@ -159,6 +159,9 @@ html {
 html {
 	color-scheme: light;
 }
+html.dark {
+	color-scheme: dark;
+}
 
 /* Suppress browser tap highlights and focus outlines throughout the app. */
 html {

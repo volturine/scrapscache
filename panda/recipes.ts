@@ -540,7 +540,8 @@ const noteBodyRecipe = defineSlotRecipe({
 		'bullet',
 		'paragraph',
 		'spacer',
-		'addSubtask'
+		'addSubtask',
+		'selectionBreak'
 	],
 	base: {
 		row: {
@@ -554,6 +555,18 @@ const noteBodyRecipe = defineSlotRecipe({
 		bullet: { flexShrink: 0, userSelect: 'none' },
 		paragraph: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', py: '3xs' },
 		spacer: { py: '2xs' },
+		// iOS draws a selection over several lines as one shape: the middle lines share the
+		// outermost edges, and each line reaches up to the one above, over checkboxes and
+		// Add sub-task. An out-of-flow box ends that shape, so one at the start of each row
+		// keeps a row's highlight to its own text.
+		selectionBreak: {
+			position: 'absolute',
+			w: 0,
+			h: 0,
+			overflow: 'hidden',
+			userSelect: 'none',
+			pointerEvents: 'none'
+		},
 		// The button takes its own line under the group, but only its label adds a
 		// sub-task; the rest of the line puts the caret back on the group.
 		addSubtask: {

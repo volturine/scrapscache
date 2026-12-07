@@ -3890,11 +3890,16 @@
 		return noteBody({ mode: 'editor', focused: true, root: isRoot, last: isLast }).row;
 	}
 
-	function rowStyle(line: Line): string | undefined {
+	function rowStyle(line: Line, block: EditorMarkdownBlock | null): string | undefined {
 		const focused = focusedGroupIds.has(line.id);
 		if (line.indent === 0 && !focused) return undefined;
 		const parts = [`padding-left:calc(${line.indent * 1.25}rem${focused ? ' + 0.5rem' : ''})`];
 		if (focused) {
+			// A row is full width in the editor, so its margins alone would shift the card
+			// left; an auto width lets them widen it on both sides, the text where it was.
+			// A code block or table scrolls sideways with no room to spare: its rows keep
+			// their own width.
+			if (!block) parts.push('width:auto');
 			parts.push('margin-left:-0.5rem', 'margin-right:-0.5rem', 'padding-right:0.5rem');
 		}
 		return parts.join(';');
@@ -3979,8 +3984,9 @@
 		data-markdown-code-line={codeBlock && !codeFence ? '' : undefined}
 		data-markdown-code-fence={codeFence ? '' : undefined}
 		class={rowClass(line)}
-		style={tableSeparator ? 'display:none' : rowStyle(line)}
+		style={tableSeparator ? 'display:none' : rowStyle(line, block)}
 	>
+		<span aria-hidden="true" class={editor.selectionBreak}></span>
 		{#if line.isCheck}
 			<!-- A form control holds no caret position, so a point over the box is the row's start. -->
 			<input

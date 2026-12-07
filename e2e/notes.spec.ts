@@ -1100,7 +1100,7 @@ test.describe('on a phone', () => {
 		);
 
 		await tabs.getByRole('button', { name: 'Labels' }).click();
-		await expect(page.getByRole('navigation', { name: 'Sidebar' })).toBeHidden();
+		await expect(page.getByRole('dialog', { name: 'Sidebar' })).toBeHidden();
 		const labelsList = page.getByRole('region', { name: 'Labels' });
 		await labelsList.getByRole('button', { name: 'New label' }).click();
 		await page.keyboard.type('Errands');

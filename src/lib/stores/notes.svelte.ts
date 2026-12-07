@@ -339,14 +339,28 @@ export class NotesStore {
 		const source = cloneNote(existing);
 		const load = hydrateNoteAttachments(this.pid, source)
 			.then(async (hydrated) => {
+				const listed = this.notes.find((note) => note.id === noteId)?.images;
+				if (!listed) return;
+				const loaded = await Promise.all(
+					mergeHydratedImages(listed, hydrated.images ?? []).map(ensureAttachmentPreview)
+				);
+				// A big photo's preview takes a while. A note added meanwhile moves this one
+				// down the list, and a sync or an edit can replace its images: find it again,
+				// and fill the images it lists now that are still the same bytes.
 				const index = this.notes.findIndex((note) => note.id === noteId);
 				if (index === -1) return;
 				const current = this.notes[index];
-				const images = await Promise.all(
-					mergeHydratedImages(current.images ?? [], hydrated.images ?? []).map(
-						ensureAttachmentPreview
-					)
-				);
+				const madeFrom = new Map(loaded.map((image) => [image.id, image]));
+				const images = mergeHydratedImages(current.images ?? [], loaded).map((image) => {
+					// A thumb goes only on the bytes it was made from.
+					const made = madeFrom.get(image.id);
+					return image.dataUrl &&
+						!image.thumbUrl &&
+						made?.thumbUrl &&
+						made.dataUrl === image.dataUrl
+						? { ...image, thumbUrl: made.thumbUrl }
+						: image;
+				});
 				if (images.some((image, imageIndex) => image !== current.images?.[imageIndex])) {
 					this.notes[index] = { ...current, images };
 				}
@@ -382,7 +396,13 @@ export class NotesStore {
 			}
 		}
 		if (decisions.size === 0 || pid !== this.pid) return;
-		for (const [index, note] of this.notes.entries()) {
+		for (const { id } of this.notes.slice()) {
+			// Each save below gives way to other work, which can add notes, move this one
+			// or open another workspace: the note is found again each time.
+			if (pid !== this.pid) return;
+			const index = this.notes.findIndex((note) => note.id === id);
+			if (index === -1) continue;
+			const note = this.notes[index];
 			const settled = withAttachmentDecisions(note, decisions);
 			if (settled === note) continue;
 			this.notes[index] = settled;

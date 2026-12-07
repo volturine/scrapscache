@@ -1,6 +1,7 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
+import { noteToClipboardHtml } from '#lib/noteClipboard.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import NoteEditor from './NoteEditor.svelte';
 import NoteCard from './NoteCard.svelte';
@@ -98,6 +99,54 @@ describe('Title wrapping and single-line preservation', () => {
 		expect(titleElement.value).toBe('Line One Line Two Line Three');
 	});
 
+	it('leaves the caret right after text pasted into the title with a blank line in it', async () => {
+		notesStore.notes = [note({ title: 'Trip:  today' })];
+		const { container } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+
+		const titleElement = container.querySelector(
+			'textarea[placeholder="Title"]'
+		) as HTMLTextAreaElement;
+		const pasted = 'socks\n\nmaps';
+		titleElement.value = `Trip: ${pasted} today`;
+		titleElement.setSelectionRange(
+			'Trip: '.length + pasted.length,
+			'Trip: '.length + pasted.length
+		);
+		await fireEvent.input(titleElement);
+
+		expect(titleElement.value).toBe('Trip: socks maps today');
+		expect(titleElement.selectionStart).toBe('Trip: socks maps'.length);
+		expect(titleElement.selectionEnd).toBe('Trip: socks maps'.length);
+	});
+
+	it('puts a copied note pasted into the title on its one line', async () => {
+		notesStore.notes = [note({ title: 'Trip: ' })];
+		const { container } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+
+		const titleElement = container.querySelector(
+			'textarea[placeholder="Title"]'
+		) as HTMLTextAreaElement;
+		titleElement.setSelectionRange(titleElement.value.length, titleElement.value.length);
+		const html = noteToClipboardHtml({ title: 'Packing', body: 'socks\n\nmaps' }, []);
+		const paste = new Event('paste', { bubbles: true, cancelable: true });
+		Object.defineProperty(paste, 'clipboardData', {
+			value: {
+				files: [],
+				items: [],
+				types: ['text/html'],
+				getData: (format: string) => (format === 'text/html' ? html : '')
+			}
+		});
+		titleElement.dispatchEvent(paste);
+
+		await waitFor(() => expect(titleElement.value).toBe('Trip: # Packing socks maps'));
+		expect(titleElement.selectionStart).toBe(titleElement.value.length);
+	});
+
 	it('replaces a trailing emoticon with an emoji when space is typed in the title', async () => {
 		notesStore.notes = [note({ title: 'Hello :)' })];
 		const { container } = render(NoteEditor, {
@@ -145,6 +194,36 @@ describe('Title wrapping and single-line preservation', () => {
 		});
 
 		await fireEvent.input(titleElement, { target: { value: 'A very long wrapped title' } });
+		expect(titleElement.style.height).toBe('72px');
+	});
+
+	it('grows the title when a pasted heading fills it', async () => {
+		notesStore.notes = [note({ title: '', body: '' })];
+		const { container } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+
+		const titleElement = container.querySelector(
+			'textarea[placeholder="Title"]'
+		) as HTMLTextAreaElement;
+		// As tall as what the field holds when it is measured: one line, or three once
+		// the heading is in it.
+		Object.defineProperty(titleElement, 'scrollHeight', {
+			configurable: true,
+			get: () => (titleElement.value.length > 20 ? 72 : 32)
+		});
+		// The field is measured once more on the frame after it opens; the paste comes later.
+		await new Promise((done) => requestAnimationFrame(done));
+		const paste = new Event('paste', { bubbles: true, cancelable: true });
+		Object.defineProperty(paste, 'clipboardData', {
+			value: {
+				getData: (format: string) =>
+					format === 'text/plain' ? '# A heading long enough to wrap\npacking list' : ''
+			}
+		});
+		titleElement.dispatchEvent(paste);
+
+		await waitFor(() => expect(titleElement.value).toBe('A heading long enough to wrap'));
 		expect(titleElement.style.height).toBe('72px');
 	});
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoteImage } from '#lib/types.js';
+import { noteToClipboardHtml } from '#lib/noteClipboard.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
@@ -32,6 +33,21 @@ function clipboardEvent(files: File[], text = ''): ClipboardEvent {
 			items: files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file })),
 			types: files.length > 0 ? ['Files'] : ['text/plain'],
 			getData: (format: string) => (format === 'text/plain' ? text : '')
+		}
+	});
+	return event;
+}
+
+/** What "Copy note" leaves on the clipboard, pasted. */
+function copiedNotePaste(note: { title: string; body: string }): ClipboardEvent {
+	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+	const html = noteToClipboardHtml(note, []);
+	Object.defineProperty(event, 'clipboardData', {
+		value: {
+			files: [],
+			items: [],
+			types: ['text/html'],
+			getData: (format: string) => (format === 'text/html' ? html : '')
 		}
 	});
 	return event;
@@ -376,5 +392,85 @@ describe('NoteComposer', () => {
 			const lines = Array.from(document.querySelectorAll('[data-line-text]'));
 			expect(lines.map((line) => line.textContent)).toEqual(['packing list']);
 		});
+	});
+
+	it('grows the title with its text', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		const box = titleBox();
+		Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 72 });
+		await fireEvent.input(box, { target: { value: 'A very long wrapped title' } });
+		expect(box.style.height).toBe('72px');
+		expect(box.className).toContain('wb_break-word');
+		expect(box.className).toContain('resize_none');
+	});
+
+	it('grows the title when a pasted heading fills it', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		const box = titleBox();
+		// As tall as what the field holds when it is measured: one line, or three once
+		// the heading is in it.
+		Object.defineProperty(box, 'scrollHeight', {
+			configurable: true,
+			get: () => (box.value.length > 20 ? 72 : 32)
+		});
+		// The field is measured once more on the frame after it opens; the paste comes later.
+		await new Promise((done) => requestAnimationFrame(done));
+		box.dispatchEvent(clipboardEvent([], '# A heading long enough to wrap\npacking list'));
+		await waitFor(() => expect(box.value).toBe('A heading long enough to wrap'));
+		expect(box.style.height).toBe('72px');
+	});
+
+	it('keeps the title one line: Shift+Enter goes to the body like Enter', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await tick();
+		const shiftEnter = new KeyboardEvent('keydown', {
+			key: 'Enter',
+			shiftKey: true,
+			cancelable: true,
+			bubbles: true
+		});
+		titleBox().dispatchEvent(shiftEnter);
+		expect(shiftEnter.defaultPrevented).toBe(true);
+		const body = screen.getByRole('textbox', { name: 'Note body' });
+		await waitFor(() => expect(body.contains(document.activeElement)).toBe(true));
+	});
+
+	it('turns line breaks typed or pasted into the title into spaces', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.input(titleBox(), {
+			target: { value: 'Line One\nLine Two\r\nLine Three' }
+		});
+		expect(titleBox().value).toBe('Line One Line Two Line Three');
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		await waitFor(() => expect(composerStore.draftId).toBeNull());
+		expect(notesStore.notes.map((note) => note.title)).toEqual(['Line One Line Two Line Three']);
+	});
+
+	it('leaves the caret right after text pasted into the title with a blank line in it', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		const box = titleBox();
+		const pasted = 'socks\n\nmaps';
+		box.value = `Trip: ${pasted} today`;
+		box.setSelectionRange('Trip: '.length + pasted.length, 'Trip: '.length + pasted.length);
+		await fireEvent.input(box);
+		expect(box.value).toBe('Trip: socks maps today');
+		expect(box.selectionStart).toBe('Trip: socks maps'.length);
+		expect(box.selectionEnd).toBe('Trip: socks maps'.length);
+	});
+
+	it('puts a copied note pasted into the title on its one line', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeTitle('Trip: ');
+		const box = titleBox();
+		box.setSelectionRange(box.value.length, box.value.length);
+		box.dispatchEvent(copiedNotePaste({ title: 'Packing', body: 'socks\n\nmaps' }));
+		await waitFor(() => expect(box.value).toBe('Trip: # Packing socks maps'));
+		expect(box.selectionStart).toBe(box.value.length);
 	});
 });

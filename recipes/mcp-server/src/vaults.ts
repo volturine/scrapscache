@@ -5,7 +5,7 @@ import { ScrapscacheSyncClient } from './syncClient.js';
 type Vault = { name: string; session: McpSession };
 
 const ACROSS_VAULTS = new Set(['search_notes', 'list_notes', 'list_labels']);
-const BY_NOTE_ID = new Set(['open_note', 'update_note']);
+const BY_NOTE_ID = new Set(['open_note', 'open_secret_note', 'update_note']);
 
 function workspaceArg(args: Record<string, unknown>): string | undefined {
 	const value = args.workspace;

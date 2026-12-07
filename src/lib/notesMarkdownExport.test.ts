@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
-import type { Note } from '#lib/types.js';
-import { buildNotesMarkdownZip } from './notesMarkdownExport.js';
+import { parseCheckLine } from '#lib/checklistBody.js';
+import type { Note, NoteImage } from '#lib/types.js';
+import { buildNoteMarkdownFile, buildNotesMarkdownZip } from './notesMarkdownExport.js';
 
 function note(overrides: Partial<Note> = {}): Note {
 	return {
@@ -17,6 +18,17 @@ function note(overrides: Partial<Note> = {}): Note {
 		updatedAt: 1,
 		reminder: null,
 		labels: [],
+		...overrides
+	};
+}
+
+function attachment(overrides: Partial<NoteImage> = {}): NoteImage {
+	return {
+		id: 'attachment-id',
+		name: 'map.png',
+		mime: 'image/png',
+		dataUrl: 'data:image/png;base64,AQID',
+		createdAt: 1,
 		...overrides
 	};
 }
@@ -66,6 +78,180 @@ describe('Markdown notes export', () => {
 					]
 				})
 			])
+		).rejects.toThrow('Could not read an attachment');
+	});
+
+	it('writes check rows as task list items and a placed photo as a link in its place', async () => {
+		const zip = await buildNotesMarkdownZip([
+			note({
+				body: '[ ] Passport\n![map.png](photo:attachment-id)',
+				images: [attachment()]
+			})
+		]);
+		const markdown = strFromU8(unzipSync(zip)['notes/Trip.md']!);
+
+		expect(markdown).toBe('# Trip\n\n- [ ] Passport\n\n![map.png](attachments/Trip-map.png)\n');
+	});
+});
+
+describe('Markdown note export', () => {
+	it('exports one note without attachments as a Markdown file', async () => {
+		const file = await buildNoteMarkdownFile(note({ body: '[ ] Passport\n  [x] Copy' }));
+
+		expect(file.name).toBe('Trip.md');
+		expect(file.type).toBe('text/markdown');
+		expect(await file.text()).toBe('# Trip\n\n- [ ] Passport\n  - [x] Copy\n');
+	});
+
+	it('writes check rows the app still reads', async () => {
+		const rows = ['[ ] Passport', '  [x] Copy of passport', '    [X] Stamp', '[ ] '];
+		const file = await buildNoteMarkdownFile(note({ title: '', body: rows.join('\n') }));
+		const exported = (await file.text()).trimEnd().split('\n');
+
+		expect(exported.map(parseCheckLine)).toEqual(rows.map(parseCheckLine));
+		expect(exported.every((row) => /^ *- \[[x ]\] /.test(`${row} `))).toBe(true);
+
+		const loose = await buildNoteMarkdownFile(note({ title: '', body: '[] x\n- [ ] x' }));
+		expect(await loose.text()).toBe('- [ ] x\n- [ ] x\n');
+	});
+
+	it('leaves code blocks as written', async () => {
+		const body = '```\n[ ] not a task\n![x](photo:p)\n```';
+		const file = await buildNoteMarkdownFile(note({ body }));
+
+		expect(await file.text()).toBe(`# Trip\n\n${body}\n`);
+	});
+
+	it('ends a code block the body leaves open before the attachments section', async () => {
+		const markdownOf = async (body: string) => {
+			const file = await buildNoteMarkdownFile(note({ body, images: [attachment()] }));
+			return strFromU8(unzipSync(new Uint8Array(await file.arrayBuffer()))['Trip/Trip.md']!);
+		};
+		const section = '## Attachments\n\n![map.png](attachments/Trip-map.png)\n';
+
+		expect(await markdownOf('```js\nconst a = 1;')).toBe(
+			`# Trip\n\n\`\`\`js\nconst a = 1;\n\`\`\`\n\n${section}`
+		);
+		expect(await markdownOf('~~~~\nconst a = 1;\n```')).toBe(
+			`# Trip\n\n~~~~\nconst a = 1;\n\`\`\`\n~~~~\n\n${section}`
+		);
+		expect(await markdownOf('```js\nconst a = 1;\n```')).toBe(
+			`# Trip\n\n\`\`\`js\nconst a = 1;\n\`\`\`\n\n${section}`
+		);
+		// Indented, as a block may stand at the margin or in a list item, the end is indented alike.
+		expect(await markdownOf('  ```js\nconst a = 1;')).toBe(
+			`# Trip\n\n  \`\`\`js\nconst a = 1;\n  \`\`\`\n\n${section}`
+		);
+		expect(await markdownOf('[ ] Install\n  ```sh\n  npm install')).toBe(
+			`# Trip\n\n- [ ] Install\n  \`\`\`sh\n  npm install\n  \`\`\`\n\n${section}`
+		);
+		// A row indented less than a list item's block ends the item and the block with it.
+		expect(await markdownOf('- Setup\n  ```sh\n  npm install\n\nOutside the list.')).toBe(
+			`# Trip\n\n- Setup\n  \`\`\`sh\n  npm install\n\nOutside the list.\n\n${section}`
+		);
+		expect(await markdownOf('- Setup\n  ```sh\n  npm install\n[ ] Check')).toBe(
+			`# Trip\n\n- Setup\n  \`\`\`sh\n  npm install\n- [ ] Check\n\n${section}`
+		);
+		// The item's text starts where its marker ends, also across rows that continue it.
+		expect(await markdownOf('- Setup\n  more\n   ```text\nOutside')).toBe(
+			`# Trip\n\n- Setup\n  more\n   \`\`\`text\nOutside\n\n${section}`
+		);
+		expect(await markdownOf('- Setup\n   ```text\n  [ ] literal')).toBe(
+			`# Trip\n\n- Setup\n   \`\`\`text\n  [ ] literal\n   \`\`\`\n\n${section}`
+		);
+		expect(await markdownOf('- Setup\n  - nested\n  ```text\n  code')).toBe(
+			`# Trip\n\n- Setup\n  - nested\n  \`\`\`text\n  code\n  \`\`\`\n\n${section}`
+		);
+		// A list marker in code above is code, not the item a later block belongs to.
+		expect(await markdownOf('```text\n- sample\n  ```\n   ```text\n[ ] literal')).toBe(
+			`# Trip\n\n\`\`\`text\n- sample\n  \`\`\`\n   \`\`\`text\n[ ] literal\n   \`\`\`\n\n${section}`
+		);
+		expect(await markdownOf('- Setup\n  ```sh\n  npm install\n```\nraw')).toBe(
+			`# Trip\n\n- Setup\n  \`\`\`sh\n  npm install\n\`\`\`\nraw\n\`\`\`\n\n${section}`
+		);
+	});
+
+	it('leaves an open code block as written when nothing follows the body', async () => {
+		const file = await buildNoteMarkdownFile(note({ body: '```js\nconst a = 1;' }));
+
+		expect(await file.text()).toBe('# Trip\n\n```js\nconst a = 1;\n');
+	});
+
+	it('puts a placed photo where its marker stands and lists only the rest', async () => {
+		const file = await buildNoteMarkdownFile(
+			note({
+				body: 'Before\n![lake.png](photo:img-1)\nAfter',
+				images: [
+					attachment({ id: 'img-1', name: 'lake.png' }),
+					attachment({ id: 'img-2', name: 'shore.png' }),
+					attachment({ id: 'pdf-1', name: 'Ticket.pdf', mime: 'application/pdf' })
+				]
+			})
+		);
+		const markdown = strFromU8(
+			unzipSync(new Uint8Array(await file.arrayBuffer()))['Trip/Trip.md']!
+		);
+
+		expect(markdown).toBe(
+			'# Trip\n\nBefore\n\n![lake.png](attachments/Trip-lake.png)\n\nAfter\n\n' +
+				'## Attachments\n\n![shore.png](attachments/Trip-shore.png)\n' +
+				'- [Ticket.pdf](attachments/Trip-Ticket.pdf)\n'
+		);
+	});
+
+	it('keeps photos that follow one another apart without stacking blank lines', async () => {
+		const file = await buildNoteMarkdownFile(
+			note({
+				body: '- bullet\n![a.png](photo:a)\n![gone](photo:gone)\n![b.png](photo:b)\n\nEnd',
+				images: [attachment({ id: 'a', name: 'a.png' }), attachment({ id: 'b', name: 'b.png' })]
+			})
+		);
+		const markdown = strFromU8(
+			unzipSync(new Uint8Array(await file.arrayBuffer()))['Trip/Trip.md']!
+		);
+
+		expect(markdown).toBe(
+			'# Trip\n\n- bullet\n\n![a.png](attachments/Trip-a.png)\n\n' +
+				'![b.png](attachments/Trip-b.png)\n\nEnd\n'
+		);
+	});
+
+	it('drops the marker of a photo the note no longer has', async () => {
+		const file = await buildNoteMarkdownFile(note({ body: 'a\n![gone](photo:gone)\nb' }));
+
+		expect(file.name).toBe('Trip.md');
+		expect(await file.text()).toBe('# Trip\n\na\nb\n');
+	});
+
+	it('exports a note with attachments as a zip laid out like the workspace export', async () => {
+		const withAttachment = note({
+			body: '[ ] Pack\n![map.png](photo:attachment-id)',
+			images: [attachment()]
+		});
+		const file = await buildNoteMarkdownFile(withAttachment);
+		const single = unzipSync(new Uint8Array(await file.arrayBuffer()));
+		const workspace = unzipSync(await buildNotesMarkdownZip([withAttachment]));
+
+		expect(file.name).toBe('Trip.zip');
+		expect(file.type).toBe('application/zip');
+		expect(Object.keys(single).sort()).toEqual(['Trip/Trip.md', 'Trip/attachments/Trip-map.png']);
+		expect(single['Trip/attachments/Trip-map.png']).toEqual(new Uint8Array([1, 2, 3]));
+		expect(strFromU8(single['Trip/Trip.md']!)).toBe(strFromU8(workspace['notes/Trip.md']!));
+	});
+
+	it("names an untitled note's file without inventing a heading", async () => {
+		const untitled = await buildNoteMarkdownFile(note({ title: '  ', body: 'only body' }));
+		expect(untitled.name).toBe('Untitled.md');
+		expect(await untitled.text()).toBe('only body\n');
+
+		const punctuated = await buildNoteMarkdownFile(note({ title: 'a/b: c?' }));
+		expect(punctuated.name).toBe('a-b-c.md');
+		expect(await punctuated.text()).toBe('# a/b: c?\n\nA **readable** note.\n');
+	});
+
+	it("fails for one note too when an attachment's bytes are missing", async () => {
+		await expect(
+			buildNoteMarkdownFile(note({ images: [attachment({ dataUrl: '' })] }))
 		).rejects.toThrow('Could not read an attachment');
 	});
 });

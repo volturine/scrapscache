@@ -110,7 +110,7 @@ async function handleSingleJsonRpcMessage(
 							version: '1.0.0'
 						},
 						instructions:
-							'Scraps Cache notes. Use search_notes for a topic or list_notes for recent notes; both return IDs and previews, not full note bodies. Use open_note with a returned ID when full contents are needed. Use create_note or update_note only when asked to change notes.' +
+							'Scraps Cache notes. Use search_notes for a topic or list_notes for recent notes; both return IDs and previews, not full note bodies. Use open_note with a returned ID when full contents are needed. Use create_note or update_note only when asked to change notes. A note marked "secret": true has its preview hidden by the user: search and list give only its title, open_note does not return it, and open_secret_note reads it, which the user may be asked to approve. Call it only for a note the user asked about.' +
 							(multipleWorkspaces
 								? ' This connection has multiple workspaces. Search and list cover all of them by default. Specify workspace when creating a note or when a note ID is ambiguous.'
 								: '')

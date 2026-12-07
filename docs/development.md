@@ -80,7 +80,7 @@ sends the others. A relay without the app's Apple key answers the registration
 with 501 and the app keeps to its own notifications; see
 [Self-hosting](self-hosting.md#environment-reference) for the four `SCRAPSCACHE_APNS_*`
 settings. A file that
-leaves the app (a backup, a workspace's Markdown archive) goes to the share
+leaves the app (a backup, a note's or a workspace's Markdown export) goes to the share
 sheet, since the web view drops a download link (`saveFile`,
 `src/lib/native/shareFile.ts`). The drawing editor saves through the
 `browser-fs-access` package, so the app's build swaps that package for

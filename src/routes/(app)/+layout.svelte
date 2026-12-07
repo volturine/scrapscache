@@ -385,6 +385,9 @@
 	// starts a new note seeded with the pasted text and opens it for editing.
 	function handleGalleryPaste(event: ClipboardEvent) {
 		if (editingId !== null) return;
+		// An editor that took the paste may have redrawn the row it landed in, which
+		// leaves the target outside any field by the time the event arrives here.
+		if (event.defaultPrevented) return;
 		if (!(event.target instanceof Element)) return;
 		if (event.target.closest('input, textarea, [contenteditable], .canvas-editor-shell')) return;
 		// Files go to the composer's note; a view without one has nothing to take them.

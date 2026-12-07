@@ -32,6 +32,7 @@
 		type CursorEdit
 	} from '#lib/multiCursor.js';
 	import { isApplePlatform } from '#lib/platform.js';
+	import { coversTable, rangePieces, type RowSpan } from '#lib/rangePieces.js';
 	import { matchTrailingEmoticon } from '#lib/emoticons.js';
 	import { css } from 'styled-system/css';
 	import { checklist, noteBody } from 'styled-system/recipes';
@@ -41,6 +42,7 @@
 		formatMarkdownTable,
 		highlightCodeLine,
 		isClosingCodeFence,
+		isEscaped,
 		isMarkdownTableHeaderRow,
 		markdownTableCellRanges,
 		markdownTableCells,
@@ -242,6 +244,69 @@
 		return !!opening && isClosingCodeFence(lines[index]?.text ?? '', opening.marker);
 	}
 
+	/** A row that is in the note and never on screen: a drawn code block's fence, a table's delimiter. */
+	function hiddenRow(index: number): boolean {
+		const block = markdownBlockAt(index);
+		if (block?.type === 'code') return isCodeFenceLine(block, index);
+		return block?.type === 'table' && index === block.lineIndex + 1;
+	}
+
+	/** The first drawn row at `from` or beyond it in `direction`, or null. */
+	function drawnRow(from: number, direction: 1 | -1): number | null {
+		for (let index = from; index >= 0 && index < lines.length; index += direction) {
+			if (!hiddenRow(index)) return index;
+		}
+		return null;
+	}
+
+	/** An escaped pipe in a table cell is drawn as one character: nothing stands between it and its backslash. */
+	function splitsEscapedPipe(text: string, offset: number): boolean {
+		return text[offset] === '|' && isEscaped(text, offset);
+	}
+
+	/** The end of the cell text that `offset` follows by spaces only, in a table row. */
+	function paddedCellEnd(text: string, offset: number): number | undefined {
+		const end = markdownTableCellRanges(text).findLast((cell) => cell.end < offset)?.end;
+		return end !== undefined && !text.slice(end, offset).trim() ? end : undefined;
+	}
+
+	/**
+	 * Where `offset` may stand in a drawn table row. Its pipes and padding are not drawn,
+	 * so an offset among them becomes the edge of the nearest cell, `toward` first.
+	 */
+	function tableOffset(text: string, offset: number, toward?: 1 | -1): number {
+		const cells = markdownTableCellRanges(text);
+		if (cells.some((cell) => offset >= cell.start && offset <= cell.end)) {
+			return splitsEscapedPipe(text, offset) ? offset - 1 : offset;
+		}
+		// A space typed after a cell's text is that cell's once a character follows it:
+		// a bare caret among such spaces stays there.
+		if (toward === undefined && paddedCellEnd(text, offset) !== undefined) return offset;
+		const before = cells.findLast((candidate) => candidate.end < offset)?.end;
+		const after = cells.find((candidate) => candidate.start > offset)?.start;
+		return (toward === 1 ? (after ?? before) : (before ?? after)) ?? offset;
+	}
+
+	/**
+	 * A point on text that is not drawn has no place on screen, so it becomes the nearest
+	 * drawn position. `toward` picks the side tried first; a bare caret goes into the block.
+	 */
+	function drawnPoint(point: EditorPoint, toward?: 1 | -1): EditorPoint {
+		let drawn = point;
+		if (hiddenRow(point.line)) {
+			const first = toward ?? (markdownBlockAt(point.line)?.lineIndex === point.line ? 1 : -1);
+			for (const direction of first === 1 ? ([1, -1] as const) : ([-1, 1] as const)) {
+				const line = drawnRow(point.line + direction, direction);
+				if (line === null) continue;
+				drawn = { line, offset: direction > 0 ? 0 : lines[line].text.length };
+				break;
+			}
+		}
+		if (markdownBlockAt(drawn.line)?.type !== 'table' || hiddenRow(drawn.line)) return drawn;
+		const offset = tableOffset(lines[drawn.line].text, drawn.offset, toward);
+		return offset === drawn.offset ? drawn : { line: drawn.line, offset };
+	}
+
 	function codeBlockHasBody(start: number, end: number): boolean {
 		const opening = matchOpeningCodeFence(lines[start]?.text ?? '');
 		if (!opening) return false;
@@ -289,7 +354,8 @@
 		caretTableId = null;
 		const line = Math.min(span.start, lines.length - 1);
 		syncBody();
-		return { line, offset: 0 };
+		// The row now in the table's place may be the fence of a code block.
+		return drawnPoint({ line, offset: 0 });
 	}
 
 	function formatTable({ start, end }: TableSpan): boolean {
@@ -395,7 +461,7 @@
 		const parts: { text: string; hidden: boolean }[] = [];
 		let plain = '';
 		for (let index = 0; index < source.length; index++) {
-			if (source[index] === '\\' && source[index + 1] === '|') {
+			if (splitsEscapedPipe(source, index + 1)) {
 				if (plain) parts.push({ text: plain, hidden: false });
 				plain = '';
 				parts.push({ text: '\\', hidden: true });
@@ -563,6 +629,12 @@
 		const line = lines[index];
 		if (!line) return;
 		focusAt(index, offset, line.id);
+	}
+
+	/** The caret at the end of a row's drawn text: in a table that is the end of its last cell. */
+	function focusRowEnd(index: number) {
+		const end = drawnPoint({ line: index, offset: lines[index].text.length });
+		focusLineAt(end.line, end.offset);
 	}
 
 	/** Vertical arrows keep the row edge: a row's start when moving up, its end when moving down. */
@@ -891,14 +963,24 @@
 	let replaceField = $state<HTMLInputElement>();
 	/** Where the caret was when find opened; a new query searches from here, as in VS Code. */
 	let findOrigin: EditorPoint = { line: 0, offset: 0 };
+	/**
+	 * The rows as find and the extra cursors search them: drawn text only. Hidden syntax
+	 * keeps its length as a character no query holds, so a match's offsets are the note's.
+	 */
+	function searchRows(): string[] {
+		return lines.map((line, index) => {
+			if (hiddenRow(index)) return '';
+			if (markdownBlockAt(index)?.type !== 'table') return line.text;
+			let drawn = '';
+			for (const cell of markdownTableCellRanges(line.text)) {
+				drawn += '\u0000'.repeat(cell.start - drawn.length) + line.text.slice(cell.start, cell.end);
+			}
+			return drawn + '\u0000'.repeat(line.text.length - drawn.length);
+		});
+	}
+
 	const findResults = $derived(
-		findOpen
-			? findMatches(
-					lines.map((line) => line.text),
-					findQuery,
-					findCaseSensitive
-				)
-			: []
+		findOpen ? findMatches(searchRows(), findQuery, findCaseSensitive) : []
 	);
 	const findIndex = $derived(
 		findResults.length === 0 ? -1 : Math.min(Math.max(findCurrent, 0), findResults.length - 1)
@@ -1099,8 +1181,8 @@
 			cursorWholeWord = false;
 			lastAddedCursor = current;
 		}
-		const rows = lines.map((line) => line.text);
-		const needle = rows[current.line].slice(current.start, current.end);
+		const rows = searchRows();
+		const needle = lines[current.line].text.slice(current.start, current.end);
 		const next = nextOccurrence(
 			rows,
 			needle,
@@ -1120,7 +1202,7 @@
 		if (!needle) return;
 		const { line, start, end } = needle.cursor;
 		const occurrences = allOccurrences(
-			lines.map((row) => row.text),
+			searchRows(),
 			lines[line].text.slice(start, end),
 			needle.wholeWord
 		);
@@ -1407,7 +1489,12 @@
 			if (caret) {
 				flushSync();
 				const line = Math.min(caret.start.line, lines.length - 1);
-				focusAt(line, Math.min(caret.start.offset, lines[line].text.length));
+				// Other rows lie under the caret now: a fence or a table's pipes may be among them.
+				const drawn = drawnPoint({
+					line,
+					offset: Math.min(caret.start.offset, lines[line].text.length)
+				});
+				focusAt(drawn.line, drawn.offset);
 			}
 		} finally {
 			applyingEdit = false;
@@ -1542,13 +1629,19 @@
 		if (selection.isCollapsed) {
 			const point = pointFromDom(selection.focusNode, selection.focusOffset);
 			if (!point) return null;
-			return { start: point, end: point, collapsed: true };
+			// A caret is read where it stands, also on a row its own typing has just hidden:
+			// the rest of that row is still to be typed there. Only an escaped pipe has no inside.
+			const inEscape =
+				markdownBlockAt(point.line)?.type === 'table' &&
+				splitsEscapedPipe(lines[point.line].text, point.offset);
+			const caret = inEscape ? { line: point.line, offset: point.offset - 1 } : point;
+			return { start: caret, end: caret, collapsed: true };
 		}
 		const anchor = pointFromDom(selection.anchorNode, selection.anchorOffset);
 		const focus = pointFromDom(selection.focusNode, selection.focusOffset);
 		if (!anchor || !focus) return null;
 		let [start, end] = comparePoints(anchor, focus) <= 0 ? [anchor, focus] : [focus, anchor];
-		const collapsed = start.line === end.line && start.offset === end.offset;
+		let collapsed = start.line === end.line && start.offset === end.offset;
 		if (!collapsed) {
 			const indices = intersectingLines(selection, start.line, end.line);
 			if (indices.length > 0) {
@@ -1569,8 +1662,37 @@
 					end = { line, offset };
 				}
 			}
+			const block = markdownBlockAt(start.line);
+			const lastCode =
+				block?.type === 'code' && start.line === block.lineIndex
+					? codeBodyIndexes(block).at(-1)
+					: undefined;
+			// From the line above a code block to the end of its code, or beyond, is the block, whole.
+			const holdsBlock =
+				lastCode !== undefined &&
+				comparePoints(end, { line: lastCode, offset: lines[lastCode].text.length }) >= 0;
+			if (!holdsBlock) {
+				// The ends step off hidden rows toward each other. A selection that held only
+				// such rows is a caret at the next drawn position.
+				start = drawnPoint(start, 1);
+				end = drawnPoint(end, -1);
+				if (comparePoints(start, end) > 0) {
+					end = start;
+					collapsed = true;
+				}
+			}
 		}
 		return { start, end, collapsed };
+	}
+
+	/**
+	 * A selection of hidden rows only reads as a caret, yet the browser still holds a range.
+	 * None of it is drawn, so a delete or a copy has nothing to take from it.
+	 */
+	function holdsNothingDrawn(range: EditorRange): boolean {
+		if (!range.collapsed) return false;
+		const ends = selectionEnds();
+		return !!ends && comparePoints(ends.anchor, ends.focus) !== 0;
 	}
 
 	function historyEntry(range = editorRange()): HistoryEntry {
@@ -1796,6 +1918,82 @@
 		followLine(caretLine);
 		const scroller = container.closest('.scrollable') as HTMLElement | null;
 		if (scroller && row?.isConnected) revealEditorField(scroller, row);
+	}
+
+	/**
+	 * A horizontal arrow has moved the caret. The stops on either side of a checkbox are not
+	 * places to rest. An arrow that only `dropped` a selection has moved past nothing, so a
+	 * caret it left beside a box belongs to that row.
+	 */
+	function passCheckboxStops(
+		alter: 'move' | 'extend',
+		direction: 'left' | 'right',
+		dropped: boolean
+	) {
+		const selection = window.getSelection();
+		if (!selection || !container) return;
+		const besideCheckbox = () => {
+			const node = selection.focusNode;
+			return node instanceof HTMLElement &&
+				node.dataset.taskRow !== undefined &&
+				container?.contains(node)
+				? node
+				: null;
+		};
+		// One stop before the box and one after it.
+		for (let stop = 0; stop < 2 && !dropped && besideCheckbox(); stop++) {
+			selection.modify(alter, direction, 'character');
+		}
+		const row = besideCheckbox();
+		if (!row) return;
+		// No move was left to make (the note starts with this task): the caret belongs at the row's text start.
+		const line = lineIndexOfElement(row);
+		const at = line === null ? null : caretNode(line, 0);
+		if (!at) return;
+		if (alter === 'move') selection.collapse(at.node, at.offset);
+		else selection.extend(at.node, at.offset);
+	}
+
+	/**
+	 * Chromium makes no move for a Shift+ArrowLeft that would take the end of a selection from
+	 * a task's text start back over its checkbox: the focus is still where the key found it,
+	 * at `from`. The step to the row above is made here. Rows are left-to-right blocks, where
+	 * this key extends backward whatever direction the text itself runs in.
+	 */
+	function extendOverCheckbox(from: DomPoint): boolean {
+		const selection = window.getSelection();
+		if (selection?.focusNode !== from.node || selection.focusOffset !== from.offset) return false;
+		const focus = selectionEnds()?.focus;
+		if (!focus || focus.offset > 0 || focus.line === 0 || !lines[focus.line].isCheck) return false;
+		const above = drawnPoint(
+			{ line: focus.line - 1, offset: lines[focus.line - 1].text.length },
+			-1
+		);
+		const at = caretNode(above.line, above.offset);
+		if (!at) return false;
+		selection.extend(at.node, at.offset);
+		return true;
+	}
+
+	const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+
+	/**
+	 * Option+Arrow moves by word. WebKit walks there visually, cannot pass a checkbox, and gives
+	 * up at the note's start or end; its logical move, the one Shift extends with, passes one.
+	 * A word left in the caret's row is where the browser stops, so that move stays its own.
+	 */
+	function moveWordOutOfRow(direction: 'left' | 'right'): boolean {
+		const selection = window.getSelection();
+		const focus = selectionEnds()?.focus;
+		if (!selection || !focus) return false;
+		const text = lines[focus.line].text;
+		const ahead = direction === 'left' ? text.slice(0, focus.offset) : text.slice(focus.offset);
+		for (const segment of words.segment(ahead)) if (segment.isWordLike) return false;
+		selection.modify('move', direction === 'left' ? 'backward' : 'forward', 'word');
+		const placed = selectionEnds()?.focus;
+		// Placed through the editor, the caret is revealed and never rests beside a checkbox.
+		if (placed) selectAt(placed.line, placed.offset);
+		return true;
 	}
 
 	function focusAt(index: number, offset: number | null = 0, lineId: number | null = null) {
@@ -2268,6 +2466,13 @@
 	}
 
 	function handleInput(rawEvent: Event) {
+		// A toggled checkbox reports its own change here. It is not typing, and must not end a composition.
+		if (
+			rawEvent.target instanceof HTMLInputElement &&
+			rawEvent.target.dataset.checklistToggle !== undefined
+		) {
+			return;
+		}
 		cancelCaretLock();
 		const languageField = rawEvent.target;
 		if (
@@ -2294,9 +2499,10 @@
 			return;
 		}
 		if (event.isComposing) return;
-		const range = editorRange();
-		// The browser already wrote the change, so this caret is the final one.
-		reconcileDom(range?.start.line ?? null, range?.start.offset ?? 0, true);
+		// The browser already wrote the change, so this caret is the final one. It is read
+		// as it stands: the rows still hold the text from before, and are no measure for it.
+		const caret = selectionEnds()?.focus;
+		reconcileDom(caret?.line ?? null, caret?.offset ?? 0, true);
 	}
 
 	/** The row an IME composes in, marked so its hint steps aside until the text commits. */
@@ -2329,23 +2535,85 @@
 		reconcileDom(start?.start.line ?? null, start?.start.offset ?? 0);
 	}
 
-	function replaceSelectedRange(range: EditorRange, replacement = ''): EditorPoint {
+	/** The drawn stretches of a range that hidden syntax splits, or null when it is one stretch. */
+	function splitPieces(range: RowSpan): RowSpan[] | null {
+		if (comparePoints(range.start, range.end) >= 0) return null;
+		const pieces = rangePieces(
+			range,
+			lines.map((line) => line.text),
+			markdownBlocks
+		);
+		const whole =
+			pieces.length === 1 &&
+			comparePoints(pieces[0].start, range.start) === 0 &&
+			comparePoints(pieces[0].end, range.end) === 0;
+		return whole ? null : pieces;
+	}
+
+	/** Whether these rows are every code row of one block, so removing them would bare its fences. */
+	function coversCodeBody(start: EditorPoint, end: EditorPoint): boolean {
+		const block = markdownBlockAt(start.line);
+		if (block?.type !== 'code' || markdownBlockAt(end.line) !== block) return false;
+		const body = codeBodyIndexes(block);
+		return body[0] === start.line && body.at(-1) === end.line;
+	}
+
+	/**
+	 * Replace a selection. Hidden syntax inside it stays unless its whole block is selected:
+	 * each drawn stretch is replaced on its own, so text never joins across a fence or a pipe.
+	 * `insertFollows` keeps the row such a split range starts on, for a caller about to write there.
+	 */
+	function replaceSelectedRange(
+		range: EditorRange,
+		replacement = '',
+		insertFollows = false
+	): EditorPoint {
 		const { start, end } = range;
-		if (replacement.length === 0 && start.line !== end.line) {
+		// A caret only writes, and stays where its text ends even when that text hides the row.
+		if (range.collapsed) return replacePiece(range, replacement);
+		if (replacement.length === 0 && !insertFollows) {
 			const span = tableSpanAt(start.line);
 			if (
 				span &&
 				tableSpanAt(end.line)?.start === span.start &&
-				start.line <= span.start &&
-				end.line >= span.end - 1
+				coversTable(
+					range,
+					{ type: 'table', lineIndex: span.start, end: span.end },
+					lines.map((line) => line.text)
+				)
 			) {
 				return removeTable(span);
 			}
 		}
+		const pieces = splitPieces(range);
+		let caret = start;
+		if (pieces) {
+			// Last first, so the rows above keep their numbers.
+			for (let index = pieces.length - 1; index >= 0; index--) {
+				const head = index === 0 && comparePoints(pieces[0].start, start) <= 0;
+				const point = replacePiece(
+					pieces[index],
+					'',
+					head && (insertFollows || replacement.length > 0)
+				);
+				if (head) caret = point;
+			}
+			if (replacement) caret = replacePiece({ start: caret, end: caret }, replacement);
+		} else {
+			caret = replacePiece(range, replacement);
+		}
+		// With the selection gone, the caret may have arrived on a fence or among a table's pipes.
+		return drawnPoint(caret);
+	}
+
+	function replacePiece(range: RowSpan, replacement = '', keepRow = false): EditorPoint {
+		const { start, end } = range;
+		// A code block keeps a row to write in until the block itself goes.
+		const keep = keepRow || coversCodeBody(start, end);
 		if (start.line === end.line) {
 			const line = lines[start.line];
 			const removesWholeRow =
-				replacement.length === 0 && start.offset === 0 && end.offset === line.text.length;
+				!keep && replacement.length === 0 && start.offset === 0 && end.offset === line.text.length;
 			if (removesWholeRow) {
 				lines.splice(start.line, 1);
 				if (line.id === draftTaskId) draftTaskId = null;
@@ -2366,7 +2634,7 @@
 		const last = lines[end.line];
 		const merged = first.text.slice(0, start.offset) + replacement + last.text.slice(end.offset);
 		const removesWholeRows =
-			start.offset === 0 && end.offset === last.text.length && replacement.length === 0;
+			!keep && start.offset === 0 && end.offset === last.text.length && replacement.length === 0;
 		if (removesWholeRows) {
 			lines.splice(start.line, end.line - start.line + 1);
 			if (lines.length === 0) lines.push(newLine());
@@ -2495,6 +2763,19 @@
 			}
 		} else if (!text.includes('\n') && protectedCellAt(range.start.line, range.start.offset)) {
 			text = text.replace(/(?<!\\)\|/g, '\\|');
+		} else if (
+			range.collapsed &&
+			!text.includes('\n') &&
+			markdownBlockAt(range.start.line)?.type === 'table' &&
+			!hiddenRow(range.start.line)
+		) {
+			// The spaces after a cell's text are not drawn, so a caret among them stands after
+			// them all, however many were typed. What is typed next follows the text by one space.
+			const cellEnd = paddedCellEnd(line.text, range.start.offset);
+			if (cellEnd !== undefined) {
+				const after = { line: range.start.line, offset: cellEnd + 1 };
+				insertRange = { start: after, end: after, collapsed: true };
+			}
 		}
 		const openingBefore = matchOpeningCodeFence(line.text);
 		const caret = replaceRangeWithText(insertRange, text);
@@ -2540,6 +2821,8 @@
 				return;
 			}
 			start = Math.max(start, cell.cell.start);
+			// An escaped pipe goes with the backslash that is not drawn.
+			if (splitsEscapedPipe(line.text, start)) start -= 1;
 		}
 		if (start === offset) return;
 		// Remove characters, never the whole row: the caret stays on this line.
@@ -2559,15 +2842,23 @@
 					? offset + (line.text.slice(offset).match(WORD_AFTER_RE)?.[0].length ?? 0)
 					: line.text.length;
 		const cell = protectedCellAt(index, offset);
-		if (cell) end = Math.min(end, cell.cell.end);
+		if (cell) {
+			end = Math.min(end, cell.cell.end);
+			// The hidden backslash of an escaped pipe goes with its pipe.
+			if (end < cell.cell.end && splitsEscapedPipe(line.text, end)) end += 1;
+		}
 		if (offset === line.text.length) {
 			const next = lines[index + 1];
 			if (!next || cell || codeFenceBetween(index, index + 1)) return;
+			const below = markdownBlockAt(index + 1);
+			// Text does not join a table's header across its pipes. An empty row above one goes.
+			if (line.text && below?.type === 'table' && markdownBlockAt(index) !== below) return;
 			line.text += next.text;
 			lines.splice(index + 1, 1);
 			if (next.id === draftTaskId) draftTaskId = null;
 			syncBody();
-			finishEdit(range.start);
+			// The row that came up may be a table's header: the caret goes into its first cell.
+			finishEdit(drawnPoint(range.start));
 			return;
 		}
 		if (end === offset) return;
@@ -2727,6 +3018,10 @@
 			finishEdit(replaceSelectedRange(range));
 			return;
 		}
+		if (holdsNothingDrawn(range)) {
+			finishEdit(range.start);
+			return;
+		}
 		const unit: DeleteUnit = type.includes('Word')
 			? 'word'
 			: type.includes('Line')
@@ -2736,7 +3031,20 @@
 		else deleteBackward(range, unit);
 	}
 
+	/** What a copy takes: the drawn text, and a block's hidden syntax only with the whole block. */
 	function selectedText(range: EditorRange): string {
+		const pieces = splitPieces(range) ?? [range];
+		let text = '';
+		pieces.forEach((piece, index) => {
+			const previous = pieces[index - 1];
+			// Cells of one table row paste into a spreadsheet as cells.
+			if (previous) text += previous.end.line === piece.start.line ? '\t' : '\n';
+			text += pieceText(piece);
+		});
+		return text;
+	}
+
+	function pieceText(range: RowSpan): string {
 		const selected: string[] = [];
 		for (let index = range.start.line; index <= range.end.line; index++) {
 			const line = lines[index];
@@ -2757,7 +3065,12 @@
 
 	function writeSelectionToClipboard(event: ClipboardEvent): EditorRange | null {
 		const range = editorRange();
-		if (!range || range.collapsed || !event.clipboardData) return null;
+		if (!range || !event.clipboardData) return null;
+		if (range.collapsed) {
+			// Left to itself, the browser would copy the line breaks of a selection of hidden rows.
+			if (holdsNothingDrawn(range)) event.preventDefault();
+			return null;
+		}
 		event.clipboardData.setData('text/plain', selectedText(range));
 		event.preventDefault();
 		return range;
@@ -2777,7 +3090,13 @@
 		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
 	}
 
-	function replaceRangeWithText(range: EditorRange, rawText: string): EditorPoint {
+	function replaceRangeWithText(selected: EditorRange, rawText: string): EditorPoint {
+		let range = selected;
+		if (!range.collapsed && splitPieces(range)) {
+			// The rows below splice the range as one stretch of text; hidden syntax splits this one.
+			const caret = replaceSelectedRange(range, '', true);
+			range = { start: caret, end: caret, collapsed: true };
+		}
 		const parts = rawText.replace(/\r\n?/g, '\n').split('\n');
 		if (parts.length === 1) {
 			const first = lines[range.start.line];
@@ -2903,7 +3222,8 @@
 		const transformed = transformPaste ? transformPaste(text) : null;
 		const bodyText = joinWrappedHttpUrls(transformed === null ? text : transformed);
 		rememberEdit(range);
-		const caret = replaceRangeWithText(range, bodyText);
+		// A pasted block ends in its closing fence, a pasted table in a pipe: the caret goes to what is drawn.
+		const caret = drawnPoint(replaceRangeWithText(range, bodyText));
 		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
 		return true;
 	}
@@ -2930,8 +3250,11 @@
 
 	function toggleCheck(lineId: number, event: MouseEvent) {
 		event.stopPropagation();
-		if (readOnly) return;
-		if (performance.now() - touchToggledAt < TOUCH_CLICK_WINDOW_MS) return;
+		// The box shows the model's state. A click that toggles nothing must not let the input flip itself.
+		if (readOnly || performance.now() - touchToggledAt < TOUCH_CLICK_WINDOW_MS) {
+			event.preventDefault();
+			return;
+		}
 		toggleLine(lineId);
 	}
 
@@ -3042,6 +3365,8 @@
 		let startDelta = 0;
 		let endDelta = 0;
 		for (let index = startLine; index <= endLine; index++) {
+			// A fence or a table row starts with syntax that is not drawn: nothing to indent.
+			if (hiddenRow(index) || markdownBlockAt(index)?.type === 'table') continue;
 			const result = indentLine(index, delta);
 			if (index === startLine) startDelta = result.offsetDelta;
 			if (index === endLine) endDelta = result.offsetDelta;
@@ -3061,11 +3386,51 @@
 		}
 	}
 
+	/**
+	 * Enter over whole rows right above a table or code block leaves one empty row in their
+	 * place. With the rows gone the block would stand under the caret, and Enter there writes
+	 * into the block.
+	 */
+	function breakRowsAboveBlock(range: EditorRange): boolean {
+		let { start, end } = range;
+		// A table taken whole, from its first cell to its last, is whole rows too.
+		const rows = lines.map((line) => line.text);
+		const takesTable = (line: number) => {
+			const span = tableSpanAt(line);
+			return (
+				!!span &&
+				coversTable(range, { type: 'table', lineIndex: span.start, end: span.end }, rows) &&
+				span
+			);
+		};
+		const first = takesTable(start.line);
+		if (first && start.line === first.start) start = { line: start.line, offset: 0 };
+		const last = takesTable(end.line);
+		if (last && end.line >= (last.end - 1 > last.start + 1 ? last.end - 1 : last.start)) {
+			end = { line: last.end - 1, offset: rows[last.end - 1].length };
+		}
+		const wholeRows = start.offset === 0 && end.offset === rows[end.line].length;
+		const below = markdownBlockAt(end.line + 1);
+		if (!wholeRows || below?.lineIndex !== end.line + 1) return false;
+		if (splitPieces({ start, end })) return false;
+		const removed = lines.splice(start.line, end.line - start.line + 1, newLine());
+		if (removed.some((line) => line.id === draftTaskId)) draftTaskId = null;
+		syncBody();
+		const caret = drawnPoint({ line: start.line + 1, offset: 0 });
+		focusAt(caret.line, caret.offset, lines[caret.line].id);
+		return true;
+	}
+
 	function handleEnter(range: EditorRange) {
 		let index = range.start.line;
 		let offset = range.start.offset;
 		if (!range.collapsed) {
-			const caret = replaceSelectedRange(range);
+			if (breakRowsAboveBlock(range)) return;
+			const inTable = markdownBlockAt(range.start.line)?.type === 'table';
+			const caret = replaceSelectedRange(range, '', true);
+			// With the selection gone this is Enter at a caret: in a table it adds a row, and splits none.
+			// Outside one, a row the removal leaves looking like a table header is still only text.
+			if (inTable && handleTableEnter({ start: caret, end: caret, collapsed: true })) return;
 			index = caret.line;
 			offset = caret.offset;
 		}
@@ -3161,11 +3526,10 @@
 		}
 		if (line.isCheck && line.text.trim() === '') {
 			// The caret lands on the row just above, as it would in any text.
-			const target = lines[index - 1];
 			lines.splice(index, 1);
 			if (line.id === draftTaskId) draftTaskId = null;
 			syncBody();
-			focusAt(index - 1, target.text.length, target.id);
+			focusRowEnd(index - 1);
 			return true;
 		}
 		if (line.isBullet && line.text.trim() === '') {
@@ -3186,6 +3550,16 @@
 			line.indent = 0;
 			syncBody();
 			focusAt(index, 0, line.id);
+			return true;
+		}
+		const above = markdownBlockAt(index - 1);
+		if (above?.type === 'table' && markdownBlockAt(index) !== above) {
+			// Text does not join a table's last row across its pipes. An empty row below one goes.
+			if (!line.text) {
+				lines.splice(index, 1);
+				syncBody();
+			}
+			focusRowEnd(index - 1);
 			return true;
 		}
 		const previous = lines[index - 1];
@@ -3260,6 +3634,29 @@
 		}
 		const range = editorRange();
 		if (!range) return;
+		if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !primaryModifier) {
+			const direction = event.key === 'ArrowLeft' ? 'left' : 'right';
+			if (!event.altKey) {
+				const alter = event.shiftKey ? 'extend' : 'move';
+				// A plain arrow on a selection moves nowhere: it puts the caret at that end of it.
+				// WebKit can hold a selection of nothing between two nodes, so the ends are compared as points.
+				const ends = selectionEnds();
+				const dropped = !event.shiftKey && !!ends && comparePoints(ends.anchor, ends.focus) !== 0;
+				const selection = window.getSelection();
+				const from =
+					event.shiftKey && direction === 'left' && selection?.focusNode
+						? { node: selection.focusNode, offset: selection.focusOffset }
+						: null;
+				// The browser moves the caret once this handler returns.
+				setTimeout(() => {
+					if (from && extendOverCheckbox(from)) return;
+					passCheckboxStops(alter, direction, dropped);
+				});
+			} else if (applePlatform && !event.shiftKey && moveWordOutOfRow(direction)) {
+				event.preventDefault();
+				return;
+			}
+		}
 		if ((event.key === 'Home' || event.key === 'End') && !event.altKey && !primaryModifier) {
 			event.preventDefault();
 			const ends = selectionEnds() ?? { anchor: range.start, focus: range.start };
@@ -3306,6 +3703,7 @@
 		if (
 			event.key === 'Backspace' &&
 			range.collapsed &&
+			!holdsNothingDrawn(range) &&
 			range.start.offset === 0 &&
 			(range.start.line > 0 || lines[0]?.isCheck || lines[0]?.isBullet)
 		) {
@@ -3592,20 +3990,20 @@
 		style={tableSeparator ? 'display:none' : rowStyle(line)}
 	>
 		{#if line.isCheck}
-			<button
-				type="button"
+			<!-- A form control holds no caret position, so a point over the box is the row's start. -->
+			<input
+				type="checkbox"
 				contenteditable="false"
 				data-checklist-toggle
 				disabled={readOnly}
+				checked={line.checked}
 				class={[check.root, editor.check]}
 				onpointerdown={keepEditorFocus}
 				onpointerup={(event) => toggleCheckOnRelease(line.id, event)}
 				ontouchend={(event) => event.cancelable && event.preventDefault()}
 				onclick={(event) => toggleCheck(line.id, event)}
-				role="checkbox"
 				aria-label={line.indent > 0 ? 'Toggle sub-task' : 'Toggle item'}
-				aria-checked={line.checked}
-			></button>
+			/>
 		{:else if line.isBullet}
 			<span contenteditable="false" class={editor.bullet} aria-hidden="true">•</span>
 		{/if}

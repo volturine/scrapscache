@@ -38,6 +38,7 @@
 	import { storagePersistenceStore } from '#lib/stores/storagePersistence.svelte.js';
 	import type { NoteColor, NoteImage } from '#lib/types.js';
 	import { plainLine } from '#lib/noteLine.js';
+	import { growWithText, keepOnOneLine, singleLineTitle } from '#lib/titleField.js';
 	import { reminderTimeForDay } from '#lib/utils.js';
 	import { AlarmClock, Image, Maximize2, PenLine, SquareCheck } from '@lucide/svelte';
 
@@ -242,10 +243,16 @@
 	}
 
 	function onTitleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey) {
+		if (event.key === 'Enter') {
 			event.preventDefault();
 			bodyEditor?.focusDefault();
 		}
+	}
+
+	function onTitleInput(event: Event & { currentTarget: HTMLTextAreaElement }) {
+		title = keepOnOneLine(event.currentTarget);
+		titleEdited = true;
+		scheduleCommit();
 	}
 
 	/** On an empty note a pasted markdown heading becomes the title, as in the editor. */
@@ -276,10 +283,11 @@
 		if (!titleInput || !text) return;
 		const start = titleInput.selectionStart ?? title.length;
 		const end = titleInput.selectionEnd ?? start;
-		title = `${title.slice(0, start)}${text}${title.slice(end)}`;
+		const line = singleLineTitle(text);
+		title = `${title.slice(0, start)}${line}${title.slice(end)}`;
 		titleEdited = true;
 		scheduleCommit();
-		const caret = start + text.length;
+		const caret = start + line.length;
 		void tick().then(() => titleInput?.setSelectionRange(caret, caret));
 	}
 
@@ -473,10 +481,8 @@
 				placeholder="Title"
 				rows="1"
 				bind:value={title}
-				oninput={() => {
-					titleEdited = true;
-					scheduleCommit();
-				}}
+				use:growWithText={title}
+				oninput={onTitleInput}
 				onkeydown={onTitleKeydown}
 				onpaste={onTitlePaste}></textarea>
 			<div class={styles.body}>

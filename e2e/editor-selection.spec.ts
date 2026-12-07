@@ -1,0 +1,103 @@
+import { expect, test, type Page } from '@playwright/test';
+import { composer, composerPrompt, openEmptyApp } from './app';
+
+type Point = { line: number; offset: number | null } | null;
+
+/**
+ * Where the selection's ends are: the row, and the offset in that row's text. The
+ * offset is null for a position beside the text, such as either side of a checkbox.
+ */
+function selectionEnds(page: Page): Promise<{ anchor: Point; focus: Point }> {
+	return page.evaluate(() => {
+		const point = (node: Node | null, offset: number) => {
+			const element = node instanceof Element ? node : node?.parentElement;
+			const row = element?.closest('[data-editor-line]');
+			if (!node || !row) return null;
+			const line = Number(row.getAttribute('data-editor-line'));
+			const text = element?.closest('[data-line-text]');
+			if (!text) return { line, offset: null };
+			const before = document.createRange();
+			before.selectNodeContents(text);
+			before.setEnd(node, offset);
+			return { line, offset: before.toString().replaceAll('​', '').length };
+		};
+		const selection = window.getSelection()!;
+		return {
+			anchor: point(selection.anchorNode, selection.anchorOffset),
+			focus: point(selection.focusNode, selection.focusOffset)
+		};
+	});
+}
+
+/** A plain line and three tasks in the open composer, the caret at the end of the last. */
+async function openChecklist(page: Page): Promise<void> {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await body.click();
+	// Enter in a task starts the next one.
+	await body.pressSequentially('plain\n[ ] one\ntwo\nthree');
+	await expect(composer(page).getByRole('checkbox', { name: 'Toggle item' })).toHaveCount(3);
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 3, offset: 5 });
+}
+
+test("ArrowLeft at a task's text start reaches the row above in one press", async ({ page }) => {
+	await openChecklist(page);
+	await page.keyboard.press('Home');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 3, offset: 0 });
+
+	await page.keyboard.press('ArrowLeft');
+
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 2, offset: 3 });
+});
+
+test("ArrowRight at a row's end reaches the next task's text in one press", async ({ page }) => {
+	await openChecklist(page);
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('End');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 2, offset: 3 });
+
+	await page.keyboard.press('ArrowRight');
+
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 3, offset: 0 });
+});
+
+test('Shift+ArrowLeft across a task boundary selects the line break in one press', async ({
+	page
+}) => {
+	await openChecklist(page);
+	await page.keyboard.press('Home');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 3, offset: 0 });
+
+	await page.keyboard.press('Shift+ArrowLeft');
+
+	await expect
+		.poll(() => selectionEnds(page))
+		.toEqual({ anchor: { line: 3, offset: 0 }, focus: { line: 2, offset: 3 } });
+});
+
+test('Shift+ArrowLeft takes a selection back across a task boundary, a step a press', async ({
+	page
+}) => {
+	await openChecklist(page);
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('End');
+	const end = { line: 2, offset: 3 };
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual(end);
+	// Each press is the browser's move and then the editor's: the next one waits for both.
+	const steps = [
+		['Shift+ArrowRight', 0],
+		['Shift+ArrowRight', 1],
+		['Shift+ArrowLeft', 0]
+	] as const;
+	for (const [key, offset] of steps) {
+		await page.keyboard.press(key);
+		await expect
+			.poll(() => selectionEnds(page))
+			.toEqual({ anchor: end, focus: { line: 3, offset } });
+	}
+
+	await page.keyboard.press('Shift+ArrowLeft');
+
+	await expect.poll(() => selectionEnds(page)).toEqual({ anchor: end, focus: end });
+});

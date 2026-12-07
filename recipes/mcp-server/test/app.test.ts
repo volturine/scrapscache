@@ -217,6 +217,7 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 		expect(toolNames).toContain('search_notes');
 		expect(toolNames).toContain('create_note');
 		expect(toolNames).toContain('open_note');
+		expect(toolNames).toContain('open_secret_note');
 		expect(toolNames).not.toContain('read_note');
 		expect(toolNames).not.toContain('list_recent_notes');
 		expect(toolNames).toContain('update_note');

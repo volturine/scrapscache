@@ -104,6 +104,29 @@ function caretAt(container: HTMLElement, line: number, offset: number) {
 	throw new Error(`Offset ${offset} is outside editor line ${line}`);
 }
 
+type RowOffset = [line: number, offset: number];
+
+/** Select from one row offset to another, as a drag or Shift+Arrow leaves the selection. */
+function selectBetween(container: HTMLElement, from: RowOffset, to: RowOffset) {
+	const selection = window.getSelection()!;
+	caretAt(container, ...from);
+	const anchor = { node: selection.focusNode!, offset: selection.focusOffset };
+	caretAt(container, ...to);
+	selection.setBaseAndExtent(
+		anchor.node,
+		anchor.offset,
+		selection.focusNode!,
+		selection.focusOffset
+	);
+}
+
+/** The caret as `line:offset` in the note's own text. */
+function caretPoint(container: HTMLElement): string {
+	const line = selectionLine();
+	const text = container.querySelector(`[data-editor-line="${line}"] [data-line-text]`);
+	return text ? `${line}:${rawCaretText(text).replaceAll('​', '').length}` : 'none';
+}
+
 /** Put the caret on a row as a person would; the task focus follows it. */
 function showTask(container: HTMLElement, line: number, offset = 0) {
 	(container.querySelector('[data-body-editor]') as HTMLElement).focus();
@@ -231,9 +254,9 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('toggles a checklist item without moving focus from the editor', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
+		const { component, container } = render(BodyEditor, { props: { body: '[ ] Task' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLButtonElement;
+		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		editor.focus();
 
 		const pointerDown = new Event('pointerdown', { bubbles: true, cancelable: true });
@@ -242,17 +265,25 @@ describe('BodyEditor native editing', () => {
 
 		expect(pointerDown.defaultPrevented).toBe(true);
 		expect(document.activeElement).toBe(editor);
-		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		// A clicked box checks itself; only the note's own text shows the editor took the toggle.
+		expect(component.syncBodyNow()).toBe('[x] Task');
+		expect(toggle.checked).toBe(true);
 	});
 
 	it('exposes each toggle as a checkbox with its state', () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] Open\n[x] Done' } });
-		const [open, done] = Array.from(container.querySelectorAll('[data-checklist-toggle]'));
+		const [open, done] = Array.from(
+			container.querySelectorAll<HTMLInputElement>('[data-checklist-toggle]')
+		);
 
-		expect(open.getAttribute('role')).toBe('checkbox');
-		expect(open.getAttribute('aria-checked')).toBe('false');
-		expect(open.hasAttribute('aria-pressed')).toBe(false);
-		expect(done.getAttribute('aria-checked')).toBe('true');
+		// The native control carries the role and the state itself.
+		expect(open).toBeInstanceOf(HTMLInputElement);
+		expect(open.type).toBe('checkbox');
+		expect(open.checked).toBe(false);
+		expect(done.checked).toBe(true);
+		expect(open.hasAttribute('role')).toBe(false);
+		expect(open.hasAttribute('aria-checked')).toBe(false);
+		expect(open.getAttribute('aria-label')).toBe('Toggle item');
 	});
 
 	it('toggles a checklist item clicked in the first moments of the page', async () => {
@@ -260,22 +291,12 @@ describe('BodyEditor native editing', () => {
 		const now = vi.spyOn(performance, 'now').mockReturnValue(120);
 		try {
 			const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
-			const toggle = container.querySelector('[data-checklist-toggle]') as HTMLButtonElement;
+			const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 			await fireEvent.click(toggle);
-			expect(toggle.getAttribute('aria-checked')).toBe('true');
+			expect(toggle.checked).toBe(true);
 		} finally {
 			now.mockRestore();
 		}
-	});
-
-	it('keeps a checked box empty so selecting the row above stops at its end', () => {
-		// WebKit extends a row selection over inline content in the next row's
-		// checkbox, so the check mark has to be painted rather than a child node.
-		const { container } = render(BodyEditor, { props: { body: '[ ] First\n[x] Done' } });
-		const toggles = container.querySelectorAll('[data-checklist-toggle]');
-
-		expect(toggles[1].getAttribute('aria-checked')).toBe('true');
-		expect(toggles[1].childNodes).toHaveLength(0);
 	});
 
 	it('keeps the word on a double click and selects the whole task on a third', async () => {
@@ -339,7 +360,7 @@ describe('BodyEditor native editing', () => {
 	it('toggles a checkbox on touch release without focusing the editor', async () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLButtonElement;
+		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		const pointer = (type: string) => {
 			const event = new MouseEvent(type, { bubbles: true, cancelable: true });
 			Object.defineProperties(event, {
@@ -359,12 +380,12 @@ describe('BodyEditor native editing', () => {
 
 		expect(touchEnd.defaultPrevented).toBe(true);
 		expect(document.activeElement).not.toBe(editor);
-		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		expect(toggle.checked).toBe(true);
 	});
 
 	it('does not focus a task when a checkbox touch ends over its label', () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
-		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLButtonElement;
+		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		const label = container.querySelector('[data-line-text]') as HTMLElement;
 		const pointer = (type: string, target: Element) => {
 			const event = new MouseEvent(type, { bubbles: true, cancelable: true });
@@ -380,6 +401,370 @@ describe('BodyEditor native editing', () => {
 		label.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 
 		expect(container.querySelector('[data-focus-group]')).toBeNull();
+	});
+
+	it('does not read a checkbox toggle as typing', async () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] Task\nplain' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
+		caretAt(container, 1, 2);
+		await fireEvent.compositionStart(editor);
+
+		// A toggled checkbox reports its own change, which bubbles to the editing host.
+		toggle.dispatchEvent(new Event('input', { bubbles: true }));
+		await tick();
+
+		expect(container.querySelector('[data-composing]')).not.toBeNull();
+		expect(lineTexts(container)).toEqual(['Task', 'plain']);
+	});
+
+	it("checks the boxes of a parent's sub-tasks with it", async () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] Parent\n  [ ] Child' } });
+		const toggles = container.querySelectorAll<HTMLInputElement>('[data-checklist-toggle]');
+
+		await fireEvent.click(toggles[0]);
+
+		expect([...toggles].map((toggle) => toggle.checked)).toEqual([true, true]);
+	});
+
+	describe('a selection boundary beside a checkbox', () => {
+		const tasks = '[ ] zero\n[ ] one\n[ ] two\n[ ] three\n[ ] four';
+
+		function copied(container: HTMLElement): string {
+			const setData = vi.fn();
+			const copy = new Event('copy', { bubbles: true, cancelable: true });
+			Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+			container.querySelector('[data-body-editor]')!.dispatchEvent(copy);
+			return setData.mock.calls.find(([type]) => type === 'text/plain')?.[1] ?? '';
+		}
+
+		it('covers the row when the selection starts there', () => {
+			const { container } = render(BodyEditor, { props: { body: tasks } });
+			const rows = container.querySelectorAll('[data-task-row]');
+			const texts = container.querySelectorAll('[data-line-text]');
+
+			window.getSelection()?.setBaseAndExtent(rows[2], 0, textNode(texts[4]), 3);
+
+			expect(copied(container)).toBe('[ ] two\n[ ] three\nfou');
+		});
+
+		it('stops before the row when the selection ends there', () => {
+			const { container } = render(BodyEditor, { props: { body: tasks } });
+			const rows = container.querySelectorAll('[data-task-row]');
+			const texts = container.querySelectorAll('[data-line-text]');
+
+			window.getSelection()?.setBaseAndExtent(textNode(texts[0]), 2, rows[2], 0);
+
+			expect(copied(container)).toBe('ro\n[ ] one');
+		});
+	});
+
+	describe('a horizontal arrow beside a checkbox', () => {
+		/** jsdom has no Selection.modify; each call plays the browser's next caret move. */
+		function scriptModify(...moves: Array<(selection: Selection, alter: string) => void>) {
+			const modify = vi.fn<Selection['modify']>(function (this: Selection, alter) {
+				moves.shift()?.(this, alter ?? 'move');
+			});
+			Selection.prototype.modify = modify;
+			return modify;
+		}
+
+		function place(selection: Selection, alter: string, node: Node, offset: number) {
+			if (alter === 'extend') selection.extend(node, offset);
+			else selection.collapse(node, offset);
+		}
+
+		/** The key, the browser's own move that follows it, and the editor's turn after that. */
+		async function arrow(
+			editor: HTMLElement,
+			init: KeyboardEventInit,
+			browserMove: (selection: Selection) => void
+		) {
+			await fireEvent.keyDown(editor, init);
+			browserMove(window.getSelection()!);
+			await new Promise((resolve) => setTimeout(resolve));
+		}
+
+		afterEach(() => {
+			delete (Selection.prototype as Partial<Selection>).modify;
+		});
+
+		it('passes the stops on either side of the box', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const rows = container.querySelectorAll('[data-task-row]');
+			const above = textNode(container.querySelectorAll('[data-line-text]')[0]);
+			const modify = scriptModify(
+				(selection, alter) => place(selection, alter, rows[1], 0),
+				(selection, alter) => place(selection, alter, above, 3)
+			);
+			caretAt(container, 1, 0);
+
+			await arrow(editor, { key: 'ArrowLeft' }, (selection) => selection.collapse(rows[1], 1));
+
+			expect(modify.mock.calls).toEqual([
+				['move', 'left', 'character'],
+				['move', 'left', 'character']
+			]);
+			const selection = window.getSelection()!;
+			expect(selection.isCollapsed).toBe(true);
+			expect(selection.focusNode).toBe(above);
+			expect(selection.focusOffset).toBe(3);
+		});
+
+		it('keeps the selection while Shift passes the stops', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const rows = container.querySelectorAll('[data-task-row]');
+			const [above, below] = [...container.querySelectorAll('[data-line-text]')].map(textNode);
+			const modify = scriptModify(
+				(selection, alter) => place(selection, alter, rows[1], 0),
+				(selection, alter) => place(selection, alter, above, 3)
+			);
+			window.getSelection()!.setBaseAndExtent(below, 2, below, 0);
+
+			await arrow(editor, { key: 'ArrowLeft', shiftKey: true }, (selection) =>
+				selection.extend(rows[1], 1)
+			);
+
+			expect(modify.mock.calls).toEqual([
+				['extend', 'left', 'character'],
+				['extend', 'left', 'character']
+			]);
+			const selection = window.getSelection()!;
+			expect(selection.anchorNode).toBe(below);
+			expect(selection.anchorOffset).toBe(2);
+			expect(selection.focusNode).toBe(above);
+			expect(selection.focusOffset).toBe(3);
+		});
+
+		it('returns the caret to the text of a first task with nothing before it', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const rows = container.querySelectorAll('[data-task-row]');
+			// The browser has nowhere further to go.
+			const modify = scriptModify();
+			caretAt(container, 0, 0);
+
+			await arrow(editor, { key: 'ArrowLeft' }, (selection) => selection.collapse(rows[0], 1));
+
+			expect(modify).toHaveBeenCalledTimes(2);
+			const selection = window.getSelection()!;
+			expect(selection.isCollapsed).toBe(true);
+			expect(selection.anchorNode).toBe(textNode(rows[0].querySelector('[data-line-text]')!));
+			expect(selection.anchorOffset).toBe(0);
+		});
+
+		it('only drops a selection, leaving the caret in the row the selection started at', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two\n[ ] three' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const rows = container.querySelectorAll('[data-task-row]');
+			const texts = [...container.querySelectorAll('[data-line-text]')].map(textNode);
+			// A further move would carry the caret onto the row above.
+			const modify = scriptModify((selection) => selection.collapse(texts[0], 3));
+			// A drag up from "three" that ended over the box of "two".
+			window.getSelection()!.setBaseAndExtent(texts[2], 3, rows[1], 0);
+
+			await arrow(editor, { key: 'ArrowLeft' }, (selection) => selection.collapse(rows[1], 0));
+
+			expect(modify).not.toHaveBeenCalled();
+			const selection = window.getSelection()!;
+			expect(selection.isCollapsed).toBe(true);
+			expect(selection.focusNode).toBe(texts[1]);
+			expect(selection.focusOffset).toBe(0);
+		});
+
+		it('moves on from a selection that holds nothing, though its ends are different nodes', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const rows = container.querySelectorAll('[data-task-row]');
+			const spans = container.querySelectorAll('[data-line-text]');
+			const above = textNode(spans[0]);
+			const modify = scriptModify(
+				(selection, alter) => place(selection, alter, rows[1], 0),
+				(selection, alter) => place(selection, alter, above, 3)
+			);
+			// WebKit after Shift+ArrowLeft, Shift+ArrowRight at a task's start.
+			window.getSelection()!.setBaseAndExtent(spans[1], 0, textNode(spans[1]), 0);
+			expect(window.getSelection()!.isCollapsed).toBe(false);
+
+			await arrow(editor, { key: 'ArrowLeft' }, (selection) => selection.collapse(rows[1], 1));
+
+			expect(modify).toHaveBeenCalledTimes(2);
+			const selection = window.getSelection()!;
+			expect(selection.isCollapsed).toBe(true);
+			expect(selection.focusNode).toBe(above);
+			expect(selection.focusOffset).toBe(3);
+		});
+
+		describe('Shift+ArrowLeft the browser does not act on', () => {
+			const body = 'plain\n[ ] one\n[ ] two\n[ ] three';
+
+			it("takes a selection back from a task's text start to the end of the row above", async () => {
+				const { container } = render(BodyEditor, { props: { body } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const spans = container.querySelectorAll('[data-line-text]');
+				const [, one, two] = [...spans].map(textNode);
+				const modify = scriptModify();
+				// Chromium after Shift+ArrowRight from inside "one", up to the start of "three".
+				window.getSelection()!.setBaseAndExtent(one, 2, spans[3], 0);
+
+				await arrow(editor, { key: 'ArrowLeft', shiftKey: true }, () => {});
+
+				expect(modify).not.toHaveBeenCalled();
+				const selection = window.getSelection()!;
+				expect([selection.anchorNode, selection.anchorOffset]).toEqual([one, 2]);
+				expect([selection.focusNode, selection.focusOffset]).toEqual([two, 3]);
+			});
+
+			it('returns to a caret when the selection held only that line break', async () => {
+				const { container } = render(BodyEditor, { props: { body } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const spans = container.querySelectorAll('[data-line-text]');
+				const two = textNode(spans[2]);
+				scriptModify();
+				window.getSelection()!.setBaseAndExtent(two, 3, spans[3], 0);
+
+				await arrow(editor, { key: 'ArrowLeft', shiftKey: true }, () => {});
+
+				const selection = window.getSelection()!;
+				expect(selection.isCollapsed).toBe(true);
+				expect([selection.focusNode, selection.focusOffset]).toEqual([two, 3]);
+			});
+
+			it('steps over a hidden fence to the code above the task', async () => {
+				const { container } = render(BodyEditor, {
+					props: { body: 'plain\n```\ncode\n```\n[ ] task' }
+				});
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				scriptModify();
+				selectBetween(container, [0, 2], [4, 0]);
+
+				await arrow(editor, { key: 'ArrowLeft', shiftKey: true }, () => {});
+
+				const selection = window.getSelection()!;
+				const code = container.querySelector('[data-editor-line="2"] [data-line-text]')!;
+				const toFocus = document.createRange();
+				toFocus.selectNodeContents(code);
+				toFocus.setEnd(selection.focusNode!, selection.focusOffset);
+				expect(toFocus.toString()).toBe('code');
+				expect(selection.anchorNode).toBe(textNode(container.querySelector('[data-line-text]')!));
+				expect(selection.anchorOffset).toBe(2);
+			});
+
+			it('leaves a step the browser took alone', async () => {
+				const { container } = render(BodyEditor, { props: { body } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const spans = container.querySelectorAll('[data-line-text]');
+				const [, , two, three] = [...spans].map(textNode);
+				scriptModify();
+				window.getSelection()!.setBaseAndExtent(two, 3, three, 1);
+
+				await arrow(editor, { key: 'ArrowLeft', shiftKey: true }, (selection) =>
+					selection.extend(three, 0)
+				);
+
+				const selection = window.getSelection()!;
+				expect([selection.anchorNode, selection.anchorOffset]).toEqual([two, 3]);
+				expect([selection.focusNode, selection.focusOffset]).toEqual([three, 0]);
+			});
+
+			it.each([
+				['ArrowRight', 'ArrowRight', 2],
+				['the first row of the note', 'ArrowLeft', 0]
+			])('has nowhere to take the selection for %s', async (_case, key, row) => {
+				const { container } = render(BodyEditor, { props: { body: body.slice('plain\n'.length) } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const spans = container.querySelectorAll('[data-line-text]');
+				scriptModify();
+				window.getSelection()!.setBaseAndExtent(textNode(spans[0]), 2, spans[row], 0);
+
+				await arrow(editor, { key, shiftKey: true }, () => {});
+
+				const selection = window.getSelection()!;
+				expect([selection.anchorNode, selection.anchorOffset]).toEqual([textNode(spans[0]), 2]);
+				expect([selection.focusNode, selection.focusOffset]).toEqual([spans[row], 0]);
+			});
+		});
+
+		it('leaves an arrow that lands in text alone', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const below = textNode(container.querySelectorAll('[data-line-text]')[1]);
+			const modify = scriptModify();
+			caretAt(container, 1, 3);
+
+			await arrow(editor, { key: 'ArrowLeft' }, (selection) => selection.collapse(below, 2));
+
+			expect(modify).not.toHaveBeenCalled();
+			expect(window.getSelection()!.focusNode).toBe(below);
+			expect(window.getSelection()!.focusOffset).toBe(2);
+		});
+
+		describe('Option+Arrow on an Apple keyboard', () => {
+			beforeEach(() => {
+				vi.stubGlobal('navigator', { ...navigator, platform: 'MacIntel' });
+			});
+
+			it('moves by word itself when no word is left in the row', async () => {
+				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const rows = container.querySelectorAll('[data-task-row]');
+				const above = textNode(container.querySelectorAll('[data-line-text]')[0]);
+				// The browser's logical move, which may stop beside the box on its way.
+				const modify = scriptModify((selection) => selection.collapse(rows[0], 1));
+				caretAt(container, 1, 0);
+
+				const allowed = await fireEvent.keyDown(editor, { key: 'ArrowLeft', altKey: true });
+
+				expect(allowed).toBe(false);
+				expect(modify.mock.calls).toEqual([['move', 'backward', 'word']]);
+				expect(window.getSelection()!.focusNode).toBe(above);
+				expect(window.getSelection()!.focusOffset).toBe(0);
+			});
+
+			it('moves forward by word from the end of a row', async () => {
+				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const below = textNode(container.querySelectorAll('[data-line-text]')[1]);
+				const modify = scriptModify((selection) => selection.collapse(below, 5));
+				caretAt(container, 0, 7);
+
+				const allowed = await fireEvent.keyDown(editor, { key: 'ArrowRight', altKey: true });
+
+				expect(allowed).toBe(false);
+				expect(modify.mock.calls).toEqual([['move', 'forward', 'word']]);
+				expect(window.getSelection()!.focusNode).toBe(below);
+				expect(window.getSelection()!.focusOffset).toBe(5);
+			});
+
+			it.each([
+				['a word is left in the row', { key: 'ArrowLeft', altKey: true }, 5],
+				['Shift extends the selection', { key: 'ArrowLeft', altKey: true, shiftKey: true }, 0]
+			])('leaves the move to the browser when %s', async (_case, init, offset) => {
+				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
+				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const modify = scriptModify();
+				caretAt(container, 1, offset);
+
+				const allowed = await fireEvent.keyDown(editor, init);
+
+				expect(allowed).toBe(true);
+				expect(modify).not.toHaveBeenCalled();
+			});
+		});
+
+		it('leaves Alt+Arrow alone where it is not a word move', async () => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const modify = scriptModify();
+			caretAt(container, 1, 0);
+
+			const allowed = await fireEvent.keyDown(editor, { key: 'ArrowLeft', altKey: true });
+
+			expect(allowed).toBe(true);
+			expect(modify).not.toHaveBeenCalled();
+		});
 	});
 
 	it('replaces an empty root task with a focused plain-text line', async () => {
@@ -1782,6 +2167,29 @@ describe('BodyEditor Markdown table editing', () => {
 		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
 	});
 
+	it.each([
+		['a | b', '---|---'],
+		['| a | b |', '|---|---|']
+	])(
+		'adds the first row on Enter after a delimiter row typed by hand under %s',
+		async (header, delimiter) => {
+			const { container } = render(BodyEditor, { props: { body: `${header}\n` } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			caretAt(container, 1, 0);
+
+			// The row is hidden as soon as it reads as a delimiter, and the rest is still typed into it.
+			await typeText(editor, delimiter);
+			expect(lineTexts(container)).toEqual([header, delimiter]);
+
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['| a | b |', '| - | - |', '|   |   |']);
+			expect(caretPoint(container)).toBe('2:2');
+		}
+	);
+
 	it('formats the table and moves between cells with Tab, adding a row at the end', async () => {
 		const source = ['| a | b |', '|---|:-:|', '| long value | x |'].join('\n');
 		const { container } = render(BodyEditor, { props: { body: source } });
@@ -1878,6 +2286,12 @@ function input(editor: HTMLElement, inputType: string, data?: string): InputEven
 
 async function typeText(editor: HTMLElement, text: string) {
 	for (const character of text) input(editor, 'insertText', character);
+	await tick();
+}
+
+/** Backspace as a browser sends it: the key, then the input the editor did not stop. */
+async function pressBackspace(editor: HTMLElement) {
+	if (await fireEvent.keyDown(editor, { key: 'Backspace' })) input(editor, 'deleteContentBackward');
 	await tick();
 }
 
@@ -2335,18 +2749,7 @@ describe('BodyEditor rendered table writing', () => {
 	it('deletes the table when the selection covers it', async () => {
 		const { container } = render(BodyEditor, { props: { body: table.join('\n') + '\nafter' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		caretAt(container, 0, 2);
-		const startNode = window.getSelection()?.focusNode;
-		const startOffset = window.getSelection()?.focusOffset ?? 0;
-		caretAt(container, 2, 2);
-		const endNode = window.getSelection()?.focusNode;
-		const endOffset = window.getSelection()?.focusOffset ?? 0;
-		if (!startNode || !endNode) throw new Error('Expected a table selection');
-		const range = document.createRange();
-		range.setStart(startNode, startOffset);
-		range.setEnd(endNode, endOffset);
-		window.getSelection()?.removeAllRanges();
-		window.getSelection()?.addRange(range);
+		selectBetween(container, [0, 2], [2, '| tea  | 2'.length]);
 
 		input(editor, 'deleteContentBackward');
 		await tick();
@@ -2431,6 +2834,550 @@ describe('BodyEditor rendered table writing', () => {
 		await typeText(editor, 'milk');
 
 		expect(lineTexts(container)[3]).toMatch(/^\| milk +\| +\|$/);
+	});
+
+	const between = ['above', '| a | b |', '| - | - |', '| c | d |', 'below'];
+
+	async function deleteBetween(from: RowOffset, to: RowOffset) {
+		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, from, to);
+		input(editor, 'deleteContentBackward');
+		await tick();
+		return container;
+	}
+
+	it('clears the text of the selected cells and keeps their pipes', async () => {
+		const container = await deleteBetween([1, 2], [1, 7]);
+
+		expect(lineTexts(container)[1]).toBe('|  |  |');
+		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+	});
+
+	it('does not join a paragraph into the header row', async () => {
+		const container = await deleteBetween([0, 2], [1, 3]);
+
+		expect(lineTexts(container).slice(0, 2)).toEqual(['ab', '|  | b |']);
+		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+	});
+
+	it('does not join the last row into the paragraph below', async () => {
+		const container = await deleteBetween([3, 2], [4, 2]);
+
+		expect(lineTexts(container).slice(3)).toEqual(['|  |  |', 'low']);
+		expect(
+			container.querySelectorAll('[data-markdown-editor-table] [data-editor-line]')
+		).toHaveLength(3);
+	});
+
+	it('types into the first cell over a selection that runs from the row above into it', async () => {
+		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, [0, 5], [1, 3]);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container).slice(0, 2)).toEqual(['above', '| X | b |']);
+		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+	});
+
+	it('leaves the caret in a cell, not on the pipes, after such a selection is deleted', async () => {
+		const container = await deleteBetween([0, 5], [1, 3]);
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		expect(lineTexts(container)[1]).toBe('|  | b |');
+		expect(caretPoint(container)).toBe('1:2');
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)[1]).toBe('| X | b |');
+	});
+
+	function cellTexts(container: HTMLElement, line: number): string[] {
+		return [
+			...container.querySelectorAll(`[data-editor-line="${line}"] [data-markdown-table-cell]`)
+		].map((cell) => (cell.textContent ?? '').replaceAll('​', ''));
+	}
+
+	function renderBetween(body = between.join('\n')) {
+		const view = render(BodyEditor, { props: { body } });
+		const editor = view.container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		return { ...view, editor };
+	}
+
+	it('keeps the words apart when a space is typed at the end of a cell', async () => {
+		const { container, editor } = renderBetween();
+		caretAt(container, 3, '| c'.length);
+
+		await typeText(editor, ' x');
+
+		expect(cellTexts(container, 3)).toEqual(['c x', 'd']);
+	});
+
+	it('types words into an empty cell', async () => {
+		const { container, editor } = renderBetween('| a | b |\n| - | - |\n|   |   |');
+		caretAt(container, 2, 2);
+
+		await typeText(editor, 'hello world');
+
+		expect(cellTexts(container, 2)).toEqual(['hello world', '']);
+	});
+
+	it('keeps a space typed over the selected end of a cell', async () => {
+		const { container, editor } = renderBetween('| a | b |\n| - | - |\n| cd | e |');
+		selectBetween(container, [2, '| c'.length], [2, '| cd'.length]);
+
+		await typeText(editor, ' x');
+
+		expect(cellTexts(container, 2)).toEqual(['c x', 'e']);
+	});
+
+	it('keeps typing after text the browser wrote at the end of a cell', async () => {
+		const { container, editor } = renderBetween('| a | b |\n| - | - |\n| cant | d |');
+		caretAt(container, 2, '| cant'.length);
+		const cell = container.querySelector('[data-editor-line="2"] [data-markdown-table-cell]')!;
+		const word = [...cell.childNodes].find((node) => node.textContent === 'cant')!;
+
+		// Autocorrect on iOS rewrites the word itself and reports it afterwards. The caret
+		// it leaves is past the padding and the pipe of the row as it was before.
+		expect(input(editor, 'insertReplacementText').defaultPrevented).toBe(false);
+		word.textContent = 'cannot';
+		select(word, 'cannot'.length);
+		await fireEvent.input(editor, { inputType: 'insertReplacementText' });
+		await tick();
+		await typeText(editor, '!');
+
+		expect(lineTexts(container)[2]).toBe('| cannot! | d |');
+	});
+
+	it('does not join the row above into the header with Delete', async () => {
+		const { container, editor } = renderBetween();
+		caretAt(container, 0, 'above'.length);
+
+		input(editor, 'deleteContentForward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual(between);
+		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+	});
+
+	it('removes an empty row above a table with Delete and puts the caret in the first cell', async () => {
+		const { container, editor } = renderBetween(['', ...between.slice(1)].join('\n'));
+		caretAt(container, 0, 0);
+
+		input(editor, 'deleteContentForward');
+		await tick();
+		expect(lineTexts(container)).toEqual(between.slice(1));
+
+		await typeText(editor, 'X');
+		expect(lineTexts(container)[0]).toBe('| Xa | b |');
+	});
+
+	it('moves into the last cell on Backspace instead of joining the row below onto it', async () => {
+		const { container, editor } = renderBetween();
+		caretAt(container, 4, 0);
+
+		await pressBackspace(editor);
+		expect(lineTexts(container)).toEqual(between);
+		expect(caretPoint(container)).toBe('3:7');
+
+		await typeText(editor, 'Y');
+		expect(lineTexts(container)[3]).toBe('| c | dY |');
+	});
+
+	it.each([
+		['row', ''],
+		['task', '[ ] ']
+	])(
+		'removes an empty %s below a table with Backspace and puts the caret in the last cell',
+		async (_kind, row) => {
+			const { container, editor } = renderBetween([...between.slice(0, 4), row].join('\n'));
+			caretAt(container, 4, 0);
+
+			await pressBackspace(editor);
+			expect(lineTexts(container)).toEqual(between.slice(0, 4));
+			expect(caretPoint(container)).toBe('3:7');
+
+			await typeText(editor, 'Y');
+			expect(lineTexts(container)[3]).toBe('| c | dY |');
+		}
+	);
+
+	it('puts the caret in the code below when the table above it is removed', async () => {
+		const { container, editor } = renderBetween('| a | b |\n| - | - |\n```\ncode\n```');
+		caretAt(container, 0, 2);
+
+		await pressBackspace(editor);
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)).toEqual(['```', 'Xcode', '```']);
+	});
+
+	const wide = ['above', '| one | two |', '| --- | --- |', '| three | four |', 'below'];
+
+	it('clears only the selected cell text from the middle of the header to the middle of the last row', async () => {
+		const { container, editor } = renderBetween(wide.join('\n'));
+		selectBetween(container, [1, '| o'.length], [3, '| thr'.length]);
+
+		input(editor, 'deleteContentBackward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual([
+			'above',
+			'| o |  |',
+			'| --- | --- |',
+			'| ee | four |',
+			'below'
+		]);
+		expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+	});
+
+	it('cuts only the selected cell text from the middle of the header to the middle of the last row', async () => {
+		const { container, editor } = renderBetween(wide.join('\n'));
+		selectBetween(container, [1, '| o'.length], [3, '| thr'.length]);
+		const setData = vi.fn();
+		const cut = new Event('cut', { bubbles: true, cancelable: true });
+		Object.defineProperty(cut, 'clipboardData', { value: { setData } });
+
+		editor.dispatchEvent(cut);
+		await tick();
+
+		expect(setData).toHaveBeenCalledWith('text/plain', 'ne\ttwo\nthr');
+		expect(lineTexts(container)).toEqual([
+			'above',
+			'| o |  |',
+			'| --- | --- |',
+			'| ee | four |',
+			'below'
+		]);
+	});
+
+	it('removes the table selected from the start of its first cell to the end of its last', async () => {
+		const { container, editor } = renderBetween(wide.join('\n'));
+		selectBetween(container, [1, 2], [3, '| three | four'.length]);
+
+		input(editor, 'deleteContentBackward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual(['above', 'below']);
+	});
+
+	it.each([
+		['the key', (editor: HTMLElement) => fireEvent.keyDown(editor, { key: 'Enter' })],
+		['a soft keyboard', (editor: HTMLElement) => input(editor, 'insertParagraph')]
+	])(
+		'adds a row, never splitting one, on Enter from %s over part of a cell',
+		async (_path, enter) => {
+			const { container, editor } = renderBetween(wide.join('\n'));
+			selectBetween(container, [3, '| t'.length], [3, '| thr'.length]);
+
+			await enter(editor);
+			await tick();
+
+			expect(lineTexts(container)).toEqual([
+				'above',
+				'| one | two  |',
+				'| --- | ---- |',
+				'| tee | four |',
+				'|     |      |',
+				'below'
+			]);
+			expect(
+				container.querySelectorAll('[data-markdown-editor-table] [data-editor-line]')
+			).toHaveLength(4);
+			expect(caretPoint(container)).toBe('4:2');
+		}
+	);
+
+	it('removes the table when a selection from outside covers every row', async () => {
+		const container = await deleteBetween([0, 2], [4, 2]);
+
+		expect(lineTexts(container)).toEqual(['ablow']);
+	});
+
+	it('puts text typed over a selected table in the table’s place', async () => {
+		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, [1, 2], [3, 7]);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)).toEqual(['above', 'X', 'below']);
+	});
+
+	it('puts text typed over a selected table that ends the note in the table’s place', async () => {
+		const { container } = render(BodyEditor, { props: { body: between.slice(0, 4).join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, [1, 2], [3, 7]);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)).toEqual(['above', 'X']);
+	});
+
+	it('copies the cells of a partial selection with tabs between them', async () => {
+		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		selectBetween(container, [1, 2], [1, 7]);
+		const setData = vi.fn();
+		const copy = new Event('copy', { bubbles: true, cancelable: true });
+		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+
+		editor.dispatchEvent(copy);
+
+		expect(setData).toHaveBeenCalledWith('text/plain', 'a\tb');
+	});
+
+	it('does not indent table rows a selection reaches into', async () => {
+		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		selectBetween(container, [0, 2], [3, 3]);
+
+		await fireEvent.keyDown(editor, { key: 'Tab' });
+		await tick();
+
+		expect(lineTexts(container)).toEqual(['  above', ...between.slice(1)]);
+	});
+
+	describe('a table whose last row is a lone pipe', () => {
+		const lonePipe = ['| a | b |', '| - | - |', '| c | d |', '|'];
+
+		it('clears a selected cell', async () => {
+			const { container, editor } = renderBetween(lonePipe.join('\n'));
+			selectBetween(container, [0, 2], [0, 3]);
+
+			input(editor, 'deleteContentBackward');
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['|  | b |', ...lonePipe.slice(1)]);
+			expect(caretPoint(container)).toBe('0:2');
+		});
+
+		it('types over a selected cell', async () => {
+			const { container, editor } = renderBetween(lonePipe.join('\n'));
+			selectBetween(container, [0, 2], [0, 3]);
+
+			await typeText(editor, 'Z');
+
+			expect(lineTexts(container)).toEqual(['| Z | b |', ...lonePipe.slice(1)]);
+			expect(caretPoint(container)).toBe('0:3');
+		});
+
+		it.each(['copy', 'cut'] as const)('takes a selected cell on %s', async (type) => {
+			const { container, editor } = renderBetween(lonePipe.join('\n'));
+			selectBetween(container, [0, 2], [0, 3]);
+			const setData = vi.fn();
+			const event = new Event(type, { bubbles: true, cancelable: true });
+			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+
+			editor.dispatchEvent(event);
+			await tick();
+
+			expect(setData).toHaveBeenCalledWith('text/plain', 'a');
+			expect(event.defaultPrevented).toBe(true);
+			expect(lineTexts(container)[0]).toBe(type === 'cut' ? '|  | b |' : '| a | b |');
+		});
+
+		it('goes whole with a selection that reaches the end of that row', async () => {
+			const { container, editor } = renderBetween(['x', ...lonePipe].join('\n'));
+			selectBetween(container, [0, 0], [4, 1]);
+
+			input(editor, 'deleteContentBackward');
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['']);
+		});
+	});
+
+	describe('a table of one cell', () => {
+		const single = ['x', '| Name |', '| ---- |', ''];
+
+		it('keeps the table when the text of the cell is typed over', async () => {
+			const { container, editor } = renderBetween(single.join('\n'));
+			selectBetween(container, [1, 2], [1, 6]);
+
+			await typeText(editor, 'Z');
+
+			expect(lineTexts(container)).toEqual(['x', '| Z |', '| ---- |', '']);
+			expect(caretPoint(container)).toBe('1:3');
+			expect(container.querySelector('[data-markdown-editor-table]')).not.toBeNull();
+		});
+
+		it('keeps the table when the text of the cell is deleted', async () => {
+			const { container, editor } = renderBetween(single.join('\n'));
+			selectBetween(container, [1, 2], [1, 6]);
+
+			input(editor, 'deleteContentBackward');
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['x', '|  |', '| ---- |', '']);
+			expect(caretPoint(container)).toBe('1:2');
+		});
+
+		it('types over the cell that Shift+Tab selects', async () => {
+			const { container, editor } = renderBetween(single.join('\n'));
+			caretAt(container, 1, 4);
+
+			await fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
+			await typeText(editor, 'Z');
+
+			expect(lineTexts(container)).toEqual(['x', '| Z |', '| ---- |', '']);
+		});
+
+		it('goes whole with a selection that starts on the row above', async () => {
+			const { container, editor } = renderBetween(single.join('\n'));
+			selectBetween(container, [0, 0], [1, 6]);
+
+			await typeText(editor, 'Z');
+
+			expect(lineTexts(container)).toEqual(['Z', '']);
+		});
+	});
+
+	describe('Enter over the whole row above a block', () => {
+		const enters = [
+			['the key', (editor: HTMLElement) => fireEvent.keyDown(editor, { key: 'Enter' })],
+			['a soft keyboard', (editor: HTMLElement) => input(editor, 'insertParagraph')]
+		] as const;
+
+		it.each(enters)('leaves an empty row above a table, from %s', async (_path, enter) => {
+			const { container, editor } = renderBetween(wide.join('\n'));
+			selectBetween(container, [0, 0], [0, 5]);
+
+			await enter(editor);
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['', ...wide.slice(1)]);
+			expect(caretPoint(container)).toBe('1:2');
+		});
+
+		it.each(enters)('leaves an empty row above a code block, from %s', async (_path, enter) => {
+			const code = ['above', '```js', 'const a = 1;', '```', 'below'];
+			const { container, editor } = renderBetween(code.join('\n'));
+			selectBetween(container, [0, 0], [0, 5]);
+
+			await enter(editor);
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['', ...code.slice(1)]);
+			expect(caretPoint(container)).toBe('2:0');
+		});
+
+		it('leaves one plain row for several rows, a task among them', async () => {
+			const { container, editor } = renderBetween(['top', '[ ] task', ...wide.slice(1)].join('\n'));
+			selectBetween(container, [0, 0], [1, 4]);
+
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['', ...wide.slice(1)]);
+			expect(container.querySelector('[data-task-row]')).toBeNull();
+			expect(caretPoint(container)).toBe('1:2');
+		});
+
+		it('leaves one empty row for a table taken whole from its first cell to its last', async () => {
+			const code = ['```js', 'const a = 1;', '```', 'below'];
+			const { container, editor } = renderBetween([...wide.slice(1, 4), ...code].join('\n'));
+			selectBetween(container, [0, '| '.length], [2, '| three | four'.length]);
+
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['', ...code]);
+			expect(caretPoint(container)).toBe('2:0');
+		});
+
+		it('breaks a row that only looks like a table header, not into a table', async () => {
+			const { container, editor } = renderBetween('| a | b |x\nbelow');
+			selectBetween(container, [0, '| a | b |'.length], [0, '| a | b |x'.length]);
+
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['| a | b |', '', 'below']);
+			expect(caretPoint(container)).toBe('1:0');
+		});
+
+		it('breaks the line as before above a paragraph', async () => {
+			const { container, editor } = renderBetween('above\nnext\nbelow');
+			selectBetween(container, [0, 0], [0, 5]);
+
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await tick();
+
+			expect(lineTexts(container)).toEqual(['', 'next', 'below']);
+			expect(caretPoint(container)).toBe('1:0');
+		});
+	});
+
+	const escaped = ['| a\\|b | c |', '| --- | --- |', '| d | e |'];
+
+	it('deletes an escaped pipe with its hidden backslash, backward and forward', async () => {
+		const backward = render(BodyEditor, { props: { body: escaped.join('\n') } });
+		caretAt(backward.container, 0, '| a\\|'.length);
+		input(
+			backward.container.querySelector('[data-body-editor]') as HTMLElement,
+			'deleteContentBackward'
+		);
+		await tick();
+		expect(lineTexts(backward.container)[0]).toBe('| ab | c |');
+		backward.unmount();
+
+		const forward = render(BodyEditor, { props: { body: escaped.join('\n') } });
+		caretAt(forward.container, 0, '| a'.length);
+		input(
+			forward.container.querySelector('[data-body-editor]') as HTMLElement,
+			'deleteContentForward'
+		);
+		await tick();
+		expect(lineTexts(forward.container)[0]).toBe('| ab | c |');
+	});
+
+	it('types before an escaped pipe, never between the pipe and its backslash', async () => {
+		const { container } = render(BodyEditor, { props: { body: escaped.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		// After the hidden backslash: where a click just before the drawn pipe puts the caret.
+		caretAt(container, 0, '| a\\'.length);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)[0]).toBe('| aX\\|b | c |');
+	});
+
+	it('types after two backslashes that end a cell, which escape each other and not the pipe', async () => {
+		const row = '| a\\\\| b |';
+		const { container, editor } = renderBetween(['| h | i |', '| - | - |', row].join('\n'));
+		expect(cellTexts(container, 2)).toEqual(['a\\\\', 'b']);
+		caretAt(container, 2, '| a\\\\'.length);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)[2]).toBe('| a\\\\X| b |');
+		expect(cellTexts(container, 2)).toEqual(['a\\\\X', 'b']);
+	});
+
+	it('draws and deletes a pipe in code without the backslash pair before it', async () => {
+		const row = '| `a\\\\|b` | c |';
+		const backward = renderBetween(['| h | i |', '| - | - |', row].join('\n'));
+		const hidden = backward.container.querySelectorAll(
+			'[data-editor-line="2"] [data-markdown-table-cell] .markdown-token-marker-hidden'
+		);
+		expect([...hidden].map((part) => part.textContent)).not.toContain('\\');
+		caretAt(backward.container, 2, '| `a\\\\|'.length);
+		input(backward.editor, 'deleteContentBackward');
+		await tick();
+		expect(lineTexts(backward.container)[2]).toBe('| `a\\\\b` | c |');
+		backward.unmount();
+
+		const forward = renderBetween(['| h | i |', '| - | - |', row].join('\n'));
+		caretAt(forward.container, 2, '| `a\\'.length);
+		input(forward.editor, 'deleteContentForward');
+		await tick();
+		expect(lineTexts(forward.container)[2]).toBe('| `a\\|b` | c |');
 	});
 });
 
@@ -2632,6 +3579,472 @@ describe('BodyEditor code block writing', () => {
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['before', '```', 'code', '```']);
+	});
+
+	const fenced = ['above', '```js', 'const a = 1;', 'const b = 2;', '```', 'below', 'last'];
+
+	function renderFenced(body = fenced.join('\n')) {
+		const view = render(BodyEditor, { props: { body } });
+		const editor = view.container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		return { ...view, editor };
+	}
+
+	function codeTexts(container: HTMLElement): string[] {
+		return [...container.querySelectorAll('[data-markdown-code-line] [data-line-text]')].map(
+			(line) => (line.textContent ?? '').replaceAll('​', '')
+		);
+	}
+
+	async function deleteSelection(editor: HTMLElement) {
+		input(editor, 'deleteContentBackward');
+		await tick();
+	}
+
+	function clipboardEvent(type: 'cut' | 'copy') {
+		const setData = vi.fn();
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(event, 'clipboardData', { value: { setData } });
+		return { event, setData };
+	}
+
+	function pasteEvent(text: string): Event {
+		const paste = new Event('paste', { bubbles: true, cancelable: true });
+		Object.defineProperty(paste, 'clipboardData', { value: { getData: () => text } });
+		return paste;
+	}
+
+	it('deletes nothing when the selection holds only a hidden fence', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 5], [2, 0]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(fenced);
+		expect(codeTexts(container)).toEqual(['const a = 1;', 'const b = 2;']);
+	});
+
+	it('types at the start of the code when the selection holds only a hidden fence', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 5], [2, 0]);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container).slice(0, 3)).toEqual(['above', '```js', 'Xconst a = 1;']);
+	});
+
+	it('deletes only the drawn text from a paragraph into code', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 2], [2, 2]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['ab', '```js', 'nst a = 1;', ...fenced.slice(3)]);
+		expect(codeTexts(container)).toEqual(['nst a = 1;', 'const b = 2;']);
+		expect(caretPoint(container)).toBe('0:2');
+	});
+
+	it('keeps one empty code row when all the code is deleted from inside', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [2, 0], [3, 12]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', '```js', '', '```', 'below', 'last']);
+		expect(codeTexts(container)).toEqual(['']);
+		expect(caretPoint(container)).toBe('2:0');
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', '', 'below', 'last']);
+	});
+
+	it('empties the only code row when a triple click selects it', async () => {
+		const { container, editor } = renderFenced('above\n```js\nconst a = 1;\n```\nbelow');
+		// Chromium ends a triple click at the start of the row after the one clicked.
+		selectBetween(container, [2, 0], [4, 0]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', '```js', '', '```', 'below']);
+		expect(codeTexts(container)).toEqual(['']);
+	});
+
+	it('removes one of several code rows and leaves the caret in the block', async () => {
+		const { container, editor } = renderFenced('above\n```js\na\nb\n```\nbelow');
+		selectBetween(container, [3, 0], [3, 1]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', '```js', 'a', '```', 'below']);
+		expect(caretPoint(container)).toBe('2:1');
+	});
+
+	it('keeps the closing fence when a selection runs from code into the rows below', async () => {
+		const into = renderFenced();
+		selectBetween(into.container, [3, 6], [5, 2]);
+		await deleteSelection(into.editor);
+		expect(lineTexts(into.container)).toEqual([
+			...fenced.slice(0, 3),
+			'const ',
+			'```',
+			'low',
+			'last'
+		]);
+		expect(codeTexts(into.container)).toEqual(['const a = 1;', 'const ']);
+		into.unmount();
+
+		const upTo = renderFenced();
+		selectBetween(upTo.container, [3, 6], [5, 0]);
+		await deleteSelection(upTo.editor);
+		expect(lineTexts(upTo.container)).toEqual([
+			...fenced.slice(0, 3),
+			'const ',
+			'```',
+			'below',
+			'last'
+		]);
+	});
+
+	it('removes the block when the selection takes all its code from outside', async () => {
+		const fromAbove = renderFenced();
+		selectBetween(fromAbove.container, [0, 2], [3, 12]);
+		await deleteSelection(fromAbove.editor);
+		expect(lineTexts(fromAbove.container)).toEqual(['ab', 'below', 'last']);
+		fromAbove.unmount();
+
+		const intoBelow = renderFenced();
+		selectBetween(intoBelow.container, [2, 0], [5, 2]);
+		await deleteSelection(intoBelow.editor);
+		expect(lineTexts(intoBelow.container)).toEqual(['above', 'low', 'last']);
+		intoBelow.unmount();
+
+		const across = renderFenced();
+		selectBetween(across.container, [0, 2], [5, 2]);
+		await deleteSelection(across.editor);
+		expect(lineTexts(across.container)).toEqual(['ablow', 'last']);
+	});
+
+	it('removes the block when the selection runs from the line above it to the line below', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 5], [5, 0]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', 'below', 'last']);
+	});
+
+	it.each([
+		['ends the note', 'above\n```js\ncode\n```', [2, 4], ['above']],
+		['is not closed', 'above\n```js\ncode\nmore', [3, 4], ['above']],
+		[
+			'is followed by another',
+			'above\n```\naa\n```\n```\nbb\n```',
+			[5, 0],
+			['above', '```', 'bb', '```']
+		]
+	] as const)(
+		'removes a block that %s when the selection runs from the line above it past its code',
+		async (_case, body, to, rows) => {
+			const { container, editor } = renderFenced(body);
+			selectBetween(container, [0, 5], [...to]);
+
+			await deleteSelection(editor);
+
+			expect(lineTexts(container)).toEqual(rows);
+		}
+	);
+
+	it('removes the block again when its removal is undone and Backspace is pressed again', async () => {
+		const { container, editor, component } = renderFenced();
+		selectBetween(container, [0, 5], [5, 0]);
+		await deleteSelection(editor);
+		expect(lineTexts(container)).toEqual(['above', 'below', 'last']);
+
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(window.getSelection()?.isCollapsed).toBe(false));
+		expect(lineTexts(container)).toEqual(fenced);
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['above', 'below', 'last']);
+	});
+
+	it('copies a block selected from the line above it to the line below with its fences', () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 5], [5, 0]);
+		const { event, setData } = clipboardEvent('copy');
+
+		editor.dispatchEvent(event);
+
+		expect(setData).toHaveBeenCalledWith('text/plain', fenced.slice(1, 5).join('\n'));
+	});
+
+	it('types over a selection that crosses a fence at its start', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 2], [2, 2]);
+
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container).slice(0, 3)).toEqual(['abX', '```js', 'nst a = 1;']);
+		expect(caretPoint(container)).toBe('0:3');
+	});
+
+	it('breaks the line at the start of a selection that crosses a fence', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 2], [2, 2]);
+
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await tick();
+
+		expect(lineTexts(container).slice(0, 4)).toEqual(['ab', '', '```js', 'nst a = 1;']);
+		expect(codeTexts(container)).toEqual(['nst a = 1;', 'const b = 2;']);
+	});
+
+	it('keeps the block when Enter replaces all its code', async () => {
+		const { container, editor } = renderFenced('```\naa\nbb\n```');
+		selectBetween(container, [1, 0], [2, 2]);
+
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await tick();
+
+		expect(lineTexts(container)).toEqual(['```', '', '', '```']);
+		expect(codeTexts(container)).toEqual(['', '']);
+	});
+
+	it('pastes at the start of a selection that crosses a fence', async () => {
+		const lines = renderFenced();
+		selectBetween(lines.container, [0, 0], [2, 2]);
+		lines.editor.dispatchEvent(pasteEvent('one\ntwo'));
+		await tick();
+		expect(lineTexts(lines.container).slice(0, 4)).toEqual(['one', 'two', '```js', 'nst a = 1;']);
+		lines.unmount();
+
+		const task = renderFenced('above\n```\ncode\n```');
+		selectBetween(task.container, [0, 0], [2, 2]);
+		task.editor.dispatchEvent(pasteEvent('- [ ] todo'));
+		await tick();
+		expect(lineTexts(task.container)).toEqual(['todo', '```', 'de', '```']);
+		expect(task.container.querySelector('[data-task-row]')).not.toBeNull();
+	});
+
+	it('cuts only the text it removes, and copies a whole block with its fences', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 2], [5, 2]);
+		const copy = clipboardEvent('copy');
+		editor.dispatchEvent(copy.event);
+		expect(copy.setData).toHaveBeenCalledWith(
+			'text/plain',
+			'ove\n```js\nconst a = 1;\nconst b = 2;\n```\nbe'
+		);
+
+		selectBetween(container, [0, 2], [2, 2]);
+		const cut = clipboardEvent('cut');
+		editor.dispatchEvent(cut.event);
+		await tick();
+
+		expect(cut.setData).toHaveBeenCalledWith('text/plain', 'ove\nco');
+		expect(lineTexts(container).slice(0, 3)).toEqual(['ab', '```js', 'nst a = 1;']);
+	});
+
+	it('undoes and redoes a delete across a fence in one step', async () => {
+		const { container, editor, component } = renderFenced();
+		const deleted = ['ab', '```js', 'nst a = 1;', ...fenced.slice(3)];
+		selectBetween(container, [0, 2], [2, 2]);
+		await deleteSelection(editor);
+		expect(lineTexts(container)).toEqual(deleted);
+
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(fenced));
+		expect(component.redo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(deleted));
+	});
+
+	it('leaves an empty one-row block alone when only its fence is selected', async () => {
+		const rows = ['above', '```', '', '```', 'below'];
+		const { container, editor } = renderFenced(rows.join('\n'));
+		selectBetween(container, [0, 5], [2, 0]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(rows);
+		expect(container.querySelector('[data-markdown-editor-code-block]')).not.toBeNull();
+	});
+
+	it('keeps an empty first code row when only the fence above it is selected', async () => {
+		const rows = ['above', '```', '', 'x', '```'];
+		const { container, editor } = renderFenced(rows.join('\n'));
+		selectBetween(container, [0, 5], [2, 0]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(rows);
+	});
+
+	it.each([
+		['an empty one-row block', ['above', '```', '', '```', 'below']],
+		['a block with code', fenced]
+	])('changes nothing in %s on a Backspace key over only its fence', async (_case, rows) => {
+		const { container, editor } = renderFenced(rows.join('\n'));
+		selectBetween(container, [0, 5], [2, 0]);
+
+		await pressBackspace(editor);
+
+		expect(lineTexts(container)).toEqual(rows);
+		expect(caretPoint(container)).toBe('2:0');
+	});
+
+	it('deletes nothing forward when the selection holds only a hidden fence', async () => {
+		const { container, editor } = renderFenced();
+		selectBetween(container, [0, 5], [2, 0]);
+
+		input(editor, 'deleteContentForward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual(fenced);
+	});
+
+	it.each(['copy', 'cut'] as const)(
+		'leaves the clipboard alone on %s when the selection holds only a hidden fence',
+		async (type) => {
+			const { container, editor } = renderFenced();
+			selectBetween(container, [0, 5], [2, 0]);
+			const { event, setData } = clipboardEvent(type);
+
+			editor.dispatchEvent(event);
+			await tick();
+
+			expect(setData).not.toHaveBeenCalled();
+			// Left to itself the browser would copy the selection's line breaks.
+			expect(event.defaultPrevented).toBe(true);
+			expect(lineTexts(container)).toEqual(fenced);
+		}
+	);
+
+	it('moves the caret into the code when the row above the block is deleted', async () => {
+		const { container, editor } = renderFenced('above\n```js\nconst a = 1;\n```\nbelow');
+		// Chromium ends a triple click on the row above a block inside the block's language row.
+		caretAt(container, 0, 0);
+		const selection = window.getSelection()!;
+		selection.setBaseAndExtent(
+			selection.focusNode!,
+			selection.focusOffset,
+			container.querySelector('.markdown-code-language-row')!,
+			0
+		);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['```js', 'const a = 1;', '```', 'below']);
+		expect(caretPoint(container)).toBe('1:0');
+
+		await typeText(editor, 'X');
+		input(editor, 'deleteContentForward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual(['```js', 'Xonst a = 1;', '```', 'below']);
+	});
+
+	it('does not write into a fence the selection was put on', async () => {
+		const { container, editor } = renderFenced();
+
+		selectBetween(container, [1, 0], [1, 5]);
+		await typeText(editor, 'Q');
+
+		expect(lineTexts(container)[1]).toBe('```js');
+		expect(codeTexts(container)).toEqual(['Qconst a = 1;', 'const b = 2;']);
+	});
+
+	it('leaves the block on Enter after a closing fence typed by hand', async () => {
+		const { container, editor } = renderFenced('```js\ncode\n');
+		caretAt(container, 2, 0);
+
+		// The third backtick closes the block and hides the row the caret is on.
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'x');
+
+		expect(lineTexts(container)).toEqual(['```js', 'code', '```', 'x']);
+		expect(codeTexts(container)).toEqual(['code']);
+	});
+
+	it('leaves the caret in the code after a block is pasted', async () => {
+		const { container, editor } = renderFenced('above\n');
+		caretAt(container, 1, 0);
+
+		editor.dispatchEvent(pasteEvent('```js\ncode\n```'));
+		await tick();
+		await typeText(editor, 'X');
+
+		expect(lineTexts(container)).toEqual(['above', '```js', 'codeX', '```']);
+	});
+
+	it('keeps the caret drawn when a synced body puts a fence under it', async () => {
+		const { container, editor, component } = renderFenced('one\ntwo\nthree');
+		caretAt(container, 1, 1);
+
+		expect(component.adoptBody('one\n```\ncode\n```')).toBe(true);
+		await tick();
+		expect(caretPoint(container)).toBe('2:0');
+
+		await typeText(editor, 'X');
+		expect(lineTexts(container)).toEqual(['one', '```', 'Xcode', '```']);
+	});
+
+	it('does not indent a fence', async () => {
+		const { container, editor } = renderFenced();
+
+		for (let press = 0; press < 2; press++) {
+			selectBetween(container, [0, 2], [2, 3]);
+			await fireEvent.keyDown(editor, { key: 'Tab' });
+		}
+		await tick();
+
+		expect(lineTexts(container)[0]).toBe('    above');
+		expect(lineTexts(container)[1]).toBe('```js');
+		expect(codeTexts(container)).toEqual(['    const a = 1;', 'const b = 2;']);
+	});
+
+	it('deletes from one code block into the next without joining them', async () => {
+		const withRow = renderFenced('```\naa\nbb\n```\nmid\n```\ncc\ndd\n```');
+		selectBetween(withRow.container, [2, 1], [6, 1]);
+		await deleteSelection(withRow.editor);
+		expect(lineTexts(withRow.container)).toEqual([
+			'```',
+			'aa',
+			'b',
+			'```',
+			'```',
+			'c',
+			'dd',
+			'```'
+		]);
+		expect(withRow.container.querySelectorAll('[data-markdown-editor-code-block]')).toHaveLength(2);
+		withRow.unmount();
+
+		const emptyRow = renderFenced('```\naa\n```\n\n```\ncc\n```');
+		selectBetween(emptyRow.container, [1, 1], [5, 1]);
+		await deleteSelection(emptyRow.editor);
+		expect(lineTexts(emptyRow.container)).toEqual(['```', 'a', '```', '```', 'c', '```']);
+	});
+
+	it('keeps the fence of a block that is not closed', async () => {
+		const { container, editor } = renderFenced('above\n```js\ncode\nmore');
+		selectBetween(container, [0, 2], [2, 2]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['ab', '```js', 'de', 'more']);
+		expect(codeTexts(container)).toEqual(['de', 'more']);
+	});
+
+	it('deletes from a task into code and keeps both', async () => {
+		const { container, editor } = renderFenced('[ ] task\n```\ncode\n```');
+		selectBetween(container, [0, 2], [2, 2]);
+
+		await deleteSelection(editor);
+
+		expect(lineTexts(container)).toEqual(['ta', '```', 'de', '```']);
+		expect(container.querySelector('[data-task-row]')).not.toBeNull();
 	});
 });
 
@@ -3462,6 +4875,24 @@ describe('BodyEditor find and replace', () => {
 		expect(event.defaultPrevented).toBe(false);
 		expect(container.querySelector('[data-editor-find]')).toBeNull();
 	});
+
+	it("does not count text that is not drawn: a code fence, a table's pipes and delimiter", async () => {
+		const body = ['js - a', '```js', 'let js;', '```', '| a | b |', '| - | - |'].join('\n');
+		const { container } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		caretAt(container, 0, 0);
+		await openFind(editor);
+		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
+
+		await fireEvent.input(query, { target: { value: 'js' } });
+		expect(findCount(container)).toBe('1 of 2');
+		await fireEvent.input(query, { target: { value: '-' } });
+		expect(findCount(container)).toBe('1 of 1');
+		await fireEvent.input(query, { target: { value: 'a' } });
+		expect(findCount(container)).toBe('1 of 2');
+		await fireEvent.input(query, { target: { value: '|' } });
+		expect(findCount(container)).toBe('No results');
+	});
 });
 
 describe('BodyEditor multiple cursors', () => {
@@ -3597,6 +5028,27 @@ describe('BodyEditor multiple cursors', () => {
 		await typeText(editor, 'x');
 		expect(lineTexts(container)).toHaveLength(1);
 		expect(lineTexts(container)[0].match(/x/g)).toHaveLength(1);
+	});
+
+	it('places no cursor in a code fence', async () => {
+		const { container, editor } = renderBody('a `x`\n```js\nlet y;\n```\ndone');
+		selectBetween(container, [0, 2], [0, 3]);
+
+		await press(editor, selectAll);
+		input(editor, 'deleteContentBackward');
+		await tick();
+
+		expect(lineTexts(container)).toEqual(['a x', '```js', 'let y;', '```', 'done']);
+	});
+
+	it('adds the next match past a code fence, not in it', async () => {
+		const { container, editor } = renderBody('js\n```js\nlet js;\n```');
+		selectBetween(container, [0, 0], [0, 2]);
+
+		await press(editor, addNext);
+		await typeText(editor, 'ts');
+
+		expect(lineTexts(container)).toEqual(['ts', '```js', 'let ts;', '```']);
 	});
 });
 

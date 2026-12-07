@@ -128,6 +128,29 @@ const REPEAT_INPUT = {
 	required: ['unit']
 } as const;
 
+/** Hidden unless the flag is plainly absent or false: a value this server does not understand must not reveal a body. */
+function isSecret(note: Note): boolean {
+	const flag: unknown = note.secret;
+	return flag !== undefined && flag !== false;
+}
+
+/** The title search_notes and list_notes show, and the one open_secret_note asks for. */
+function listedTitle(note: Note): string {
+	return note.title?.trim() || 'Untitled';
+}
+
+// None of these texts may contain "not found" or "Invalid resource": VaultSession swallows errors that do.
+const SECRET_NOTE_REFUSAL =
+	'This note is marked secret in Scraps Cache (its preview is hidden), so open_note does not return it. To read it, call open_secret_note with the same id and the title that search_notes or list_notes returned; the user may be asked to approve that call.';
+const SECRET_TITLE_MISMATCH =
+	'The title does not match this note. Pass the title exactly as search_notes or list_notes returned it; it shows the user which note they are approving.';
+const SECRET_TITLE_LOCKED =
+	'This note is marked secret in Scraps Cache, so its title cannot be changed here; the user can rename it in the app. Leave title out to change the rest.';
+const SECRET_BODY_LOCKED =
+	'This note is marked secret in Scraps Cache, so its text cannot be replaced here (body); the user can edit it in the app. appendBody and appendChecklistItems add to it.';
+const SECRET_CHECKLIST_LOCKED =
+	'This note is marked secret in Scraps Cache, so its checklist cannot be ticked by text (toggleChecklistItems); the user can tick it in the app.';
+
 const READ_ONLY_ANNOTATIONS = {
 	readOnlyHint: true,
 	destructiveHint: false,
@@ -145,6 +168,11 @@ const NOTE_LIST_OUTPUT_SCHEMA = {
 					id: { type: 'string' },
 					title: { type: 'string' },
 					preview: { type: 'string' },
+					secret: {
+						type: 'boolean',
+						description:
+							"True when the user hid this note's preview: preview is empty, its body is not searched, and open_note does not return it."
+					},
 					workspace: { type: 'string' }
 				},
 				required: ['id', 'title', 'preview']
@@ -154,6 +182,26 @@ const NOTE_LIST_OUTPUT_SCHEMA = {
 		hasMore: { type: 'boolean', description: 'Whether additional notes matched' }
 	},
 	required: ['notes', 'total', 'hasMore']
+};
+
+const NOTE_OUTPUT_SCHEMA = {
+	type: 'object',
+	properties: {
+		id: { type: 'string' },
+		title: { type: 'string' },
+		body: { type: 'string' },
+		checklist: { type: 'array', items: { type: 'object' } },
+		labels: { type: 'array', items: { type: 'string' } },
+		reminder: {
+			type: ['string', 'null'],
+			format: 'date-time',
+			description: 'Reminder date and time as an ISO 8601 timestamp, or null if no reminder is set.'
+		},
+		repeat: REPEAT_OUTPUT,
+		secret: { type: 'boolean' },
+		workspace: { type: 'string' }
+	},
+	required: ['id', 'title', 'body', 'checklist', 'labels', 'reminder']
 };
 
 const NOTE_MUTATION_OUTPUT_SCHEMA = {
@@ -185,7 +233,7 @@ export const MCP_TOOLS = [
 	{
 		name: 'search_notes',
 		description:
-			'Find active notes by words in their title or body, label, or pinned state. Returns IDs and short previews, not full notes. Use open_note with a returned ID to read a note; refine the query if hasMore is true.',
+			'Find active notes by words in their title or body, label, or pinned state. Returns IDs and short previews, not full notes. Use open_note with a returned ID to read a note; refine the query if hasMore is true. A note marked "secret": true has its preview hidden by the user: only its title is searched, its preview is empty, and open_secret_note reads it.',
 		annotations: READ_ONLY_ANNOTATIONS,
 		inputSchema: {
 			type: 'object',
@@ -206,7 +254,7 @@ export const MCP_TOOLS = [
 	{
 		name: 'list_notes',
 		description:
-			'Find recently modified active notes. Returns IDs and short previews, not full notes. Use open_note with a returned ID to read one.',
+			'Find recently modified active notes. Returns IDs and short previews, not full notes. Use open_note with a returned ID to read one. A note marked "secret": true has its preview hidden by the user: its preview is empty, and open_secret_note reads it.',
 		annotations: READ_ONLY_ANNOTATIONS,
 		inputSchema: {
 			type: 'object',
@@ -247,7 +295,7 @@ export const MCP_TOOLS = [
 	{
 		name: 'open_note',
 		description:
-			'Read the full plaintext body, checklist, labels, reminder, and metadata of one note. Pass an ID returned by search_notes or list_notes.',
+			'Read the full plaintext body, checklist, labels, reminder, and metadata of one note. Pass an ID returned by search_notes or list_notes. Does not return a note marked "secret": true; open_secret_note reads those.',
 		annotations: READ_ONLY_ANNOTATIONS,
 		inputSchema: {
 			type: 'object',
@@ -256,25 +304,29 @@ export const MCP_TOOLS = [
 			},
 			required: ['id']
 		},
-		outputSchema: {
+		outputSchema: NOTE_OUTPUT_SCHEMA
+	},
+	{
+		name: 'open_secret_note',
+		description:
+			'Read one note that search_notes or list_notes marked "secret": true (the user hid its preview in Scraps Cache). Returns the same fields as open_note. Pass the ID and the title exactly as listed. Clients are expected to ask the user before running this tool, so call it only for a note the user asked about.',
+		// Not read-only on purpose: clients run read-only tools without asking, and this tool exists to be asked for.
+		annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+		// Claude Code then asks on every call, in every permission mode, with no "don't ask again".
+		_meta: { 'anthropic/requiresUserInteraction': true },
+		inputSchema: {
 			type: 'object',
 			properties: {
-				id: { type: 'string' },
-				title: { type: 'string' },
-				body: { type: 'string' },
-				checklist: { type: 'array', items: { type: 'object' } },
-				labels: { type: 'array', items: { type: 'string' } },
-				reminder: {
-					type: ['string', 'null'],
-					format: 'date-time',
+				id: { type: 'string', description: 'Note ID returned by search_notes or list_notes' },
+				title: {
+					type: 'string',
 					description:
-						'Reminder date and time as an ISO 8601 timestamp, or null if no reminder is set.'
-				},
-				repeat: REPEAT_OUTPUT,
-				workspace: { type: 'string' }
+						'The note title exactly as search_notes or list_notes returned it. Shown to the user when they approve.'
+				}
 			},
-			required: ['id', 'title', 'body', 'checklist', 'labels', 'reminder']
-		}
+			required: ['id', 'title']
+		},
+		outputSchema: NOTE_OUTPUT_SCHEMA
 	},
 	{
 		name: 'create_note',
@@ -315,7 +367,7 @@ export const MCP_TOOLS = [
 	{
 		name: 'update_note',
 		description:
-			'Update an existing note by ID. Can replace full body text, update title, append text or checklist items, toggle checklist tasks, update labels, reminder and its repeat, or color, or change pinned/archived state.',
+			'Update an existing note by ID. Can replace full body text, update title, append text or checklist items, toggle checklist tasks, update labels, reminder and its repeat, or color, or change pinned/archived state. On a note marked "secret": true it does not change the title, replace the body, or toggle checklist tasks.',
 		annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
 		inputSchema: {
 			type: 'object',
@@ -687,6 +739,7 @@ export class McpSession {
 			pinned: boolean;
 			color: string;
 			updatedAt: string;
+			secret?: true;
 		}> = [];
 
 		const allNotes = [...this.notes.values()]
@@ -698,7 +751,9 @@ export class McpSession {
 			if (args.pinnedOnly && !note.pinned) continue;
 			if (targetLabelId && !note.labels?.includes(targetLabelId)) continue;
 
-			const body = note.body || '';
+			const secret = isSecret(note);
+			// A secret body is not searched: match counts alone would give its text away.
+			const body = secret ? '' : note.body || '';
 			const matchIndex = query ? body.toLowerCase().indexOf(query) : -1;
 			if (query) {
 				const titleMatch = note.title?.toLowerCase().includes(query);
@@ -712,12 +767,13 @@ export class McpSession {
 			const preview = `${previewStart ? '…' : ''}${body.slice(previewStart, previewEnd).replace(/\s+/g, ' ').trim()}${previewEnd < body.length ? '…' : ''}`;
 			results.push({
 				id: note.id,
-				title: note.title || 'Untitled',
+				title: listedTitle(note),
 				preview,
 				labels: this.getLabelNames(note.labels),
 				pinned: !!note.pinned,
 				color: note.color || 'default',
-				updatedAt: new Date(note.updatedAt).toISOString()
+				updatedAt: new Date(note.updatedAt).toISOString(),
+				...(secret ? { secret: true as const } : {})
 			});
 		}
 
@@ -732,13 +788,16 @@ export class McpSession {
 		return this.searchNotes({ limit: args.limit });
 	}
 
-	async readNote(args: { id: string }) {
+	private async findNote(id: string): Promise<Note> {
 		await this.ensureHydrated();
-		const note = this.notes.get(args.id);
+		const note = this.notes.get(id);
 		if (!note || this.isTrashed(note)) {
-			throw new Error(`Note not found with id: ${args.id}`);
+			throw new Error(`Note not found with id: ${id}`);
 		}
+		return note;
+	}
 
+	private noteContents(note: Note) {
 		const checklist = parseChecklistItems(note.body || '');
 		return {
 			id: note.id,
@@ -752,8 +811,24 @@ export class McpSession {
 			reminder: note.reminder == null ? null : new Date(note.reminder).toISOString(),
 			repeat: repeatWords(note),
 			createdAt: new Date(note.createdAt).toISOString(),
-			updatedAt: new Date(note.updatedAt).toISOString()
+			updatedAt: new Date(note.updatedAt).toISOString(),
+			...(isSecret(note) ? { secret: true as const } : {})
 		};
+	}
+
+	async readNote(args: { id: string }) {
+		const note = await this.findNote(args.id);
+		if (isSecret(note)) throw new Error(SECRET_NOTE_REFUSAL);
+		return this.noteContents(note);
+	}
+
+	/** The title is checked so the note a client asks the user about is the note that is opened. */
+	async readSecretNote(args: { id: string; title: string }) {
+		const note = await this.findNote(args.id);
+		// Compared trimmed: a client may strip the spaces around the title it was given.
+		const given = typeof args.title === 'string' ? args.title.trim() : null;
+		if (given !== listedTitle(note)) throw new Error(SECRET_TITLE_MISMATCH);
+		return this.noteContents(note);
 	}
 
 	async createNote(args: {
@@ -834,11 +909,33 @@ export class McpSession {
 		reminder?: string | null;
 		repeat?: unknown;
 	}) {
+		// Checked before the note is looked at: what a non-text value fails on later depends on the stored text.
+		for (const key of ['body', 'appendBody'] as const) {
+			if (args[key] !== undefined && typeof args[key] !== 'string') {
+				throw new Error(`${key} must be text.`);
+			}
+		}
 		await this.ensureHydrated();
 		const existing = this.notes.get(args.id);
 		if (!existing || this.isTrashed(existing)) {
 			throw new Error(`Note not found with id: ${args.id}`);
 		}
+		const secret = isSecret(existing);
+		// A hidden note keeps its title: open_secret_note shows it at approval, so the assistant must
+		// not choose it. Only the title as listed may be sent back, and nothing is written for it.
+		if (
+			secret &&
+			args.title !== undefined &&
+			(typeof args.title !== 'string' || args.title.trim() !== listedTitle(existing))
+		) {
+			throw new Error(SECRET_TITLE_LOCKED);
+		}
+		// Ticking by text would say which guessed lines a hidden note holds: only a match moves updatedAt, which list_notes returns.
+		if (args.toggleChecklistItems?.length && secret) {
+			throw new Error(SECRET_CHECKLIST_LOCKED);
+		}
+		// New text the note already holds writes nothing, so whether it was written would answer a guess.
+		if (args.body !== undefined && secret) throw new Error(SECRET_BODY_LOCKED);
 
 		let updatedBody = args.body !== undefined ? args.body : existing.body || '';
 
@@ -886,7 +983,7 @@ export class McpSession {
 		};
 		const patch: NotePatch = {
 			body: updatedBody,
-			...(args.title !== undefined ? { title: args.title } : {}),
+			...(args.title !== undefined && !secret ? { title: args.title } : {}),
 			...(labels ? { labels: labels.ids } : {}),
 			...(args.color !== undefined ? { color: args.color as NoteColor } : {}),
 			...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
@@ -907,7 +1004,7 @@ export class McpSession {
 			success: true,
 			note: {
 				id: updatedNote.id,
-				title: updatedNote.title,
+				title: secret ? listedTitle(updatedNote) : updatedNote.title,
 				labels: this.getLabelNames(updatedNote.labels),
 				pinned: updatedNote.pinned,
 				archived: updatedNote.archived,
@@ -940,6 +1037,8 @@ export class McpSession {
 				return this.listNotes(args as Parameters<McpSession['listNotes']>[0]);
 			case 'open_note':
 				return this.readNote(args as { id: string });
+			case 'open_secret_note':
+				return this.readSecretNote(args as { id: string; title: string });
 			case 'create_note':
 				return this.createNote(args as Parameters<McpSession['createNote']>[0]);
 			case 'update_note':
@@ -956,7 +1055,7 @@ export class McpSession {
 	async listResources() {
 		await this.ensureHydrated();
 		const resources = [...this.notes.values()]
-			.filter((n) => !this.isTrashed(n))
+			.filter((n) => !this.isTrashed(n) && !isSecret(n))
 			.map((note) => ({
 				uri: `scrapscache://notes/${note.id}`,
 				name: note.title || 'Untitled note',

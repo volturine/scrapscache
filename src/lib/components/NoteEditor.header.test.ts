@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
+import { actionUndo, runUndoChord } from '#lib/stores/actionUndo.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { formatReminder } from '#lib/utils.js';
 import NoteEditor from './NoteEditor.svelte';
@@ -23,6 +23,9 @@ vi.mock('#lib/appViewport.js', async (importOriginal) => {
 		}
 	};
 });
+
+const saveFile = vi.hoisted(() => vi.fn(async (_file: Blob, _name: string) => undefined));
+vi.mock('#lib/saveFile.js', () => ({ saveFile }));
 
 function note(partial: Partial<Note> = {}): Note {
 	return {
@@ -95,8 +98,22 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
+	actionUndo.clear();
 	uiStore.rawMarkdown = false;
 });
+
+/** Cmd+Z pressed on the page, outside any field. */
+function pressUndo() {
+	runUndoChord({
+		key: 'z',
+		metaKey: true,
+		ctrlKey: false,
+		altKey: false,
+		shiftKey: false,
+		target: document.body,
+		preventDefault() {}
+	});
+}
 
 describe('NoteEditor header reminder controls', () => {
 	it('uses the raw Markdown font for both the title and body', () => {
@@ -520,7 +537,7 @@ describe('NoteEditor task focus', () => {
 		});
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
-		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLButtonElement;
+		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		scroller.scrollTop = 640;
 		editor.focus();
 
@@ -533,7 +550,7 @@ describe('NoteEditor task focus', () => {
 		expect(document.activeElement).toBe(editor);
 		expect(scroller.scrollTop).toBe(640);
 		expect(container.querySelector('[data-focus-group]')).toBeNull();
-		expect(toggle.getAttribute('aria-checked')).toBe('true');
+		expect(toggle.checked).toBe(true);
 	});
 
 	it('shows restore, archive, and permanently delete for a trashed note', async () => {
@@ -581,6 +598,38 @@ describe('NoteEditor task focus', () => {
 		expect(toggleArchive).toHaveBeenCalledWith('note-1');
 		await fireEvent.click(getByRole('button', { name: 'Delete note' }));
 		expect(trashNote).toHaveBeenCalledWith('note-1');
+	});
+
+	it('Restore on an archived note can be undone after the note closes', async () => {
+		notesStore.notes = [note({ archived: true })];
+		const onClose = vi.fn();
+		const { getByRole, unmount } = render(NoteEditor, { props: { noteId: 'note-1', onClose } });
+
+		await fireEvent.click(getByRole('button', { name: 'Restore' }));
+		await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+
+		expect(notesStore.notes[0].archived).toBe(false);
+		expect(actionUndo.bar).toBe('Note restored');
+
+		unmount();
+		pressUndo();
+		expect(notesStore.notes[0].archived).toBe(true);
+	});
+
+	it('Archive on a trashed note can be undone after the note closes', async () => {
+		notesStore.notes = [note({ trashed: true, trashedAt: 1 })];
+		const onClose = vi.fn();
+		const { getByRole, unmount } = render(NoteEditor, { props: { noteId: 'note-1', onClose } });
+
+		await fireEvent.click(getByRole('button', { name: 'Archive' }));
+		await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+
+		expect(notesStore.notes[0]).toMatchObject({ trashed: false, archived: true });
+		expect(actionUndo.bar).toBe('Note archived');
+
+		unmount();
+		pressUndo();
+		expect(notesStore.notes[0]).toMatchObject({ trashed: true, trashedAt: 1, archived: false });
 	});
 
 	it('drops task focus when the editor loses focus and the keyboard is dismissed', async () => {
@@ -936,6 +985,7 @@ describe('NoteEditor share menu', () => {
 
 	afterEach(() => {
 		delete (navigator as { share?: unknown }).share;
+		saveFile.mockClear();
 	});
 
 	/** Ark selects a menu item from a press followed by a click. */
@@ -1035,6 +1085,69 @@ describe('NoteEditor share menu', () => {
 		expect(image?.getAttribute('data-scrapscache-photo-id')).toBe('img-1');
 		expect(fragment.content.querySelector('[data-scrapscache-note]')).not.toBeNull();
 		vi.unstubAllGlobals();
+	});
+
+	it('exports the note as a Markdown file', async () => {
+		const { findByRole } = await openShareMenu();
+
+		await choose(await findByRole('menuitem', { name: 'Export as Markdown' }));
+
+		await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
+		const [file, name] = saveFile.mock.calls[0];
+		expect(file).toBeInstanceOf(File);
+		expect((file as File).name).toBe('Groceries.md');
+		expect(name).toBe('Groceries.md');
+		expect(await file.text()).toBe('# Groceries\n\n- [ ] Oat milk\n');
+	});
+
+	it('exports what is on screen, not the saved copy', async () => {
+		vi.spyOn(syncStore, 'activeProfile', 'get').mockReturnValue(workspace);
+		notesStore.notes = [note()];
+		const { container, findByRole, getByRole } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+		await fireEvent.input(container.querySelector('textarea[placeholder="Title"]')!, {
+			target: { value: 'Weekend' }
+		});
+		expect(notesStore.notes[0].title).toBe('Groceries');
+
+		await fireEvent.click(getByRole('button', { name: 'Share' }));
+		await choose(await findByRole('menuitem', { name: 'Export as Markdown' }));
+
+		await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
+		const [file, name] = saveFile.mock.calls[0];
+		expect(name).toBe('Weekend.md');
+		expect(await file.text()).toBe('# Weekend\n\n- [ ] Oat milk\n');
+	});
+
+	it('says so when an attachment cannot be read', async () => {
+		vi.spyOn(syncStore, 'activeProfile', 'get').mockReturnValue(workspace);
+		vi.spyOn(notesStore, 'ensureNoteAttachments').mockResolvedValue();
+		notesStore.notes = [
+			note({
+				images: [
+					{ id: 'pdf-1', mime: 'application/pdf', dataUrl: '', name: 'list.pdf', createdAt: 1 }
+				]
+			})
+		];
+		const { findByRole, findByText, getByRole } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+
+		await fireEvent.click(getByRole('button', { name: 'Share' }));
+		await choose(await findByRole('menuitem', { name: 'Export as Markdown' }));
+
+		expect(await findByText('Could not read an attachment for this export.')).toBeTruthy();
+		expect(saveFile).not.toHaveBeenCalled();
+	});
+
+	it('offers no share menu, and so no export, for an archived note', () => {
+		notesStore.notes = [note({ archived: true })];
+		const { queryByRole } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+
+		expect(queryByRole('button', { name: 'Share' })).toBeNull();
 	});
 
 	it('closes when another footer action opens its own panel', async () => {

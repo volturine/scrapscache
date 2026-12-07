@@ -75,6 +75,14 @@ import { readWorkspace } from '#lib/workspaceSync.js';
 /** What deleting a label with its notes changes on each note. */
 type NoteTrashState = Pick<Note, 'id' | 'trashed' | 'trashedAt' | 'pinned' | 'archived'>;
 
+/** The undo bar's words for a move: the message for one note, and what follows "2 notes". */
+const MOVED = {
+	archived: ['Note archived', 'archived'],
+	trashed: ['Moved to trash', 'moved to trash'],
+	restored: ['Note restored', 'restored']
+} as const;
+type Move = keyof typeof MOVED;
+
 export { noteNeedsDurableWrite };
 
 /** True when closing the editor should throw the note away. */
@@ -501,11 +509,8 @@ export class NotesStore {
 	toggleArchive(id: string): void {
 		const n = this.notes.find((x) => x.id === id);
 		if (!n) return;
-		const before = { archived: n.archived, pinned: n.pinned };
-		const after = { archived: !n.archived, pinned: false };
-		this.updateNote(id, after);
-		// Unarchiving is undone by archiving again; archiving takes the note out of view.
-		if (after.archived) this.rememberFields(id, 'Note archived', before, after);
+		if (n.archived) this.restoreNotes([id]);
+		else this.archiveNotes([id]);
 	}
 
 	toggleSecret(id: string): void {
@@ -549,9 +554,9 @@ export class NotesStore {
 	}
 
 	// Many at once ---------------------------------------------------------
-	/** "2 notes archived": one step on the undo bar for the whole selection. */
-	private static many(count: number, did: string): string {
-		return `${count} ${count === 1 ? 'note' : 'notes'} ${did}`;
+	/** "Note archived" for one note, "2 notes archived" for a selection. */
+	private static moved(count: number, kind: Move): string {
+		return count === 1 ? MOVED[kind][0] : `${count} notes ${MOVED[kind][1]}`;
 	}
 
 	private present(ids: readonly string[]): Note[] {
@@ -560,12 +565,13 @@ export class NotesStore {
 	}
 
 	/**
-	 * Apply `after` to every note and remember each one's `before` under one undo
-	 * step, whose message counts the notes that changed.
+	 * The one recorder for moves between Notes, Archive and Trash: apply `after` to
+	 * every note and remember each one's `before` under one undo step, whose message
+	 * counts the notes that changed.
 	 */
 	private changeMany(
 		ids: readonly string[],
-		did: string,
+		kind: Move,
 		fields: (note: Note) => { before: NotePatch; after: NotePatch } | null
 	): void {
 		const changes = this.present(ids).flatMap((note) => {
@@ -575,7 +581,7 @@ export class NotesStore {
 		if (changes.length === 0) return;
 		for (const change of changes) this.updateNote(change.id, change.after);
 		actionUndo.push({
-			message: NotesStore.many(changes.length, did),
+			message: NotesStore.moved(changes.length, kind),
 			noteIds: changes.map((change) => change.id),
 			undo: () => {
 				for (const change of changes) this.updateNote(change.id, change.before);
@@ -598,7 +604,7 @@ export class NotesStore {
 	}
 
 	trashNotes(ids: readonly string[]): void {
-		this.changeMany(ids, 'moved to trash', (note) =>
+		this.changeMany(ids, 'trashed', (note) =>
 			note.trashed
 				? null
 				: {
@@ -666,20 +672,27 @@ export class NotesStore {
 
 	// Trash ----------------------------------------------------------------
 	trashNote(id: string): void {
-		const n = this.notes.find((x) => x.id === id);
-		if (!n) return;
-		const before = { trashed: n.trashed, trashedAt: n.trashedAt, pinned: n.pinned };
-		const after = { trashed: true, trashedAt: Date.now(), pinned: false };
-		this.updateNote(id, after);
-		this.rememberFields(id, 'Moved to trash', before, after);
+		this.trashNotes([id]);
 	}
 
 	restoreNote(id: string): void {
-		this.updateNote(id, { trashed: false, trashedAt: null, archived: false });
+		this.restoreNotes([id]);
 	}
 
 	restoreToArchive(id: string): void {
-		this.updateNote(id, { trashed: false, trashedAt: null, archived: true, pinned: false });
+		this.changeMany([id], 'archived', (note) =>
+			note.trashed
+				? {
+						before: {
+							trashed: true,
+							trashedAt: note.trashedAt,
+							archived: note.archived,
+							pinned: note.pinned
+						},
+						after: { trashed: false, trashedAt: null, archived: true, pinned: false }
+					}
+				: null
+		);
 	}
 
 	async deleteNoteForever(id: string): Promise<void> {
@@ -904,15 +917,6 @@ export class NotesStore {
 	}
 
 	// Persistence helpers --------------------------------------------------
-
-	private rememberFields(id: string, message: string, before: NotePatch, after: NotePatch): void {
-		actionUndo.push({
-			message,
-			noteIds: [id],
-			undo: () => this.updateNote(id, before),
-			redo: () => this.updateNote(id, after)
-		});
-	}
 
 	/**
 	 * Remove one attachment. Its bytes are dropped from the device with it, so the

@@ -565,4 +565,417 @@ plain text line`;
 			expect(put).toHaveBeenCalledTimes(2);
 		});
 	});
+
+	describe('notes with a hidden preview', () => {
+		const hiddenAt = Date.now() - 60_000;
+
+		function hiddenNote(partial: Record<string, unknown> = {}) {
+			return appNote({
+				secret: true,
+				title: 'Bank things',
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate',
+				fieldTimes: { title: hiddenAt, body: hiddenAt, secret: hiddenAt },
+				...partial
+			});
+		}
+
+		/** A session whose relay hands out one batch of app notes per download. */
+		function sessionWith(...deliveries: Record<string, unknown>[]) {
+			let version = 0;
+			const client = {
+				...mockSyncClient,
+				syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
+					uploadedEnvelopes.push(...uploads);
+					const next = uploads.length ? undefined : deliveries.shift();
+					return {
+						cursor: cursor + 1,
+						envelopes: next ? [envelopeFor(`v${++version}`, next)] : [],
+						conflicts: [],
+						hasMore: false,
+						reset: false,
+						writesAccepted: true
+					};
+				}
+			} as unknown as ScrapscacheSyncClient;
+			return new McpSession(client);
+		}
+
+		it('lists a hidden note by title with no preview', async () => {
+			const session = sessionWith(hiddenNote());
+
+			const hiddenOnly = await session.listNotes({});
+			expect(hiddenOnly.notes).toHaveLength(1);
+			expect(hiddenOnly.notes[0]).toMatchObject({
+				id: 'app-note',
+				title: 'Bank things',
+				preview: '',
+				secret: true
+			});
+			expect(JSON.stringify(hiddenOnly)).not.toMatch(/hunter2|vault code|rotate/i);
+
+			await session.createNote({ title: 'Plain', body: 'hunter2 in the open' });
+			const plain = (await session.listNotes({})).notes.find((note) => note.title === 'Plain')!;
+			expect(plain.preview).toBe('hunter2 in the open');
+			expect('secret' in plain).toBe(false);
+		});
+
+		it('does not search a hidden body, so match counts say nothing about it', async () => {
+			const session = sessionWith(hiddenNote());
+
+			for (const query of ['hunter2-9931', 'vault code', 'rotate', 'e v']) {
+				expect(await session.searchNotes({ query })).toEqual({
+					notes: [],
+					total: 0,
+					hasMore: false
+				});
+			}
+
+			await session.createNote({ title: 'Plain', body: 'hunter2 in the open' });
+			const byBody = await session.searchNotes({ query: 'hunter2' });
+			expect(byBody.total).toBe(1);
+			expect(byBody.notes.map((note) => note.title)).toEqual(['Plain']);
+			expect((await session.searchNotes({ query: 'hunter2', limit: 1 })).hasMore).toBe(false);
+
+			const byTitle = await session.searchNotes({ query: 'bank' });
+			expect(byTitle.total).toBe(1);
+			expect(byTitle.notes[0]).toMatchObject({ title: 'Bank things', preview: '', secret: true });
+		});
+
+		it('refuses a hidden note through open_note without naming or quoting it', async () => {
+			const session = sessionWith(hiddenNote());
+
+			const refusal = await session.callTool('open_note', { id: 'app-note' }).then(
+				() => null,
+				(err: Error) => err.message
+			);
+			expect(refusal).toMatch(/open_secret_note/);
+			expect(refusal).not.toMatch(/not found/i);
+			expect(refusal).not.toMatch(/hunter2|bank things/i);
+		});
+
+		it('opens a hidden note through open_secret_note only with its listed title', async () => {
+			const session = sessionWith(hiddenNote());
+
+			const opened = await session.callTool('open_secret_note', {
+				id: 'app-note',
+				title: 'Bank things'
+			});
+			expect(opened).toMatchObject({
+				id: 'app-note',
+				title: 'Bank things',
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate',
+				checklist: [{ text: 'rotate', checked: false }],
+				secret: true
+			});
+			expect(
+				await session.callTool('open_secret_note', { id: 'app-note', title: ' Bank things ' })
+			).toMatchObject({ body: 'the vault code is HUNTER2-9931\n- [ ] rotate' });
+
+			for (const args of [
+				{ id: 'app-note', title: 'Shopping' },
+				{ id: 'app-note', title: 'bank things' },
+				{ id: 'app-note', title: '' },
+				{ id: 'app-note', title: '   ' },
+				{ id: 'app-note', title: 7 },
+				{ id: 'app-note' }
+			]) {
+				const mismatch = await session.callTool('open_secret_note', args).then(
+					() => null,
+					(err: Error) => err.message
+				);
+				expect(mismatch).toMatch(/title does not match/);
+				expect(mismatch).not.toMatch(/not found/i);
+				expect(mismatch).not.toMatch(/hunter2|bank things/i);
+			}
+			await expect(
+				session.callTool('open_secret_note', { id: 'missing', title: 'Bank things' })
+			).rejects.toThrow('Note not found with id: missing');
+		});
+
+		it('opens an untitled hidden note by the title it is listed under', async () => {
+			const session = sessionWith(hiddenNote({ title: '' }));
+
+			expect((await session.listNotes({})).notes[0]).toMatchObject({
+				title: 'Untitled',
+				preview: '',
+				secret: true
+			});
+			expect(await session.readSecretNote({ id: 'app-note', title: 'Untitled' })).toMatchObject({
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate',
+				secret: true
+			});
+			await expect(session.readSecretNote({ id: 'app-note', title: '' })).rejects.toThrow(
+				/title does not match/
+			);
+		});
+
+		it('lists a hidden note whose title is only spaces as untitled, and opens it by that', async () => {
+			const session = sessionWith(hiddenNote({ title: '  ' }));
+
+			const [row] = (await session.listNotes({})).notes;
+			expect(row.title).toBe('Untitled');
+			expect(
+				await session.callTool('open_secret_note', { id: 'app-note', title: row.title })
+			).toMatchObject({ body: 'the vault code is HUNTER2-9931\n- [ ] rotate', secret: true });
+			for (const args of [
+				{ id: 'app-note' },
+				{ id: 'app-note', title: '' },
+				{ id: 'app-note', title: '  ' }
+			]) {
+				await expect(session.callTool('open_secret_note', args)).rejects.toThrow(
+					/title does not match/
+				);
+			}
+		});
+
+		it.each([true, 1, 'yes', null, 0, '', {}])(
+			'keeps a note hidden when its flag is %j',
+			async (secret) => {
+				const session = sessionWith(hiddenNote({ secret }));
+
+				await expect(session.readNote({ id: 'app-note' })).rejects.toThrow(/open_secret_note/);
+				expect((await session.listNotes({})).notes[0]).toMatchObject({
+					preview: '',
+					secret: true
+				});
+				expect((await session.searchNotes({ query: 'hunter2' })).total).toBe(0);
+				expect((await session.listResources()).resources).toEqual([]);
+			}
+		);
+
+		it.each([undefined, false])('reads a note whose flag is %j', async (secret) => {
+			const session = sessionWith(hiddenNote({ secret }));
+
+			const note = await session.readNote({ id: 'app-note' });
+			expect(note.body).toBe('the vault code is HUNTER2-9931\n- [ ] rotate');
+			expect('secret' in note).toBe(false);
+			const [row] = (await session.listNotes({})).notes;
+			expect(row.preview).toContain('HUNTER2-9931');
+			expect('secret' in row).toBe(false);
+		});
+
+		it('opens a plain note through open_secret_note without the marker', async () => {
+			const session = sessionWith(appNote());
+
+			const note = await session.readSecretNote({ id: 'app-note', title: 'Groceries' });
+			expect(note.body).toBe('milk');
+			expect('secret' in note).toBe(false);
+		});
+
+		it('gates an archived hidden note that is opened by id', async () => {
+			const session = sessionWith(hiddenNote({ archived: true }));
+
+			expect((await session.listNotes({})).notes).toEqual([]);
+			await expect(session.callTool('open_note', { id: 'app-note' })).rejects.toThrow(
+				/open_secret_note/
+			);
+			expect(
+				await session.callTool('open_secret_note', { id: 'app-note', title: 'Bank things' })
+			).toMatchObject({ archived: true, secret: true });
+		});
+
+		it('hides a note from the next call after the app hid it', async () => {
+			const session = sessionWith(
+				hiddenNote({ secret: undefined, fieldTimes: { title: hiddenAt, body: hiddenAt } }),
+				hiddenNote({
+					updatedAt: hiddenAt + 1000,
+					fieldTimes: { title: hiddenAt, body: hiddenAt, secret: hiddenAt + 1000 }
+				})
+			);
+
+			expect((await session.readNote({ id: 'app-note' })).body).toContain('HUNTER2-9931');
+			await expect(session.readNote({ id: 'app-note' })).rejects.toThrow(/open_secret_note/);
+		});
+
+		it('keeps a hidden note out of resources', async () => {
+			const session = sessionWith(hiddenNote());
+
+			expect((await session.listResources()).resources).toEqual([]);
+			const refusal = await session.readResource('scrapscache://notes/app-note').then(
+				() => null,
+				(err: Error) => err.message
+			);
+			expect(refusal).toMatch(/open_secret_note/);
+			expect(refusal).not.toMatch(/hunter2|bank things/i);
+
+			await session.createNote({ title: 'Plain', body: 'in the open' });
+			expect((await session.listResources()).resources.map((item) => item.name)).toEqual(['Plain']);
+		});
+
+		it('keeps the flag and its time when an update edits a hidden note', async () => {
+			const session = sessionWith(hiddenNote());
+
+			await session.callTool('update_note', { id: 'app-note', secret: false });
+			expect(uploadedEnvelopes).toHaveLength(0);
+
+			const result = await session.updateNote({ id: 'app-note', appendBody: 'x' });
+			const written = lastUploadedNote();
+			expect(written.secret).toBe(true);
+			expect(written.fieldTimes.secret).toBe(hiddenAt);
+			expect(written.body).toBe('the vault code is HUNTER2-9931\n- [ ] rotate\nx');
+			expect(JSON.stringify(result)).not.toMatch(/hunter2/i);
+			await expect(session.readNote({ id: 'app-note' })).rejects.toThrow(/open_secret_note/);
+		});
+
+		it('does not rename a hidden note, so the title shown at approval is not the assistant’s', async () => {
+			const session = sessionWith(hiddenNote());
+			const [listed] = (await session.listNotes({})).notes;
+
+			for (const title of ['Groceries', 'bank things', '']) {
+				const refusal = await session
+					.callTool('update_note', { id: 'app-note', title, appendBody: 'x', labels: ['New'] })
+					.then(
+						() => null,
+						(err: Error) => err.message
+					);
+				expect(refusal).toMatch(/title cannot be changed/);
+				expect(refusal).not.toMatch(/not found|invalid resource/i);
+				expect(refusal).not.toMatch(/hunter2|bank things/i);
+			}
+			expect(uploadedEnvelopes).toHaveLength(0);
+			expect((await session.listLabels()).labels).toEqual([]);
+			expect((await session.listNotes({})).notes).toEqual([listed]);
+			await expect(
+				session.callTool('open_secret_note', { id: 'app-note', title: 'Groceries' })
+			).rejects.toThrow(/title does not match/);
+
+			// A client that sends the title back with every update still edits the rest.
+			await session.callTool('update_note', {
+				id: 'app-note',
+				title: 'Bank things',
+				appendBody: 'x',
+				pinned: true
+			});
+			const written = lastUploadedNote();
+			expect(written).toMatchObject({
+				title: 'Bank things',
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate\nx',
+				pinned: true,
+				secret: true
+			});
+			expect(written.fieldTimes.title).toBe(hiddenAt);
+
+			// Spaces around a stored title are not listed, so they are neither asked for nor shown.
+			const spaced = sessionWith(hiddenNote({ title: ' Bank things  ' }));
+			expect((await spaced.listNotes({})).notes[0].title).toBe('Bank things');
+			await expect(
+				spaced.callTool('update_note', { id: 'app-note', title: ' Bank things  ' })
+			).resolves.toMatchObject({ note: { title: 'Bank things' } });
+			expect(
+				await spaced.callTool('update_note', {
+					id: 'app-note',
+					title: 'Bank things',
+					appendBody: 'x'
+				})
+			).toMatchObject({ note: { title: 'Bank things' } });
+			expect(lastUploadedNote().title).toBe(' Bank things  ');
+			const untitled = sessionWith(hiddenNote({ title: '' }));
+			await untitled.callTool('update_note', { id: 'app-note', title: 'Untitled', pinned: true });
+			expect(lastUploadedNote()).toMatchObject({ title: '', pinned: true });
+
+			const plain = sessionWith(appNote());
+			await plain.callTool('update_note', { id: 'app-note', title: 'Shopping' });
+			expect(lastUploadedNote().title).toBe('Shopping');
+		});
+
+		it('does not tick a hidden checklist by text, whether or not the guess is a line of it', async () => {
+			const session = sessionWith(hiddenNote());
+			const [listed] = (await session.listNotes({})).notes;
+
+			const refusals: (string | null)[] = [];
+			for (const args of [
+				{ toggleChecklistItems: ['rotate'] },
+				{ toggleChecklistItems: ['no such line'] },
+				{ toggleChecklistItems: ['rotate'], appendBody: 'x' }
+			]) {
+				refusals.push(
+					await session.callTool('update_note', { id: 'app-note', ...args }).then(
+						() => null,
+						(err: Error) => err.message
+					)
+				);
+				expect(uploadedEnvelopes).toHaveLength(0);
+				expect((await session.listNotes({})).notes).toEqual([listed]);
+			}
+			expect(refusals[0]).toMatch(/cannot be ticked by text/);
+			expect(refusals[0]).toMatch(/tick it in the app/);
+			expect(refusals[0]).not.toMatch(/not found|invalid resource/i);
+			expect(refusals[0]).not.toMatch(/hunter2|rotate|bank things/i);
+			expect(refusals).toEqual([refusals[0], refusals[0], refusals[0]]);
+
+			// Items can still be added; the app ticks them.
+			await session.callTool('update_note', { id: 'app-note', appendChecklistItems: ['file it'] });
+			expect(lastUploadedNote()).toMatchObject({
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate\n- [ ] file it',
+				secret: true
+			});
+
+			const plain = sessionWith(appNote({ body: '- [ ] rotate' }));
+			await plain.callTool('update_note', { id: 'app-note', toggleChecklistItems: ['rotate'] });
+			expect(lastUploadedNote().body).toBe('- [x] rotate');
+		});
+
+		it('does not replace the text of a hidden note, whether or not the guess is its text', async () => {
+			const session = sessionWith(hiddenNote());
+			const [listed] = (await session.listNotes({})).notes;
+			// Not even once it was opened: what was shown then may not be what it holds now.
+			await session.readSecretNote({ id: 'app-note', title: 'Bank things' });
+
+			const refusals: (string | null)[] = [];
+			for (const body of ['the vault code is HUNTER2-9931\n- [ ] rotate', 'a wrong guess']) {
+				refusals.push(
+					await session.callTool('update_note', { id: 'app-note', body, pinned: true }).then(
+						() => null,
+						(err: Error) => err.message
+					)
+				);
+			}
+			expect(refusals[0]).toMatch(/text cannot be replaced/);
+			expect(refusals[0]).not.toMatch(/not found|invalid resource/i);
+			expect(refusals[0]).not.toMatch(/hunter2|rotate|bank things/i);
+			expect(refusals[1]).toBe(refusals[0]);
+			expect(uploadedEnvelopes).toHaveLength(0);
+			expect((await session.listNotes({})).notes).toEqual([listed]);
+
+			await session.callTool('update_note', { id: 'app-note', appendBody: 'more' });
+			expect(lastUploadedNote()).toMatchObject({
+				body: 'the vault code is HUNTER2-9931\n- [ ] rotate\nmore',
+				secret: true
+			});
+
+			const plain = sessionWith(appNote());
+			await plain.callTool('update_note', { id: 'app-note', body: 'oat milk' });
+			expect(lastUploadedNote().body).toBe('oat milk');
+		});
+
+		it('refuses text that is not text the same way, whatever a hidden note holds', async () => {
+			const refusals: (string | null)[] = [];
+			for (const body of ['', 'the vault code is HUNTER2-9931']) {
+				for (const args of [{ body: 5 }, { body: ['d'] }, { body: null }, { appendBody: 5 }]) {
+					const session = sessionWith(hiddenNote({ body }));
+					refusals.push(
+						await session.callTool('update_note', { id: 'app-note', ...args }).then(
+							() => null,
+							(err: Error) => err.message
+						)
+					);
+					expect(uploadedEnvelopes).toHaveLength(0);
+				}
+			}
+			expect(refusals.slice(0, 4)).toEqual([
+				'body must be text.',
+				'body must be text.',
+				'body must be text.',
+				'appendBody must be text.'
+			]);
+			expect(refusals.slice(4)).toEqual(refusals.slice(0, 4));
+		});
+
+		it('does not let create_note hide a note', async () => {
+			const session = sessionWith();
+
+			await session.callTool('create_note', { title: 'n', secret: true });
+			expect(lastUploadedNote().secret).toBeUndefined();
+		});
+	});
 });

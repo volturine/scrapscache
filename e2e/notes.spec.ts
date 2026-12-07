@@ -705,6 +705,30 @@ test.describe('on a touch screen', () => {
 		);
 	});
 
+	test("a focused task's card reaches past its text on both sides, and the text keeps its width", async ({
+		page
+	}) => {
+		await openEmptyApp(page);
+		await createNote(page, 'Card bleed', '[ ] one\n[ ] two');
+		await noteCard(page, 'Card bleed').click();
+		const rows = editor(page).locator('[data-task-row]');
+		await rows.first().locator('[data-line-text]').click();
+		await expect(rows.first()).toHaveAttribute('data-focus-group', '');
+
+		const boxes = async (index: number) => ({
+			row: (await rows.nth(index).boundingBox())!,
+			text: (await rows.nth(index).locator('[data-line-text]').boundingBox())!
+		});
+		const focused = await boxes(0);
+		const other = await boxes(1);
+		const left = other.row.x - focused.row.x;
+		const right = focused.row.x + focused.row.width - (other.row.x + other.row.width);
+		expect(left).toBeGreaterThan(0);
+		expect(right).toBeCloseTo(left, 0);
+		expect(focused.text.x).toBeCloseTo(other.text.x, 0);
+		expect(focused.text.width).toBeCloseTo(other.text.width, 0);
+	});
+
 	test('settings rows and segments keep their touch sizes at any width, and the popover scrolls', async ({
 		page
 	}) => {

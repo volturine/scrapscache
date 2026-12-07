@@ -51,6 +51,22 @@ test("ArrowLeft at a task's text start reaches the row above in one press", asyn
 	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 2, offset: 3 });
 });
 
+test('a horizontal arrow crosses between plain rows in one press', async ({ page }) => {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await body.click();
+	await body.pressSequentially('first\nsecond');
+	await page.keyboard.press('Home');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 1, offset: 0 });
+
+	await page.keyboard.press('ArrowLeft');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 0, offset: 5 });
+
+	await page.keyboard.press('ArrowRight');
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 1, offset: 0 });
+});
+
 test("ArrowRight at a row's end reaches the next task's text in one press", async ({ page }) => {
 	await openChecklist(page);
 	await page.keyboard.press('ArrowUp');

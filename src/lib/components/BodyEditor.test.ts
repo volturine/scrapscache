@@ -1768,6 +1768,39 @@ describe('BodyEditor markdown bullets', () => {
 });
 
 describe('BodyEditor task focus chrome', () => {
+	it('opens every kind of row with an empty out-of-flow box that ends the iOS highlight shape', () => {
+		const { container } = render(BodyEditor, {
+			props: { body: 'plain\n[ ] task\n  [ ] sub\n- bullet\n```\ncode\n```\n| a |\n| - |\n| b |' }
+		});
+		const rows = [...container.querySelectorAll('[data-editor-line]')];
+
+		expect(rows).toHaveLength(10);
+		for (const row of rows) {
+			const first = row.firstElementChild;
+			expect(first?.className).toContain('scrapscache-note-body__selectionBreak');
+			expect(first?.textContent).toBe('');
+		}
+	});
+
+	it('widens no focused row inside a code block past the block', async () => {
+		const { container } = render(BodyEditor, {
+			props: { body: '[ ] Write docs\n```md\n  - [ ] nested\n[ ] example\n```' }
+		});
+		const style = (index: number) =>
+			(container.querySelector(`[data-editor-line="${index}"]`) as HTMLElement).style;
+
+		showTask(container, 0);
+		await tick();
+		expect(style(0).width).toBe('auto');
+		expect(style(2).marginLeft).toBe('-0.5rem');
+		expect(style(2).width).toBe('');
+
+		showTask(container, 3);
+		await tick();
+		expect(style(3).marginLeft).toBe('-0.5rem');
+		expect(style(3).width).toBe('');
+	});
+
 	it('keeps every line in the same native editing host when a task receives focus', async () => {
 		const { container } = render(BodyEditor, {
 			props: { body: '[ ] Parent\ncontext between tasks\n  [ ] Child' }

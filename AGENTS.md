@@ -10,9 +10,9 @@ Offline-first notes with end-to-end encrypted multi-device sync: local IndexedDB
 npm install                 # install dependencies
 npm run dev                 # start the Vite/SvelteKit development server
 npm run check               # Svelte and TypeScript diagnostics
-npm run lint                # AST static analysis (iOS 16.4 floor, Panda rules, module boundaries, privacy logging)
+npm run lint                # AST static analysis (iOS 16.4 floor, Panda rules, module boundaries, console logging of secret identifiers)
 npm run lint:dead           # Knip dead files, unused exports, and unused dependencies
-npm run verify:formal       # Exhaustive SyncProtocol model check + Z3 SMT proofs (when z3 is installed)
+npm run verify:formal       # Exhaustive SyncProtocol model check + Z3 SMT proofs of the pickLatest ordering (needs z3 on PATH)
 npm run check:fast          # Fast deterministic inner loop (check + lint + dead code + formal + core/property/sim tests)
 npm run format              # Prettier write
 npm run format:check        # Prettier check

@@ -194,7 +194,7 @@ function checkScriptAst(
 		}
 	}
 
-	// 2. AST walk for Safari 16.4 floor, Panda CSS contracts, and privacy logging
+	// 2. AST walk for Safari 16.4 floor, Panda CSS contracts, and secret identifiers in console calls
 	const checkStyleRules = role === 'panda-style' || options.isSvelte;
 	const visit = (node: ts.Node) => {
 		// Safari 16.4 floor: post-16.4 static APIs in client code
@@ -277,7 +277,8 @@ function checkScriptAst(
 			}
 		}
 
-		// Privacy: forbid logging sensitive identifiers in production code
+		// Privacy: forbid console.* arguments that name a denylisted secret identifier.
+		// Note content, error text, and other loggers are not covered; they stay a review concern.
 		if (
 			options.checkPrivacy &&
 			ts.isCallExpression(node) &&

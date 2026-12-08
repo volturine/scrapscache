@@ -8,11 +8,10 @@ describe('formal verification', () => {
 		expect(summary.exploredStates).toBeGreaterThan(100);
 	});
 
-	it('verifies all 4 Z3 SMT theorems when z3 is installed', () => {
+	it('proves every Z3 SMT theorem in formal/sync_invariants.smt2', () => {
 		const result = verifyZ3Proofs();
-		if (result.ran) {
-			expect(result.ok, result.output).toBe(true);
-			expect(result.theorems).toBe(4);
-		}
+		expect(result.ok, result.output).toBe(true);
+		expect(result.proved).toBe(result.expected);
+		expect(result.expected).toBeGreaterThan(0);
 	});
 });

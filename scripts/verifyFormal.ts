@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -227,30 +228,26 @@ export function modelCheckSyncProtocol(maxClock = 2): ModelCheckSummary {
 }
 
 export function verifyZ3Proofs(smtPath = resolve('formal/sync_invariants.smt2')): {
-	ran: boolean;
 	ok: boolean;
-	theorems: number;
+	proved: number;
+	expected: number;
 	output: string;
 } {
+	const expected = readFileSync(smtPath, 'utf8').match(/^\(check-sat\)/gm)?.length ?? 0;
 	const res = spawnSync('z3', [smtPath], { encoding: 'utf8' });
-	if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-		return { ran: false, ok: true, theorems: 0, output: 'z3 not installed on PATH' };
+	if (res.error) {
+		return { ok: false, proved: 0, expected, output: `z3 could not run: ${res.error.message}` };
 	}
 	const lines = (res.stdout ?? '')
 		.split('\n')
 		.map((l) => l.trim())
 		.filter(Boolean);
-	const ok = res.status === 0 && lines.length === 4 && lines.every((line) => line === 'unsat');
-	return {
-		ran: true,
-		ok,
-		theorems: lines.length,
-		output: res.stdout + res.stderr
-	};
+	const proved = lines.filter((line) => line === 'unsat').length;
+	const ok = res.status === 0 && expected > 0 && lines.length === expected && proved === expected;
+	return { ok, proved, expected, output: res.stdout + res.stderr };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	const requireZ3 = process.argv.includes('--require-z3');
 	const mc = modelCheckSyncProtocol(2);
 	if (mc.violations.length > 0) {
 		console.error('Protocol model-check failed:\n' + mc.violations.join('\n'));
@@ -261,16 +258,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 	);
 
 	const z3 = verifyZ3Proofs();
-	if (!z3.ran) {
-		if (requireZ3) {
-			console.error('Z3 is required but not installed on PATH.');
-			process.exit(1);
-		}
-		console.log('Z3 not installed on PATH; skipped SMT proofs (model check still verified).');
-	} else if (!z3.ok) {
+	if (!z3.ok) {
 		console.error('Z3 formal verification failed:\n' + z3.output);
 		process.exit(1);
-	} else {
-		console.log(`Z3 SMT proofs verified: ${z3.theorems}/4 theorems proved (all unsat).`);
 	}
+	console.log(`Z3 SMT proofs verified: ${z3.proved}/${z3.expected} theorems proved (all unsat).`);
 }

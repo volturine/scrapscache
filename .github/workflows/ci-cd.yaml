@@ -53,6 +53,18 @@ jobs:
       - name: Typecheck
         run: npm run check
 
+      - name: Static analysis and boundaries
+        run: npm run lint
+
+      - name: Dead code and unused exports
+        run: npm run lint:dead
+
+      - name: Install Z3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+
+      - name: Formal protocol verification
+        run: npm run verify:formal
+
       - name: Format
         run: npm run format:check
 

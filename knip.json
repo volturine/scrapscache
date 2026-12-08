@@ -1,0 +1,20 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"ignoreExportsUsedInFile": true,
+	"entry": [
+		"src/lib/native/browserFsAccess.ts",
+		"src/lib/server/cloudflare/adminDashboard.ts",
+		"src/lib/server/cloudflare/wakeTimer.ts",
+		"static/boot.js",
+		"scripts/*.{ts,mjs}"
+	],
+	"project": [
+		"src/**/*.{ts,js,svelte}",
+		"panda/**/*.ts",
+		"cf/**/*.ts",
+		"scripts/**/*.{ts,mjs}",
+		"e2e/**/*.ts"
+	],
+	"ignoreDependencies": ["@zag-js/tooltip", "@zag-js/file-utils", "miniflare"],
+	"ignoreBinaries": ["z3"]
+}

@@ -10,11 +10,17 @@ Offline-first notes with end-to-end encrypted multi-device sync: local IndexedDB
 npm install                 # install dependencies
 npm run dev                 # start the Vite/SvelteKit development server
 npm run check               # Svelte and TypeScript diagnostics
+npm run lint                # AST static analysis (iOS 16.4 floor, Panda rules, module boundaries, console logging of secret identifiers)
+npm run lint:dead           # Knip dead files, unused exports, and unused dependencies
+npm run verify:formal       # Exhaustive SyncProtocol model check + Z3 SMT proofs of the pickLatest ordering (needs z3 on PATH)
+npm run check:fast          # Fast deterministic inner loop (check + lint + dead code + formal + core/property/sim tests)
 npm run format              # Prettier write
 npm run format:check        # Prettier check
-npm test                    # Vitest unit tests
+npm test                    # Vitest unit, property, contract, and deterministic simulation tests
+npm run test:mutate         # AST mutation testing on core sync/clock logic
+npm run eval:rules          # Calibrate or run the vendor-agnostic AGENTS.md judgment eval suite
 npm run build               # production build
-npm run validate            # check + format + tests + production build + browser smoke tests
+npm run validate            # full gate: check + lint + dead code + formal + format + tests + build + browser smoke tests
 ```
 
 - Use npm commands for dependency changes; do not hand-edit `package.json` or the lockfile.
@@ -23,17 +29,13 @@ npm run validate            # check + format + tests + production build + browse
 
 ## Browser support
 
-The iPhone app runs in WKWebView from iOS 16.4 (`IPHONEOS_DEPLOYMENT_TARGET`), so Safari 16.4 is the floor. A web platform feature that shipped in Safari after 16.4 (for example `Promise.withResolvers`, the Popover API, anchor positioning or `<dialog closedby>`) needs feature detection with a working fallback, or must not be used.
+The iPhone app runs in WKWebView from iOS 16.4 (`IPHONEOS_DEPLOYMENT_TARGET`), so Safari 16.4 is the floor. `scripts/iosFloor.ts` (client build) and `npm run lint` (`scripts/repoGuard.ts`) enforce the deterministic API, regex, markup, and CSS checks; any other post-16.4 feature needs feature detection with a working fallback, or must not be used.
 
 ## Styling
 
-- Treat Panda semantic tokens in `panda.config.ts` as the source of truth for colors, radii, shadows, typography, spacing, border widths, tracking, and shared interaction states. Do not add raw palette colors, parallel CSS custom properties, or component-level light/dark pairs.
-- Prefer the semantic aliases (`body`, `subtitle`, `label`, `caption`, `heading`, `sm`, `md`, `lg`, `card`, `dialog`, `hairline`, and similar) over Panda defaults or repeated raw values. Use configured text styles for copy or the `text` recipe for standalone text, keeping local overrides limited to a real component-specific contract.
-- Reuse config recipes from `styled-system/recipes` for shared controls and surfaces. Inspect the existing tokens and recipes before adding one; create a config recipe only for a visual contract reused across components.
-- Keep every named `css`, `cva`, and `sva` visual contract in `panda/styles.ts` and import it through `$panda/styles`; this is the single registry while the design system settles. Do not define named style contracts in `.svelte` files. Keep only truly one-off `css()` adjustments next to the markup that owns them, and split the registry only when clear component boundaries emerge.
-- Keep component visuals in Panda. Reserve `src/app.css` and authored static class names for document-state, application-shell, or third-party integration hooks; do not write Tailwind utility strings.
-- Use `_hoverable` for hover feedback, and name the properties being transitioned instead of using `transition: all`.
-- Regenerate `styled-system` with `npx panda codegen` after config changes.
+- `npm run lint` (`scripts/repoGuard.ts`) and `src/lib/theme.contrast.test.ts` deterministically enforce Panda style-registry placement (`panda/styles.ts`), `_hoverable`, explicit `transition` properties, token-only colors, no `<style>` blocks in `.svelte`, and WCAG contrast.
+- Treat Panda semantic tokens in `panda.config.ts` as the source of truth; prefer semantic aliases (`body`, `subtitle`, `label`, `caption`, `heading`, `sm`, `md`, `lg`, `card`, `dialog`, `hairline`, etc.) and reuse `styled-system/recipes` before adding a new recipe. Regenerate `styled-system` with `npx panda codegen` after config changes.
+- Reserve `src/app.css` and authored static class names for document-state, application-shell, or third-party integration hooks; do not write Tailwind utility strings.
 - Treat hover, active, and keyboard focus as separate visual states when reviewing an interactive control. Verify each state in the browser; a screenshot can show more than one state at once. Passive menu rows should use `menuItem({ feedback: 'none' })` rather than removing feedback from the shared recipe.
 
 ## Definition of done

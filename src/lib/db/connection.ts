@@ -2,8 +2,6 @@
 // device, and the queues that keep writes to them in order.
 
 import { openDB, type IDBPDatabase, type IDBPTransaction } from 'idb';
-import { copyLinkPreview } from '#lib/model/index.js';
-import type { LinkPreview } from '#lib/types.js';
 import { workspaceLinkTag } from '#lib/noteLinks.js';
 import {
 	DEVICE_DB_NAME,
@@ -259,34 +257,6 @@ export function getDeviceDB(): Promise<IDBPDatabase> {
 	return opening;
 }
 
-export async function getDeviceState<T>(key: string): Promise<T | undefined> {
-	const db = await getDeviceDB();
-	return (await db.get(DEVICE_STATE_STORE, key)) as T | undefined;
-}
-
-/**
- * Write a device-wide fact durably before returning. Browsers flush
- * localStorage lazily, so a record that later IndexedDB writes depend on
- * belongs here.
- */
-export async function setDeviceState(key: string, value: unknown): Promise<void> {
-	// Opened before joining the write queue: an open that waits on another window
-	// must not hold every workspace write queued behind it.
-	const db = await getDeviceDB();
-	return enqueueDeviceWrite(async () => {
-		const tx = db.transaction(DEVICE_STATE_STORE, 'readwrite', { durability: 'strict' });
-		await tx.store.put(value, key);
-		await tx.done;
-	});
-}
-
-/**
- * A workspace as the service worker sees it: the id names its database, and the
- * tag is the one-way link tag a notification click opens it by. Never a name or
- * a sync key.
- */
-export type RegisteredWorkspace = { id: string; tag: string };
-
 /** Keep the service worker's list of workspace databases the same as the keyring. */
 export async function setRegisteredWorkspaces(
 	profiles: Iterable<Pick<StoredProfile, 'id' | 'syncKey'>>
@@ -294,7 +264,8 @@ export async function setRegisteredWorkspaces(
 	const rows = new Map(
 		[...profiles].map((profile) => [profile.id, { id: profile.id, tag: workspaceLinkTag(profile) }])
 	);
-	// Opened outside the write queue, for the same reason as `setDeviceState`.
+	// Opened before joining the write queue: an open that waits on another window
+	// must not hold every workspace write queued behind it.
 	const db = await getDeviceDB();
 	return enqueueDeviceWrite(async () => {
 		const tx = db.transaction(WORKSPACES_STORE, 'readwrite');
@@ -304,11 +275,6 @@ export async function setRegisteredWorkspaces(
 		for (const row of rows.values()) await tx.store.put(row);
 		await tx.done;
 	});
-}
-
-export async function getRegisteredWorkspaces(): Promise<RegisteredWorkspace[]> {
-	const db = await getDeviceDB();
-	return (await db.getAll(WORKSPACES_STORE)) as RegisteredWorkspace[];
 }
 
 /** How long a delete may stay blocked before the caller stops waiting on it. */
@@ -423,38 +389,6 @@ export function enqueueNote<T>(
 	noteChains.set(chainKey, completion);
 	return run.finally(() => {
 		if (noteChains.get(chainKey) === completion) noteChains.delete(chainKey);
-	});
-}
-
-// --- Notes API --------------------------------------------------------------
-
-export async function getCachedLinkPreview(url: string): Promise<LinkPreview | undefined> {
-	const db = await getDeviceDB();
-	const row = await db.get(LINK_PREVIEWS_STORE, url);
-	if (!row || typeof row !== 'object') return undefined;
-	const { url: cachedUrl, hostname, title, description, image, icon } = row as LinkPreview;
-	if (typeof cachedUrl !== 'string' || typeof hostname !== 'string' || typeof title !== 'string')
-		return undefined;
-	return copyLinkPreview({
-		url: cachedUrl,
-		hostname,
-		title,
-		...(typeof description === 'string' ? { description } : {}),
-		...(typeof image === 'string' ? { image } : {}),
-		...(typeof icon === 'string' ? { icon } : {})
-	});
-}
-
-export async function putCachedLinkPreview(preview: LinkPreview): Promise<void> {
-	const db = await getDeviceDB();
-	await db.put(LINK_PREVIEWS_STORE, {
-		url: String(preview.url),
-		hostname: String(preview.hostname),
-		title: String(preview.title),
-		...(preview.description ? { description: String(preview.description) } : {}),
-		...(preview.image ? { image: String(preview.image) } : {}),
-		...(preview.icon ? { icon: String(preview.icon) } : {}),
-		savedAt: Date.now()
 	});
 }
 

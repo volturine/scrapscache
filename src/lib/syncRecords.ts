@@ -63,7 +63,7 @@ export type SyncRecordPayload =
 	/** The profile's local display name; exactly one per account, key `profile-meta`. */
 	| { kind: 'profile-meta'; value: { name: string } };
 
-export type SyncRecord = { key: string; payload: SyncRecordPayload; fingerprint: string };
+export type SyncRecord = { key: RecordKey; payload: SyncRecordPayload; fingerprint: string };
 
 export const PROFILE_META_KEY = 'profile-meta';
 
@@ -85,8 +85,11 @@ const RECORD_KINDS: ReadonlySet<string> = new Set<RecordKind>([
 	'library-item-tombstone'
 ]);
 
+/** Canonical record key: `<kind>:<id>` or the singleton `profile-meta` key. */
+export type RecordKey = `${RecordKind}:${string}` | typeof PROFILE_META_KEY;
+
 /** The key of the record of `kind` with this id. */
-export function recordKey(kind: RecordKind, id: string): string {
+export function recordKey(kind: RecordKind, id: string): RecordKey {
 	return `${kind}:${id}`;
 }
 
@@ -103,7 +106,7 @@ export function recordId(key: string, kind: RecordKind): string | null {
 	return parsed?.kind === kind ? parsed.id : null;
 }
 
-export function syncRecordKey(payload: SyncRecordPayload): string {
+export function syncRecordKey(payload: SyncRecordPayload): RecordKey {
 	switch (payload.kind) {
 		case 'profile-meta':
 			return PROFILE_META_KEY;
@@ -268,7 +271,7 @@ export async function buildSyncRecords(
 		libraryItems,
 		libraryTombstones
 	} = snapshot;
-	const values: { key: string; payload: SyncRecordPayload }[] = [];
+	const values: { key: RecordKey; payload: SyncRecordPayload }[] = [];
 	const seenAttachments = new Set<string>();
 
 	for (const note of notes.filter((item) => !(Number(tombstones[item.id]) || 0))) {

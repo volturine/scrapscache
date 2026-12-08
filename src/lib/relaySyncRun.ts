@@ -14,6 +14,7 @@ import {
 	getSyncState,
 	markSyncOutbox
 } from '#lib/db/idb.js';
+import { assertOpaqueDeltaPayload } from '#lib/invariants.js';
 import { mergeKanbanBoards } from '#lib/kanban.js';
 import { mergeLabelLists, mergeNoteLists, withoutTombstoned } from '#lib/model/index.js';
 import { SYNC_DELTA_PATH } from '#lib/model/protocol.js';
@@ -440,6 +441,7 @@ export class SyncRun {
 				slot: await this.slotOf(key)
 			}))
 		);
+		assertOpaqueDeltaPayload(outbound, deleteSlots);
 		const payload = JSON.stringify({
 			cursor: this.cursor,
 			limit: DOWNLOAD_LIMIT,

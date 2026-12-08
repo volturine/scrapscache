@@ -50,9 +50,6 @@ export interface NoteImage {
 	encodingVersion?: number;
 }
 
-/** Alias for clarity; same shape as NoteImage (wire field remains `images`). */
-export type NoteAttachment = NoteImage;
-
 /** Per-field write times for last-write-wins merge. Missing keys fall back to `updatedAt`. */
 export type NoteFieldTimes = {
 	title?: number;

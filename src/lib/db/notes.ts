@@ -193,13 +193,6 @@ export async function getAllNotesMetadata(pid: string): Promise<Note[]> {
 	return ((await db.getAll(NOTES_STORE)) as Note[]).map(plainNote);
 }
 
-export async function getNote(pid: string, id: string): Promise<Note | undefined> {
-	const db = await getDB(pid);
-	const stored = (await db.get(NOTES_STORE, id)) as Note | undefined;
-	if (!stored) return undefined;
-	return plainNote(stored);
-}
-
 export async function pruneOrphanImageBlobs(pid: string): Promise<void> {
 	await enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);

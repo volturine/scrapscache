@@ -75,7 +75,7 @@ export type OperatorUsage = UsageRow & {
 
 /** Conservative allowance for row, key, and index storage beyond the ciphertext itself. */
 export const ENVELOPE_STORAGE_OVERHEAD_BYTES = 512;
-export const MAX_PUSH_DEVICES = 32;
+const MAX_PUSH_DEVICES = 32;
 export const MAX_WAKES_PER_ACCOUNT = 1_000;
 export const WAKE_RETAIN_MS = 24 * 60 * 60 * 1000;
 export const WAKE_CLAIM_LEASE_MS = 60_000;

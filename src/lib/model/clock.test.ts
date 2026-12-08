@@ -18,8 +18,13 @@ describe('SyncClock', () => {
 		const clock = new SyncClock();
 		expect(clock.observe(1_000, 0, 60_000)).toBe(false);
 		expect(clock.observe('soon', 0, 10)).toBe(false);
+		expect(clock.observe(Number.NaN, 0, 10)).toBe(false);
+		expect(clock.observe(Number.POSITIVE_INFINITY, 0, 10)).toBe(false);
 		expect(clock.observe(1_000, 10, 0)).toBe(false);
 		expect(clock.offset).toBe(0);
+		// Exact round-trip ceiling (5_000ms) is still accepted.
+		expect(clock.observe(10_000, 0, 5_000)).toBe(true);
+		expect(clock.offset).toBe(7_500);
 	});
 });
 

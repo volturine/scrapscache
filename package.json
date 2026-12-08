@@ -38,7 +38,13 @@
 		"preview": "vite preview",
 		"test": "vitest run",
 		"test:watch": "vitest",
-		"validate": "npm run check && npm run format:check && npm test && npm run build && npm run test:e2e",
+		"lint": "node scripts/repoGuard.ts",
+		"lint:dead": "svelte-kit sync && knip",
+		"verify:formal": "node scripts/verifyFormal.ts",
+		"test:mutate": "node scripts/mutate.ts",
+		"eval:rules": "node scripts/evalRules.ts --self-test",
+		"check:fast": "npm run check && npm run lint && npm run lint:dead && npm run verify:formal && vitest run src/lib/model src/lib/invariants.test.ts src/lib/syncRecords.contract.test.ts src/lib/syncSimulation.test.ts src/tests",
+		"validate": "npm run check && npm run lint && npm run lint:dead && npm run verify:formal && npm run format:check && npm test && npm run build && npm run test:e2e",
 		"prepare": "svelte-kit sync && panda codegen || echo \"\" && simple-git-hooks || true",
 		"check": "svelte-kit sync && panda codegen && svelte-check --tsconfig ./tsconfig.json --tsgo && tsc -p src/service-worker",
 		"check:watch": "svelte-kit sync && panda codegen && svelte-check --tsconfig ./tsconfig.json --watch",
@@ -73,7 +79,9 @@
 		"@types/react-dom": "^19.3.0",
 		"@typescript/native": "npm:typescript@7.0.2",
 		"fake-indexeddb": "^6.2.8",
+		"fast-check": "^4.11.0",
 		"jsdom": "^31.0.1",
+		"knip": "^6.53.0",
 		"lint-staged": "^17.6.3",
 		"postcss": "^8.5.34",
 		"prettier": "^3.10.2",
@@ -100,7 +108,6 @@
 		"@cipherman/pake-js": "^0.1.1",
 		"@excalidraw/excalidraw": "0.18.1",
 		"@fontsource-variable/google-sans": "^5.3.1",
-		"@humanspeak/svelte-markdown": "^2.3.0",
 		"@internationalized/date": "^3.12.4",
 		"@libsql/client": "^0.18.0",
 		"@noble/ciphers": "^2.4.0",
@@ -150,7 +157,6 @@
 		"katex": "0.19.0"
 	},
 	"imports": {
-		"#lib": "./src/lib/index.js",
 		"#lib/*": "./src/lib/*"
 	}
 }

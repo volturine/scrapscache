@@ -282,15 +282,3 @@ export async function writeClipboardText(text: string): Promise<boolean> {
 export function cloneNote(note: Note): Note {
 	return copyNote(note);
 }
-
-/** Note clone for JSON backup: full note metadata, attachment meta + thumbs, never full image bytes. */
-export function cloneNoteForBackup(note: Note): Note {
-	const cloned = cloneNote(note);
-	return {
-		...cloned,
-		images: (cloned.images ?? []).map((image) => ({
-			...image,
-			dataUrl: ''
-		}))
-	};
-}

@@ -7,38 +7,23 @@
 // The pieces are in this folder by what they hold; this file is what the rest of
 // the app imports.
 
-export {
-	DEVICE_DB_NAME,
-	NOTES_STORE,
-	resolveDbName,
-	SYNC_STATE_STORE,
-	WORKSPACES_STORE
-} from './names.js';
+export { DEVICE_DB_NAME, resolveDbName } from './names.js';
 
 export {
 	DeleteBlockedError,
-	IMAGES_STORE,
-	LABELS_STORE,
-	SYNC_OUTBOX_STORE,
 	closeDeviceDatabase,
 	deleteProfileDatabase,
 	dropDatabase,
 	forgetReleasedProfiles,
-	getCachedLinkPreview,
 	getDB,
 	getDeviceDB,
-	getDeviceState,
-	getRegisteredWorkspaces,
 	isProfileReleased,
 	onProfileDeleted,
 	onWorkspaceOutdated,
-	putCachedLinkPreview,
 	releaseProfile,
 	resumeProfile,
-	setDeviceState,
 	setRegisteredWorkspaces,
-	waitForDeviceWrites,
-	type RegisteredWorkspace
+	waitForDeviceWrites
 } from './connection.js';
 
 export {
@@ -55,7 +40,6 @@ export {
 	bulkPutNotes,
 	deleteNote,
 	getAllNotesMetadata,
-	getNote,
 	getStoredAttachmentVersions,
 	holdAttachmentWrites,
 	hydrateNoteAttachments,
@@ -80,6 +64,5 @@ export {
 	saveLabel,
 	setSyncState,
 	type RewritePlan,
-	type StoredWorkspace,
-	type WorkspaceRewrite
+	type StoredWorkspace
 } from './workspace.js';

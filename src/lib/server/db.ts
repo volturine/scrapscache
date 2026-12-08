@@ -231,12 +231,6 @@ export function getDb(): Db {
 	return singleton;
 }
 
-export function closeDb(): void {
-	singleton?.relay.close();
-	singleton?.ops.close();
-	singleton = undefined;
-}
-
 export async function withTxn<T>(
 	client: Client,
 	body: (tx: Transaction) => Promise<T>

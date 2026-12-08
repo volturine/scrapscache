@@ -258,8 +258,7 @@ export function mergeTwoNotes(left: Note, right: Note): Note {
 
 export function mergeNoteLists(primary: Note[], secondary: Note[]): Note[] {
 	const byId = new Map<string, Note>();
-	for (const note of primary) byId.set(note.id, note);
-	for (const note of secondary) {
+	for (const note of [...primary, ...secondary]) {
 		const existing = byId.get(note.id);
 		byId.set(note.id, existing ? mergeTwoNotes(existing, note) : note);
 	}
@@ -325,8 +324,7 @@ export function mergeTwoLabels(primary: Label, secondary: Label): Label {
 
 export function mergeLabelLists(primary: Label[], secondary: Label[]): Label[] {
 	const byId = new Map<string, Label>();
-	for (const label of primary) byId.set(label.id, label);
-	for (const label of secondary) {
+	for (const label of [...primary, ...secondary]) {
 		const existing = byId.get(label.id);
 		byId.set(label.id, existing ? mergeTwoLabels(existing, label) : label);
 	}

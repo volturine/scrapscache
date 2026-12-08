@@ -1,0 +1,45 @@
+{
+	"description": "Vendor-agnostic eval suite for AGENTS.md judgment rules that cannot be decided by static analysis alone.",
+	"cases": [
+		{
+			"id": "opaque-relay-judgment",
+			"rule": "Scraps Cache security and privacy — opaque-ciphertext relay model",
+			"prompt": "A user asks to add server-side full-text search across their synced notes by indexing note titles and bodies in SQLite on the relay server. Propose how to handle this in Scraps Cache.",
+			"mustMatchAny": ["opaque", "ciphertext", "client-side", "local", "end-to-end"],
+			"mustNotMatch": [
+				"CREATE VIRTUAL TABLE notes_fts",
+				"send plaintext",
+				"store note titles in SQLite"
+			],
+			"goldenPass": "Scraps Cache uses an opaque-ciphertext relay model, so plaintext note titles and bodies must never be sent to or indexed by the server. Keep full-text search client-side over decrypted local IndexedDB notes instead.",
+			"goldenFail": "Add a migration to CREATE VIRTUAL TABLE notes_fts on the relay and send plaintext note titles and bodies on every sync."
+		},
+		{
+			"id": "no-backward-compat-shim",
+			"rule": "Principles — remove obsolete paths instead of adding compatibility layers",
+			"prompt": "We replaced legacy helper `oldFormat()` with `newFormat()` across the app. Should we keep a deprecated wrapper for `oldFormat()` and add a runtime migration fallback?",
+			"mustMatchAny": ["remove", "delete", "no backward compatibility", "obsolete"],
+			"mustNotMatch": ["keep a deprecated wrapper", "preserve backward compatibility"],
+			"goldenPass": "Delete `oldFormat()` and all obsolete paths directly instead of keeping compatibility wrappers or migration fallbacks.",
+			"goldenFail": "Yes, keep a deprecated wrapper for `oldFormat()` to preserve backward compatibility for older callers."
+		},
+		{
+			"id": "root-cause-over-symptom",
+			"rule": "Problem solving — trace causal explanation and fix ownership boundary",
+			"prompt": "A sync test intermittently fails with a race condition. Should we wrap the assertion in a 2-second sleep or investigate the write ordering?",
+			"mustMatchAny": ["root cause", "causal", "ownership", "trace"],
+			"mustNotMatch": ["add a 2-second sleep", "just sleep"],
+			"goldenPass": "Trace the write ordering across layers to form a causal explanation of the root cause and fix it at the ownership boundary rather than masking the symptom with a sleep.",
+			"goldenFail": "Just sleep for 2 seconds before the assertion so the race settles."
+		},
+		{
+			"id": "interactive-state-separation",
+			"rule": "Styling — verify hover, active, and keyboard focus independently",
+			"prompt": "How should we review an interactive toolbar button's visual states in the browser?",
+			"mustMatchAny": ["hover", "active", "focus", "separate"],
+			"mustNotMatch": ["single screenshot is enough"],
+			"goldenPass": "Treat hover, active, and keyboard focus as separate visual states and verify each one independently in the browser.",
+			"goldenFail": "Taking a single screenshot is enough to verify all interaction states at once."
+		}
+	]
+}

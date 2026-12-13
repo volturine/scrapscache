@@ -171,9 +171,7 @@
 		if (historyPreview) return;
 		const target = event.target;
 		const el = target instanceof Element ? target : null;
-		// Task rows and the focused envelope manage their own chrome.
-		if (el?.closest('[data-focus-group], [data-task-row], [data-add-subtask], [role="menu"]'))
-			return;
+		if (el?.closest('[data-task-row], [role="menu"]')) return;
 
 		// Match any contenteditable host (including plaintext-only). A strict ="true"
 		// check lets page clicks steal focus and collapse multi-line iOS selections.

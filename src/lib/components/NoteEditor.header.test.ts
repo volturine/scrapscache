@@ -520,14 +520,13 @@ describe('NoteEditor task focus', () => {
 		await tick();
 
 		expect(container.querySelector('[data-focus-group]')).not.toBeNull();
-		expect(container.querySelector('[data-add-subtask]')).not.toBeNull();
+		expect(container.querySelector('[data-task-level]')).toBeNull();
 
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		await fireEvent.click(scroller);
 		await tick();
 
 		expect(container.querySelector('[data-focus-group]')).toBeNull();
-		expect(container.querySelector('[data-add-subtask]')).toBeNull();
 	});
 
 	it('only toggles a checkbox without activating task focus or moving the note body', async () => {

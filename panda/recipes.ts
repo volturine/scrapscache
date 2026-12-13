@@ -487,6 +487,25 @@ const checkMark = `url("data:image/svg+xml,${encodeURIComponent(
 	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>'
 )}")`;
 
+// Paint the arrow like the checkmark so it adds no selectable content to WebKit.
+const taskArrow = `url("data:image/svg+xml,${encodeURIComponent(
+	'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5a4 4 0 0 0 4 4h10m-5-5 5 5-5 5"/></svg>'
+)}")`;
+const levelButton = {
+	...tapTarget,
+	borderWidth: 0,
+	color: 'scrapscache.textMuted',
+	'&::after': {
+		content: '""',
+		...square('full'),
+		mask: `${taskArrow} center / contain no-repeat`,
+		transform: 'none'
+	},
+	_hoverable: { color: 'scrapscache.text' },
+	_active: { color: 'scrapscache.accent' },
+	_focusVisible: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
+} as const;
+
 const checklistRecipe = defineSlotRecipe({
 	className: 'scrapscache-checklist',
 	slots: ['root'],
@@ -523,6 +542,10 @@ const checklistRecipe = defineSlotRecipe({
 				root: { ...square('0.9375rem'), mt: '0.22rem', '&::after': square('0.55rem') }
 			}
 		},
+		arrow: {
+			in: { root: levelButton },
+			out: { root: { ...levelButton, transform: 'scaleX(-1)' } }
+		},
 		checked: {
 			true: { root: { bg: 'scrapscache.interactiveActive', '&::after': { content: '""' } } }
 		}
@@ -540,7 +563,6 @@ const noteBodyRecipe = defineSlotRecipe({
 		'bullet',
 		'paragraph',
 		'spacer',
-		'addSubtask',
 		'selectionBreak'
 	],
 	base: {
@@ -556,9 +578,8 @@ const noteBodyRecipe = defineSlotRecipe({
 		paragraph: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', py: '3xs' },
 		spacer: { py: '2xs' },
 		// iOS draws a selection over several lines as one shape: the middle lines share the
-		// outermost edges, and each line reaches up to the one above, over checkboxes and
-		// Add sub-task. An out-of-flow box ends that shape, so one at the start of each row
-		// keeps a row's highlight to its own text.
+		// outermost edges, and each line reaches up to the one above, over checkboxes.
+		// An out-of-flow box at the start keeps each row's highlight to its own text.
 		selectionBreak: {
 			position: 'absolute',
 			w: 0,
@@ -566,44 +587,6 @@ const noteBodyRecipe = defineSlotRecipe({
 			overflow: 'hidden',
 			userSelect: 'none',
 			pointerEvents: 'none'
-		},
-		// The button takes its own line under the group, but only its label adds a
-		// sub-task; the rest of the line puts the caret back on the group.
-		addSubtask: {
-			display: 'flex',
-			flexBasis: 'full',
-			textAlign: 'left',
-			textStyle: 'label',
-			color: 'scrapscache.textMuted',
-			...tapTarget,
-			cursor: 'text',
-			whiteSpace: 'nowrap',
-			'& > span': {
-				rounded: 'compact',
-				px: '2xs',
-				py: '2xs',
-				cursor: 'pointer',
-				transitionProperty: 'background-color, color',
-				transitionDuration: '120ms',
-				transitionTimingFunction: 'ease',
-				_hoverable: { bg: 'scrapscache.interactiveHover', color: 'scrapscache.text' },
-				// The label keeps the text's size, so the line stays tight under its task at any
-				// text size. On touch its hit area grows down to the group's edge and out to the
-				// sides, never up over the task text.
-				position: 'relative',
-				_touch: {
-					_after: {
-						content: '""',
-						position: 'absolute',
-						top: 0,
-						bottom: '-2xs',
-						left: '-sm',
-						right: '-sm'
-					}
-				}
-			},
-			// Child only. This slot styles the button, so a button ::before paints a second label.
-			'& > span::before': { content: '"+  Add sub-task"' }
 		}
 	},
 	variants: {
@@ -620,10 +603,8 @@ const noteBodyRecipe = defineSlotRecipe({
 				},
 				// iOS WebKit walks the rendered text after the caret on every keystroke.
 				// Skipping offscreen chunks keeps typing cost independent of note length.
-				// The inline padding keeps focused rows' bleed outside the paint clip.
-				chunk: { display: 'block', contentVisibility: 'auto', mx: '-sm', px: 'sm' },
-				// Only Add sub-task wraps; it sits right under its task, not a gap away.
-				row: { flexWrap: 'wrap', rowGap: 0 },
+				chunk: { display: 'block', contentVisibility: 'auto' },
+				row: { '&[data-task-row]': { touchAction: 'pan-y pinch-zoom' } },
 				line: {
 					display: 'block',
 					whiteSpace: 'pre-wrap',
@@ -650,17 +631,7 @@ const noteBodyRecipe = defineSlotRecipe({
 			true: { line: { textDecoration: 'line-through' } }
 		},
 		indented: {
-			true: { line: { fontSize: 'compact' }, addSubtask: { pl: 0 } },
-			false: { addSubtask: { pl: 'xl' } }
-		},
-		focused: {
-			true: { row: { bg: 'scrapscache.surfaceSubtle' } }
-		},
-		root: {
-			true: { row: { mt: '3xs', borderTopRadius: 'card', pt: '2xs' } }
-		},
-		last: {
-			true: { row: { mb: '3xs', borderBottomRadius: 'card', pb: '2xs' } }
+			true: { line: { fontSize: 'compact' } }
 		}
 	}
 });

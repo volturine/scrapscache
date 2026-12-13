@@ -155,6 +155,30 @@ function touchPointer(
 	return event;
 }
 
+function openSubtask(container: HTMLElement, parent = 0) {
+	const label = container.querySelectorAll('[data-line-text]')[parent];
+	showTask(container, parent, label.textContent!.length);
+	input(container.querySelector('[data-body-editor]')!, 'insertParagraph');
+	container.querySelector<HTMLButtonElement>('[aria-label="Make sub-task"]')!.click();
+}
+
+function swipeTask(row: Element, dx: number, dy = 0, cancel = false) {
+	const send = (type: string, x: number, y: number) => {
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		const point = { clientX: x, clientY: y };
+		Object.defineProperties(event, {
+			touches: { value: type === 'touchend' ? [] : [point] },
+			changedTouches: { value: [point] }
+		});
+		row.dispatchEvent(event);
+	};
+	send('touchstart', 100, 100);
+	send('touchmove', 100 + dx, 100 + dy);
+	if (cancel) send('touchcancel', 100 + dx, 100 + dy);
+	send('touchend', 100 + dx, 100 + dy);
+	flushSync();
+}
+
 function selectedEditorText(): string {
 	return window.getSelection()?.toString() ?? '';
 }
@@ -437,6 +461,42 @@ describe('BodyEditor native editing', () => {
 			container.querySelector('[data-body-editor]')!.dispatchEvent(copy);
 			return setData.mock.calls.find(([type]) => type === 'text/plain')?.[1] ?? '';
 		}
+
+		it.each([true, false])(
+			'keeps a handle on the label when dragging across a sub-task (backwards %s)',
+			(backwards) => {
+				const { container, component } = render(BodyEditor, {
+					props: { body: '[x] Keep\n[ ] First\n  [ ] Child\n[ ] Last' }
+				});
+				const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+				editor.focus();
+				const rows = container.querySelectorAll('[data-task-row]');
+				const texts = [...container.querySelectorAll('[data-line-text]')].map(textNode);
+				const selection = window.getSelection()!;
+				if (backwards) selection.setBaseAndExtent(texts[3], 4, rows[1], 0);
+				else selection.setBaseAndExtent(rows[1], 0, texts[3], 4);
+				document.dispatchEvent(new Event('selectionchange'));
+				expect(selection.anchorNode).toBe(backwards ? texts[3] : texts[1]);
+				expect(selection.focusNode).toBe(backwards ? texts[1] : texts[3]);
+				expect(selection.anchorOffset).toBe(backwards ? 4 : 0);
+				expect(selection.focusOffset).toBe(backwards ? 0 : 4);
+				expect(copied(container)).toBe('[ ] First\n  [ ] Child\n[ ] Last');
+				input(editor, 'deleteContentBackward');
+				expect(component.syncBodyNow()).toBe('[x] Keep');
+			}
+		);
+
+		it('moves a collapsed caret off the checkbox without selecting text', () => {
+			const { container } = render(BodyEditor, { props: { body: tasks } });
+			showTask(container, 1);
+			const row = container.querySelectorAll('[data-task-row]')[1];
+			const selection = window.getSelection()!;
+			selection.collapse(row, 1);
+			document.dispatchEvent(new Event('selectionchange'));
+			expect(selection.isCollapsed).toBe(true);
+			expect(selection.focusNode).toBe(textNode(row.querySelector('[data-line-text]')!));
+			expect(selection.focusOffset).toBe(0);
+		});
 
 		it('covers the row when the selection starts there', () => {
 			const { container } = render(BodyEditor, { props: { body: tasks } });
@@ -801,7 +861,8 @@ describe('BodyEditor native editing', () => {
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
 
-		expect(container.querySelectorAll('[data-checklist-toggle]')).toHaveLength(2);
+		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(2);
+		expect(container.querySelector('[aria-label="Make sub-task"]')).not.toBeNull();
 	});
 
 	it('supports one native selection across multiple task rows and deletes it', async () => {
@@ -1352,6 +1413,143 @@ describe('BodyEditor native editing', () => {
 		);
 	});
 
+	it.each([
+		['copy', 0, 'parent'],
+		['cut', 0, 'parent'],
+		['copy', 1, 'child'],
+		['cut', 1, 'child']
+	])('takes only the label on %s of one complete task (row %i)', (type, rowIndex, expected) => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] parent\n  [x] child' } });
+		const row = container.querySelectorAll('[data-line-text]')[rowIndex];
+		select(row, 0, row, expected.length);
+		const setData = vi.fn();
+		const event = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(event, 'clipboardData', { value: { setData } });
+		container.querySelector('[data-body-editor]')!.dispatchEvent(event);
+		expect(setData).toHaveBeenCalledWith('text/plain', expected);
+	});
+
+	it.each(['copy', 'cut'])(
+		'preserves task markers on %s across multiple task rows with indent and check state',
+		(type) => {
+			const { container } = render(BodyEditor, { props: { body: '[ ] parent\n  [x] child' } });
+			const rows = container.querySelectorAll('[data-line-text]');
+			select(rows[0], 0, rows[1], 'child'.length);
+			const setData = vi.fn();
+			const event = new Event(type, { bubbles: true, cancelable: true });
+			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+			container.querySelector('[data-body-editor]')!.dispatchEvent(event);
+			expect(setData).toHaveBeenCalledWith('text/plain', '[ ] parent\n  [x] child');
+		}
+	);
+
+	it('keeps pasted task text in the draft and allows another sub-task immediately', () => {
+		const { component, container } = render(BodyEditor, { props: { body: '[ ] parent' } });
+		openSubtask(container);
+		component.insertTextAtCaret('[x] child');
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [ ] child');
+		input(container.querySelector('[data-body-editor]')!, 'insertParagraph');
+		expect(lineTexts(container)).toEqual(['parent', 'child', '']);
+	});
+
+	it('retains destination indent and checked status when pasting single task markdown at start of an existing task', () => {
+		const { component, container } = render(BodyEditor, {
+			props: { body: '[ ] parent\n  [x] old tail' }
+		});
+		const rows = container.querySelectorAll('[data-line-text]');
+		select(rows[1], 0, rows[1], 3);
+		component.insertTextAtCaret('[ ] new');
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [x] new tail');
+		expect(caretPoint(container)).toBe('1:3');
+
+		// Replacing selected text with an empty task marker clears the selection without dropping the row.
+		const updated = container.querySelectorAll('[data-line-text]');
+		select(updated[1], 0, updated[1], 'new tail'.length);
+		component.insertTextAtCaret('[ ] ');
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [x] ');
+		expect(caretPoint(container)).toBe('1:0');
+	});
+
+	it('retains destination task state across a multi-line selection paste and preserves bullet paste', () => {
+		const { component, container } = render(BodyEditor, {
+			props: { body: '[ ] parent\n  [x] first\n[ ] second tail' }
+		});
+		const rows = container.querySelectorAll('[data-line-text]');
+		select(rows[1], 0, rows[2], 'second'.length);
+		component.insertTextAtCaret('[ ] merged');
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [x] merged tail');
+
+		const updated = container.querySelectorAll('[data-line-text]');
+		select(updated[1], 0, updated[1], 'merged tail'.length);
+		component.insertTextAtCaret('- bullet item');
+		expect(component.syncBodyNow()).toBe('[ ] parent\n- bullet item');
+	});
+
+	it('moves the focused task in and out, preserving the caret, checkmark and undo', () => {
+		const { component, container } = render(BodyEditor, {
+			props: { body: '[ ] parent\n[x] child' }
+		});
+		showTask(container, 1, 3);
+		const child = container.querySelectorAll('[data-line-text]')[1];
+		swipeTask(child, 60);
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [x] child');
+		expect(focusedRoot(container)).toBe('parent');
+		expect(caretPoint(container)).toBe('1:3');
+		swipeTask(child, -60);
+		expect(component.syncBodyNow()).toBe('[ ] parent\n[x] child');
+		expect(focusedRoot(container)).toBe('child');
+		component.undo();
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [x] child');
+	});
+
+	it('ignores short, vertical and cancelled swipes, checkboxes and the first task', () => {
+		const initial = '[ ] First\n[ ] Second';
+		const { container, component } = render(BodyEditor, { props: { body: initial } });
+		const rows = container.querySelectorAll('[data-line-text]');
+		swipeTask(rows[0], 60);
+		swipeTask(rows[1], 20);
+		swipeTask(rows[1], 60, 55);
+		swipeTask(rows[1], 60, 0, true);
+		swipeTask(container.querySelectorAll('[data-checklist-toggle]')[1], 60);
+		expect(component.syncBodyNow()).toBe(initial);
+		swipeTask(rows[1], 60);
+		expect(component.syncBodyNow()).toBe('[ ] First\n  [ ] Second');
+		expect(document.activeElement).not.toBe(container.querySelector('[data-body-editor]'));
+	});
+
+	it('accepts a tab from a software keyboard without inserting whitespace', () => {
+		const { component, container } = render(BodyEditor, {
+			props: { body: '[ ] parent\n[ ] child' }
+		});
+		showTask(container, 1, 2);
+		container.querySelector('[data-body-editor]')!.dispatchEvent(
+			new InputEvent('beforeinput', {
+				bubbles: true,
+				cancelable: true,
+				inputType: 'insertText',
+				data: '\t'
+			})
+		);
+		expect(component.syncBodyNow()).toBe('[ ] parent\n  [ ] child');
+		expect(caretPoint(container)).toBe('1:2');
+	});
+
+	it('discards a draft and accepts new taps when keyboard dismissal sends no click', () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+		openSubtask(container);
+		expect(lineTexts(container)).toEqual(['one', '', 'two']);
+		touchPointer(document.body, 'pointerdown', 4);
+		document.body.dispatchEvent(new Event('touchend', { bubbles: true }));
+		(container.querySelector('[data-body-editor]') as HTMLElement).blur();
+		flushSync();
+		expect(focusedRoot(container)).toBeNull();
+		expect(lineTexts(container)).toEqual(['one', 'two']);
+		showTask(container, 1);
+		expect(focusedRoot(container)).toBe('two');
+		showTask(container, 0);
+		expect(focusedRoot(container)).toBe('one');
+	});
+
 	it('restores a single copied checklist line as a task', async () => {
 		const { container } = render(BodyEditor, { props: { body: '' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -1767,7 +1965,7 @@ describe('BodyEditor markdown bullets', () => {
 	});
 });
 
-describe('BodyEditor task focus chrome', () => {
+describe('BodyEditor task editing', () => {
 	it('opens every kind of row with an empty out-of-flow box that ends the iOS highlight shape', () => {
 		const { container } = render(BodyEditor, {
 			props: { body: 'plain\n[ ] task\n  [ ] sub\n- bullet\n```\ncode\n```\n| a |\n| - |\n| b |' }
@@ -1782,7 +1980,7 @@ describe('BodyEditor task focus chrome', () => {
 		}
 	});
 
-	it('widens no focused row inside a code block past the block', async () => {
+	it('leaves row geometry alone on focus, including inside code blocks', async () => {
 		const { container } = render(BodyEditor, {
 			props: { body: '[ ] Write docs\n```md\n  - [ ] nested\n[ ] example\n```' }
 		});
@@ -1791,13 +1989,13 @@ describe('BodyEditor task focus chrome', () => {
 
 		showTask(container, 0);
 		await tick();
-		expect(style(0).width).toBe('auto');
-		expect(style(2).marginLeft).toBe('-0.5rem');
+		expect(style(0).width).toBe('');
+		expect(style(2).marginLeft).toBe('');
 		expect(style(2).width).toBe('');
 
 		showTask(container, 3);
 		await tick();
-		expect(style(3).marginLeft).toBe('-0.5rem');
+		expect(style(3).marginLeft).toBe('');
 		expect(style(3).width).toBe('');
 	});
 
@@ -1824,227 +2022,54 @@ describe('BodyEditor task focus chrome', () => {
 		expect(focusedRoot(container)).toBe('Second');
 	});
 
-	it('shows Add sub-task on the focused root and drops it when focus leaves', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n  [ ] tes\n[ ] Dark chocolate' }
-		});
+	it('shows only a direction arrow on an eligible empty task and restores its box on input', async () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] First\n[ ] ' } });
+		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const arrow = () => container.querySelector<HTMLButtonElement>('[data-task-level]');
+		expect(arrow()).toBeNull();
+		showTask(container, 1);
+		expect(arrow()?.getAttribute('aria-label')).toBe('Make sub-task');
+		expect(container.querySelectorAll('[data-checklist-toggle]')).toHaveLength(1);
+		expect(container.querySelector('[data-placeholder]')).toBeNull();
+		arrow()!.click();
+		expect(arrow()?.getAttribute('aria-label')).toBe('Make top-level task');
+		expect(caretPoint(container)).toBe('1:0');
+		arrow()!.click();
+		expect(caretPoint(container)).toBe('1:0');
+		expect(document.activeElement).toBe(editor);
+		await typeText(editor, 'x');
+		expect(arrow()).toBeNull();
+		expect(container.querySelectorAll('[data-checklist-toggle]')).toHaveLength(2);
+	});
+
+	it('keeps the normal checkbox when the first row cannot indent', () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] ' } });
 		showTask(container, 0);
-		await tick();
-
-		expect(container.querySelector('[data-focus-group]')).not.toBeNull();
-		expect(container.querySelector('[data-add-subtask]')).not.toBeNull();
-		expect(container.querySelector('[data-add-subtask]')?.closest('[data-editor-line]')).toBe(
-			container.querySelector('[data-editor-line="1"]')
-		);
-		expect(container.querySelector('[data-editor-line="0"]')?.className).toContain(
-			'scrapscache-note-body__row--root_true'
-		);
-		expect(container.querySelector('[data-editor-line="1"]')?.className).toContain(
-			'scrapscache-note-body__row--last_true'
-		);
-
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		touchPointer(container.querySelector('[data-add-subtask] > span') as Element, 'pointerdown', 5);
-		touchPointer(editor, 'pointerup', 5);
-		await Promise.resolve();
-
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(4);
-		expect(container.querySelector('[data-editor-line="0"]')?.className).not.toContain(
-			'scrapscache-note-body__row--last_true'
-		);
-		expect(container.querySelector('[data-editor-line="2"]')?.className).toContain(
-			'scrapscache-note-body__row--last_true'
-		);
-		expect(
-			container
-				.querySelector('[data-editor-line="2"] [data-line-text]')
-				?.getAttribute('data-placeholder')
-		).toBe('Sub-task');
-		expect(container.querySelector('[data-add-subtask]')?.closest('[data-editor-line]')).toBe(
-			container.querySelector('[data-editor-line="2"]')
-		);
-		expect(document.activeElement).toBe(container.querySelector('[data-body-editor]'));
-
-		const draft = container.querySelector('[data-editor-line="2"] [data-line-text]') as HTMLElement;
-		draft.textContent = 'a';
-		await fireEvent.input(draft, { inputType: 'insertText', data: 'a' });
-		await tick();
-		expect(draft.textContent).toBe('a');
-
-		editor.blur();
-		await tick();
-
-		expect(container.querySelector('[data-focus-group]')).toBeNull();
-		expect(container.querySelector('[data-add-subtask]')).toBeNull();
+		expect(container.querySelector('[data-task-level]')).toBeNull();
+		expect(container.querySelector('[data-checklist-toggle]')).not.toBeNull();
 	});
 
-	describe('when a press elsewhere takes focus', () => {
-		/** Press an outside control the way a pointer does: pointerdown, then the blur it causes. */
-		async function pressOutside(container: HTMLElement) {
-			const outside = document.body.appendChild(document.createElement('button'));
-			touchPointer(outside, 'pointerdown', 7);
-			outside.focus();
-			await tick();
-			return outside;
-		}
-
-		const chromeShown = (container: HTMLElement) =>
-			container.querySelector('[data-add-subtask]') !== null;
-
-		it('keeps the chrome until the press is released and its click lands', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			showTask(container, 0);
-			await tick();
-
-			const outside = await pressOutside(container);
-			// Dropping it now would move what the pointer is still pressing.
-			expect(chromeShown(container)).toBe(true);
-			touchPointer(outside, 'pointerup', 7);
-			await tick();
-			expect(chromeShown(container)).toBe(true);
-
-			outside.click();
-			await tick();
-			expect(chromeShown(container)).toBe(false);
-			outside.remove();
-		});
-
-		it('drops the chrome after a release that sends no click', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			showTask(container, 0);
-			await tick();
-
-			const outside = await pressOutside(container);
-			touchPointer(outside, 'pointerup', 7);
-			await new Promise((resolve) => setTimeout(resolve, 300));
-			await tick();
-			expect(chromeShown(container)).toBe(false);
-			outside.remove();
-		});
-
-		it('drops the chrome at once when the press is cancelled', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			showTask(container, 0);
-			await tick();
-
-			const outside = await pressOutside(container);
-			touchPointer(outside, 'pointercancel', 7);
-			await tick();
-			expect(chromeShown(container)).toBe(false);
-			outside.remove();
-		});
-
-		it('keeps the chrome when the press hands focus back to the editor', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			showTask(container, 0);
-			await tick();
-
-			const outside = await pressOutside(container);
-			showTask(container, 0);
-			touchPointer(outside, 'pointerup', 7);
-			outside.click();
-			await tick();
-			expect(chromeShown(container)).toBe(true);
-			outside.remove();
-		});
-	});
-
-	it('aligns Add sub-task with subtask indentation and avoids double indenting under existing subtasks', async () => {
-		const { container: c1 } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n[ ] Dark chocolate' }
-		});
-		showTask(c1, 0);
-		await tick();
-
-		const buttonNoSub = c1.querySelector('[data-add-subtask]') as HTMLButtonElement;
-		expect(buttonNoSub).not.toBeNull();
-		expect(buttonNoSub.className).toContain('scrapscache-note-body__addSubtask--indented_false');
-		expect(buttonNoSub.className).not.toContain('scrapscache-note-body__addSubtask--indented_true');
-		expect(buttonNoSub.querySelector('[class*="addSubtask"]')).toBeNull();
-
-		const { container: c2 } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n  [ ] Hass\n[ ] Dark chocolate' }
-		});
-		showTask(c2, 0);
-		await tick();
-
-		const buttonWithSub = c2.querySelector('[data-add-subtask]') as HTMLButtonElement;
-		expect(buttonWithSub).not.toBeNull();
-		expect(buttonWithSub.className).toContain('scrapscache-note-body__addSubtask--indented_true');
-		expect(buttonWithSub.className).not.toContain(
-			'scrapscache-note-body__addSubtask--indented_false'
-		);
-	});
-
-	it('preserves the subtask draft across mobile pointerdown and blur cycles', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n  [ ] Hass\n[ ] Dark chocolate' }
-		});
-		showTask(container, 0);
-		await tick();
-
-		const addBtn = container.querySelector('[data-add-subtask]') as HTMLButtonElement;
-		expect(addBtn).not.toBeNull();
-
-		await fireEvent.pointerDown(addBtn.firstElementChild as Element, {
-			pointerId: 42,
-			pointerType: 'touch'
-		});
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(4);
-
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		await fireEvent.blur(editor, { relatedTarget: null });
-
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(4);
-
-		await fireEvent.pointerUp(editor, { pointerId: 42, pointerType: 'touch' });
-	});
-
-	it('adds a sub-task only from its label, and a tap beside it returns to the group', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n  [ ] Hass\n[ ] Dark chocolate' }
-		});
-		showTask(container, 0);
-		await tick();
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		caretAt(container, 0, 2);
-
-		const beside = touchPointer(
-			container.querySelector('[data-add-subtask]') as Element,
-			'pointerdown'
-		);
-		expect(beside.defaultPrevented).toBe(true);
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(3);
-		expect(selectionLine()).toBe(1);
-		expect(window.getSelection()?.focusOffset).toBe('Hass'.length);
-		touchPointer(editor, 'pointerup');
-		await Promise.resolve();
-
-		touchPointer(container.querySelector('[data-add-subtask] > span') as Element, 'pointerdown');
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(4);
-		expect(selectionLine()).toBe(2);
-	});
-
-	it('drops an empty sub-task once the caret leaves it', async () => {
+	it('drops an empty sub-task when the caret leaves and keeps the new target', () => {
 		const { container } = render(BodyEditor, {
 			props: { body: '[ ] Avocados\n[ ] Dark chocolate' }
 		});
-		showTask(container, 0);
-		await tick();
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		touchPointer(container.querySelector('[data-add-subtask] > span') as Element, 'pointerdown', 9);
-		touchPointer(editor, 'pointerup', 9);
-		await Promise.resolve();
+		openSubtask(container);
 		expect(lineTexts(container)).toEqual(['Avocados', '', 'Dark chocolate']);
-
-		caretAt(container, 2, 3);
-		document.dispatchEvent(new Event('selectionchange'));
-		await tick();
-
+		showTask(container, 2, 3);
 		expect(lineTexts(container)).toEqual(['Avocados', 'Dark chocolate']);
 		expect(selectionLine()).toBe(1);
+		expect(focusedRoot(container)).toBe('Dark chocolate');
+	});
+
+	it('ends task editing immediately on an outside press, even if it never clicks', () => {
+		const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+		showTask(container, 0);
+		const outside = document.body.appendChild(document.createElement('button'));
+		touchPointer(outside, 'pointerdown', 7);
+		outside.focus();
+		flushSync();
+		expect(focusedRoot(container)).toBeNull();
+		outside.remove();
 	});
 
 	it('moves task focus with the caret, never while a tap is still being placed', async () => {
@@ -2100,23 +2125,24 @@ describe('BodyEditor task focus chrome', () => {
 
 		await vi.waitFor(() => expect(focusedRoot(container)).toBe('Second'));
 	});
-
-	it('ignores editor click when target is the add subtask button', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Avocados\n  [ ] Hass\n[ ] Dark chocolate' }
-		});
-		showTask(container, 0);
-		await tick();
-
-		const addBtn = container.querySelector('[data-add-subtask]') as HTMLButtonElement;
-
-		// Clicking the button directly should not trigger container's handleEditorClick row refocus
-		await fireEvent.click(addBtn);
-		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(4);
-	});
 });
 
 describe('BodyEditor composition', () => {
+	it('commits unfinished phone input on blur without reopening the keyboard or freezing task focus', async () => {
+		const { container, component } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		openSubtask(container);
+		await fireEvent.compositionStart(editor);
+		container.querySelectorAll('[data-line-text]')[1].textContent = '子';
+		editor.blur();
+		await tick();
+		expect(component.syncBodyNow()).toBe('[ ] one\n  [ ] 子\n[ ] two');
+		expect(document.activeElement).not.toBe(editor);
+		expect(focusedRoot(container)).toBeNull();
+		showTask(container, 2);
+		expect(focusedRoot(container)).toBe('two');
+	});
+
 	it.each(['Enter', 'Backspace', 'Tab'])('leaves %s to the IME while composing', async (key) => {
 		const { container } = render(BodyEditor, { props: { body: 'before\nafter' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -2488,10 +2514,8 @@ describe('BodyEditor controlled input', () => {
 				}
 			}
 		});
-		showTask(container, 0);
-		await tick();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		await fireEvent.click(container.querySelector('[data-add-subtask]') as HTMLElement);
+		openSubtask(container);
 		await typeText(editor, 'child');
 		await vi.waitFor(() => {
 			expect(body).toBe('[ ] Parent\n  [ ] child');
@@ -4511,13 +4535,13 @@ describe('BodyEditor markdown block stability', () => {
 });
 
 describe('BodyEditor task lists', () => {
-	it('never shows task chrome in a read-only preview', async () => {
+	it('never offers task actions in a read-only preview', async () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] Oat milk', readOnly: true } });
 		showTask(container, 0, 2);
 		await tick();
 
 		expect(container.querySelector('[data-focus-group]')).toBeNull();
-		expect(container.querySelector('[data-add-subtask]')).toBeNull();
+		expect(container.querySelector('[data-task-level]')).toBeNull();
 	});
 
 	function taskList(initial: string) {
@@ -4594,7 +4618,7 @@ describe('BodyEditor task lists', () => {
 		expect(focusedRoot(list.container)).toBe('Oat milk');
 	});
 
-	it('moves the focus chrome with the caret in the same step as an edit', async () => {
+	it('updates the active parent with the caret in the same step as an edit', async () => {
 		const list = taskList('[ ] Oat milk\n[ ] Bread');
 		showTask(list.container, 1, 'Bread'.length);
 		await list.press('Tab');
@@ -5100,12 +5124,12 @@ describe('BodyEditor placeholder', () => {
 		expect(editor.getAttribute('aria-placeholder')).toBe(hint);
 	});
 
-	it('hints on empty task rows, never on a blank line between others', () => {
+	it('keeps empty tasks and blank lines free of placeholder text', () => {
 		const { container } = render(BodyEditor, {
 			props: { body: 'Groceries\n\n[ ] ', placeholder: hint }
 		});
 
-		expect(hints(container)).toEqual([null, null, 'Task']);
+		expect(hints(container)).toEqual([null, null, null]);
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		expect(editor.hasAttribute('aria-placeholder')).toBe(false);
 	});
@@ -5118,7 +5142,7 @@ describe('BodyEditor placeholder', () => {
 		expect(editor.hasAttribute('aria-placeholder')).toBe(false);
 	});
 
-	it('marks only the row an IME composes in, so other hints stay', async () => {
+	it('marks only the row an IME composes in', async () => {
 		const { container } = render(BodyEditor, {
 			props: { body: '[ ] milk\n[ ] \n[ ] eggs', placeholder: hint }
 		});
@@ -5128,7 +5152,7 @@ describe('BodyEditor placeholder', () => {
 
 		await fireEvent.compositionStart(editor);
 		expect(rows().map((row) => row.hasAttribute('data-composing'))).toEqual([true, false, false]);
-		expect(rows()[1].getAttribute('data-placeholder')).toBe('Task');
+		expect(rows()[1].getAttribute('data-placeholder')).toBeNull();
 
 		await fireEvent.compositionEnd(editor);
 		expect(rows().some((row) => row.hasAttribute('data-composing'))).toBe(false);

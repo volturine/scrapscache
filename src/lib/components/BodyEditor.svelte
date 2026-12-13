@@ -32,6 +32,7 @@
 		type Cursor,
 		type CursorEdit
 	} from '#lib/multiCursor.js';
+	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { isApplePlatform } from '#lib/platform.js';
 	import { coversTable, rangePieces, type RowSpan } from '#lib/rangePieces.js';
 	import { matchTrailingEmoticon } from '#lib/emoticons.js';
@@ -195,15 +196,14 @@
 	});
 	let container: HTMLDivElement | null = $state(null);
 	/**
-	 * An empty task the editor opened (Enter, Add sub-task). It is not part of the
+	 * An empty task the editor opened with Enter. It is not part of the
 	 * note until it has text, and goes away once the caret leaves it.
 	 */
 	let draftTaskId = $state<number | null>(null);
-	/** The task holding the caret while the editor has focus. Its group shows the focus chrome. */
+	/** The task holding the caret while the editor has focus. */
 	let focusedTaskId = $state<number | null>(null);
 	let checklistPointerId: number | null = null;
-	let subtaskPointerId: number | null = null;
-	let composing = false;
+	let composing = $state(false);
 	let applyingEdit = false;
 	/** Caret and row text when an IME composition started, to restore the caret after it. */
 	let compositionStart: EditorRange | null = null;
@@ -1388,8 +1388,54 @@
 		return true;
 	}
 
+	// A dragged handle can land on either side of the checkbox or level arrow.
+	// The model reads that as offset zero, but iOS draws the handle at the DOM
+	// boundary. Move only those endpoints, keeping the native selection direction.
+	function taskTextBoundary(node: Node, offset: number): DomPoint | null {
+		const row = closestLineElement(node);
+		if (!row?.hasAttribute('data-task-row')) return null;
+		const text = row.querySelector('[data-line-text]');
+		if (!text || text.contains(node)) return null;
+		const after =
+			node === row
+				? offset > Array.prototype.indexOf.call(row.childNodes, text)
+				: !!(text.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+		const index = Number(row.dataset.editorLine);
+		return caretNode(index, after ? lines[index].text.length : 0);
+	}
+
+	let pendingHorizontalMoves = 0;
+	function alignTaskSelection() {
+		const selection = window.getSelection();
+		if (!selection || !container) return;
+		const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+		if (
+			!anchorNode ||
+			!focusNode ||
+			!container.contains(anchorNode) ||
+			!container.contains(focusNode)
+		)
+			return;
+		const anchor = taskTextBoundary(anchorNode, anchorOffset);
+		const focus = selection.isCollapsed ? anchor : taskTextBoundary(focusNode, focusOffset);
+		if (!anchor && !focus) return;
+		selection.setBaseAndExtent(
+			anchor?.node ?? anchorNode,
+			anchor?.offset ?? anchorOffset,
+			focus?.node ?? focusNode,
+			focus?.offset ?? focusOffset
+		);
+	}
+
 	function handleSelectionChange() {
 		if (!container) return;
+		if (
+			document.activeElement === container &&
+			!composing &&
+			!applyingEdit &&
+			!pendingHorizontalMoves
+		)
+			alignTaskSelection();
 		const line = editorRange()?.start.line;
 		const inBlock = line !== undefined && markdownBlockAt(line) !== null;
 		container.spellcheck = !inBlock;
@@ -1458,9 +1504,9 @@
 	export function finishInput() {
 		if (composing) {
 			setComposing(false);
-			const start = compositionStart;
 			compositionStart = null;
-			reconcileDom(start?.start.line ?? null, start?.start.offset ?? 0);
+			// Closing or blurring must never put the caret back and reopen the keyboard.
+			reconcileDom(null, 0);
 		}
 		syncBody(true);
 	}
@@ -2035,18 +2081,18 @@
 	}
 
 	/**
-	 * The caret is on `index`. Its task group takes the focus chrome, and an empty
+	 * The caret is on `index`. The task commands follow it, and an empty
 	 * draft it left behind goes away. Every caret placement ends here: the editor's
 	 * own through selectAt, the browser's through followCaret.
 	 */
 	function followLine(index: number) {
 		const line = lines[index];
-		// A read-only preview is never edited, so it never shows task chrome.
+		// A read-only preview is never edited, so it never offers task commands.
 		if (!line || !container || readOnly) return;
 		const leavesDraft = draftTaskId !== null && line.id !== draftTaskId;
 		const taskId = line.isCheck ? line.id : null;
 		if (!leavesDraft && taskId === focusedTaskId) return;
-		// Keep the caret's row still while chrome above it opens or closes.
+		// Keep the caret still when a draft above it disappears.
 		const row = lineElement(index);
 		const anchorTop = row?.getBoundingClientRect().top;
 		if (leavesDraft) discardEmptyDraft();
@@ -2171,20 +2217,24 @@
 	}
 
 	// Resolved from the id on every edit, so an indent or outdent regroups it.
+	const activeTaskIndex = $derived(
+		focusedTaskId === null ? -1 : lines.findIndex((line) => line.id === focusedTaskId)
+	);
+	// Only the empty row with the caret can offer a level change. Keep the
+	// checkbox on the very first task, which has no parent to indent under.
+	const levelArrowId = $derived.by(() => {
+		const line = lines[activeTaskIndex];
+		if (!line?.isCheck || line.text || composing || readOnly) return null;
+		return line.indent || canIndentTask(activeTaskIndex) ? line.id : null;
+	});
+
 	const focusedRootId = $derived.by(() => {
-		if (focusedTaskId === null) return null;
-		const index = lines.findIndex((line) => line.id === focusedTaskId);
-		if (index < 0) return null;
-		const root = parentTaskIndex(index);
+		if (activeTaskIndex < 0) return null;
+		const root = parentTaskIndex(activeTaskIndex);
 		return lines[root]?.isCheck ? lines[root].id : null;
 	});
 
-	/**
-	 * Task focus follows the caret, and only once the browser has placed it. Moving
-	 * the focus chrome sooner reflows the rows under a finger that is still down:
-	 * the tap then lands on another row, or on the Add sub-task button that just
-	 * appeared, and the highlight and caret end up on different tasks.
-	 */
+	// Wait for the browser to place the caret before removing an abandoned draft.
 	let pointerGesture: number | null = null;
 	let gestureSettleTimer: ReturnType<typeof setTimeout> | null = null;
 	/** A press that started in the empty area under the last row, so the release can place the caret. */
@@ -2195,6 +2245,55 @@
 	const GESTURE_SETTLE_MS = 250;
 	/** A finger can drift this far and still be a tap, not a scroll. */
 	const TAP_MOVE_PX = 8;
+
+	// Track only quick horizontal strokes on task text. Leave checkbox presses,
+	// long-press selection, scrolling and multi-touch to their normal handlers.
+	let swipe: { id: number; x: number; y: number; time: number } | null = null;
+	function beginTaskSwipe(event: TouchEvent) {
+		swipe = null;
+		if (readOnly || composing || event.touches.length !== 1) return;
+		const target = eventTargetElement(event);
+		if (!target || target.closest('button, input, [data-markdown-block-line]')) return;
+		const index = lineIndexOfElement(target);
+		if (index === null || !lines[index].isCheck || !lines[index].text) return;
+		if (document.activeElement === container && !window.getSelection()?.isCollapsed) return;
+		const touch = event.touches[0];
+		swipe = { id: lines[index].id, x: touch.clientX, y: touch.clientY, time: event.timeStamp };
+	}
+
+	function trackTaskSwipe(event: TouchEvent) {
+		if (!swipe) return;
+		const touch = event.touches[0];
+		if (event.touches.length !== 1 || Math.abs(touch.clientY - swipe.y) > 24) swipe = null;
+	}
+
+	function finishTaskSwipe(event: TouchEvent) {
+		const start = swipe;
+		swipe = null;
+		if (
+			!start ||
+			composing ||
+			readOnly ||
+			event.changedTouches.length !== 1 ||
+			event.touches.length
+		)
+			return;
+		const touch = event.changedTouches[0];
+		const dx = touch.clientX - start.x;
+		const dy = touch.clientY - start.y;
+		if (event.timeStamp - start.time > 500 || Math.abs(dx) < 40 || Math.abs(dx) < 2 * Math.abs(dy))
+			return;
+		const index = lines.findIndex((line) => line.id === start.id);
+		const line = lines[index];
+		if (!line?.isCheck || !line.text || markdownBlockAt(index)) return;
+		if (event.cancelable) event.preventDefault();
+		if (dx > 0 ? line.indent > 0 || !canIndentTask(index) : !line.indent) return;
+		// No selectAt here: a swipe with the keyboard closed must not raise it.
+		rememberEdit();
+		lastTyping = null;
+		indentLine(index, dx > 0 ? 1 : -1);
+		syncBody();
+	}
 
 	function beginPointerGesture(event: PointerEvent) {
 		cancelCaretLock();
@@ -2248,7 +2347,7 @@
 	function followCaret() {
 		if (!container || document.activeElement !== container) return;
 		if (composing || applyingEdit || pointerGesture !== null) return;
-		if (checklistPointerId !== null || subtaskPointerId !== null) return;
+		if (checklistPointerId !== null) return;
 		const range = editorRange();
 		if (range?.collapsed) followLine(range.start.line);
 	}
@@ -2294,7 +2393,7 @@
 		const target = eventTargetElement(event);
 		if (
 			target?.closest(
-				'button, input, textarea, [data-editor-line], [data-code-language], [data-add-subtask], [data-checklist-toggle]'
+				'button, input, textarea, [data-editor-line], [data-code-language], [data-checklist-toggle]'
 			)
 		) {
 			return false;
@@ -2330,12 +2429,8 @@
 		// A touch can start on the checkbox and finish over the editable label. In
 		// that case Safari may retarget its synthetic click to the task row. Keep
 		// the whole gesture owned by the checkbox so it cannot open the keyboard.
-		if (checklistPointerId !== null || subtaskPointerId !== null) return;
-		if (
-			(event.target as Element)?.closest?.(
-				'[data-add-subtask], [data-checklist-toggle], [data-code-language]'
-			)
-		)
+		if (checklistPointerId !== null) return;
+		if ((event.target as Element)?.closest?.('[data-checklist-toggle], [data-code-language]'))
 			return;
 		const index = lineIndexFromEvent(event);
 		if (index === null) {
@@ -2367,7 +2462,7 @@
 		if (range && range.start.line !== range.end.line) return;
 		if (
 			eventTargetElement(event)?.closest(
-				'button, input, textarea, [data-add-subtask], [data-checklist-toggle], [data-code-language]'
+				'button, input, textarea, [data-checklist-toggle], [data-code-language]'
 			)
 		) {
 			return;
@@ -2621,6 +2716,7 @@
 				return { line: nextLine, offset: 0 };
 			}
 			line.text = line.text.slice(0, start.offset) + replacement + line.text.slice(end.offset);
+			if (line.id === draftTaskId && line.text.trim()) draftTaskId = null;
 			syncBody();
 			return {
 				line: start.line,
@@ -2982,6 +3078,12 @@
 		}
 		event.preventDefault();
 
+		if (type === 'insertText' && payload === '\t' && lines[range.start.line]?.isCheck) {
+			rememberEdit(range);
+			lastTyping = null;
+			indentRange(range, 1);
+			return;
+		}
 		const kind =
 			type === 'insertText' ? 'insert' : type === 'deleteContentBackward' ? 'delete' : null;
 		if (kind && range.collapsed) {
@@ -3028,17 +3130,19 @@
 	/** What a copy takes: the drawn text, and a block's hidden syntax only with the whole block. */
 	function selectedText(range: EditorRange): string {
 		const pieces = splitPieces(range) ?? [range];
+		const multipleRows =
+			pieces.length > 0 && pieces[0].start.line !== pieces[pieces.length - 1].end.line;
 		let text = '';
 		pieces.forEach((piece, index) => {
 			const previous = pieces[index - 1];
 			// Cells of one table row paste into a spreadsheet as cells.
 			if (previous) text += previous.end.line === piece.start.line ? '\t' : '\n';
-			text += pieceText(piece);
+			text += pieceText(piece, multipleRows);
 		});
 		return text;
 	}
 
-	function pieceText(range: RowSpan): string {
+	function pieceText(range: RowSpan, multipleRows: boolean): string {
 		const selected: string[] = [];
 		for (let index = range.start.line; index <= range.end.line; index++) {
 			const line = lines[index];
@@ -3047,7 +3151,7 @@
 			const text = line.text.slice(start, end);
 			const wholeLine = start === 0 && end === line.text.length;
 			selected.push(
-				line.isCheck && wholeLine
+				line.isCheck && wholeLine && multipleRows
 					? formatCheckLine(line.indent, line.checked, text)
 					: line.isBullet && wholeLine
 						? formatBulletLine(line.indent, text)
@@ -3102,16 +3206,26 @@
 			const parsedText = check ? check.text : bullet!.text;
 			first.text = parsedText + last.text.slice(range.end.offset);
 			if (check) {
-				first.isCheck = true;
-				first.isBullet = false;
-				first.checked = check.checked;
-				first.indent = Math.min(MAX_TASK_INDENT, check.indent);
+				// Pasting a single task at the start of an existing task retains its level and checkmark.
+				if (!first.isCheck) {
+					first.isCheck = true;
+					first.isBullet = false;
+					first.checked = check.checked;
+					first.indent = Math.min(MAX_TASK_INDENT, check.indent);
+				}
 			} else {
 				first.isBullet = true;
 				first.isCheck = false;
 				first.indent = Math.min(MAX_LIST_INDENT, bullet!.indent);
 			}
-			lines.splice(range.start.line + 1, range.end.line - range.start.line);
+			const removed = lines.splice(range.start.line + 1, range.end.line - range.start.line);
+			if (
+				draftTaskId !== null &&
+				((first.id === draftTaskId && (!first.isCheck || first.text.trim() !== '')) ||
+					removed.some((line) => line.id === draftTaskId))
+			) {
+				draftTaskId = null;
+			}
 			syncBody();
 			return {
 				line: range.start.line,
@@ -3260,19 +3374,20 @@
 	 */
 	function toggleCheckOnRelease(lineId: number, event: PointerEvent) {
 		if (event.pointerType === 'mouse' || event.pointerId !== checklistPointerId) return;
-		if (readOnly) return;
-		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-		const slop = 8;
-		if (
-			event.clientX < box.left - slop ||
-			event.clientX > box.right + slop ||
-			event.clientY < box.top - slop ||
-			event.clientY > box.bottom + slop
-		) {
-			return;
-		}
+		if (readOnly || !releasedOnControl(event)) return;
 		touchToggledAt = performance.now();
 		toggleLine(lineId);
+	}
+
+	function releasedOnControl(event: PointerEvent) {
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const slop = 8;
+		return (
+			event.clientX >= box.left - slop &&
+			event.clientX <= box.right + slop &&
+			event.clientY >= box.top - slop &&
+			event.clientY <= box.bottom + slop
+		);
 	}
 
 	function toggleLine(lineId: number) {
@@ -3306,31 +3421,29 @@
 				if (checklistPointerId === event.pointerId) checklistPointerId = null;
 			});
 		}
-		if (event.pointerId === subtaskPointerId) {
-			queueMicrotask(() => {
-				if (subtaskPointerId === event.pointerId) subtaskPointerId = null;
-			});
-		}
 	}
 
 	function cancelPointer(event: PointerEvent) {
 		if (event.pointerId === checklistPointerId) checklistPointerId = null;
-		if (event.pointerId === subtaskPointerId) subtaskPointerId = null;
+	}
+
+	function canIndentTask(index: number): boolean {
+		for (let i = index - 1; i >= 0; i--) {
+			if (lines[i].isCheck) return true;
+		}
+		return false;
 	}
 
 	function indentLine(index: number, delta: number): { changed: boolean; offsetDelta: number } {
 		const line = lines[index];
 		if (!line) return { changed: false, offsetDelta: 0 };
 		if (line.isCheck) {
-			const previousIndent = line.indent;
 			const next = Math.max(0, Math.min(MAX_TASK_INDENT, line.indent + delta));
-			if (delta > 0) {
-				const previous = lines.slice(0, index).findLast((candidate) => candidate.isCheck);
-				line.indent = Math.min(next, previous ? previous.indent + 1 : 0, MAX_TASK_INDENT);
-			} else {
-				line.indent = next;
+			if (next === line.indent || (next > 0 && !canIndentTask(index))) {
+				return { changed: false, offsetDelta: 0 };
 			}
-			return { changed: line.indent !== previousIndent, offsetDelta: 0 };
+			line.indent = next;
+			return { changed: true, offsetDelta: 0 };
 		}
 		if (line.isBullet) {
 			const previousIndent = line.indent;
@@ -3564,6 +3677,9 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		// Enter and Space activate the focused control even when the editor retains a selection.
+		if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLInputElement)
+			return;
 		cancelCaretLock();
 		const primaryModifier = event.ctrlKey || event.metaKey;
 		if (composing || event.isComposing || (event.key === 'Enter' && composingKey(event))) return;
@@ -3639,8 +3755,11 @@
 					event.shiftKey && direction === 'left' && selection?.focusNode
 						? { node: selection.focusNode, offset: selection.focusOffset }
 						: null;
-				// The browser moves the caret once this handler returns.
+				// Leave the browser's intermediate checkbox stops intact until the
+				// arrow handler has decided which direction to cross them in.
+				pendingHorizontalMoves++;
 				setTimeout(() => {
+					pendingHorizontalMoves--;
 					if (from && extendOverCheckbox(from)) return;
 					passCheckboxStops(alter, direction, dropped);
 				});
@@ -3704,67 +3823,16 @@
 		}
 	}
 
-	function addSubtask(rootIndex: number) {
-		let resolvedRoot = rootIndex;
-		if (resolvedRoot < 0 && focusedRootId !== null) {
-			resolvedRoot = lines.findIndex((line) => line.id === focusedRootId);
-		}
-		const root = lines[resolvedRoot];
-		if (!root?.isCheck || root.indent !== 0) return;
-		if (draftTaskId !== null) {
-			const existing = lines.findIndex((line) => line.id === draftTaskId);
-			if (existing >= 0) {
-				focusAt(existing, 0, draftTaskId);
-				return;
-			}
-			draftTaskId = null;
-		}
-		let insertAt = resolvedRoot + 1;
-		while (insertAt < lines.length && lines[insertAt].isCheck && lines[insertAt].indent > 0)
-			insertAt++;
-		const draft = newLine('', true, false, 1);
-		rememberEdit();
-		lines.splice(insertAt, 0, draft);
-		draftTaskId = draft.id;
-		focusAt(insertAt, 0, draft.id);
-	}
-
-	function activateAddSubtask(event: PointerEvent, rootIndex: number) {
-		// iOS does not reliably dispatch click for a non-editable button embedded in a
-		// plaintext-only editing host. Activate on pointerdown and keep focus in the host.
+	function changeDraftLevel(event: MouseEvent, index: number) {
 		event.preventDefault();
 		event.stopPropagation();
-		subtaskPointerId = event.pointerId;
-		const button = event.currentTarget as HTMLElement;
-		try {
-			button.setPointerCapture?.(event.pointerId);
-		} catch {
-			// Best-effort on older Safari versions.
-		}
-		if (onAddSubtaskLabel(event)) addSubtask(rootIndex);
-		else focusGroupEnd();
-	}
-
-	function handleAddSubtaskClick(event: MouseEvent, rootIndex: number) {
-		event.preventDefault();
-		event.stopPropagation();
-		if (subtaskPointerId !== null) return;
-		// A keyboard press has no pointer position and always means the button.
-		if (event.detail === 0 || onAddSubtaskLabel(event)) addSubtask(rootIndex);
-		else focusGroupEnd();
-	}
-
-	/**
-	 * Only the label adds a sub-task. The rest of its line is the task group's own
-	 * space, where a stray tap must not leave an empty sub-task behind.
-	 */
-	function onAddSubtaskLabel(event: MouseEvent): boolean {
-		return event.target instanceof Element && !!event.target.closest('[data-add-subtask] > span');
-	}
-
-	function focusGroupEnd() {
-		const last = focusedGroupRows.at(-1);
-		if (last) focusAt(last.index, null, last.line.id);
+		if (lines[index]?.id !== levelArrowId) return;
+		cancelCaretLock();
+		const point = { line: index, offset: 0 };
+		const range = { start: point, end: point, collapsed: true };
+		rememberEdit(range);
+		lastTyping = null;
+		indentRange(range, lines[index].indent ? -1 : 1);
 	}
 
 	function discardEmptyDraft() {
@@ -3780,58 +3848,14 @@
 	}
 
 	function handleEditorBlur(event: FocusEvent) {
-		if (subtaskPointerId !== null) return;
-		discardEmptyDraft();
-		syncBody(true);
+		cancelCaretLock();
 		if (event.relatedTarget instanceof Node && container?.contains(event.relatedTarget)) return;
+		// WebKit may omit compositionend. Adopt its text before testing an empty draft.
+		finishInput();
+		discardEmptyDraft();
 		formatSettledTables(false);
-		if (pressing) leaveOnRelease = true;
-		else focusedTaskId = null;
+		focusedTaskId = null;
 	}
-
-	/**
-	 * Dropping the focus chrome takes the Add sub-task line out, and everything under
-	 * the note moves up. A press elsewhere blurs the editor before it is released, so
-	 * the chrome stays until then and what it pressed is still under it.
-	 */
-	let pressing = false;
-	let leaveOnRelease = false;
-	let leaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-	function releasePress(event: PointerEvent) {
-		pressing = false;
-		if (!leaveOnRelease) return;
-		if (event.type === 'pointercancel') leaveTaskFocus();
-		// A touch sends its click after release; that click or this timer ends the press.
-		else leaveTimer ??= setTimeout(leaveTaskFocus, GESTURE_SETTLE_MS);
-	}
-
-	function leaveTaskFocus() {
-		if (leaveTimer) clearTimeout(leaveTimer);
-		leaveTimer = null;
-		if (!leaveOnRelease) return;
-		leaveOnRelease = false;
-		if (!container?.contains(document.activeElement)) focusedTaskId = null;
-	}
-
-	onMount(() => () => {
-		if (leaveTimer) clearTimeout(leaveTimer);
-	});
-
-	const focusedGroupRows = $derived.by(() => {
-		if (focusedRootId === null) return [] as { line: Line; index: number }[];
-		const rootIndex = lines.findIndex((line) => line.id === focusedRootId);
-		if (rootIndex < 0 || !lines[rootIndex].isCheck) return [];
-		const rows = [{ line: lines[rootIndex], index: rootIndex }];
-		for (let index = rootIndex + 1; index < lines.length; index++) {
-			if (lines[index].isCheck && lines[index].indent === 0) break;
-			if (lines[index].isCheck) rows.push({ line: lines[index], index });
-		}
-		return rows;
-	});
-
-	const focusedGroupIds = $derived(new Set(focusedGroupRows.map(({ line }) => line.id)));
-	const focusedGroupLastId = $derived(focusedGroupRows.at(-1)?.line.id ?? null);
 
 	/**
 	 * The body's own hint: only while the body is one plain row with nothing in it.
@@ -3882,28 +3906,6 @@
 	});
 
 	const editor = noteBody({ mode: 'editor' });
-
-	function rowClass(line: Line): string | undefined {
-		if (!focusedGroupIds.has(line.id)) return editor.row;
-		const isRoot = line.id === focusedRootId;
-		const isLast = line.id === focusedGroupLastId;
-		return noteBody({ mode: 'editor', focused: true, root: isRoot, last: isLast }).row;
-	}
-
-	function rowStyle(line: Line, block: EditorMarkdownBlock | null): string | undefined {
-		const focused = focusedGroupIds.has(line.id);
-		if (line.indent === 0 && !focused) return undefined;
-		const parts = [`padding-left:calc(${line.indent * 1.25}rem${focused ? ' + 0.5rem' : ''})`];
-		if (focused) {
-			// A row is full width in the editor, so its margins alone would shift the card
-			// left; an auto width lets them widen it on both sides, the text where it was.
-			// A code block or table scrolls sideways with no room to spare: its rows keep
-			// their own width.
-			if (!block) parts.push('width:auto');
-			parts.push('margin-left:-0.5rem', 'margin-right:-0.5rem', 'padding-right:0.5rem');
-		}
-		return parts.join(';');
-	}
 </script>
 
 {#snippet inlineEditorContent(text: string)}
@@ -3983,11 +3985,29 @@
 		data-markdown-table-separator={tableSeparator ? '' : undefined}
 		data-markdown-code-line={codeBlock && !codeFence ? '' : undefined}
 		data-markdown-code-fence={codeFence ? '' : undefined}
-		class={rowClass(line)}
-		style={tableSeparator ? 'display:none' : rowStyle(line, block)}
+		class={editor.row}
+		style={tableSeparator
+			? 'display:none'
+			: line.indent
+				? `padding-left:${line.indent * (line.isCheck ? 1.625 : 1.25)}rem`
+				: undefined}
 	>
 		<span aria-hidden="true" class={editor.selectionBreak}></span>
-		{#if line.isCheck}
+		{#if line.id === levelArrowId}
+			<button
+				type="button"
+				contenteditable="false"
+				data-task-level
+				aria-label={line.indent ? 'Make top-level task' : 'Make sub-task'}
+				class={[
+					checklist({ indented: line.indent > 0, arrow: line.indent ? 'out' : 'in' }).root,
+					editor.check
+				]}
+				{@attach pressOnTouchRelease}
+				onpointerdown={keepEditorFocus}
+				onclick={(event) => changeDraftLevel(event, index)}
+			></button>
+		{:else if line.isCheck}
 			<!-- A form control holds no caret position, so a point over the box is the row's start. -->
 			<input
 				type="checkbox"
@@ -4041,13 +4061,7 @@
 				<span
 					data-line-text
 					data-checked={line.checked ? '' : undefined}
-					data-placeholder={line.text.length === 0
-						? line.isCheck
-							? line.indent > 0
-								? 'Sub-task'
-								: 'Task'
-							: bodyHint
-						: undefined}
+					data-placeholder={bodyHint}
 					class={[
 						markdownStyles,
 						'markdown-inline-content',
@@ -4090,20 +4104,6 @@
 				{/if}
 			{/if}
 		{/key}
-		{#if line.id === focusedGroupLastId}
-			<button
-				type="button"
-				contenteditable="false"
-				data-add-subtask
-				aria-label="Add sub-task"
-				disabled={readOnly}
-				class={noteBody({ mode: 'editor', indented: line.indent > 0 }).addSubtask}
-				onpointerdown={(event) => activateAddSubtask(event, focusedGroupRows[0]?.index ?? -1)}
-				onclick={(event) => handleAddSubtaskClick(event, focusedGroupRows[0]?.index ?? -1)}
-			>
-				<span aria-hidden="true"></span>
-			</button>
-		{/if}
 	</div>
 {/snippet}
 
@@ -4112,16 +4112,15 @@
 	onscrollcapture={extraCursors.length > 0 ? () => paintCursors() : undefined}
 />
 <svelte:window
-	onpointerdowncapture={() => (pressing = true)}
+	onpointerdowncapture={() => (checklistPointerId = null)}
+	onpointercancelcapture={cancelPointer}
 	onpointerup={(event) => {
+		finishPointer(event);
 		releasePointerGesture(event);
-		releasePress(event);
 	}}
 	onpointercancel={(event) => {
 		releasePointerGesture(event);
-		releasePress(event);
 	}}
-	onclickcapture={leaveTaskFocus}
 />
 
 {#if findOpen}
@@ -4166,12 +4165,17 @@
 	onpaste={readOnly ? undefined : handlePaste}
 	onkeydown={readOnly ? undefined : handleKeydown}
 	onpointerdown={readOnly ? undefined : beginPointerGesture}
-	onpointerup={readOnly ? undefined : finishPointer}
-	onpointercancel={readOnly ? undefined : cancelPointer}
+	ontouchstart={beginTaskSwipe}
+	ontouchmove={trackTaskSwipe}
+	ontouchend={finishTaskSwipe}
+	ontouchcancel={() => (swipe = null)}
 	onclick={readOnly ? undefined : handleEditorClick}
 	oncompositionstart={readOnly ? undefined : handleCompositionStart}
 	oncompositionend={readOnly ? undefined : handleCompositionEnd}
 	onblur={handleEditorBlur}
+	onfocusout={(event) => {
+		if (event.target !== container) handleEditorBlur(event);
+	}}
 >
 	{#each editorItems as item (item.key)}
 		{#if item.kind === 'chunk'}

@@ -124,7 +124,7 @@
 		<div
 			class={body.row}
 			data-check-line={seg.lineIndex}
-			style={seg.indent > 0 ? `padding-left: ${seg.indent * 1.25}rem` : undefined}
+			style={seg.indent > 0 ? `padding-left: ${seg.indent * 1.625}rem` : undefined}
 			role="checkbox"
 			aria-checked={seg.checked}
 			aria-readonly="true"

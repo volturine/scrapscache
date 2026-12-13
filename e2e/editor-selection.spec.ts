@@ -117,3 +117,41 @@ test('Shift+ArrowLeft takes a selection back across a task boundary, a step a pr
 
 	await expect.poll(() => selectionEnds(page)).toEqual({ anchor: end, focus: end });
 });
+
+test('the empty task arrow keeps the caret in the body and follows Tab and Shift+Tab', async ({
+	page
+}) => {
+	await openChecklist(page);
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await page.keyboard.press('Enter');
+	const indent = body.getByRole('button', { name: 'Make sub-task' });
+	await indent.press('Enter');
+	await expect(body.getByRole('button', { name: 'Make top-level task' })).toBeVisible();
+	await expect(body).toBeFocused();
+	await page.keyboard.press('Shift+Tab');
+	await expect(indent).toBeVisible();
+	await page.keyboard.press('Tab');
+	await page.keyboard.type('child');
+	await expect(body.locator('[data-task-row]')).toHaveCount(4);
+	await expect(body.getByRole('checkbox', { name: 'Toggle sub-task' })).toHaveCount(1);
+	await expect.poll(async () => (await selectionEnds(page)).focus).toEqual({ line: 4, offset: 5 });
+});
+
+test('dragging a selection back over a checkbox puts the handle at the label start', async ({
+	page
+}) => {
+	await openChecklist(page);
+	const rows = composer(page).locator('[data-task-row]');
+	const last = (await rows.last().locator('[data-line-text]').boundingBox())!;
+	const box = (await rows.first().getByRole('checkbox').boundingBox())!;
+	await page.mouse.move(last.x + last.width - 10, last.y + last.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + 1, box.y + box.height / 2, { steps: 10 });
+	await page.mouse.up();
+	await expect
+		.poll(() => selectionEnds(page))
+		.toEqual({ anchor: { line: 3, offset: 5 }, focus: { line: 1, offset: 0 } });
+	await page.keyboard.press('Backspace');
+	await expect(rows).toHaveCount(0);
+	await expect(composer(page).locator('[data-line-text]').first()).toHaveText('plain');
+});

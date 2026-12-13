@@ -672,61 +672,78 @@ test.describe('on a touch screen', () => {
 		).toHaveCSS('opacity', '1');
 	});
 
-	test('Add sub-task sits tight under its task at any text size, and a tap adds one', async ({
+	test('the arrow replaces only the empty checkbox and keeps the text aligned after typing', async ({
 		page
 	}) => {
+		await page.setViewportSize({ width: 390, height: 844 });
 		await openEmptyApp(page);
-		await createNote(page, 'Touch tasks', '[ ] one\n[ ] two');
-		await noteCard(page, 'Touch tasks').click();
+		await createNote(page, 'Task levels', '[ ] Parent\nOther');
+		await noteCard(page, 'Task levels').tap();
 		const sheet = editor(page);
 		const rows = sheet.locator('[data-task-row]');
-		await rows.first().locator('[data-line-text]').click();
-		const label = sheet.locator('[data-add-subtask] > span');
-		await expect(label).toBeVisible();
-
-		// The label is no taller than a task row, and it follows the text size.
-		const heights = async () => ({
-			label: (await label.boundingBox())!.height,
-			row: (await rows.first().boundingBox())!.height
-		});
-		const normal = await heights();
-		expect(normal.label).toBeLessThanOrEqual(normal.row);
-		await page.evaluate(() => (document.documentElement.style.fontSize = '12px'));
-		const small = await heights();
-		expect(small.label).toBeLessThan(normal.label);
-		expect(small.label).toBeLessThanOrEqual(small.row);
-		await page.evaluate(() => (document.documentElement.style.fontSize = ''));
-
-		await label.tap();
+		const parent = rows.first().locator('[data-line-text]');
+		await parent.tap();
+		await page.keyboard.press('End');
+		await page.keyboard.press('Enter');
+		const draft = rows.nth(1);
+		const indent = draft.getByRole('button', { name: 'Make sub-task' });
+		await expect(indent).toBeVisible();
+		await expect(draft.locator('[data-placeholder]')).toHaveCount(0);
+		await expect(draft.getByRole('checkbox')).toHaveCount(0);
+		await indent.tap();
+		const outdent = draft.getByRole('button', { name: 'Make top-level task' });
+		await outdent.tap();
+		await indent.tap();
+		await expect(sheet.locator('[data-body-editor]')).toBeFocused();
+		const before = await draft.locator('[data-line-text]').boundingBox();
+		await page.keyboard.type('child');
+		await expect(draft.locator('[data-line-text]')).toHaveText('child');
+		await expect(draft.locator('[data-line-text]')).toHaveJSProperty('textContent', 'child');
+		expect((await draft.locator('[data-line-text]').boundingBox())!.x).toBeCloseTo(before!.x, 0);
+		const child = draft.getByRole('checkbox', { name: 'Toggle sub-task' });
+		expect((await child.boundingBox())!.x).toBeCloseTo((await parent.boundingBox())!.x, 0);
+		await page.keyboard.press('Enter');
+		await expect(sheet.locator('[data-task-level]')).toHaveCount(1);
+		await page.evaluate(() => document.documentElement.classList.add('keyboard-open'));
+		await sheet.getByRole('button', { name: 'Hide keyboard' }).tap();
+		await expect(sheet.locator('[data-task-level]')).toHaveCount(0);
 		await expect(rows).toHaveCount(3);
-		await expect(rows.nth(1).locator('[data-line-text]')).toHaveAttribute(
-			'data-placeholder',
-			'Sub-task'
-		);
+		await rows.last().locator('[data-line-text]').tap();
+		await expect(rows.last()).toHaveAttribute('data-focus-group', '');
 	});
 
-	test("a focused task's card reaches past its text on both sides, and the text keeps its width", async ({
-		page
+	test('swiping existing tasks works with the keyboard closed and leaves checkboxes usable', async ({
+		page,
+		browserName
 	}) => {
+		test.skip(browserName !== 'chromium', 'Touch injection uses the Chromium protocol');
 		await openEmptyApp(page);
-		await createNote(page, 'Card bleed', '[ ] one\n[ ] two');
-		await noteCard(page, 'Card bleed').click();
-		const rows = editor(page).locator('[data-task-row]');
-		await rows.first().locator('[data-line-text]').click();
-		await expect(rows.first()).toHaveAttribute('data-focus-group', '');
-
-		const boxes = async (index: number) => ({
-			row: (await rows.nth(index).boundingBox())!,
-			text: (await rows.nth(index).locator('[data-line-text]').boundingBox())!
-		});
-		const focused = await boxes(0);
-		const other = await boxes(1);
-		const left = other.row.x - focused.row.x;
-		const right = focused.row.x + focused.row.width - (other.row.x + other.row.width);
-		expect(left).toBeGreaterThan(0);
-		expect(right).toBeCloseTo(left, 0);
-		expect(focused.text.x).toBeCloseTo(other.text.x, 0);
-		expect(focused.text.width).toBeCloseTo(other.text.width, 0);
+		await createNote(page, 'Task swipes', '[ ] Parent\nChild');
+		await noteCard(page, 'Task swipes').tap();
+		const sheet = editor(page);
+		const row = sheet.locator('[data-task-row]').last();
+		const touch = await page.context().newCDPSession(page);
+		const swipe = async (delta: number) => {
+			const box = (await row.locator('[data-line-text]').boundingBox())!;
+			const at = (offset: number) => [
+				{ x: box.x + box.width / 2 + offset, y: box.y + box.height / 2, id: 1 }
+			];
+			await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+			for (let step = 1; step <= 5; step++)
+				await touch.send('Input.dispatchTouchEvent', {
+					type: 'touchMove',
+					touchPoints: at((delta * step) / 5)
+				});
+			await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		};
+		await swipe(70);
+		await expect(row.getByRole('checkbox')).toHaveAccessibleName('Toggle sub-task');
+		await expect(sheet.locator('[data-body-editor]')).not.toBeFocused();
+		await swipe(-70);
+		await expect(row.getByRole('checkbox')).toHaveAccessibleName('Toggle item');
+		await row.getByRole('checkbox').tap();
+		await expect(row.getByRole('checkbox')).toBeChecked();
+		await expect(sheet.locator('[data-body-editor]')).not.toBeFocused();
 	});
 
 	test('settings rows and segments keep their touch sizes at any width, and the popover scrolls', async ({

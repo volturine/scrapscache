@@ -3923,21 +3923,30 @@ export const topbarStyles = {
 		textAlign: 'left',
 		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
 	}),
-	/** The search field wears the note bar's frame, and its icon starts where the bar's words do. */
+	/** The search field wears the note bar's frame and its order: words from the left edge, icon at the end. */
 	searchBox: hstack({
 		minW: 0,
 		flex: '1',
 		pl: { base: 'md', sm: 'lg' },
 		pr: 'xs',
-		gap: 'sm',
+		gap: '3xs',
 		...TOP_ROW_FIELD
 	}),
 	searchInput: css({
 		h: 'full',
 		flex: '1',
+		minW: 0,
+		px: '0',
 		appearance: 'none',
 		textStyle: 'subtitle',
 		_placeholder: mutedText
+	}),
+	/** The magnifier's box: the size of the note bar's buttons, so it stands where the last one does. */
+	searchMark: center({
+		flexShrink: 0,
+		w: { base: '2rem', md: '2.5rem' },
+		h: { base: '2rem', md: '2.5rem' },
+		...mutedText
 	}),
 	/** Search box in search mode: takes the note bar's box in the top row. */
 	searchBoxCompact: css({ maxW: '40rem', mx: 'auto' }),

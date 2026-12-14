@@ -407,6 +407,11 @@ test.describe('composer in the top bar', () => {
 		};
 		const barBox = (await composer(page).boundingBox())!;
 		const barFrame = await header.locator('[data-note-composer] > div').evaluate(frame);
+		const promptX = (await composer(page).getByRole('button').first().boundingBox())!.x;
+		const lastIconBox = (await composer(page)
+			.getByRole('button', { name: 'New photo note' })
+			.locator('svg')
+			.boundingBox())!;
 		const searchBtnBox = (await searchBtn.boundingBox())!;
 
 		// Click Search -> field focused, composer and Search button hidden, sync & settings stationary.
@@ -415,6 +420,14 @@ test.describe('composer in the top bar', () => {
 		// close button stands exactly where the Search button was.
 		expect(await header.getByRole('search').boundingBox()).toEqual(barBox);
 		expect(await header.getByRole('search').evaluate(frame)).toEqual(barFrame);
+		// It keeps the bar's order too: the words start where the bar's did, and the
+		// magnifier stands where the bar's last button was.
+		expect((await field.boundingBox())!.x).toBe(promptX);
+		const magnifier = header.getByRole('search').locator('svg');
+		expect(await magnifier.boundingBox()).toEqual(lastIconBox);
+		// A press on the magnifier leaves the empty search open, with the cursor in the field.
+		await magnifier.click();
+		await expect(field).toBeFocused();
 		expect(
 			await header.getByRole('button', { name: 'Close search', exact: true }).boundingBox()
 		).toEqual(searchBtnBox);

@@ -39,7 +39,7 @@
 	import { resolve } from '$app/paths';
 	import type { EncryptedScrapsCacheBackup } from '#lib/backupCrypto.js';
 	import { loadLazyModule } from '#lib/staleModuleReload.js';
-	import { Cloud, Menu as MenuIcon, Search, X } from '@lucide/svelte';
+	import { Cloud, Menu as MenuIcon, Search, SquarePen, X } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { View } from '#lib/stores/ui.svelte.js';
 	import { isApplePlatform } from '#lib/platform.js';
@@ -387,7 +387,6 @@
 		onfocusin={compact ? () => (searchOpen = true) : undefined}
 		onfocusout={compact ? onSearchFocusOut : undefined}
 	>
-		<Search class={cx(iconSm, styles.searchIcon)} aria-hidden="true" />
 		<input
 			bind:this={searchField}
 			value={uiStore.searchInput}
@@ -430,6 +429,17 @@
 				</button>
 			</Tooltip>
 		{/if}
+		<!-- A press on the magnifier keeps the cursor in the field: losing it would close an empty search. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<span
+			class={styles.searchMark}
+			onmousedown={(event) => {
+				event.preventDefault();
+				searchField?.focus();
+			}}
+		>
+			<Search class={iconMd} aria-hidden="true" />
+		</span>
 	</div>
 {/snippet}
 
@@ -550,7 +560,7 @@
 				onclick={() => void closeSearch()}
 				aria-label="Close search"
 			>
-				<X class={iconMd} aria-hidden="true" />
+				<SquarePen class={iconMd} aria-hidden="true" />
 			</button>
 		{:else if hasInlineComposer}
 			<button

@@ -314,37 +314,32 @@ test('undoing body typing keeps the preceding title edit', async ({ page }) => {
 	await expect(body.locator('[data-line-text]')).toHaveText(['\u200b']);
 });
 
-test('raw Markdown distinguishes syntax from content on the editor and card', async ({ page }) => {
+test('raw Markdown colours each kind of syntax on the editor and card', async ({ page }) => {
 	const body = await draft(page);
 	await paste(body, '## Heading\n**bold** _em_ ~~strike~~ `inline`\n[x] **checked** `code`');
 	for (const scope of [body, noteCard(page, 'Writing')]) {
+		const color = (selector: string, which: 'first' | 'last' = 'first') =>
+			scope
+				.locator(selector)
+				[which]()
+				.evaluate((el) => getComputedStyle(el).color);
 		const heading = scope.locator('.markdown-token-heading-2');
-		await expect(heading).toHaveCSS('font-weight', '700');
 		const plain = await heading.evaluate((el) => getComputedStyle(el.parentElement!).color);
 		const size = await heading.evaluate((el) => getComputedStyle(el.parentElement!).fontSize);
 		await expect(heading).toHaveCSS('font-size', size);
-		await expect(heading).toHaveCSS('color', plain);
-		const strong = scope.locator('.markdown-token-strong');
-		await expect(strong.first()).toHaveCSS('font-weight', '700');
-		await expect(strong.first()).toHaveCSS('color', plain);
-		await expect(scope.locator('.markdown-token-emphasis')).toHaveCSS('font-style', 'italic');
-		await expect(scope.locator('.markdown-token-emphasis')).toHaveCSS('color', plain);
-		await expect(scope.locator('.markdown-token-strikethrough')).toHaveCSS(
-			'text-decoration-line',
-			'line-through'
-		);
-		await expect(scope.locator('.markdown-token-strikethrough')).toHaveCSS('color', plain);
-		const muted = await scope
-			.locator('.markdown-token-marker')
-			.first()
-			.evaluate((el) => getComputedStyle(el).color);
-		expect(muted).not.toBe(plain);
-		const code = scope.locator('.markdown-token-code');
-		const codeColor = await code.first().evaluate((el) => getComputedStyle(el).color);
-		expect(codeColor).not.toBe(plain);
-		expect(codeColor).not.toBe(muted);
-		await expect(strong.last()).toHaveCSS('color', muted);
-		await expect(code.last()).toHaveCSS('color', muted);
+		const headingColor = await color('.markdown-token-heading-2');
+		const emphasisColor = await color('.markdown-token-strong');
+		expect(headingColor).not.toBe(plain);
+		expect(emphasisColor).not.toBe(plain);
+		expect(emphasisColor).not.toBe(headingColor);
+		expect(await color('.markdown-token-emphasis')).toBe(emphasisColor);
+		expect(await color('.markdown-token-strikethrough')).toBe(emphasisColor);
+		expect(await color('.markdown-token-code')).toBe(headingColor);
+		expect(await color('.markdown-token-marker')).not.toBe(plain);
+		// A checked task dims its syntax colours with the rest of the row.
+		const muted = await color('.markdown-token-strong', 'last');
+		expect(muted).not.toBe(emphasisColor);
+		expect(await color('.markdown-token-code', 'last')).toBe(muted);
 		if (scope === body) await composer(page).getByRole('button', { name: 'Done' }).click();
 	}
 });

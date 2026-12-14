@@ -4065,9 +4065,8 @@ export const markdownStyles = css({
 	},
 	// The warning colour also paints the find bar's current match on that line, so the
 	// tokens drawn with it are dimmed one by one rather than through the token.
-	'& [data-checked] .markdown-token-code, &[data-checked] .markdown-token-code': {
-		color: 'scrapscache.textMuted'
-	},
+	'& [data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &[data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &.markdown-raw [data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6), &.markdown-raw[data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
+		{ color: 'scrapscache.textMuted' },
 	'& h1, & h2, & h3, & h4, & h5, & h6': {
 		fontWeight: 'strong',
 		lineHeight: 'tight',
@@ -4383,13 +4382,26 @@ export const markdownStyles = css({
 	'& .markdown-token-heading-1': { fontSize: '1.35em' },
 	'& .markdown-token-heading-2': { fontSize: '1.2em' },
 	'& .markdown-token-heading-3': { fontSize: '1.05em' },
-	'& .markdown-token-marker': { color: 'scrapscache.textMuted' },
+	'& .markdown-token-marker': { color: 'scrapscache.accent' },
+	'& .markdown-token-marker-code': { color: 'scrapscache.warning' },
+	'& .markdown-token-marker-heading': { color: 'scrapscache.warning' },
 	'&.markdown-raw': {
 		fontFamily: 'sans',
 		'& [data-line-text]:empty': { flex: '1 1 0%' },
 		'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
+		'& .markdown-token-code': { color: 'scrapscache.warning' },
 		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-			{ fontSize: 'inherit' },
+			{
+				color: 'scrapscache.warning',
+				fontSize: 'inherit',
+				fontWeight: 'inherit'
+			},
+		'& .markdown-token-strong, & .markdown-token-emphasis, & .markdown-token-strikethrough': {
+			color: 'scrapscache.accent',
+			fontWeight: 'inherit',
+			fontStyle: 'normal',
+			textDecoration: 'none'
+		},
 		'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
 		'& [data-line-text]': {
 			w: 'auto',

@@ -91,6 +91,11 @@ test('a remote permanent deletion releases the feed and preserves pending text u
 test('Escape clears the label filter, then dismisses only the current popup', async ({ page }) => {
 	const dialog = await openNote(page);
 	await dialog.getByRole('button', { name: 'Labels' }).click();
+	// The popup takes focus a moment after it opens. A key pressed before that would
+	// land wherever that focus ends up, not in the field.
+	await expect(
+		page.getByRole('dialog', { name: 'Labels' }).getByRole('button', { name: 'Done' })
+	).toBeFocused();
 	const search = page.getByRole('textbox', { name: 'Search labels' });
 	await search.fill('filter');
 	await page.keyboard.press('Escape');

@@ -5,23 +5,36 @@
 	import {
 		iconSizeMd as iconMd,
 		markdownStyles,
-		textSettingsStyles as styles
+		textSettingsStyles as styles,
+		visuallyHidden
 	} from '$panda/styles';
 	import { cx } from 'styled-system/css';
 	import { dialog, iconButton, noteSurface } from 'styled-system/recipes';
 	import { Dialog } from '@ark-ui/svelte/dialog';
+	import { RadioGroup } from '@ark-ui/svelte/radio-group';
 	import { Slider } from '@ark-ui/svelte/slider';
 	import { Switch } from '@ark-ui/svelte/switch';
-	import { ArrowLeft, TextWrap, X } from '@lucide/svelte';
+	import { ArrowLeft, Palette, TextWrap, X } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import { markdownTokenClass, parseInlineMarkdown } from '#lib/markdown.js';
 	import AppDialog from './AppDialog.svelte';
-	import { CODE_SIZE, TEXT_SIZE, TITLE_SIZE, uiStore } from '#lib/stores/ui.svelte.js';
+	import {
+		CODE_SIZE,
+		MARKDOWN_COLORS,
+		MARKDOWN_KINDS,
+		TEXT_SIZE,
+		TITLE_SIZE,
+		uiStore,
+		type MarkdownColor,
+		type MarkdownKind
+	} from '#lib/stores/ui.svelte.js';
 
 	let { onClose }: { onClose: () => void } = $props();
 
 	const phone = new MediaQuery(PHONE_MEDIA, false);
 	const d = dialog({ presentation: 'appOverlay' });
+	const id = $props.id();
 	// The settings menu hands focus on by script, which Chrome counts as keyboard focus
 	// all the way to a slider's thumb; the thumb's ring follows the last input instead.
 	let pointer = $state(false);
@@ -29,6 +42,23 @@
 		'git commit -m "Bump the version"',
 		'curl -fsSL https://example.com/install.sh | sh # a long line that keeps going past the edge'
 	];
+	const markdownSample = [
+		'## Day 1',
+		'Ship on **Thursday**, after the _last_ review.',
+		'Run `npm test` first.'
+	].map((line) => parseInlineMarkdown(line));
+	const kindLabels: Record<MarkdownKind, string> = {
+		heading: 'Headings',
+		emphasis: 'Bold, italic, strike',
+		code: 'Code'
+	};
+	const colorLabels: Record<MarkdownColor, string> = {
+		none: 'None',
+		amber: 'Amber',
+		blue: 'Blue',
+		green: 'Green',
+		rose: 'Rose'
+	};
 </script>
 
 {#snippet sizeSlider(
@@ -177,6 +207,67 @@
 					(on) => (uiStore.codeWrap = on)
 				)}
 			</div>
+		</section>
+
+		<h3 class={styles.sectionLabel}>Markdown</h3>
+		<section class={styles.card} aria-label="Markdown">
+			<div class={styles.preview}>
+				<div class={cx(markdownStyles, 'markdown-raw', styles.sampleMarkdown)}>
+					{#each markdownSample as tokens, index (index)}
+						<p>
+							{#each tokens as token, tokenIndex (tokenIndex)}<span
+									class={markdownTokenClass(token, true)}
+								>
+									{token.text}
+								</span>{/each}
+						</p>
+					{/each}
+				</div>
+				<p class={styles.caption}>
+					{uiStore.markdownColor
+						? 'Headings, emphasis and code each take the colour you pick.'
+						: 'Marks stay grey; bold and italic show as bold and italic.'}
+				</p>
+			</div>
+			{@render toggle(
+				'Colour the syntax',
+				Palette,
+				uiStore.markdownColor,
+				(on) => (uiStore.markdownColor = on)
+			)}
+			{#if uiStore.markdownColor}
+				{#each MARKDOWN_KINDS as kind (kind)}
+					{@const labelId = `${id}-md-${kind}`}
+					<RadioGroup.Root
+						value={uiStore.markdownColors[kind]}
+						orientation="horizontal"
+						onValueChange={(details) => {
+							if (details.value) uiStore.setMarkdownColor(kind, details.value as MarkdownColor);
+						}}
+						class={cx(styles.row, styles.rowRule, styles.swatchRow)}
+						aria-labelledby={labelId}
+					>
+						<RadioGroup.Label id={labelId} class={styles.rowLabel}>
+							{kindLabels[kind]}
+						</RadioGroup.Label>
+						<div class={styles.swatches}>
+							{#each MARKDOWN_COLORS as color (color)}
+								<RadioGroup.Item value={color} class={styles.swatchItem} title={colorLabels[color]}>
+									<RadioGroup.ItemText class={visuallyHidden}>
+										{colorLabels[color]}
+									</RadioGroup.ItemText>
+									<span
+										data-swatch
+										class={cx(styles.swatch, styles.swatchColor[color])}
+										aria-hidden="true"
+									></span>
+									<RadioGroup.ItemHiddenInput />
+								</RadioGroup.Item>
+							{/each}
+						</div>
+					</RadioGroup.Root>
+				{/each}
+			{/if}
 		</section>
 	</div>
 </AppDialog>

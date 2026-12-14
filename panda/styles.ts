@@ -1,5 +1,5 @@
 /** Central visual contracts. Keep component styling in Panda and compose these classes in Svelte. */
-import { css, cva } from 'styled-system/css';
+import { css, cva, cx } from 'styled-system/css';
 import { center, flex, hstack, vstack } from 'styled-system/patterns';
 
 const truncateText = {
@@ -2361,6 +2361,59 @@ export const textSettingsStyles = {
 	caption: css({ mt: 'sm', textStyle: 'caption' }),
 	/** The code sample's block keeps the markdown styles' own margins out of the card. */
 	sampleCode: css({ '& .markdown-code-block': { m: 0 } }),
+	sampleMarkdown: css({ ...column, gap: '2xs', textStyle: 'body' }),
+	swatchRow: css({ flexWrap: 'nowrap', py: '2xs' }),
+	swatches: hstack({ gap: { base: '3xs', sm: '2xs' }, flexShrink: 0 }),
+	swatchItem: css({
+		w: { base: '2rem', sm: '2.25rem' },
+		h: '2.75rem',
+		...gridCenter,
+		...clickable,
+		rounded: 'pill',
+		outline: 'none',
+		transition: 'background-color 120ms ease',
+		_motionReduce: { transition: 'none' },
+		_hoverable: {
+			bg: 'scrapscache.interactiveHover',
+			'& > [data-swatch]': { transform: 'scale(1.08)' }
+		},
+		_active: {
+			bg: 'scrapscache.interactiveActive',
+			'& > [data-swatch]': { transform: 'scale(0.92)' }
+		}
+	}),
+	swatch: css({
+		...square('1.375rem'),
+		rounded: 'pill',
+		position: 'relative',
+		overflow: 'hidden',
+		transition: 'transform 120ms ease, box-shadow 120ms ease',
+		_motionReduce: { transition: 'none' },
+		'[data-state=checked] > &': {
+			boxShadow:
+				'0 0 0 2px token(colors.scrapscache.surface), 0 0 0 4px token(colors.scrapscache.text)'
+		}
+	}),
+	swatchColor: {
+		none: css({
+			borderWidth: 'control',
+			borderColor: 'scrapscache.textMuted',
+			_after: {
+				content: '""',
+				position: 'absolute',
+				top: '50%',
+				left: '50%',
+				w: '100%',
+				h: '1.5px',
+				bg: 'scrapscache.textMuted',
+				transform: 'translate(-50%, -50%) rotate(-45deg)'
+			}
+		}),
+		amber: css({ bg: 'scrapscache.warning' }),
+		blue: css({ bg: 'scrapscache.accent' }),
+		green: css({ bg: 'scrapscache.success' }),
+		rose: css({ bg: 'scrapscache.overdue' })
+	},
 	rowIcon: css({ ...iconSm, flexShrink: 0 }),
 	value: css({ flexShrink: 0, textStyle: 'caption', fontVariantNumeric: 'tabular-nums' }),
 	slider: hstack({ gap: 'sm', px: 'md', pb: 'md' }),
@@ -4048,388 +4101,475 @@ export const topbarSyncTone = {
 	danger: css({ color: 'scrapscache.danger' })
 } as const;
 
-export const markdownStyles = css({
-	w: 'full',
-	maxW: 'full',
-	overflowWrap: 'break-word',
-	wordBreak: 'break-word',
-	color: 'scrapscache.text',
-	// A checked task line dims its text and every token in it by pointing the colours
-	// they use at the muted one. Opacity would also wash out a selection across it.
-	'&[data-checked], & [data-checked]': {
-		color: 'scrapscache.textMuted',
-		'--colors-scrapscache-text': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-accent': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-danger': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-success': 'token(colors.scrapscache.textMuted)'
-	},
-	// The warning colour also paints the find bar's current match on that line, so the
-	// tokens drawn with it are dimmed one by one rather than through the token.
-	'& [data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &[data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &.markdown-raw [data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6), &.markdown-raw[data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-		{ color: 'scrapscache.textMuted' },
-	'& h1, & h2, & h3, & h4, & h5, & h6': {
-		fontWeight: 'strong',
-		lineHeight: 'tight',
-		color: 'scrapscache.text'
-	},
-	'& h1': { fontSize: '1.35em', mt: 'md', mb: 'xs' },
-	'& h2': { fontSize: '1.2em', mt: 'md', mb: 'xs' },
-	'& h3': { fontSize: '1.05em', mt: 'sm', mb: '2xs' },
-	'& h4, & h5, & h6': { fontSize: '1em', mt: 'xs', mb: '2xs' },
-	'& blockquote': {
-		borderLeftWidth: '3px',
-		borderColor: 'scrapscache.accent',
-		pl: 'md',
-		my: 'sm',
-		color: 'scrapscache.textMuted',
-		fontStyle: 'italic'
-	},
-	'& ul': {
-		listStyleType: 'disc',
-		pl: 'lg',
-		my: 'xs'
-	},
-	'& ol': {
-		listStyleType: 'decimal',
-		pl: 'lg',
-		my: 'xs'
-	},
-	'& li': {
-		my: '2xs'
-	},
-	'& li.task-list-item, & li:has(> input[type="checkbox"])': {
-		listStyleType: 'none',
-		pl: 0
-	},
-	// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
-	'& input[type="checkbox"]:not([data-checklist-toggle])': {
-		accentColor: 'token(colors.scrapscache.accent)',
-		mr: 'xs',
-		verticalAlign: 'middle'
-	},
-	'& hr': {
-		border: 0,
-		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		my: 'md'
-	},
-	'& a, & .markdown-link': {
-		color: 'scrapscache.accent',
-		textDecoration: 'underline',
-		textUnderlineOffset: '2px',
-		_hoverable: { opacity: 0.8 }
-	},
-	'& img': {
-		maxW: 'full',
-		h: 'auto',
-		rounded: 'control',
-		my: 'xs'
-	},
-	'& strong': {
-		fontWeight: 'strong'
-	},
-	'& em': {
-		fontStyle: 'italic'
-	},
-	'& del': {
-		textDecoration: 'line-through'
-	},
-	// Width 0 with min-width 100% keeps the scrollport as wide as the note.
-	// A max-content table otherwise stretches the contenteditable, and the editor clips it.
-	'& .markdown-block-scroll': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		touchAction: 'pan-x pan-y',
-		borderRadius: 'inherit'
-	},
-	'& .markdown-raw-table': {
-		fontFamily: 'sans',
-		whiteSpace: 'pre',
-		overflowWrap: 'normal',
-		wordBreak: 'normal'
-	},
-	'&.markdown-content .markdown-raw-table': {
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		px: 'md',
-		py: 'sm'
-	},
-	'& .markdown-table-scroll, & .markdown-code-block': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		my: 'sm'
-	},
-	// The bar is inserted after the scrollport. The frame keeps that bar inside the table.
-	'& .markdown-table-frame': {
-		display: 'flex',
-		flexDirection: 'column',
-		w: 'full',
-		minW: 0,
-		maxW: 'full',
-		my: 'sm'
-	},
-	'& .markdown-table-frame > .markdown-table-scroll': { my: 0 },
+// A checked task line dims its text and every token in it by pointing the colours
+// they use at the muted one. Opacity would also wash out a selection across it.
+// The warning colour also paints the find bar's current match on that line, so
+// Markdown tokens dim through their own variables rather than through the token.
+const markdownCheckedDim = {
+	color: 'scrapscache.textMuted',
+	'--colors-scrapscache-text': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-accent': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-danger': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-success': 'token(colors.scrapscache.textMuted)',
+	'--markdown-heading-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-heading-marker': 'token(colors.scrapscache.textMuted)',
+	'--markdown-emphasis-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-emphasis-marker': 'token(colors.scrapscache.textMuted)',
+	'--markdown-code-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-code-marker': 'token(colors.scrapscache.textMuted)'
+} as const;
 
-	'& .markdown-block-shell, & .markdown-block-surface': {
-		rounded: 'control',
-		bg: 'scrapscache.surfaceSubtle'
+const markdownSyntaxColorStyles = css({
+	// Settings > Text and code > Markdown: each syntax kind takes its colour from the
+	// document attribute (defaulting to amber headings/code and blue emphasis). Declared
+	// here, inside any coloured noteSurface, so semantic tokens resolve against onNote.*.
+	'--markdown-heading-color': 'token(colors.scrapscache.warning)',
+	'--markdown-heading-marker': 'token(colors.scrapscache.warning)',
+	'--markdown-heading-weight': 'inherit',
+	'--markdown-emphasis-color': 'token(colors.scrapscache.accent)',
+	'--markdown-emphasis-marker': 'token(colors.scrapscache.accent)',
+	'--markdown-strong-weight': 'inherit',
+	'--markdown-emphasis-style': 'normal',
+	'--markdown-strike-decoration': 'none',
+	'--markdown-code-color': 'token(colors.scrapscache.warning)',
+	'--markdown-code-marker': 'token(colors.scrapscache.warning)',
+	'[data-markdown-heading="none"] &': {
+		'--markdown-heading-color': 'inherit',
+		'--markdown-heading-marker': 'token(colors.scrapscache.textMuted)',
+		'--markdown-heading-weight': 'token(fontWeights.strong)'
 	},
-	'& .markdown-block-shell': {
-		display: 'flex',
-		flexDirection: 'column',
-		position: 'relative',
+	'[data-markdown-heading="blue"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.accent)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.accent)'
+	},
+	'[data-markdown-heading="green"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.success)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-heading="rose"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'[data-markdown-emphasis="none"] &': {
+		'--markdown-emphasis-color': 'inherit',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.textMuted)',
+		'--markdown-strong-weight': 'token(fontWeights.strong)',
+		'--markdown-emphasis-style': 'italic',
+		'--markdown-strike-decoration': 'line-through'
+	},
+	'[data-markdown-emphasis="amber"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.warning)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.warning)'
+	},
+	'[data-markdown-emphasis="green"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.success)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-emphasis="rose"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'[data-markdown-code="none"] &': {
+		'--markdown-code-color': 'inherit',
+		'--markdown-code-marker': 'token(colors.scrapscache.textMuted)'
+	},
+	'[data-markdown-code="blue"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.accent)',
+		'--markdown-code-marker': 'token(colors.scrapscache.accent)'
+	},
+	'[data-markdown-code="green"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.success)',
+		'--markdown-code-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-code="rose"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-code-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'html &': {
+		'&[data-checked], & [data-checked]': markdownCheckedDim
+	}
+});
+
+export const markdownStyles = cx(
+	markdownSyntaxColorStyles,
+	css({
 		w: 'full',
-		minW: 0,
 		maxW: 'full',
-		my: 'sm'
-	},
-	'& .markdown-block-copy': {
-		position: 'absolute',
-		top: '2xs',
-		right: '2xs',
-		zIndex: 2,
-		...gridCenter,
-		...square('1.75rem'),
-		border: 0,
-		rounded: 'compact',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.textMuted',
-		opacity: 0.58,
-		boxShadow: 'sm',
-		transition: 'colors 120ms ease',
-		...clickable,
-		_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text', opacity: 1 }
-	},
-	'& .markdown-table': {
-		w: 'max-content',
-		minW: 'full',
-		borderCollapse: 'collapse',
-		textAlign: 'left'
-	},
-	'& .markdown-table th, & .markdown-table td': {
-		borderBottomWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		py: 'xs',
-		px: 'list',
-		verticalAlign: 'top',
-		whiteSpace: 'nowrap'
-	},
-	'& .markdown-table th': { fontWeight: 'strong' },
-	'& .markdown-table tr:last-child td': { borderBottom: 0 },
-	'& .markdown-code-block, & .markdown-code-block code, & .markdown-editor-code-block': {
+		overflowWrap: 'break-word',
+		wordBreak: 'break-word',
 		color: 'scrapscache.text',
-		fontFamily: 'sans',
-		// Settings > Text and code may give code its own size; otherwise it follows the text.
-		fontSize: 'var(--code-font-size, token(fontSizes.compact))',
-		lineHeight: 'body'
-	},
-	'& .markdown-block-scroll.markdown-editor-code-block': { py: 'sm' },
-	'& .markdown-code-block code': {
-		display: 'block',
-		minW: 'max-content',
-		py: 'md',
-		_codeWrap: { minW: 0 }
-	},
-	'& .markdown-code-language-row': { px: '0.75rem', pt: 'xs' },
-	'& .markdown-code-language': {
-		display: 'block',
-		w: '8rem',
-		maxW: 'full',
-		border: 'none',
-		bg: 'transparent',
-		color: 'scrapscache.textMuted',
-		fontFamily: 'sans',
-		fontSize: 'compact',
-		lineHeight: 'body',
-		p: '0',
-		outline: 'none',
-		'&::placeholder': { color: 'scrapscache.textMuted' }
-	},
-	'& .markdown-editor-code-block [data-markdown-code-fence]': { display: 'none' },
-	'& .markdown-editor-code-block [data-markdown-code-line]': {
-		w: 'max-content',
-		minW: 'full',
-		flexWrap: 'nowrap',
-		padding: '0 2.75rem 0 0.75rem'
-	},
-	'& .markdown-block-copy svg': square('0.875rem'),
-	// max-content on an empty line is 0 wide, so the caret has no box to land in.
-	// Grow to the row, which is already at least as wide as the code block.
-	// In the editor, `&.markdown-raw [data-line-text]` below outranks this white-space,
-	// so code lines being edited wrap; Settings > Text and code says so.
-	'& .markdown-editor-code-line': {
-		display: 'block',
-		position: 'relative',
-		minH: '1lh',
-		outline: 'none',
-		w: 'auto',
-		minW: 'auto',
-		maxW: 'none',
-		flex: '1 0 auto',
-		whiteSpace: 'pre',
-		overflowWrap: 'normal',
-		wordBreak: 'normal'
-	},
-	'& .markdown-raw-code-block [data-editor-line]': { padding: '0 2.75rem 0 0.75rem' },
-	'& .markdown-code-line': {
-		display: 'block',
-		minW: 'max-content',
-		px: 'md',
-		whiteSpace: 'pre',
-		_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-	},
-	'& .markdown-code-token-comment': { color: 'scrapscache.success', fontStyle: 'italic' },
-	'& .markdown-code-token-string': { color: 'scrapscache.danger' },
-	'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
-	'& .markdown-editor-table-scroll': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto'
-	},
-	'& .markdown-editor-table': {
-		display: 'table',
-		w: 'max-content',
-		minW: 'full',
-		borderCollapse: 'collapse'
-	},
-	'& .markdown-editor-table [data-markdown-table-row]': { display: 'table-row' },
-	'& .markdown-editor-table-line': { display: 'contents' },
-	'& .markdown-raw-table-marker': { color: 'scrapscache.textMuted' },
-	'& .markdown-editor-table-cell': {
-		display: 'table-cell',
-		minW: '4ch',
-		minH: '1lh',
-		py: 'xs',
-		px: 'list',
-		borderBottomWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		verticalAlign: 'top',
-		whiteSpace: 'nowrap'
-	},
-	'& .markdown-editor-table-header-cell': { fontWeight: 'strong' },
-	'& .markdown-editor-table [data-markdown-table-row]:last-child .markdown-editor-table-cell': {
-		borderBottom: 0
-	},
-	'& .markdown-editor-table [data-markdown-table-row][data-markdown-table-separator]': {
-		display: 'none'
-	},
-	'& [data-markdown-editor-table] .markdown-editor-table [data-markdown-table-row]:first-child .markdown-editor-table-cell.markdown-table-last-cell':
-		{ paddingRight: '2.75rem' },
-	'& .markdown-token-marker-hidden': { display: 'none' },
-	// A photo's place in the text: a chip with the photo's name that opens it.
-	'& .markdown-token-photo': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: '2xs',
-		maxW: 'full',
-		paddingInline: 'sm',
-		paddingBlock: '1px',
-		rounded: 'full',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.accentSubtle',
-		color: 'scrapscache.accent',
-		fontSize: '0.92em',
-		whiteSpace: 'nowrap',
-		overflow: 'hidden',
-		verticalAlign: 'baseline',
-		cursor: 'pointer',
-		transitionProperty: 'border-color',
-		transitionDuration: 'fast',
-		_before: {
-			content: '""',
-			flex: 'none',
-			w: '0.9em',
-			h: '0.9em',
-			bg: 'currentColor',
-			maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E")`,
-			maskRepeat: 'no-repeat',
-			maskSize: 'contain'
+		'& h1, & h2, & h3, & h4, & h5, & h6': {
+			fontWeight: 'strong',
+			lineHeight: 'tight',
+			color: 'scrapscache.text'
 		},
-		_hoverable: { borderColor: 'scrapscache.accent' }
-	},
-	// Shown read-only, on a card, the chip is text: only the editor opens a photo from
-	// it, so a pointer there would promise what the card's own tap delivers instead.
-	'&[data-note-body-display] .markdown-token-photo': {
-		cursor: 'inherit',
-		_hoverable: { borderColor: 'scrapscache.border' }
-	},
-	// The photo is gone (removed on another device): the chip stays readable but does nothing.
-	'& .markdown-token-photo-missing': {
-		color: 'scrapscache.textMuted',
-		bg: 'transparent',
-		textDecoration: 'line-through',
-		cursor: 'default',
-		_hoverable: { borderColor: 'scrapscache.border' }
-	},
-	'& .markdown-token-strong': { fontWeight: 'strong' },
-	'& .markdown-token-emphasis': { fontStyle: 'italic' },
-	'& .markdown-token-strikethrough': {
-		textDecoration: 'line-through',
-		textDecorationThickness: '1.5px'
-	},
-	'& .markdown-token-code': { color: 'scrapscache.warning' },
-	'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-		{ fontWeight: 'strong' },
-	'& .markdown-token-heading-1': { fontSize: '1.35em' },
-	'& .markdown-token-heading-2': { fontSize: '1.2em' },
-	'& .markdown-token-heading-3': { fontSize: '1.05em' },
-	'& .markdown-token-marker': { color: 'scrapscache.accent' },
-	'& .markdown-token-marker-code': { color: 'scrapscache.warning' },
-	'& .markdown-token-marker-heading': { color: 'scrapscache.warning' },
-	'&.markdown-raw': {
-		fontFamily: 'sans',
-		'& [data-line-text]:empty': { flex: '1 1 0%' },
-		'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
-		'& .markdown-token-code': { color: 'scrapscache.warning' },
-		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-			{
-				color: 'scrapscache.warning',
-				fontSize: 'inherit',
-				fontWeight: 'inherit'
-			},
-		'& .markdown-token-strong, & .markdown-token-emphasis, & .markdown-token-strikethrough': {
+		'& h1': { fontSize: '1.35em', mt: 'md', mb: 'xs' },
+		'& h2': { fontSize: '1.2em', mt: 'md', mb: 'xs' },
+		'& h3': { fontSize: '1.05em', mt: 'sm', mb: '2xs' },
+		'& h4, & h5, & h6': { fontSize: '1em', mt: 'xs', mb: '2xs' },
+		'& blockquote': {
+			borderLeftWidth: '3px',
+			borderColor: 'scrapscache.accent',
+			pl: 'md',
+			my: 'sm',
+			color: 'scrapscache.textMuted',
+			fontStyle: 'italic'
+		},
+		'& ul': {
+			listStyleType: 'disc',
+			pl: 'lg',
+			my: 'xs'
+		},
+		'& ol': {
+			listStyleType: 'decimal',
+			pl: 'lg',
+			my: 'xs'
+		},
+		'& li': {
+			my: '2xs'
+		},
+		'& li.task-list-item, & li:has(> input[type="checkbox"])': {
+			listStyleType: 'none',
+			pl: 0
+		},
+		// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
+		'& input[type="checkbox"]:not([data-checklist-toggle])': {
+			accentColor: 'token(colors.scrapscache.accent)',
+			mr: 'xs',
+			verticalAlign: 'middle'
+		},
+		'& hr': {
+			border: 0,
+			borderTopWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			my: 'md'
+		},
+		'& a, & .markdown-link': {
 			color: 'scrapscache.accent',
-			fontWeight: 'inherit',
-			fontStyle: 'normal',
-			textDecoration: 'none'
+			textDecoration: 'underline',
+			textUnderlineOffset: '2px',
+			_hoverable: { opacity: 0.8 }
 		},
-		'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
-		'& [data-line-text]': {
-			w: 'auto',
-			minW: 0,
+		'& img': {
 			maxW: 'full',
-			flex: '1 1 0%',
-			whiteSpace: 'pre-wrap',
-			overflowWrap: 'anywhere',
-			wordBreak: 'normal'
+			h: 'auto',
+			rounded: 'control',
+			my: 'xs'
 		},
-		'& .markdown-raw-table [data-editor-line], & .markdown-raw-code-block [data-editor-line]': {
-			w: 'max-content',
+		'& strong': {
+			fontWeight: 'strong'
+		},
+		'& em': {
+			fontStyle: 'italic'
+		},
+		'& del': {
+			textDecoration: 'line-through'
+		},
+		// Width 0 with min-width 100% keeps the scrollport as wide as the note.
+		// A max-content table otherwise stretches the contenteditable, and the editor clips it.
+		'& .markdown-block-scroll': {
+			w: '0',
 			minW: 'full',
-			flexWrap: 'nowrap',
-			px: 'md'
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			touchAction: 'pan-x pan-y',
+			borderRadius: 'inherit'
 		},
-		'& .markdown-raw-table [data-line-text], & .markdown-raw-code-block [data-line-text]': {
-			display: 'block',
-			w: 'max-content',
-			minW: 'max-content',
-			maxW: 'none',
-			flex: '0 0 auto',
+		'& .markdown-raw-table': {
+			fontFamily: 'sans',
 			whiteSpace: 'pre',
 			overflowWrap: 'normal',
 			wordBreak: 'normal'
+		},
+		'&.markdown-content .markdown-raw-table': {
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			px: 'md',
+			py: 'sm'
+		},
+		'& .markdown-table-scroll, & .markdown-code-block': {
+			w: '0',
+			minW: 'full',
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			my: 'sm'
+		},
+		// The bar is inserted after the scrollport. The frame keeps that bar inside the table.
+		'& .markdown-table-frame': {
+			display: 'flex',
+			flexDirection: 'column',
+			w: 'full',
+			minW: 0,
+			maxW: 'full',
+			my: 'sm'
+		},
+		'& .markdown-table-frame > .markdown-table-scroll': { my: 0 },
+
+		'& .markdown-block-shell, & .markdown-block-surface': {
+			rounded: 'control',
+			bg: 'scrapscache.surfaceSubtle'
+		},
+		'& .markdown-block-shell': {
+			display: 'flex',
+			flexDirection: 'column',
+			position: 'relative',
+			w: 'full',
+			minW: 0,
+			maxW: 'full',
+			my: 'sm'
+		},
+		'& .markdown-block-copy': {
+			position: 'absolute',
+			top: '2xs',
+			right: '2xs',
+			zIndex: 2,
+			...gridCenter,
+			...square('1.75rem'),
+			border: 0,
+			rounded: 'compact',
+			bg: 'scrapscache.surface',
+			color: 'scrapscache.textMuted',
+			opacity: 0.58,
+			boxShadow: 'sm',
+			transition: 'colors 120ms ease',
+			...clickable,
+			_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text', opacity: 1 }
+		},
+		'& .markdown-table': {
+			w: 'max-content',
+			minW: 'full',
+			borderCollapse: 'collapse',
+			textAlign: 'left'
+		},
+		'& .markdown-table th, & .markdown-table td': {
+			borderBottomWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			py: 'xs',
+			px: 'list',
+			verticalAlign: 'top',
+			whiteSpace: 'nowrap'
+		},
+		'& .markdown-table th': { fontWeight: 'strong' },
+		'& .markdown-table tr:last-child td': { borderBottom: 0 },
+		'& .markdown-code-block, & .markdown-code-block code, & .markdown-editor-code-block': {
+			color: 'scrapscache.text',
+			fontFamily: 'sans',
+			// Settings > Text and code may give code its own size; otherwise it follows the text.
+			fontSize: 'var(--code-font-size, token(fontSizes.compact))',
+			lineHeight: 'body'
+		},
+		'& .markdown-block-scroll.markdown-editor-code-block': { py: 'sm' },
+		'& .markdown-code-block code': {
+			display: 'block',
+			minW: 'max-content',
+			py: 'md',
+			_codeWrap: { minW: 0 }
+		},
+		'& .markdown-code-language-row': { px: '0.75rem', pt: 'xs' },
+		'& .markdown-code-language': {
+			display: 'block',
+			w: '8rem',
+			maxW: 'full',
+			border: 'none',
+			bg: 'transparent',
+			color: 'scrapscache.textMuted',
+			fontFamily: 'sans',
+			fontSize: 'compact',
+			lineHeight: 'body',
+			p: '0',
+			outline: 'none',
+			'&::placeholder': { color: 'scrapscache.textMuted' }
+		},
+		'& .markdown-editor-code-block [data-markdown-code-fence]': { display: 'none' },
+		'& .markdown-editor-code-block [data-markdown-code-line]': {
+			w: 'max-content',
+			minW: 'full',
+			flexWrap: 'nowrap',
+			padding: '0 2.75rem 0 0.75rem'
+		},
+		'& .markdown-block-copy svg': square('0.875rem'),
+		// max-content on an empty line is 0 wide, so the caret has no box to land in.
+		// Grow to the row, which is already at least as wide as the code block.
+		// In the editor, `&.markdown-raw [data-line-text]` below outranks this white-space,
+		// so code lines being edited wrap; Settings > Text and code says so.
+		'& .markdown-editor-code-line': {
+			display: 'block',
+			position: 'relative',
+			minH: '1lh',
+			outline: 'none',
+			w: 'auto',
+			minW: 'auto',
+			maxW: 'none',
+			flex: '1 0 auto',
+			whiteSpace: 'pre',
+			overflowWrap: 'normal',
+			wordBreak: 'normal'
+		},
+		'& .markdown-raw-code-block [data-editor-line]': { padding: '0 2.75rem 0 0.75rem' },
+		'& .markdown-code-line': {
+			display: 'block',
+			minW: 'max-content',
+			px: 'md',
+			whiteSpace: 'pre',
+			_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
+		},
+		'& .markdown-code-token-comment': { color: 'scrapscache.success', fontStyle: 'italic' },
+		'& .markdown-code-token-string': { color: 'scrapscache.danger' },
+		'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
+		'& .markdown-editor-table-scroll': {
+			w: '0',
+			minW: 'full',
+			maxW: 'full',
+			overflowX: 'auto'
+		},
+		'& .markdown-editor-table': {
+			display: 'table',
+			w: 'max-content',
+			minW: 'full',
+			borderCollapse: 'collapse'
+		},
+		'& .markdown-editor-table [data-markdown-table-row]': { display: 'table-row' },
+		'& .markdown-editor-table-line': { display: 'contents' },
+		'& .markdown-raw-table-marker': { color: 'scrapscache.textMuted' },
+		'& .markdown-editor-table-cell': {
+			display: 'table-cell',
+			minW: '4ch',
+			minH: '1lh',
+			py: 'xs',
+			px: 'list',
+			borderBottomWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			verticalAlign: 'top',
+			whiteSpace: 'nowrap'
+		},
+		'& .markdown-editor-table-header-cell': { fontWeight: 'strong' },
+		'& .markdown-editor-table [data-markdown-table-row]:last-child .markdown-editor-table-cell': {
+			borderBottom: 0
+		},
+		'& .markdown-editor-table [data-markdown-table-row][data-markdown-table-separator]': {
+			display: 'none'
+		},
+		'& [data-markdown-editor-table] .markdown-editor-table [data-markdown-table-row]:first-child .markdown-editor-table-cell.markdown-table-last-cell':
+			{ paddingRight: '2.75rem' },
+		'& .markdown-token-marker-hidden': { display: 'none' },
+		// A photo's place in the text: a chip with the photo's name that opens it.
+		'& .markdown-token-photo': {
+			display: 'inline-flex',
+			alignItems: 'center',
+			gap: '2xs',
+			maxW: 'full',
+			paddingInline: 'sm',
+			paddingBlock: '1px',
+			rounded: 'full',
+			borderWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			bg: 'scrapscache.accentSubtle',
+			color: 'scrapscache.accent',
+			fontSize: '0.92em',
+			whiteSpace: 'nowrap',
+			overflow: 'hidden',
+			verticalAlign: 'baseline',
+			cursor: 'pointer',
+			transitionProperty: 'border-color',
+			transitionDuration: 'fast',
+			_before: {
+				content: '""',
+				flex: 'none',
+				w: '0.9em',
+				h: '0.9em',
+				bg: 'currentColor',
+				maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E")`,
+				maskRepeat: 'no-repeat',
+				maskSize: 'contain'
+			},
+			_hoverable: { borderColor: 'scrapscache.accent' }
+		},
+		// Shown read-only, on a card, the chip is text: only the editor opens a photo from
+		// it, so a pointer there would promise what the card's own tap delivers instead.
+		'&[data-note-body-display] .markdown-token-photo': {
+			cursor: 'inherit',
+			_hoverable: { borderColor: 'scrapscache.border' }
+		},
+		// The photo is gone (removed on another device): the chip stays readable but does nothing.
+		'& .markdown-token-photo-missing': {
+			color: 'scrapscache.textMuted',
+			bg: 'transparent',
+			textDecoration: 'line-through',
+			cursor: 'default',
+			_hoverable: { borderColor: 'scrapscache.border' }
+		},
+		'& .markdown-token-strong': { fontWeight: 'strong' },
+		'& .markdown-token-emphasis': { fontStyle: 'italic' },
+		'& .markdown-token-strikethrough': {
+			textDecorationLine: 'line-through',
+			textDecorationThickness: '1.5px'
+		},
+		'& .markdown-token-code': { color: 'var(--markdown-code-color)' },
+		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
+			{ fontWeight: 'strong' },
+		'& .markdown-token-heading-1': { fontSize: '1.35em' },
+		'& .markdown-token-heading-2': { fontSize: '1.2em' },
+		'& .markdown-token-heading-3': { fontSize: '1.05em' },
+		'& .markdown-token-marker': { color: 'var(--markdown-emphasis-marker)' },
+		'& .markdown-token-marker.markdown-token-marker-code': { color: 'var(--markdown-code-marker)' },
+		'& .markdown-token-marker.markdown-token-marker-heading': {
+			color: 'var(--markdown-heading-marker)'
+		},
+		'&.markdown-raw': {
+			fontFamily: 'sans',
+			'& [data-line-text]:empty': { flex: '1 1 0%' },
+			'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
+			'& .markdown-token-code': { color: 'var(--markdown-code-color)' },
+			'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
+				{
+					color: 'var(--markdown-heading-color)',
+					fontSize: 'inherit',
+					fontWeight: 'var(--markdown-heading-weight)'
+				},
+			'& .markdown-token-strong': {
+				color: 'var(--markdown-emphasis-color)',
+				fontWeight: 'var(--markdown-strong-weight)'
+			},
+			'& .markdown-token-emphasis': {
+				color: 'var(--markdown-emphasis-color)',
+				fontStyle: 'var(--markdown-emphasis-style)'
+			},
+			'& .markdown-token-strikethrough': {
+				color: 'var(--markdown-emphasis-color)',
+				textDecorationLine: 'var(--markdown-strike-decoration)'
+			},
+			'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
+			'& [data-line-text]': {
+				w: 'auto',
+				minW: 0,
+				maxW: 'full',
+				flex: '1 1 0%',
+				whiteSpace: 'pre-wrap',
+				overflowWrap: 'anywhere',
+				wordBreak: 'normal'
+			},
+			'& .markdown-raw-table [data-editor-line], & .markdown-raw-code-block [data-editor-line]': {
+				w: 'max-content',
+				minW: 'full',
+				flexWrap: 'nowrap',
+				px: 'md'
+			},
+			'& .markdown-raw-table [data-line-text], & .markdown-raw-code-block [data-line-text]': {
+				display: 'block',
+				w: 'max-content',
+				minW: 'max-content',
+				maxW: 'none',
+				flex: '0 0 auto',
+				whiteSpace: 'pre',
+				overflowWrap: 'normal',
+				wordBreak: 'normal'
+			}
 		}
-	}
-});
+	})
+);
 
 export const undoBarStyles = {
 	// In the overlay host, whose box is the app frame: the bar keeps to the frame's

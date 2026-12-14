@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { uiStore } from './ui.svelte';
+import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, uiStore } from './ui.svelte';
 
 describe('ui store persistence', () => {
 	afterEach(() => {
@@ -168,6 +168,9 @@ describe('text settings', () => {
 		uiStore.titleSize = 15;
 		uiStore.codeSize = 13;
 		uiStore.codeWrap = false;
+		uiStore.markdownColor = true;
+		for (const kind of MARKDOWN_KINDS)
+			uiStore.setMarkdownColor(kind, MARKDOWN_COLOR_DEFAULTS[kind]);
 		localStorage.removeItem('scrapscache-ui-state');
 	});
 
@@ -232,5 +235,67 @@ describe('text settings', () => {
 		expect(store.titleSize).toBe(10);
 		expect(store.codeSize).toBe(13);
 		expect(store.codeWrap).toBe(true);
+	});
+
+	it('defaults Markdown syntax colours and updates the document attributes', () => {
+		const root = document.documentElement;
+		expect(uiStore.markdownColor).toBe(true);
+		expect(uiStore.markdownColors).toEqual({ heading: 'amber', emphasis: 'blue', code: 'amber' });
+		expect(root.getAttribute('data-markdown-heading')).toBe('amber');
+		expect(root.getAttribute('data-markdown-emphasis')).toBe('blue');
+		expect(root.getAttribute('data-markdown-code')).toBe('amber');
+
+		uiStore.setMarkdownColor('heading', 'green');
+		uiStore.setMarkdownColor('emphasis', 'rose');
+		uiStore.setMarkdownColor('code', 'none');
+		expect(root.getAttribute('data-markdown-heading')).toBe('green');
+		expect(root.getAttribute('data-markdown-emphasis')).toBe('rose');
+		expect(root.getAttribute('data-markdown-code')).toBe('none');
+	});
+
+	it('sets all three attributes to none when the switch is off, and restores picks when on', () => {
+		const root = document.documentElement;
+		uiStore.setMarkdownColor('heading', 'green');
+		uiStore.setMarkdownColor('emphasis', 'rose');
+		uiStore.setMarkdownColor('code', 'blue');
+
+		uiStore.markdownColor = false;
+		expect(root.getAttribute('data-markdown-heading')).toBe('none');
+		expect(root.getAttribute('data-markdown-emphasis')).toBe('none');
+		expect(root.getAttribute('data-markdown-code')).toBe('none');
+		expect(uiStore.markdownColors).toEqual({ heading: 'green', emphasis: 'rose', code: 'blue' });
+
+		uiStore.markdownColor = true;
+		expect(root.getAttribute('data-markdown-heading')).toBe('green');
+		expect(root.getAttribute('data-markdown-emphasis')).toBe('rose');
+		expect(root.getAttribute('data-markdown-code')).toBe('blue');
+	});
+
+	it('persists Markdown colour settings and falls back on invalid stored values', async () => {
+		uiStore.setMarkdownColor('heading', 'green');
+		uiStore.setMarkdownColor('code', 'rose');
+		uiStore.markdownColor = false;
+
+		const { UIStore } = await import('./ui.svelte');
+		const reloaded = new UIStore();
+		expect(reloaded.markdownColor).toBe(false);
+		expect(reloaded.markdownColors).toEqual({ heading: 'green', emphasis: 'blue', code: 'rose' });
+		expect(document.documentElement.getAttribute('data-markdown-heading')).toBe('none');
+		expect(document.documentElement.getAttribute('data-markdown-emphasis')).toBe('none');
+		expect(document.documentElement.getAttribute('data-markdown-code')).toBe('none');
+
+		localStorage.setItem(
+			'scrapscache-ui-state',
+			JSON.stringify({
+				markdownColor: 'yes',
+				markdownColors: { heading: 'purple', emphasis: 'green', code: 42 }
+			})
+		);
+		const invalid = new UIStore();
+		expect(invalid.markdownColor).toBe(true);
+		expect(invalid.markdownColors).toEqual({ heading: 'amber', emphasis: 'green', code: 'amber' });
+		expect(document.documentElement.getAttribute('data-markdown-heading')).toBe('amber');
+		expect(document.documentElement.getAttribute('data-markdown-emphasis')).toBe('green');
+		expect(document.documentElement.getAttribute('data-markdown-code')).toBe('amber');
 	});
 });

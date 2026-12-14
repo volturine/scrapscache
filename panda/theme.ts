@@ -151,11 +151,12 @@ const noteColors = tokenGroup({
 });
 
 /**
- * Foregrounds for coloured note surfaces. The app's muted, badge, overdue, accent and
- * focus tones are tuned for the page background and fall under WCAG AA on the darker
- * light-mode note colours and the lighter dark-mode ones. The noteSurface recipe
- * re-points those tokens to these inside every coloured note, so whatever renders on
- * a note keeps 4.5:1 for text and 3:1 for focus rings (see theme.contrast.test.ts).
+ * Foregrounds for coloured note surfaces. The app's muted, badge, overdue, accent,
+ * warning, success and focus tones are tuned for the page background and fall under
+ * WCAG AA on the darker light-mode note colours and the lighter dark-mode ones. The
+ * noteSurface recipe re-points those tokens to these inside every coloured note, so
+ * whatever renders on a note keeps 4.5:1 for text and 3:1 for focus rings (see
+ * theme.contrast.test.ts).
  */
 const onNoteColors = tokenGroup({
 	muted: mode('#35383b', '#c4c7c5'),
@@ -163,6 +164,8 @@ const onNoteColors = tokenGroup({
 	badgeText: mode('#2b2d30', '#dadce0'),
 	overdue: mode('#7a1030', '#fecdd3'),
 	accent: mode('#1c3580', '#bfdbfe'),
+	warning: mode('#632b0a', '#fcd34d'),
+	success: mode('#0f4424', '#86efac'),
 	focus: mode('#1e40af', '{colors.palette.accentHoverDark}')
 });
 

@@ -337,6 +337,8 @@ const onNoteForegrounds = {
 	'--colors-scrapscache-badge-text': 'token(colors.onNote.badgeText)',
 	'--colors-scrapscache-overdue': 'token(colors.onNote.overdue)',
 	'--colors-scrapscache-accent': 'token(colors.onNote.accent)',
+	'--colors-scrapscache-warning': 'token(colors.onNote.warning)',
+	'--colors-scrapscache-success': 'token(colors.onNote.success)',
 	'--colors-scrapscache-focus': 'token(colors.onNote.focus)'
 } as const;
 

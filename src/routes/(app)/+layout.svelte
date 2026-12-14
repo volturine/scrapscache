@@ -8,13 +8,12 @@
 	import Topbar from '#lib/components/Topbar.svelte';
 	import NoteEditor from '#lib/components/NoteEditor.svelte';
 	import ReminderAlert from '#lib/components/ReminderAlert.svelte';
-	import NoteComposer from '#lib/components/NoteComposer.svelte';
 	import { focusBodyEditorSync } from '#lib/bodyCaret.js';
 	import { composerStore, type HandOffCaret } from '#lib/stores/composer.svelte.js';
 	import { readCopiedNotePaste } from '#lib/noteClipboard.js';
 	import { getClipboardFiles } from '#lib/noteImages.js';
 	import type { NoteImage } from '#lib/types.js';
-	import { iconSizeMd, noteComposerStyles, phoneTabsStyles } from '$panda/styles';
+	import { iconSizeMd, phoneTabsStyles } from '$panda/styles';
 	import { Plus } from '@lucide/svelte';
 	import PhoneTabBar from '#lib/components/PhoneTabBar.svelte';
 	import AppViews from '#lib/components/AppViews.svelte';
@@ -281,19 +280,6 @@
 	onMount(() => {
 		applyEditorOpen(editingId !== null);
 		const stopViewport = attachAppViewport(document.documentElement);
-		// Publish the sync attention banner's rendered height so the open composer
-		// sheet stays clear of the keyboard and phone tab bar when the banner shows.
-		const bannerRegion = document.querySelector<HTMLElement>('[data-sync-attention-region]');
-		const syncBannerHeight = () => {
-			const h = bannerRegion?.getBoundingClientRect().height ?? 0;
-			document.documentElement.style.setProperty('--app-sync-banner-height', `${Math.round(h)}px`);
-		};
-		syncBannerHeight();
-		const bannerObserver =
-			bannerRegion && typeof ResizeObserver !== 'undefined'
-				? new ResizeObserver(syncBannerHeight)
-				: null;
-		if (bannerRegion) bannerObserver?.observe(bannerRegion);
 		// The iPhone app's pieces load only there; the web bundle leaves them out.
 		let stopNative: (() => void) | null = null;
 		let nativeStopped = false;
@@ -389,8 +375,6 @@
 			notesStore.onAfterSync = null;
 			uiStore.viewChangeHandler = null;
 			stopViewport();
-			bannerObserver?.disconnect();
-			document.documentElement.style.removeProperty('--app-sync-banner-height');
 			nativeStopped = true;
 			stopNative?.();
 			applyEditorOpen(false);
@@ -403,16 +387,31 @@
 		if (composerStore.writing) void composerStore.finish();
 	});
 
+	function openComposer(seed?: {
+		title?: string;
+		body?: string;
+		images?: NoteImage[];
+		files?: File[];
+	}): boolean {
+		// On a view whose top bar swaps the composer for search mode, mount the
+		// composer synchronously before asking it to open.
+		if (composer && !composer.overlay) {
+			if (uiStore.searchInput) uiStore.clearSearch();
+			flushSync();
+		}
+		return composerStore.open(seed);
+	}
+
 	function startNewNote(seed?: { title?: string; body?: string; images?: NoteImage[] }) {
 		if (editingId !== null) {
 			void closeEditingNote().then(() => {
-				if (composerStore.open(seed)) return;
+				if (openComposer(seed)) return;
 				startNoteInEditor(seed);
 			});
 			return;
 		}
 		// A view with the composer writes the note there; the others open the editor.
-		if (composerStore.open(seed)) return;
+		if (openComposer(seed)) return;
 		startNoteInEditor(seed);
 	}
 
@@ -447,23 +446,38 @@
 	/**
 	 * Where the composer is and what a note from it starts with: Notes, a label's view,
 	 * Reminders. Beside iPhone Duo's column there is none: the column's New note
-	 * starts notes there, in the editor. A bar already open stays mounted until it has
-	 * finished saving and importing any pending attachments.
+	 * starts notes there, in the editor. A bar already open stays mounted (as an
+	 * overlay in the top bar) until it has finished saving and importing any pending
+	 * attachments.
 	 */
 	const composer = $derived.by(() => {
-		if (uiStore.labelsOpen && !composerStore.writing) return null;
-		if (sideColumn.side && !composerStore.writing) return null;
+		if (uiStore.labelsOpen) {
+			return composerStore.writing
+				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+				: null;
+		}
+		if (sideColumn.side) {
+			return composerStore.writing
+				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+				: null;
+		}
 		switch (uiStore.view) {
 			case 'notes':
-				return { labels: [], reminderDay: null, placeholder: 'Take a note…' };
+				return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 			case 'label': {
 				const id = uiStore.activeLabelId;
-				if (!id || !notesStore.labels.some((label) => label.id === id)) {
+				const label = id ? notesStore.labels.find((entry) => entry.id === id) : undefined;
+				if (!label) {
 					return composerStore.writing
-						? { labels: [], reminderDay: null, placeholder: 'Take a note…' }
+						? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
 						: null;
 				}
-				return { labels: [id], reminderDay: null, placeholder: 'Take a note…' };
+				return {
+					labels: [label.id],
+					reminderDay: null,
+					placeholder: `Take a note in ${label.name}…`,
+					overlay: false
+				};
 			}
 			case 'reminders': {
 				const today = dayKey(appClock.now);
@@ -477,11 +491,16 @@
 								month: 'short',
 								day: 'numeric'
 							});
-				return { labels: [], reminderDay: day, placeholder: `Take a note for ${words}…` };
+				return {
+					labels: [],
+					reminderDay: day,
+					placeholder: `Take a note for ${words}…`,
+					overlay: false
+				};
 			}
 			default:
 				return composerStore.writing
-					? { labels: [], reminderDay: null, placeholder: 'Take a note…' }
+					? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
 					: null;
 		}
 	});
@@ -508,7 +527,7 @@
 		// Files go to the composer's note; a view without one has nothing to take them.
 		const files = getClipboardFiles(event.clipboardData);
 		if (files.length > 0) {
-			if (composerStore.open({ files })) event.preventDefault();
+			if (openComposer({ files })) event.preventDefault();
 			return;
 		}
 		const text = event.clipboardData?.getData('text/plain');
@@ -662,7 +681,7 @@
 		{/if}
 
 		<div class={styles.column}>
-			<Topbar />
+			<Topbar {composer} />
 			<SyncAttentionBanner />
 			<div class={cx('app-canvas', styles.canvas)}>
 				<main
@@ -670,15 +689,6 @@
 					class={cx('app-feed scrollable', styles.feed)}
 					onscroll={rememberFeedScroll}
 				>
-					{#if composer}
-						<div class={noteComposerStyles.dock} data-composer-dock>
-							<NoteComposer
-								labels={composer.labels}
-								reminderDay={composer.reminderDay}
-								placeholder={composer.placeholder}
-							/>
-						</div>
-					{/if}
 					<AppViews />
 				</main>
 				<div class="app-float" data-app-float>

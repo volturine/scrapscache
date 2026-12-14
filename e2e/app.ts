@@ -7,9 +7,19 @@ export async function openEmptyApp(page: Page, path = '/'): Promise<void> {
 	await expect(composerPrompt(page)).toBeVisible();
 }
 
-/** The "Take a note…" bar at the head of the feed, closed or open. */
+/** The "Take a note…" bar in the top bar, closed or open. */
 export function composer(page: Page): Locator {
 	return page.getByRole('region', { name: 'New note' });
+}
+
+/** Enter search mode on a desktop view with a composer and return its search input. */
+export async function openTopbarSearch(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: 'Search notes', exact: true }).click();
+	const field = page
+		.getByRole('search')
+		.getByRole('searchbox', { name: 'Search notes', exact: true });
+	await expect(field).toBeFocused();
+	return field;
 }
 
 /** The closed bar's prompt; the empty state has a "Take a note" button of its own. */

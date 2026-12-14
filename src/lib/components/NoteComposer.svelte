@@ -1,11 +1,11 @@
 <script lang="ts">
-	// The "Take a note…" bar at the top of a feed. It opens into a title, a body and
-	// the editor's own footer, laid over the feed from the bar's place so the cards
-	// under it do not move, and writes a real note as soon as there is something to
-	// keep, so nothing typed is lost; the feed leaves that note out until the bar is
-	// put away. Done, Esc or a click outside keep a note with content and drop an
-	// empty one. A paste or a drop takes files and markdown headings the way the
-	// editor does.
+	// The "Take a note…" bar in the top bar. It opens into a title, a body and
+	// the editor's own footer, laid over the sync banner and feed from the bar's
+	// place so nothing in the row or under it moves, and writes a real note as soon
+	// as there is something to keep, so nothing typed is lost; the feed leaves that
+	// note out until the bar is put away. Done, Esc or a click outside keep a note
+	// with content and drop an empty one. A paste or a drop takes files and markdown
+	// headings the way the editor does.
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { css, cx } from 'styled-system/css';
 	import { button, iconButton, noteSurface } from 'styled-system/recipes';
@@ -746,15 +746,8 @@
 
 	function isFeedTapTarget(target: EventTarget | null): boolean {
 		if (!(target instanceof Node) || isInsideComposerOrOverlay(target)) return false;
-		const feed = root?.closest('main');
-		if (feed) return feed.contains(target);
-		// Standalone mount (unit tests without <main>): still exclude navigation chrome.
-		return !(
-			target instanceof Element &&
-			target.closest(
-				'header, nav, aside, [data-phone-tabs], [data-sidebar-drawer], [data-column-stack], [data-sync-attention-region]'
-			)
-		);
+		const element = target instanceof Element ? target : target.parentElement;
+		return Boolean(element?.closest('main'));
 	}
 
 	// Track every caret move inside the open composer (including iOS touch/IME edits
@@ -845,7 +838,7 @@
 			<Tooltip content="New checklist">
 				<button
 					type="button"
-					class={iconButton({ variant: 'ghost', size: 'standard' })}
+					class={iconButton({ variant: 'ghost', size: { base: 'compact', md: 'standard' } })}
 					aria-label="New checklist"
 					onclick={() => openWith({ checklist: true })}
 				>
@@ -855,7 +848,7 @@
 			<Tooltip content="New drawing">
 				<button
 					type="button"
-					class={iconButton({ variant: 'ghost', size: 'standard' })}
+					class={iconButton({ variant: 'ghost', size: { base: 'compact', md: 'standard' } })}
 					aria-label="New drawing"
 					onclick={() => openWith({ attach: 'drawing' })}
 				>
@@ -865,7 +858,7 @@
 			<Tooltip content="New photo note">
 				<button
 					type="button"
-					class={iconButton({ variant: 'ghost', size: 'standard' })}
+					class={iconButton({ variant: 'ghost', size: { base: 'compact', md: 'standard' } })}
 					aria-label="New photo note"
 					onclick={(event) => openWith({ attach: 'photo' }, event.currentTarget)}
 				>

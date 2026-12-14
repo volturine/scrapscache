@@ -4,6 +4,7 @@ import { createRawSnippet } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { uiStore } from '#lib/stores/ui.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { reminderStore, type ReminderHost } from '#lib/stores/reminders.svelte.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
@@ -43,6 +44,8 @@ describe('opening a note from a reminder', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		notesStore.notes = [];
+		notesStore.labels = [];
+		uiStore.setView('notes');
 	});
 
 	it('saves the note being left when a reminder opens another note in the same workspace', async () => {
@@ -111,6 +114,35 @@ describe('opening a note from a reminder', () => {
 			unmount();
 			vi.mocked(goto).mockReset();
 			history.replaceState(null, '', originalHref);
+		}
+	});
+
+	it('mounts the composer in the top bar (not main), names the label in a label view, and omits it on Archive', async () => {
+		const { container, unmount } = render(Layout, { props: { children: empty } });
+		try {
+			await waitFor(() => expect(booted).toHaveBeenCalled());
+			const header = container.querySelector('header')!;
+			const main = container.querySelector('main')!;
+
+			expect(header.querySelector('[data-note-composer]')).toBeTruthy();
+			expect(main.querySelector('[data-note-composer]')).toBeNull();
+			expect(header.querySelector('[data-note-composer] button')?.textContent?.trim()).toBe(
+				'Take a note…'
+			);
+
+			notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+			uiStore.setView('label', 'work');
+			await waitFor(() =>
+				expect(header.querySelector('[data-note-composer] button')?.textContent?.trim()).toBe(
+					'Take a note in Work…'
+				)
+			);
+
+			uiStore.setView('archive');
+			await waitFor(() => expect(header.querySelector('[data-note-composer]')).toBeNull());
+			expect(header.querySelector('[role="search"]')).toBeTruthy();
+		} finally {
+			unmount();
 		}
 	});
 });

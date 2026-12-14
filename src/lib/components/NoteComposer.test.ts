@@ -568,7 +568,7 @@ describe('NoteComposer', () => {
 		main.append(feedCard);
 		document.body.append(header, main, alertHost);
 		try {
-			render(NoteComposer, { target: main });
+			render(NoteComposer, { target: header });
 			await fireEvent.click(prompt());
 			await typeTitle('Draft');
 

@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { composer, composerPrompt, createNote, editor, noteCard, openEmptyApp } from './app';
+import {
+	composer,
+	composerPrompt,
+	createNote,
+	editor,
+	noteCard,
+	openEmptyApp,
+	openTopbarSearch
+} from './app';
 
 /**
  * Emulate a software keyboard of `keyboardHeight` px without relying on an OS IME.
@@ -231,7 +239,7 @@ test('F1: composer preview pill stays unclipped and Done stays visible with prev
 	}
 });
 
-test('F4: composer sheet max-height accounts for the sync attention banner above the feed', async ({
+test('F4: open composer paints over the sync attention banner and stays clear of the keyboard', async ({
 	browser
 }) => {
 	const context = await browser.newContext({
@@ -285,4 +293,277 @@ test('L1: 4 s of continuous typing without an 800 ms pause survives reload', asy
 	await page.reload();
 	await expect(composerPrompt(page)).toBeVisible();
 	await expect(noteCard(page, chunks.join(''))).toBeVisible();
+});
+
+test.describe('composer in the top bar', () => {
+	test('desktop: composer lives in header, not main, moves nothing on open, supports popups, and caps long notes inside a short viewport', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1085, height: 500 });
+		await openEmptyApp(page);
+		await createNote(page, 'First card', 'Stays completely still');
+
+		const header = page.locator('header').first();
+		await expect(header.locator('[data-note-composer]')).toBeVisible();
+		await expect(page.locator('main [data-note-composer]')).toHaveCount(0);
+
+		const toggleBtn = header.getByRole('button', { name: 'Toggle sidebar', exact: true });
+		const searchBtn = header.getByRole('button', { name: 'Search notes', exact: true });
+		const syncBtn = header.getByRole('button', { name: /^Sync settings/ });
+		const settingsBtn = header.getByRole('button', { name: 'Settings', exact: true });
+		const card = noteCard(page, 'First card');
+
+		const beforeCard = (await card.boundingBox())!;
+		const beforeToggle = (await toggleBtn.boundingBox())!;
+		const beforeSearch = (await searchBtn.boundingBox())!;
+		const beforeSync = (await syncBtn.boundingBox())!;
+		const beforeSettings = (await settingsBtn.boundingBox())!;
+		const closedBar = (await composer(page).boundingBox())!;
+		expect(Math.round(closedBar.height)).toBe(48);
+
+		await composerPrompt(page).click();
+		const bar = composer(page);
+		const title = bar.getByPlaceholder('Title', { exact: true });
+		const body = bar.getByRole('textbox', { name: 'Note body' });
+		await expect(title).toBeFocused();
+
+		// Opening the bar must not move the first card or any neighbour in the row.
+		expect(await card.boundingBox()).toEqual(beforeCard);
+		expect(await toggleBtn.boundingBox()).toEqual(beforeToggle);
+		expect(await searchBtn.boundingBox()).toEqual(beforeSearch);
+		expect(await syncBtn.boundingBox()).toEqual(beforeSync);
+		expect(await settingsBtn.boundingBox()).toEqual(beforeSettings);
+
+		// Open sheet aligns horizontally with the closed bar and starts at its top edge.
+		const openSheet = (await bar.boundingBox())!;
+		expect(Math.abs(openSheet.x - closedBar.x)).toBeLessThanOrEqual(1);
+		expect(Math.abs(openSheet.width - closedBar.width)).toBeLessThanOrEqual(1);
+		expect(Math.abs(openSheet.y - closedBar.y)).toBeLessThanOrEqual(1);
+
+		// Opening and closing an empty composer leaves the first card and row buttons stationary.
+		await bar.getByRole('button', { name: 'Done', exact: true }).click();
+		await expect(composerPrompt(page)).toBeVisible();
+		expect(await card.boundingBox()).toEqual(beforeCard);
+		expect(await toggleBtn.boundingBox()).toEqual(beforeToggle);
+		expect(await searchBtn.boundingBox()).toEqual(beforeSearch);
+		expect(await syncBtn.boundingBox()).toEqual(beforeSync);
+		expect(await settingsBtn.boundingBox()).toEqual(beforeSettings);
+
+		// Re-open: pressing inside the sheet and opening its popups must not close it.
+		await composerPrompt(page).click();
+		await title.fill('Long desktop draft');
+		await bar.getByRole('button', { name: 'Color' }).click();
+		await page.getByRole('radio', { name: 'Set color yellow' }).click();
+		await expect(title).toHaveValue('Long desktop draft');
+
+		// 45 lines in a 1085x500 window: sheet stays inside viewport, body scrolls, Done stays visible.
+		await body.click();
+		const lines = Array.from({ length: 45 }, (_, i) => `L${i + 1}`).join('\n');
+		await body.pressSequentially(lines);
+
+		const done = bar.getByRole('button', { name: 'Done', exact: true });
+		await expect(done).toBeVisible();
+		const tallSheet = (await bar.boundingBox())!;
+		const doneBox = (await done.boundingBox())!;
+		expect(tallSheet.y + tallSheet.height).toBeLessThanOrEqual(500);
+		expect(doneBox.y + doneBox.height).toBeLessThanOrEqual(500);
+		const scrollsInside = await bar
+			.locator('.scrollable')
+			.first()
+			.evaluate((el) => el.scrollHeight > el.clientHeight);
+		expect(scrollsInside).toBe(true);
+
+		// Starting search while writing saves the draft first so it appears as a card.
+		await searchBtn.click();
+		await expect(page.getByRole('searchbox', { name: 'Search notes', exact: true })).toBeFocused();
+		await expect(noteCard(page, 'Long desktop draft')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(composerPrompt(page)).toBeVisible();
+	});
+
+	test('desktop: search mode toggle, filter chips, X/Escape/blur rules, and plain field on Archive', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await openEmptyApp(page);
+		await createNote(page, 'Apples', 'Fruit');
+		await createNote(page, 'Bolts', 'Hardware');
+
+		const header = page.locator('header').first();
+		const searchBtn = header.getByRole('button', { name: 'Search notes', exact: true });
+		const syncBtn = header.getByRole('button', { name: /^Sync settings/ });
+		const settingsBtn = header.getByRole('button', { name: 'Settings', exact: true });
+		const beforeSync = (await syncBtn.boundingBox())!;
+		const beforeSettings = (await settingsBtn.boundingBox())!;
+		const barBox = (await composer(page).boundingBox())!;
+		const searchBtnBox = (await searchBtn.boundingBox())!;
+
+		// Click Search -> field focused, composer and Search button hidden, sync & settings stationary.
+		const field = await openTopbarSearch(page);
+		// The field has the note bar's left and right edges, and the close button stands
+		// exactly where the Search button was.
+		const fieldBox = (await header.getByRole('search').boundingBox())!;
+		expect(fieldBox.x).toBe(barBox.x);
+		expect(fieldBox.width).toBe(barBox.width);
+		expect(
+			await header.getByRole('button', { name: 'Close search', exact: true }).boundingBox()
+		).toEqual(searchBtnBox);
+		await expect(header.locator('[data-note-composer]')).toHaveCount(0);
+		await expect(searchBtn).toHaveCount(0);
+		await expect(
+			header.getByRole('button', { name: 'Search notes, labels and actions' })
+		).toHaveCount(0);
+		expect(await syncBtn.boundingBox()).toEqual(beforeSync);
+		expect(await settingsBtn.boundingBox()).toEqual(beforeSettings);
+
+		// Type -> results & filter chips; click a chip -> stays in search mode.
+		await field.fill('Fruit');
+		await expect(noteCard(page, 'Apples')).toBeVisible();
+		await expect(noteCard(page, 'Bolts')).toBeHidden();
+		await page.getByRole('button', { name: 'Colour' }).click();
+		await page.getByRole('menuitemradio', { name: 'Yellow', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Colour: Yellow' })).toBeVisible();
+		await expect(field).toBeVisible();
+
+		// Click X (Close search) -> clears query, returns note bar, focuses Search button.
+		await header.getByRole('button', { name: 'Close search', exact: true }).click();
+		await expect(header.getByRole('search')).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
+		await expect(searchBtn).toBeFocused();
+		await expect(noteCard(page, 'Bolts')).toBeVisible();
+
+		// The pointer that pressed the close button now rests on the Search button. No
+		// tooltip opens there either, so a note started from the keyboard closes on the
+		// first Escape.
+		await page.waitForTimeout(900);
+		await expect(page.getByRole('tooltip')).toHaveCount(0);
+		await page.keyboard.press('Control+/');
+		await expect(header.locator('[data-note-composer][data-open]')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(composerPrompt(page)).toBeVisible();
+
+		// Escape does the same.
+		const field2 = await openTopbarSearch(page);
+		await field2.fill('Hardware');
+		await expect(noteCard(page, 'Bolts')).toBeVisible();
+		// The pointer that pressed Search now rests on the close button. Nothing may open
+		// there that takes the key: one Escape closes, however long the pointer has rested.
+		await header.getByRole('button', { name: 'Close search', exact: true }).hover();
+		await page.waitForTimeout(900);
+		await expect(page.getByRole('tooltip')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(header.getByRole('search')).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
+		await expect(searchBtn).toBeFocused();
+
+		// Blur with empty query -> leaves search mode without moving focus to Search button.
+		await openTopbarSearch(page);
+		await page.getByRole('button', { name: 'Archive', exact: true }).focus();
+		await expect(header.getByRole('search')).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
+
+		// Navigating to a view without a composer shows the plain search field with its palette hint.
+		await page.getByRole('button', { name: 'Archive', exact: true }).click();
+		await expect(page).toHaveURL(/\/archive$/);
+		await expect(header.locator('[data-note-composer]')).toHaveCount(0);
+		await expect(
+			header.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeVisible();
+	});
+
+	test('phone: bar beside sync in header, title absent on Notes and present on Archive, card stationary, long note capped, and 320px fits cleanly', async ({
+		browser
+	}) => {
+		const context = await browser.newContext({
+			viewport: { width: 390, height: 664 },
+			hasTouch: true
+		});
+		const page = await context.newPage();
+		try {
+			await openEmptyApp(page);
+			await createNote(page, 'Phone card', 'Line one\nLine two');
+
+			const header = page.locator('header').first();
+			const bar = composer(page);
+			const syncBtn = header.getByRole('button', { name: /^Sync settings/ });
+			const moreBtn = header.getByRole('button', { name: 'More', exact: true });
+			const card = noteCard(page, 'Phone card');
+
+			await expect(header.locator('[data-note-composer]')).toBeVisible();
+			await expect(page.locator('main [data-note-composer]')).toHaveCount(0);
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
+
+			const barBox = (await bar.boundingBox())!;
+			const syncBox = (await syncBtn.boundingBox())!;
+			const moreBox = (await moreBtn.boundingBox())!;
+			expect(Math.round(barBox.height)).toBe(44);
+			// The bar starts and the open sheet spans where the cards do.
+			const feedBox = (await page.locator('main').boundingBox())!;
+			const cardLeft = (await card.boundingBox())!.x;
+			expect(barBox.x).toBe(cardLeft);
+			expect(barBox.x + barBox.width).toBeLessThanOrEqual(syncBox.x);
+			expect(syncBox.x + syncBox.width).toBeLessThanOrEqual(moreBox.x);
+
+			// Opening the composer leaves the first card stationary and spans the row over sync/More.
+			const beforeCard = (await card.boundingBox())!;
+			await composerPrompt(page).click();
+			const openBox = (await bar.boundingBox())!;
+			expect(await card.boundingBox()).toEqual(beforeCard);
+			expect(openBox.x).toBe(barBox.x);
+			expect(openBox.x + openBox.width).toBe(feedBox.x + feedBox.width - cardLeft);
+			expect(openBox.x + openBox.width).toBeGreaterThan(syncBox.x);
+
+			// 45 lines on 390x664 phone: sheet stays above the phone tab bar and scrolls inside.
+			const body = bar.getByRole('textbox', { name: 'Note body' });
+			await body.click();
+			const lines = Array.from({ length: 45 }, (_, i) => `P${i + 1}`).join('\n');
+			await body.pressSequentially(lines);
+
+			const tabsBox = (await page.locator('[data-phone-tabs]').boundingBox())!;
+			const tallSheet = (await bar.boundingBox())!;
+			const done = bar.getByRole('button', { name: 'Done', exact: true });
+			const doneBox = (await done.boundingBox())!;
+			expect(tallSheet.y + tallSheet.height).toBeLessThanOrEqual(tabsBox.y);
+			expect(doneBox.y + doneBox.height).toBeLessThanOrEqual(tabsBox.y);
+			const scrollsInside = await bar
+				.locator('.scrollable')
+				.first()
+				.evaluate((el) => el.scrollHeight > el.clientHeight);
+			expect(scrollsInside).toBe(true);
+
+			await done.click();
+			await expect(composerPrompt(page)).toBeVisible();
+
+			// Archive on a phone still shows its title and no composer.
+			const tabs = page.getByRole('navigation', { name: 'Main' });
+			await tabs.getByRole('button', { name: 'Labels' }).click();
+			await page
+				.getByRole('navigation', { name: 'Archive and Trash' })
+				.getByRole('button', { name: 'Archive' })
+				.click();
+			await expect(header.locator('[data-view-title]')).toHaveText('Archive');
+			await expect(header.locator('[data-note-composer]')).toHaveCount(0);
+
+			// 320px (iPhone SE): nothing overflows or wraps in the top row.
+			await tabs.getByRole('button', { name: 'Notes' }).click();
+			await page.setViewportSize({ width: 320, height: 568 });
+			await expect(composerPrompt(page)).toBeVisible();
+			const seMetrics = await header.evaluate((el) => {
+				const h = el.getBoundingClientRect();
+				const buttons = [...el.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+				return {
+					overflow: el.scrollWidth > el.clientWidth,
+					maxRight: Math.max(...buttons.map((b) => b.right)),
+					headerRight: h.right,
+					headerHeight: h.height
+				};
+			});
+			expect(seMetrics.overflow).toBe(false);
+			expect(seMetrics.maxRight).toBeLessThanOrEqual(seMetrics.headerRight + 1);
+			expect(Math.round(seMetrics.headerHeight)).toBe(56);
+		} finally {
+			await context.close();
+		}
+	});
 });

@@ -129,10 +129,12 @@ export const visuallyHidden = css({ srOnly: true });
 /** One width for the mobile drawer and the safe-area strip that continues it. */
 const DRAWER_WIDTH = '18rem';
 
-/** The closed "Take a note…" bar's height, which is all the room it takes in the feed. */
+/** The closed "Take a note…" bar's height in the top bar: compact on a phone, standard on tablet and desktop. */
+const COMPOSER_BAR_HEIGHT_PHONE = '2.75rem';
 const COMPOSER_BAR_HEIGHT = '3rem';
-/** The feed's first row, which the closed bar takes on a tablet or wider. */
-const COMPOSER_ROW_MD = `calc(${COMPOSER_BAR_HEIGHT} + token(spacing.lg) + token(spacing.sm))`;
+/** The closed bar's top edge in the row, where the open sheet starts: the bar is centred in the row. */
+const COMPOSER_TOP_PHONE = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT_PHONE}) / 2)`;
+const COMPOSER_TOP = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT}) / 2)`;
 
 export const appLayout = {
 	shell: css({
@@ -204,8 +206,8 @@ export const appLayout = {
 		minH: 0,
 		overflowY: 'auto',
 		overflowX: 'hidden',
-		// The feed's own layers (the pinned composer over the cards) stay inside it, so
-		// nothing in it can paint over the bar's menus or the note editor above.
+		// The feed's own layers stay inside it, so nothing in it can paint over the
+		// top bar's open composer, menus or the note editor above.
 		isolation: 'isolate',
 		px: 'lg',
 		// An overlaid software keyboard (.app-float ends at --app-keyboard-bottom) must not
@@ -217,28 +219,7 @@ export const appLayout = {
 		// Reminders on an open iPhone Duo or a small tablet size their calendar by the
 		// feed. Only then is the feed a size container: that also makes it the
 		// containing block of anything fixed inside it.
-		'&:has(> :not([hidden]) > [data-reminders-view])': { mdToLg: { containerType: 'size' } },
-		// With the composer, the view starts under the closed bar's row and the dock
-		// spans that row and the view's. An open sheet then lies over the view without
-		// moving it, yet still counts toward the feed's height: a sheet that runs past
-		// the last card can be scrolled clear of an overlaid keyboard, and the dock
-		// pinned on a phone is carried above the keyboard at the end of the scroll.
-		'&:has(> [data-composer-dock])': {
-			display: 'grid',
-			gridTemplateColumns: 'minmax(0, 1fr)',
-			gridTemplateRows: {
-				base: `calc(${COMPOSER_BAR_HEIGHT} + token(spacing.sm) * 2) auto`,
-				md: `${COMPOSER_ROW_MD} auto`
-			},
-			// For a view that fits itself to the feed under that row (the Reminders calendar).
-			md: { '--composer-row': COMPOSER_ROW_MD },
-			alignContent: 'start',
-			// A sheet that outgrows a short feed brings the scrollbar with it; its room is
-			// kept from the start, so the cards do not narrow and reflow when it appears.
-			scrollbarGutter: 'stable',
-			'& > *': { gridColumn: 1, gridRow: 2 },
-			'& > [data-composer-dock]': { gridRow: '1 / 3' }
-		}
+		'&:has(> :not([hidden]) > [data-reminders-view])': { mdToLg: { containerType: 'size' } }
 	})
 };
 
@@ -3935,6 +3916,8 @@ export const topbarStyles = {
 		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
 	}),
 	searchInput: css({ h: 'full', flex: '1', appearance: 'none', _placeholder: mutedText }),
+	/** Search box in search mode: takes the note bar's box in the top row. */
+	searchBoxCompact: css({ maxW: '40rem', mx: 'auto' }),
 	searchIcon: css(mutedText),
 	syncIcon: css({ display: 'block' }),
 	/** The palette's shortcut at the end of the empty search field. */
@@ -4691,14 +4674,14 @@ export const reminderAgendaStyles = {
 		// An open iPhone Duo or a small tablet: the calendar fills the left half, never
 		// narrower than on a wide window (its day buttons would overlap beside a sidebar),
 		// and stands still while the list beside it scrolls on its own (agenda). The split
-		// is as tall as the feed (its size container, cqh) under the composer's row, less
-		// the page's top padding, so the feed itself has nothing to scroll. The feed's
-		// bottom padding (3xl, plus an overlaid keyboard) is outside 100cqh.
+		// is as tall as the feed (its size container, cqh), less the page's top padding,
+		// so the feed itself has nothing to scroll. The feed's bottom padding (3xl, plus
+		// an overlaid keyboard) is outside 100cqh.
 		mdToLg: {
 			display: 'grid',
 			gridTemplateColumns: 'minmax(18rem, 1fr) minmax(0, 1fr)',
 			gap: 'xl',
-			h: 'calc(100cqh - token(spacing.lg) - var(--composer-row, 0px))',
+			h: 'calc(100cqh - token(spacing.lg))',
 			// The row never outgrows the split, so the list ends at the feed's foot even
 			// where the calendar is taller (a short screen, or a keyboard up); the
 			// calendar then scrolls its own overflow (calendar).
@@ -4851,45 +4834,70 @@ export const fileDropHintStyles = {
 	})
 };
 
-// The composer: a bar at the top of the feed that opens over it, so the cards under
-// it stay where they are (the feed gives the bar a row of its own height and lets
-// the dock run on over the view). On a phone it stays under the top bar while the
-// feed scrolls; a wide window keeps it at the head of the feed, no wider than a
-// comfortable line.
+// The composer: a bar in the top bar that opens downward over the sync banner and
+// feed without moving anything in the row or below it. Desktop and tablet centre it
+// at a comfortable line width and align the open sheet to the closed bar; phone and
+// overlay cases (iPhone Duo or a view without a composer while writing) span the
+// whole row from its left padding to its right padding.
+const COMPOSER_SHEET_AVAILABLE =
+	'100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - var(--composer-top, 0.5rem)';
+
 export const noteComposerStyles = {
 	dock: css({
-		position: { base: 'sticky', md: 'static' },
-		top: 0,
-		// Its own height, not the height of the rows it spans.
-		alignSelf: 'start',
-		// Over the cards, and over what hangs off their corners (the select check, 22).
-		zIndex: 23,
-		bg: 'scrapscache.bg',
-		w: 'full',
-		maxW: { md: '40rem' },
-		mx: 'auto',
-		pt: { base: 'sm', md: 'lg' },
-		// The gap under the closed bar. The open sheet ends at its own edge, with no
-		// band of the page's colour under it.
-		pb: 'sm',
-		'&:has([data-open])': { pb: 0 },
-		// Keep a compact top gap while the keyboard is up so short landscape frames
-		// still have room for both the caret row and Done without shifting the feed grid.
-		'html.keyboard-open &': {
-			'&:has([data-open])': { pt: { base: '2xs', md: 'sm' } }
+		flex: '1',
+		minW: 0,
+		h: COMPOSER_BAR_HEIGHT_PHONE,
+		position: 'static',
+		// On a phone the bar starts where the cards do (the feed's padding, lg), past the row's own.
+		ml: { base: 'sm', sm: '2xs', md: 'auto' },
+		mr: { md: 'auto' },
+		'--composer-top': COMPOSER_TOP_PHONE,
+		md: {
+			position: 'relative',
+			maxW: '40rem',
+			h: COMPOSER_BAR_HEIGHT,
+			'--composer-top': COMPOSER_TOP,
+			'& > [data-note-composer][data-open]': {
+				top: 0,
+				left: 0,
+				right: 0
+			}
 		}
 	}),
-	root: css({ position: 'relative', w: 'full', rounded: 'card' }),
+	/** Overlay host for iPhone Duo and views without a composer while an open draft finishes. */
+	dockOverlay: css({
+		position: 'absolute',
+		inset: 0,
+		zIndex: 23,
+		pointerEvents: 'none',
+		'--composer-top': COMPOSER_TOP_PHONE,
+		md: { '--composer-top': COMPOSER_TOP },
+		'& > [data-note-composer]:not([data-open])': { display: 'none' }
+	}),
+	root: css({
+		position: 'relative',
+		w: 'full',
+		rounded: 'card',
+		'&[data-open]': {
+			position: 'absolute',
+			zIndex: 23,
+			top: 'var(--composer-top, 0.5rem)',
+			// The cards' edges: the sheet opens from the bar's own left edge.
+			left: 'lg',
+			right: 'lg',
+			w: 'auto',
+			pointerEvents: 'auto'
+		}
+	}),
 	bar: hstack({
 		gap: '3xs',
-		h: COMPOSER_BAR_HEIGHT,
-		pl: 'lg',
+		h: { base: COMPOSER_BAR_HEIGHT_PHONE, md: COMPOSER_BAR_HEIGHT },
+		pl: { base: 'md', sm: 'lg' },
 		pr: 'xs',
 		rounded: 'card',
 		borderWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
-		bg: 'scrapscache.bg',
-		boxShadow: 'sm'
+		bg: 'scrapscache.bg'
 	}),
 	prompt: css({
 		flex: '1',
@@ -4911,18 +4919,12 @@ export const noteComposerStyles = {
 		borderColor: 'scrapscache.borderFaint',
 		boxShadow: 'noteSheet',
 		overflow: 'hidden',
-		maxH: {
-			base: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-tabbar-height) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.sm) * 2)',
-			md: 'none'
-		},
+		maxH: `calc(${COMPOSER_SHEET_AVAILABLE} - var(--app-tabbar-height) - token(spacing.sm))`,
 		'html.keyboard-open &': {
-			maxH: {
-				base: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.2xs) * 2)',
-				md: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.sm) * 2)'
-			},
+			maxH: `calc(${COMPOSER_SHEET_AVAILABLE} - token(spacing.sm))`,
 			'& [data-preview-panel]': {
 				minH: 0,
-				maxH: 'min(20rem, 35dvh, max(0px, calc((100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom)) * 0.35)), max(0px, calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - 4.5rem)))'
+				maxH: `min(20rem, 35dvh, max(0px, calc((${COMPOSER_SHEET_AVAILABLE}) * 0.35)), max(0px, calc(${COMPOSER_SHEET_AVAILABLE} - 4.5rem)))`
 			}
 		},
 		'& > footer': { flexShrink: 0 },

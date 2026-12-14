@@ -93,6 +93,34 @@ describe('the top bar on a phone', () => {
 		expect(items).toContain('Back up notes…');
 		expect(items).not.toContain('Archive');
 	});
+
+	it('replaces the view title with the note bar on views with a composer', () => {
+		render(Topbar, {
+			props: { composer: { labels: [], reminderDay: null, placeholder: 'Take a note…' } }
+		});
+		const header = document.querySelector('header')!;
+
+		expect(header.querySelector('[data-view-title]')).toBeNull();
+		expect(header.querySelector('[data-note-composer]')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Take a note…' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'New checklist' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'New drawing' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'New photo note' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: /^Sync settings/ })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'More' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Search notes' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Toggle sidebar' })).toBeNull();
+	});
+
+	it('shows the label placeholder in the phone bar when a label composer is provided', () => {
+		render(Topbar, {
+			props: {
+				composer: { labels: ['travel'], reminderDay: null, placeholder: 'Take a note in Travel…' }
+			}
+		});
+		expect(document.querySelector('[data-view-title]')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Take a note in Travel…' })).toBeTruthy();
+	});
 });
 
 describe('the top bar beside iPhone Duo’s column', () => {
@@ -142,5 +170,24 @@ describe('the top bar beside iPhone Duo’s column', () => {
 		expect(host.contains(screen.getByRole('button', { name: 'Settings' }))).toBe(true);
 		// The holder stays in the bar, empty: its controls have gone to the column.
 		expect(header.querySelector('[data-column-controls]')?.childNodes.length).toBe(0);
+	});
+
+	it('keeps column controls and row chrome mounted when rendering an overlay composer while writing', () => {
+		render(Topbar, {
+			props: {
+				composer: {
+					labels: [],
+					reminderDay: null,
+					placeholder: 'Take a note…',
+					overlay: true
+				}
+			}
+		});
+		const header = document.querySelector('header')!;
+		expect(header.querySelector('[data-view-title]')?.textContent).toBe('Notes');
+		expect(header.querySelector('[data-composer-dock="overlay"]')).toBeTruthy();
+		expect(header.querySelector('[data-note-composer]')).toBeTruthy();
+		expect(host.contains(screen.getByRole('button', { name: /^Sync settings/ }))).toBe(true);
+		expect(host.contains(screen.getByRole('button', { name: 'More' }))).toBe(true);
 	});
 });

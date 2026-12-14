@@ -20,12 +20,8 @@
 		noteActionsStyles
 	} from '$panda/styles';
 	import { checklist } from 'styled-system/recipes';
-	import {
-		highlightCodeLine,
-		markdownTokenClass,
-		parseInlineMarkdown,
-		parseMarkdownBlocks
-	} from '#lib/markdown.js';
+	import { markdownTokenClass, parseInlineMarkdown, parseMarkdownBlocks } from '#lib/markdown.js';
+	import { highlightCodeBlock } from '#lib/codeHighlight.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { tableScroll } from '#lib/tableScroll.js';
 	import { markTokens, type MatchSegment } from '#lib/search.js';
@@ -217,7 +213,7 @@
 					</div>
 				</div>
 			{:else}
-				{@const codeLines = block.code.split('\n')}
+				{@const codeTokenLines = highlightCodeBlock(block.code, block.language)}
 				<pre
 					class={[
 						'markdown-block-surface markdown-code-block note-scrollbar-hidden',
@@ -226,9 +222,9 @@
 					data-markdown-code-block
 					data-card-hscroll
 					data-language={block.language || undefined}><code
-						>{#each codeLines as codeLine, codeLineIndex (`${block.lineIndex}-${codeLineIndex}`)}<span
+						>{#each codeTokenLines as lineTokens, codeLineIndex (`${block.lineIndex}-${codeLineIndex}`)}<span
 								class="markdown-code-line"
-								>{#each markTokens(highlightCodeLine(codeLine, block.language), uiStore.search) as { token, segments }, tokenIndex (tokenIndex)}{#if token.kind === 'plain'}{@render marked(
+								>{#each markTokens(lineTokens, uiStore.search) as { token, segments }, tokenIndex (tokenIndex)}{#if token.kind === 'plain'}{@render marked(
 											segments
 										)}{:else}<span class="markdown-code-token-{token.kind}"
 											>{@render marked(segments)}</span

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { flushSync, onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import {
 		adjustTextIndent,
 		BULLET_RE,
@@ -42,7 +42,6 @@
 	import {
 		emptyMarkdownTableRow,
 		formatMarkdownTable,
-		highlightCodeLine,
 		isClosingCodeFence,
 		isEscaped,
 		isMarkdownTableHeaderRow,
@@ -60,6 +59,7 @@
 		type EditorMarkdownBlockInfo,
 		type MarkdownBlock
 	} from '#lib/markdown.js';
+	import { codeHighlightVersion, highlightCodeBlock } from '#lib/codeHighlight.svelte.js';
 	import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
 	import { isPhotoMarkerLine } from '#lib/photoMarker.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -205,6 +205,38 @@
 			startLineId: lines[block.lineIndex]?.id ?? -1
 		}))
 	);
+	let settledHighlightVersion = codeHighlightVersion();
+	const activeHighlightVersion = $derived.by(() => {
+		if (!composing) settledHighlightVersion = codeHighlightVersion();
+		return settledHighlightVersion;
+	});
+	let renderedHighlightVersion = settledHighlightVersion;
+	let pendingHighlightCaret: { range: EditorRange; reversed: boolean } | null = null;
+
+	/** Highlight each code block once per change instead of once per row. */
+	const codeBlockTokens = $derived.by(() => {
+		void activeHighlightVersion;
+		const byStartLine = new Map<number, CodeToken[][]>();
+		for (const block of markdownBlocks) {
+			if (block.type !== 'code') continue;
+			const bodyStart = block.lineIndex + 1;
+			const hasCloser = block.end - 1 > block.lineIndex && isCodeFenceLine(block, block.end - 1);
+			const bodyEnd = hasCloser ? block.end - 1 : block.end;
+			if (bodyEnd <= bodyStart) {
+				// Start loading the grammar as soon as a fenced language header exists.
+				untrack(() => highlightCodeBlock('', block.language));
+				byStartLine.set(block.lineIndex, []);
+				continue;
+			}
+			const bodyLines: string[] = [];
+			for (let i = bodyStart; i < bodyEnd; i++) {
+				bodyLines.push(lines[i]?.text ?? '');
+			}
+			const tokens = untrack(() => highlightCodeBlock(bodyLines.join('\n'), block.language));
+			byStartLine.set(block.lineIndex, tokens);
+		}
+		return byStartLine;
+	});
 	let container: HTMLDivElement | null = $state(null);
 	/**
 	 * An empty task the editor opened with Enter. It is not part of the
@@ -1273,6 +1305,7 @@
 	$effect(() => {
 		void editorItems;
 		void uiStore.rawMarkdown;
+		void activeHighlightVersion;
 		// The cursors or the text changed: every caret is drawn afresh.
 		paintCursors(true);
 		if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
@@ -1283,6 +1316,43 @@
 		}
 		CSS.highlights.set('note-extra-selection', selections);
 		return () => CSS.highlights.delete('note-extra-selection');
+	});
+
+	// Keep the caret intact when an async grammar load swaps text nodes for coloured
+	// spans inside a code block (activeHighlightVersion already defers during composing).
+	$effect.pre(() => {
+		const version = activeHighlightVersion;
+		if (version === renderedHighlightVersion) return;
+		renderedHighlightVersion = version;
+		if (applyingEdit) return;
+		const caret = container && document.activeElement === container ? editorRange() : null;
+		if (
+			caret &&
+			markdownBlocks.some(
+				(block) =>
+					block.type === 'code' && caret.start.line < block.end && caret.end.line >= block.lineIndex
+			)
+		) {
+			pendingHighlightCaret = { range: caret, reversed: selectionIsReversed() };
+		}
+	});
+
+	$effect(() => {
+		void activeHighlightVersion;
+		const pending = pendingHighlightCaret;
+		if (!pending) return;
+		pendingHighlightCaret = null;
+		if (composing || applyingEdit || !container || document.activeElement !== container) return;
+		const { start, end } = pending.range;
+		const startDom = caretNode(start.line, start.offset);
+		const endDom = caretNode(end.line, end.offset);
+		if (!startDom || !endDom) return;
+		const selection = window.getSelection();
+		if (pending.reversed) {
+			selection?.setBaseAndExtent(endDom.node, endDom.offset, startDom.node, startDom.offset);
+		} else {
+			selection?.setBaseAndExtent(startDom.node, startDom.offset, endDom.node, endDom.offset);
+		}
 	});
 
 	onMount(() => {
@@ -4101,13 +4171,11 @@
 {/snippet}
 
 {#snippet codeEditorContent(tokens: CodeToken[])}
-	{#each tokens as token, tokenIndex (tokenIndex)}
-		{#if token.kind === 'plain'}
+	{#each tokens as token, tokenIndex (tokenIndex)}<span
+			class={token.kind === 'plain' ? undefined : `markdown-code-token-${token.kind}`}
+		>
 			{token.text}
-		{:else}
-			<span class="markdown-code-token-{token.kind}">{token.text}</span>
-		{/if}
-	{/each}
+		</span>{/each}
 {/snippet}
 
 {#snippet tableEditorContent(text: string, block: EditorTableBlock, header: boolean)}
@@ -4225,16 +4293,17 @@
 					</span>{#if fence.info}<span class="markdown-code-fence-info">{fence.info}</span>{/if}
 				</span>
 			{:else if codeBlock && !codeFence}
-				{@const codeTokens = line.text ? highlightCodeLine(line.text, codeBlock.language) : null}
+				{@const codeTokens =
+					codeBlockTokens.get(codeBlock.lineIndex)?.[index - codeBlock.lineIndex - 1] ?? null}
 				<span
 					data-line-text
 					data-caret-holder={line.text ? undefined : ''}
 					spellcheck="false"
 					class={['markdown-inline-content', 'markdown-editor-code-line', css({ minH: '1lh' })]}
 				>
-					<!-- Most code rows carry no strings, flags, or comments. Writing their text
+					<!-- Plain code rows carry a single plain token. Writing their text
 					straight in, as plain rows do, spares a block per token on every such row. -->
-					{#if !codeTokens}
+					{#if !line.text || !codeTokens || codeTokens.length === 0}
 						{CARET_HOLDER}
 					{:else if codeTokens.length === 1 && codeTokens[0].kind === 'plain'}
 						{line.text}

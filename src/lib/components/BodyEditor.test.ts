@@ -6281,3 +6281,84 @@ describe('BodyEditor photo markers', () => {
 		expect(opened).toEqual(['1']);
 	});
 });
+
+describe('BodyEditor syntax highlighting', () => {
+	it('highlights python blocks after the grammar loads and keeps unlabelled blocks on fallback', async () => {
+		const source = [
+			'```python',
+			'def pls():',
+			'    return 1',
+			'```',
+			'',
+			'```',
+			'def plain():',
+			'    return 1',
+			'```'
+		].join('\n');
+		const { container } = render(BodyEditor, { props: { body: source } });
+		const blocks = container.querySelectorAll('[data-markdown-editor-code-block]');
+		expect(blocks).toHaveLength(2);
+		const [pyBlock, plainBlock] = blocks;
+
+		await vi.waitFor(() => {
+			expect(
+				[...pyBlock.querySelectorAll('.markdown-code-token-keyword')].map((el) => el.textContent)
+			).toEqual(['def', 'return']);
+		});
+
+		expect(pyBlock.querySelector('.markdown-code-token-title')?.textContent).toBe('pls');
+		expect(pyBlock.querySelector('.markdown-code-token-number')?.textContent).toBe('1');
+		expect(plainBlock.querySelector('.markdown-code-token-keyword')).toBeNull();
+		expect(plainBlock.querySelector('.markdown-code-token-number')).toBeNull();
+		expect(lineTexts(container)).toEqual(source.split('\n'));
+	});
+
+	it('highlights unclosed fenced code blocks across multiple rows', async () => {
+		const source = ['```python', '"""doc', 'line"""', 'def open_fn():', '    return 7'].join('\n');
+		const { container } = render(BodyEditor, { props: { body: source } });
+
+		await vi.waitFor(() => {
+			expect(
+				[...container.querySelectorAll('.markdown-code-token-keyword')].map((el) => el.textContent)
+			).toEqual(['def', 'return']);
+		});
+		expect(
+			[...container.querySelectorAll('.markdown-code-token-string')].map((el) => el.textContent)
+		).toEqual(['"""doc', 'line"""']);
+	});
+
+	it('keeps the caret in place when a grammar finishes loading asynchronously', async () => {
+		const source = ['```swift', 'func greet() -> Int {', '    return 42', '}', '```'].join('\n');
+		const { container } = render(BodyEditor, { props: { body: source } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 2, 13);
+		expect(caretPoint(container)).toBe('2:13');
+
+		await vi.waitFor(() => {
+			expect(container.querySelector('.markdown-code-token-keyword')?.textContent).toBe('func');
+		});
+
+		expect(caretPoint(container)).toBe('2:13');
+		expect(lineTexts(container)).toEqual(source.split('\n'));
+	});
+
+	it('defers syntax re-rendering while an IME composition is active', async () => {
+		const source = ['```lua', 'local x = 1', '```'].join('\n');
+		const { container } = render(BodyEditor, { props: { body: source } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 11);
+
+		await fireEvent.compositionStart(editor);
+		// Let the async lua grammar import settle while composing.
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		expect(container.querySelector('.markdown-code-token-keyword')).toBeNull();
+
+		await fireEvent.compositionEnd(editor);
+		await vi.waitFor(() => {
+			expect(container.querySelector('.markdown-code-token-keyword')?.textContent).toBe('local');
+		});
+		expect(container.querySelector('.markdown-code-token-number')?.textContent).toBe('1');
+	});
+});

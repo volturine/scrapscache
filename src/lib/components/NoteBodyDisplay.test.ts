@@ -1,5 +1,5 @@
 import { render } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import NoteBodyDisplay from './NoteBodyDisplay.svelte';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
@@ -42,6 +42,7 @@ function note(partial: Partial<Note> = {}): Note {
 afterEach(() => {
 	notesStore.notes = [];
 	uiStore.rawMarkdown = false;
+	uiStore.search = '';
 });
 
 describe('NoteBodyDisplay photo chips', () => {
@@ -283,5 +284,64 @@ describe('NoteBodyDisplay Markdown blocks', () => {
 			'Leave headroom rather than tightening the rule.'
 		);
 		expect(container.querySelector('.markdown-content')?.classList).toContain('markdown-raw');
+	});
+
+	it('highlights python code blocks once the grammar loads and leaves unlabelled blocks on fallback', async () => {
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({
+					body: [
+						'```python',
+						'"""first',
+						'second"""',
+						'def pls():',
+						'    return 1',
+						'```',
+						'',
+						'```',
+						'def plain():',
+						'    return 1',
+						'```'
+					].join('\n')
+				})
+			}
+		});
+
+		const blocks = container.querySelectorAll('pre[data-markdown-code-block]');
+		expect(blocks).toHaveLength(2);
+		const [pyBlock, plainBlock] = blocks;
+
+		await vi.waitFor(() => {
+			expect(
+				[...pyBlock.querySelectorAll('.markdown-code-token-keyword')].map((el) => el.textContent)
+			).toEqual(['def', 'return']);
+		});
+
+		expect(pyBlock.querySelector('.markdown-code-token-title')?.textContent).toBe('pls');
+		expect(pyBlock.querySelector('.markdown-code-token-number')?.textContent).toBe('1');
+		const strings = [...pyBlock.querySelectorAll('.markdown-code-token-string')].map(
+			(el) => el.textContent
+		);
+		expect(strings).toEqual(['"""first', 'second"""']);
+
+		expect(plainBlock.querySelector('.markdown-code-token-keyword')).toBeNull();
+		expect(plainBlock.querySelector('.markdown-code-token-number')).toBeNull();
+		expect(plainBlock.textContent).toContain('def plain():');
+	});
+
+	it('marks search matches inside syntax-highlighted keywords', async () => {
+		uiStore.search = 'return';
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({
+					body: '```python\ndef pls():\n    return 1\n```'
+				})
+			}
+		});
+
+		const code = container.querySelector('pre[data-markdown-code-block]')!;
+		await vi.waitFor(() => {
+			expect(code.querySelector('.markdown-code-token-keyword mark')?.textContent).toBe('return');
+		});
 	});
 });

@@ -4358,6 +4358,8 @@ export const markdownStyles = cx(
 			verticalAlign: 'top',
 			whiteSpace: 'nowrap'
 		},
+		// Columns are parted by the same hairline as rows.
+		'& .markdown-table th + th, & .markdown-table td + td': { borderLeftWidth: 'hairline' },
 		'& .markdown-table th': { fontWeight: 'strong' },
 		'& .markdown-table tr:last-child td': { borderBottom: 0 },
 		'& .markdown-code-block, & .markdown-code-block code, & .markdown-editor-code-block': {
@@ -4413,8 +4415,12 @@ export const markdownStyles = cx(
 			whiteSpace: 'pre',
 			_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
 		},
-		'& .markdown-code-token-comment': { color: 'scrapscache.success', fontStyle: 'italic' },
+		'& .markdown-code-token-keyword': { color: 'scrapscache.accent' },
 		'& .markdown-code-token-string': { color: 'scrapscache.danger' },
+		'& .markdown-code-token-number': { color: 'scrapscache.warning' },
+		'& .markdown-code-token-title': { color: 'scrapscache.success' },
+		'& .markdown-code-token-type': { color: 'scrapscache.overdue' },
+		'& .markdown-code-token-comment': { color: 'scrapscache.textMuted', fontStyle: 'italic' },
 		'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
 		'& .markdown-editor-table-scroll': {
 			w: '0',
@@ -4442,6 +4448,8 @@ export const markdownStyles = cx(
 			verticalAlign: 'top',
 			whiteSpace: 'nowrap'
 		},
+		// The hidden pipe sits between two cells, so the next cell is a later sibling.
+		'& .markdown-editor-table-cell ~ .markdown-editor-table-cell': { borderLeftWidth: 'hairline' },
 		'& .markdown-editor-table-header-cell': { fontWeight: 'strong' },
 		'& .markdown-editor-table [data-markdown-table-row]:last-child .markdown-editor-table-cell': {
 			borderBottom: 0

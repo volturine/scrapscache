@@ -41,7 +41,7 @@ export type MarkdownTableSourceToken =
 type MarkdownTableBlock = Extract<MarkdownBlock, { type: 'table' }>;
 
 export type CodeToken = {
-	kind: 'plain' | 'comment' | 'string' | 'flag';
+	kind: 'plain' | 'comment' | 'string' | 'flag' | 'keyword' | 'number' | 'title' | 'type';
 	text: string;
 };
 

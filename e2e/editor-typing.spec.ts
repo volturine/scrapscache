@@ -372,6 +372,37 @@ test('pasting a pipe and a line break into a header keeps the table intact', asy
 	await expect(body.locator('[data-markdown-table-cell]')).toHaveCount(4);
 });
 
+test('a table draws a line between its columns, on the card and in the editor', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, '| A | B | C |\n|---|---|---|\n| x | y | z |');
+	/** Per row: whether each cell has a line on its left. */
+	const leftLines = (rows: Locator, cell: string) =>
+		rows.evaluateAll(
+			(elements, selector) =>
+				elements.map((row) =>
+					[...row.querySelectorAll(selector)].map(
+						(element) => parseFloat(getComputedStyle(element).borderLeftWidth) > 0
+					)
+				),
+			cell
+		);
+	const parted = [false, true, true];
+	await expect(body.locator('[data-markdown-table-cell]')).toHaveCount(6);
+	expect(
+		await leftLines(
+			body.locator('[data-markdown-table-row]:not([data-markdown-table-separator])'),
+			'[data-markdown-table-cell]'
+		)
+	).toEqual([parted, parted]);
+
+	await composer(page).getByRole('button', { name: 'Done' }).click();
+	const table = noteCard(page, 'Writing').locator('.markdown-table');
+	await expect(table.locator('td')).toHaveCount(3);
+	expect(await leftLines(table.locator('tr'), 'th, td')).toEqual([parted, parted]);
+});
+
 test('multiple cursors cannot backspace through the pipes of emptied cells', async ({ page }) => {
 	const body = await draft(page);
 	await paste(body, '|A|B|\n|-|-|\n|cat|cat|');
@@ -596,4 +627,83 @@ test('visible fences draw empty blocks, step on ArrowDown, and delete cleanly wi
 	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['dhdh']);
 	await expect(card).toContainText('first');
 	await expect(card).not.toContainText('```');
+});
+
+test('fenced python code highlights in the editor without moving the caret or shifting layout and matches on the card', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(
+		page,
+		'Python highlight',
+		['```', 'def pls():', '    return 1', '```', ''].join('\n')
+	);
+	await noteCard(page, 'Python highlight').click();
+	const sheet = editor(page);
+	const body = sheet.locator('[data-body-editor]');
+
+	await body
+		.locator('[data-editor-line]')
+		.last()
+		.click({ position: { x: 5, y: 5 } });
+	await page.keyboard.type('```python');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('def pls():');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('    return 1');
+
+	const blocks = body.locator('[data-markdown-editor-code-block]');
+	await expect(blocks).toHaveCount(2);
+	const plainBlock = blocks.nth(0);
+	const pyBlock = blocks.nth(1);
+
+	await expect(pyBlock.locator('.markdown-code-token-keyword')).toHaveText(['def', 'return']);
+	await expect(pyBlock.locator('.markdown-code-token-title')).toHaveText(['pls']);
+	await expect(pyBlock.locator('.markdown-code-token-number')).toHaveText(['1']);
+	await expect(pyBlock.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
+		'def pls():',
+		'    return 1'
+	]);
+	await expect(plainBlock.locator('.markdown-code-token-keyword')).toHaveCount(0);
+
+	// Caret stays at the end of "    return 1" even after the grammar finishes loading.
+	const caretState = await pyBlock
+		.locator('[data-markdown-code-line] [data-line-text]')
+		.nth(1)
+		.evaluate((lineEl) => {
+			const sel = window.getSelection();
+			if (!sel || !sel.focusNode || !lineEl.contains(sel.focusNode)) {
+				return { inLine: false, collapsed: false, offset: -1 };
+			}
+			const range = document.createRange();
+			range.selectNodeContents(lineEl);
+			range.setEnd(sel.focusNode, sel.focusOffset);
+			return { inLine: true, collapsed: sel.isCollapsed, offset: range.toString().length };
+		});
+	expect(caretState).toEqual({ inLine: true, collapsed: true, offset: '    return 1'.length });
+
+	// No layout shift: highlighted python block has identical height to the plain block with the same text.
+	const [plainBox, pyBox] = await Promise.all([plainBlock.boundingBox(), pyBlock.boundingBox()]);
+	expect(plainBox).not.toBeNull();
+	expect(pyBox).not.toBeNull();
+	expect(Math.abs(pyBox!.height - plainBox!.height)).toBeLessThanOrEqual(0.5);
+
+	await sheet.getByRole('button', { name: 'Close note' }).click();
+	await expect(sheet).toBeHidden();
+
+	const card = noteCard(page, 'Python highlight');
+	const cardPlain = card.locator('[data-markdown-code-block]').nth(0);
+	const cardPy = card.locator('[data-markdown-code-block][data-language="python"]');
+	await expect(cardPy.locator('.markdown-code-token-keyword')).toHaveText(['def', 'return']);
+	await expect(cardPy.locator('.markdown-code-token-title')).toHaveText(['pls']);
+	await expect(cardPy.locator('.markdown-code-token-number')).toHaveText(['1']);
+	await expect(cardPlain.locator('.markdown-code-token-keyword')).toHaveCount(0);
+
+	const [cardPlainBox, cardPyBox] = await Promise.all([
+		cardPlain.boundingBox(),
+		cardPy.boundingBox()
+	]);
+	expect(cardPlainBox).not.toBeNull();
+	expect(cardPyBox).not.toBeNull();
+	expect(Math.abs(cardPyBox!.height - cardPlainBox!.height)).toBeLessThanOrEqual(0.5);
 });

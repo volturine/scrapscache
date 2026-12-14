@@ -505,6 +505,47 @@ describe('attachAppViewport', () => {
 		detach();
 	});
 
+	it('clears keyboard-open when the keyboard closes with the rotation, and raises it again when it reopens', () => {
+		vi.stubGlobal('innerWidth', 412);
+		vi.stubGlobal('innerHeight', 839);
+		vi.stubGlobal('screen', { width: 412, height: 915 });
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 839,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+		const resizeTo = (width: number, height: number) => {
+			vi.stubGlobal('innerWidth', width);
+			vi.stubGlobal('innerHeight', height);
+			Object.assign(window.visualViewport!, { height });
+			window.dispatchEvent(new Event('resize'));
+		};
+
+		body.focus();
+		resizeTo(412, 519);
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+
+		// The rotation's one resize already has the landscape screen's full height
+		// (412 less the browser's bars), so nothing later grows to show the keyboard went.
+		vi.stubGlobal('screen', { width: 915, height: 412 });
+		resizeTo(839, 356);
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+		expect(document.activeElement).toBe(body);
+
+		resizeTo(839, 160);
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+		resizeTo(839, 356);
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+		detach();
+	});
+
 	it('keeps the last keyboard state and occlusion when pinch-zooming while typing on iOS (F7)', () => {
 		vi.stubGlobal('innerWidth', 393);
 		vi.stubGlobal('innerHeight', 844);

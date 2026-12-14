@@ -248,7 +248,12 @@ export function attachAppViewport(_node: HTMLElement) {
 		// keyboard dismissal, and focus transfers between fields.
 		if (!zoomed) {
 			if (widthChanged) {
-				if (keyboardVisible && fieldFocused && !occludingNow) {
+				// A keyboard is at least the threshold tall, so a viewport within that of the
+				// screen's height holds none: the keyboard closed with the rotation.
+				const screenHeight = window.screen?.height ?? 0;
+				const fillsScreen =
+					screenHeight > 0 && currentHeight >= screenHeight - KEYBOARD_HEIGHT_THRESHOLD_PX;
+				if (keyboardVisible && fieldFocused && !occludingNow && !fillsScreen) {
 					// Rotated with a resize-mode keyboard up: the new orientation's resting
 					// height is unknown until the viewport grows back past this shrunken height.
 					restingLayoutHeight = null;

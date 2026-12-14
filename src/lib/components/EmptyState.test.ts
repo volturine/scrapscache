@@ -1,9 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { StickyNote } from '@lucide/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import EmptyState from './EmptyState.svelte';
+
+beforeEach(() => {
+	notesStore.loaded = true;
+});
 
 afterEach(() => {
 	notesStore.loading = false;
@@ -41,9 +45,8 @@ describe('EmptyState', () => {
 		expect(screen.getByRole('link', { name: 'Go to Notes' }).getAttribute('href')).toBe('/');
 	});
 
-	it('shows nothing while the notes are still loading', async () => {
+	it('shows nothing before the notes have been read, also before loading starts', async () => {
 		notesStore.loaded = false;
-		notesStore.loading = true;
 		render(EmptyState, {
 			props: {
 				icon: StickyNote,
@@ -53,6 +56,10 @@ describe('EmptyState', () => {
 			}
 		});
 
+		expect(screen.queryByText('Start with a note.')).toBeNull();
+
+		notesStore.loading = true;
+		await tick();
 		expect(screen.queryByText('Start with a note.')).toBeNull();
 
 		notesStore.loading = false;

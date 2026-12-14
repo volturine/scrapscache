@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -51,6 +51,14 @@ async function pick(chip: string | RegExp, item: string) {
 function cardTitles(): string[] {
 	return screen.getAllByRole('article').map((card) => card.querySelector('h3')?.textContent ?? '');
 }
+
+// The views show their empty copy only once the notes have been read.
+beforeEach(() => {
+	notesStore.loaded = true;
+});
+afterEach(() => {
+	notesStore.loaded = false;
+});
 
 describe('the chips under the search field', () => {
 	it('appear only with a query, and count what it found', async () => {

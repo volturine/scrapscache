@@ -23,8 +23,8 @@
 	let { icon: Icon, tagline, description, actionLabel, onAction, href, actions }: Props = $props();
 </script>
 
-<!-- Nothing while the notes are still being read: empty copy would flash before the cards. -->
-{#if notesStore.loaded || !notesStore.loading}
+<!-- Nothing until the notes have been read: empty copy would flash before the cards. -->
+{#if notesStore.loaded}
 	<div class={cx(notesShell(), emptyStateStyles.root)}>
 		<Icon size={24} strokeWidth={1.5} aria-hidden="true" />
 		{#if tagline}

@@ -1,3 +1,5 @@
+import { isEscaped, markdownTableCellRanges, tableCellText } from './markdown.js';
+
 /**
  * A selection inside one row. `start` equals `end` for a bare caret; the caret is
  * drawn at `end`, as VS Code draws it after Cmd+D.
@@ -87,7 +89,8 @@ function codePointAt(text: string, index: number): number {
 export function applyCursorEdit(
 	rows: readonly string[],
 	cursors: readonly Cursor[],
-	edit: CursorEdit
+	edit: CursorEdit,
+	tableRows?: ReadonlySet<number>
 ): { changed: Map<number, string>; cursors: Cursor[] } {
 	const spans = cursors.map((cursor) => {
 		const row = rows[cursor.line] ?? '';
@@ -97,7 +100,19 @@ export function applyCursorEdit(
 		} else if (start === end && edit.kind === 'deleteForward' && end < row.length) {
 			end += codePointAt(row, end);
 		}
-		return { line: cursor.line, start, end, text: edit.kind === 'insert' ? edit.text : '' };
+		let text = edit.kind === 'insert' ? edit.text : '';
+		if (tableRows?.has(cursor.line)) {
+			const cell = markdownTableCellRanges(row).find(
+				(cell) => cursor.start >= cell.start && cursor.end <= cell.end
+			);
+			if (!cell) return { ...cursor, end: cursor.start, text: '' };
+			start = Math.max(start, cell.start);
+			end = Math.min(end, cell.end);
+			if (row[start] === '|' && isEscaped(row, start)) start--;
+			if (row[end] === '|' && isEscaped(row, end)) end++;
+			text = tableCellText(text);
+		}
+		return { line: cursor.line, start, end, text };
 	});
 
 	const changed = new Map<number, string>();

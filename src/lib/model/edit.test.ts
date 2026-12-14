@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Note, NoteImage } from './types';
-import { applyNoteEdit, stampNewNote, touchNoteFields, type EditContext } from './edit';
+import {
+	applyDraftEdit,
+	applyNoteEdit,
+	stampNewNote,
+	touchNoteFields,
+	type EditContext
+} from './edit';
 import { BodyAuthor } from './bodyDoc';
 import { mergeTwoNotes, NOTE_FIELDS } from './merge';
 
@@ -34,6 +40,19 @@ function image(id: string, partial: Partial<NoteImage> = {}): NoteImage {
 }
 
 describe('applyNoteEdit', () => {
+	it('continues a local document through two commits before adopting an incoming insertion', () => {
+		const start = note({ body: 'Milk' });
+		const remote = applyNoteEdit(start, { body: 'Bread\nMilk' }, context(2, 'other'));
+		const writer = context(3);
+		const first = applyDraftEdit(remote, { body: 'Milk a' }, writer, start);
+		expect(first.authored.body).toBe('Milk a');
+		expect(first.merged.body).toBe('Bread\nMilk a');
+		const second = applyDraftEdit(first.merged, { body: 'Milk a b' }, writer, first.authored);
+		expect(second.authored.body).toBe('Milk a b');
+		expect(second.merged.body).toBe('Bread\nMilk a b');
+		expect(mergeTwoNotes(first.merged, second.merged).body).toBe(second.merged.body);
+	});
+
 	it('stamps only fields whose value changes', () => {
 		const edited = applyNoteEdit(
 			note(),

@@ -616,7 +616,10 @@ const noteBodyRecipe = defineSlotRecipe({
 					// The empty alt text keeps the hint out of the accessibility tree; the
 					// editor names it with aria-placeholder instead.
 					'&[data-placeholder]::after': {
-						content: 'attr(data-placeholder) / ""',
+						content: 'attr(data-placeholder)',
+						'@supports (content: attr(data-placeholder) / "")': {
+							content: 'attr(data-placeholder) / ""'
+						},
 						color: 'scrapscache.textMuted',
 						pointerEvents: 'none'
 					},

@@ -4,6 +4,7 @@ import NoteBodyDisplay from './NoteBodyDisplay.svelte';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
+import { noteActionsStyles } from '$panda/styles';
 
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -72,6 +73,33 @@ describe('NoteBodyDisplay photo chips', () => {
 		expect(chips.map((chip) => chip.textContent)).toEqual(['who-wins.png', 'plan.pdf']);
 		expect(chips[0].className).not.toContain('markdown-token-photo-missing');
 		expect(chips[1].className).toContain('markdown-token-photo-missing');
+	});
+
+	it('gives the first body paragraph float clearance and keeps row padding on checklist/bullet rows (F14)', () => {
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({ title: '', body: 'First line\nSecond line', images: [] }),
+				topRoom: true
+			}
+		});
+
+		const paragraphs = [...container.querySelectorAll('p')];
+		const floatClasses = noteActionsStyles.topRoomParagraph.split(/\s+/);
+		for (const cls of floatClasses) {
+			expect(paragraphs[0].classList.contains(cls)).toBe(true);
+			expect(paragraphs[1].classList.contains(cls)).toBe(false);
+		}
+		expect(paragraphs[0].classList.contains(noteActionsStyles.topRoom)).toBe(false);
+
+		const listRender = render(NoteBodyDisplay, {
+			props: {
+				note: note({ title: '', body: '- [ ] First task\n- [ ] Second task', images: [] }),
+				topRoom: true
+			}
+		});
+		const rows = [...listRender.container.querySelectorAll('[data-check-line]')];
+		expect(rows[0].classList.contains(noteActionsStyles.topRoom)).toBe(true);
+		expect(rows[1].classList.contains(noteActionsStyles.topRoom)).toBe(false);
 	});
 });
 

@@ -2482,9 +2482,10 @@ export const colorPaletteStyles = {
 		borderWidth: 'strong',
 		borderColor: 'scrapscache.borderSubtle',
 		transition: 'transform 150ms ease',
-		...clickable,
+		...interactive,
 		_motionReduce: { transition: 'none' },
-		sm: { _hoverable: { transform: 'scale(1.1)' } }
+		sm: { _hoverable: { transform: 'scale(1.1)' } },
+		_active: { transform: 'scale(0.95)' }
 	}),
 	checkmark: center({ h: 'full', w: 'full', fontSize: 'body', ...mutedText })
 };
@@ -2883,6 +2884,18 @@ export const noteActionsStyles = {
 	}),
 	/** The trigger's box and its inset, so a title or reminder in the top row never runs under it. */
 	topRoom: css({ pr: 'calc(2rem + 2 * token(spacing.xs))' }),
+	/** Float the button's corner box out of a top-row paragraph so only the line beside "…" yields. */
+	topRoomParagraph: css({
+		display: 'flow-root',
+		_before: {
+			content: '""',
+			float: 'right',
+			w: '2rem',
+			h: '1.5em'
+		}
+	}),
+	/** Same clearance for a top-row surface block (code or table) whose own border would sit under "…". */
+	topRoomBlock: css({ mr: 'calc(2rem + 2 * token(spacing.xs))' }),
 	/** The positioner's frame: the app, with hits passing through to it (see the markup). */
 	portal: css({ position: 'absolute', inset: 0, zIndex: 30 }),
 	positioner: css({ zIndex: 30, pointerEvents: 'auto' }),
@@ -2961,12 +2974,17 @@ export const noteSelectStyles = {
 		cursor: 'pointer',
 		outline: 'none',
 		opacity: 0,
+		pointerEvents: 'none',
 		transition: 'opacity 120ms ease, background-color 120ms ease, border-color 120ms ease',
 		// Hidden at rest, hover included: a selection starts from the card's "…" menu,
 		// and the check then shows on every card until the selection is let go.
-		_focusVisible: { opacity: 1, boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' },
+		_focusVisible: {
+			opacity: 1,
+			pointerEvents: 'auto',
+			boxShadow: '0 0 0 2px token(colors.scrapscache.focus)'
+		},
 		_touch: { w: '1.75rem', h: '1.75rem', top: '-0.75rem', left: '-0.75rem' },
-		'&[aria-checked="true"], &[data-selecting]': { opacity: 1 },
+		'&[aria-checked="true"], &[data-selecting]': { opacity: 1, pointerEvents: 'auto' },
 		'&[aria-checked="true"]': { bg: 'scrapscache.accent', borderColor: 'scrapscache.accent' }
 	}),
 	selected: css({
@@ -3006,7 +3024,7 @@ export const cardOpenControl = css({
 });
 
 const attachmentPreviewPanel = {
-	zIndex: 10,
+	zIndex: 12,
 	...column,
 	minH: '6rem',
 	maxH: '20rem',
@@ -3018,10 +3036,26 @@ const attachmentPreviewPanel = {
 	boxShadow: 'previewCard'
 } as const;
 
+const editorFrameNarrow = '@container editor-frame (max-width: 767px)';
+const editorFrameShort = '@container editor-frame (max-height: 360px)';
+const compactTouchKeyboard = <T extends Record<string, unknown>>(styles: T) => ({
+	[editorFrameNarrow]: { 'html.keyboard-open &': styles },
+	[editorFrameShort]: { 'html.keyboard-open &': styles }
+});
+
 export const noteEditorStyles = {
 	// Covers the whole app frame, top bar and sidebar included (see .app-canvas in
 	// app.css), and dims it, since nothing behind an open note responds.
-	overlay: css({ position: 'fixed', inset: 0, zIndex: 50, bg: 'scrapscache.backdropSoft' }),
+	overlay: css({
+		position: 'fixed',
+		inset: 0,
+		zIndex: 50,
+		bg: 'scrapscache.backdropSoft',
+		containerType: 'size',
+		containerName: 'editor-frame',
+		animation: 'fadeIn 180ms ease-out',
+		_motionReduce: { animation: 'none' }
+	}),
 	// The header's last place: the done check while the keyboard is up, the expand toggle otherwise.
 	whileTyping: css({ display: 'none', 'html.keyboard-open &': { display: 'inline-flex' } }),
 	unlessTyping: css({ 'html.keyboard-open &': { display: 'none' } }),
@@ -3048,7 +3082,17 @@ export const noteEditorStyles = {
 					// bottom, --app-sheet-pad-bottom), and the search bar can't be used anyway.
 					'html.keyboard-open &': { pt: 'sm' },
 					pb: 'var(--app-sheet-pad-bottom)',
-					'@media (min-width: 768px) and (max-height: 45rem)': { pb: 'sm' }
+					'@media (min-width: 768px) and (max-height: 45rem)': { pb: 'sm' },
+					// Narrow touch frames (≤767 px) go flush with the edges while typing; wider
+					// short frames (tablets in landscape) stay centred and card-wide.
+					_touch: {
+						[editorFrameNarrow]: {
+							'html.keyboard-open &': { px: 0, pt: '2xs', pb: 0 }
+						},
+						[editorFrameShort]: {
+							'html.keyboard-open &': { pt: '2xs', pb: 0, alignItems: 'flex-start' }
+						}
+					}
 				}
 			}
 		},
@@ -3066,7 +3110,15 @@ export const noteEditorStyles = {
 					'@media (min-width: 768px) and (min-height: 45.0625rem)': { h: 'max(72%, 32rem)' },
 					maxW: '2xl',
 					rounded: 'sheet',
-					boxShadow: 'noteSheet'
+					boxShadow: 'noteSheet',
+					_touch: {
+						[editorFrameNarrow]: {
+							'html.keyboard-open &': { h: 'full', maxW: 'none', roundedBottom: 0 }
+						},
+						[editorFrameShort]: {
+							'html.keyboard-open &': { h: 'full', roundedBottom: 0 }
+						}
+					}
 				}
 			}
 		},
@@ -3079,15 +3131,30 @@ export const noteEditorStyles = {
 		overflow: 'visible',
 		rounded: 'inherit',
 		// The sheet receives initial focus without outlining the entire surface.
-		outline: 'none'
+		outline: 'none',
+		animation: 'swapIn 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+		_motionReduce: { animation: 'none' }
 	}),
 	header: hstack({
+		position: 'relative',
+		zIndex: 13,
 		flexShrink: 0,
 		gap: 'sm',
 		borderBottomWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
 		px: 'sm',
-		py: 'sm'
+		py: 'sm',
+		_touch: {
+			// Cap horizontal touchHit expansion to half the 4px gap between sibling buttons
+			// so neighbouring controls never overlap; vertical hit area stays 44px.
+			'& .scrapscache-icon-btn::before': {
+				insetInline: 'max(-2px, min(0px, calc((100% - 44px) / 2)))'
+			},
+			...compactTouchKeyboard({
+				py: '3xs',
+				'& .scrapscache-icon-btn': { h: '1.75rem' }
+			})
+		}
 	}),
 	/** Base of every editor footer variant; justify/gap stay with the hstack call. */
 	footer: css({
@@ -3095,7 +3162,35 @@ export const noteEditorStyles = {
 		px: { base: 'xs', sm: 'md' },
 		py: 'sm',
 		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.borderFaint'
+		borderColor: 'scrapscache.borderFaint',
+		_touch: {
+			// Cap horizontal touchHit expansion to half the 6px gap so adjacent actions
+			// (such as Archive and Delete) never overlap; vertical hit area stays 44px.
+			'& .scrapscache-icon-btn::before': {
+				insetInline: 'max(-3px, min(0px, calc((100% - 44px) / 2)))'
+			},
+			...compactTouchKeyboard({
+				py: '3xs',
+				'& .scrapscache-icon-btn': { h: '1.75rem' }
+			}),
+			// When the visible frame above the keyboard is very short (e.g. phone landscape),
+			// hide the footer while typing so the text gets the room; header ✓ stays visible.
+			'@container editor-frame (max-height: 260px)': {
+				'html.keyboard-open &': { display: 'none' }
+			}
+		}
+	}),
+	attachError: css({
+		...rowCenter,
+		justifyContent: 'space-between',
+		gap: 'xs',
+		px: 'md',
+		pb: '2xs',
+		color: 'scrapscache.overdue'
+	}),
+	attachErrorText: css({
+		...flexFill,
+		textStyle: 'label'
 	}),
 	// Holds the preview card and its toggle. Collapsed it has no height, so the
 	// toggle sits on the footer hairline; expanded it sits at height 0 so the
@@ -3104,7 +3199,16 @@ export const noteEditorStyles = {
 	shareMenuPositioner: css({ zIndex: 30 }),
 	// The panel takes focus on open without outlining the entire surface.
 	shareMenu: css({ minW: '11rem', overflow: 'hidden', py: '2xs', outline: 'none' }),
-	previewDock: css({ position: 'relative', flexShrink: 0, h: 0 }),
+	previewDock: css({
+		position: 'relative',
+		flexShrink: 0,
+		h: 0,
+		_touch: {
+			'@container editor-frame (max-height: 260px)': {
+				'html.keyboard-open &': { display: 'none' }
+			}
+		}
+	}),
 	previewDockFill: css({ position: 'relative', ...column, ...flexPane }),
 	// A card rising out of the footer: open at the bottom so it reads as one
 	// piece with the footer line, with room at the top for the toggle.
@@ -3112,10 +3216,18 @@ export const noteEditorStyles = {
 	// reflowing the note editor.
 	previewPanel: css({
 		...attachmentPreviewPanel,
+		minH: 0,
+		maxH: 'min(20rem, calc(100cqh - 8rem))',
 		position: 'absolute',
 		bottom: 0,
 		left: 'sm',
 		right: 'sm'
+	}),
+	previewPanelBody: css({
+		...column,
+		...flexPane,
+		overflowY: 'auto',
+		overscrollBehavior: 'contain'
 	}),
 	// The composer grows around previews; an overlay would cover its title and body.
 	previewDockInline: css({ position: 'relative', flexShrink: 0, mt: 'sm' }),
@@ -3144,6 +3256,7 @@ export const noteEditorStyles = {
 	// Straddles the footer hairline so it reads as part of the line. The note
 	// surface color comes from noteSurface() on the element; keep bg unset here.
 	previewToggle: css({
+		position: 'relative',
 		...flexCenter,
 		gap: '3xs',
 		h: '1.5rem',
@@ -3154,6 +3267,18 @@ export const noteEditorStyles = {
 		color: 'scrapscache.textMuted',
 		userSelect: 'none',
 		...interactive,
+		// Expand upward more than downward on touch to reach a 44px target without
+		// encroaching on the footer buttons below the hairline.
+		_touch: {
+			_before: {
+				content: '""',
+				position: 'absolute',
+				top: '-14px',
+				bottom: '-6px',
+				left: 'min(0px, calc((100% - 44px) / 2))',
+				right: 'min(0px, calc((100% - 44px) / 2))'
+			}
+		},
 		// Tint via background-image so the opaque noteSurface background-color
 		// stays underneath; a bg on hover would swap it for translucent white
 		// and let the footer hairline show through the pill.
@@ -3183,12 +3308,35 @@ export const noteEditorStyles = {
 		overscrollBehavior: 'contain',
 		px: '2xl',
 		pt: 'lg',
-		pb: 'md'
+		pb: 'md',
+		// Expanded full-page notes centre a comfortable reading column on wide viewports
+		// while header and footer stay full width; phones stay unchanged at 2xl padding.
+		'html.editor-expanded &': {
+			px: 'max(token(spacing.2xl), calc((100% - 46rem) / 2))'
+		},
+		_touch: {
+			...compactTouchKeyboard({ pt: 'sm' }),
+			// Keep the text's left edge steady when the 8px side gutters drop on narrow phones.
+			'@container editor-frame (max-width: 639px)': {
+				'html.keyboard-open:not(.editor-expanded) &': { px: '3xl' }
+			}
+		}
 	}),
 	scrollerPreview: css({ pb: '5rem' }),
-	// Text rows end clear of the history rail, so a tap near a line's end reaches the text
-	// rather than the rail (touch browsers snap taps to nearby buttons).
-	scrollerWithHistory: css({ pr: '2.25rem', _touch: { pr: '3.75rem' } }),
+	// Reserve room for the history rail only when the rail is actually rendered.
+	scrollerWithHistory: css({
+		'[role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			pr: '2.25rem',
+			_touch: { pr: '2.75rem' }
+		},
+		'html.keyboard-open [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			_touch: { pr: '2.75rem' }
+		},
+		'html.editor-expanded [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			pr: 'max(2.25rem, calc((100% - 46rem) / 2))',
+			_touch: { pr: 'max(2.75rem, calc((100% - 46rem) / 2))' }
+		}
+	}),
 	historyPreviewTitle: css({
 		mb: 'md',
 		w: 'full',
@@ -3207,11 +3355,16 @@ export const noteEditorStyles = {
 	scrollerFill: css({ flex: 'initial' }),
 	title: css({
 		...growingTitleField,
-		mb: 'md',
+		px: 0,
+		py: 0,
+		mb: 'sm',
 		textStyle: 'editorTitle',
 		fontSize: openNoteTitleSize,
 		_placeholder: mutedText,
-		transition: 'none'
+		transition: 'none',
+		_touch: {
+			...compactTouchKeyboard({ mb: 'xs' })
+		}
 	}),
 	subDialogBackdrop: css({ bg: 'scrapscache.backdropSoft', backdropFilter: 'none', zIndex: 60 }),
 	/**
@@ -3240,7 +3393,10 @@ export const noteEditorStyles = {
 		mb: 'sm',
 		textStyle: 'caption',
 		...mutedText,
-		...truncateText
+		...truncateText,
+		_touch: {
+			...compactTouchKeyboard({ display: 'none' })
+		}
 	})
 };
 
@@ -3419,7 +3575,7 @@ export const historyStyles = {
 		bottom: '4.5rem',
 		right: '2xs',
 		_touch: { right: 0 },
-		zIndex: 5,
+		zIndex: 11,
 		display: 'flex',
 		alignItems: 'center',
 		pointerEvents: 'none'
@@ -3909,8 +4065,9 @@ export const markdownStyles = css({
 	},
 	// The warning colour also paints the find bar's current match on that line, so the
 	// tokens drawn with it are dimmed one by one rather than through the token.
-	'& [data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &.markdown-raw [data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-		{ color: 'scrapscache.textMuted' },
+	'& [data-checked] .markdown-token-code, &[data-checked] .markdown-token-code': {
+		color: 'scrapscache.textMuted'
+	},
 	'& h1, & h2, & h3, & h4, & h5, & h6': {
 		fontWeight: 'strong',
 		lineHeight: 'tight',
@@ -4226,26 +4383,13 @@ export const markdownStyles = css({
 	'& .markdown-token-heading-1': { fontSize: '1.35em' },
 	'& .markdown-token-heading-2': { fontSize: '1.2em' },
 	'& .markdown-token-heading-3': { fontSize: '1.05em' },
-	'& .markdown-token-marker': { color: 'scrapscache.accent' },
-	'& .markdown-token-marker-code': { color: 'scrapscache.warning' },
-	'& .markdown-token-marker-heading': { color: 'scrapscache.warning' },
+	'& .markdown-token-marker': { color: 'scrapscache.textMuted' },
 	'&.markdown-raw': {
 		fontFamily: 'sans',
 		'& [data-line-text]:empty': { flex: '1 1 0%' },
 		'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
-		'& .markdown-token-code': { color: 'scrapscache.warning' },
 		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-			{
-				color: 'scrapscache.warning',
-				fontSize: 'inherit',
-				fontWeight: 'inherit'
-			},
-		'& .markdown-token-strong, & .markdown-token-emphasis, & .markdown-token-strikethrough': {
-			color: 'scrapscache.accent',
-			fontWeight: 'inherit',
-			fontStyle: 'normal',
-			textDecoration: 'none'
-		},
+			{ fontSize: 'inherit' },
 		'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
 		'& [data-line-text]': {
 			w: 'auto',
@@ -4282,7 +4426,23 @@ export const undoBarStyles = {
 		position: 'absolute',
 		zIndex: 70,
 		left: 'lg',
-		bottom: '2xl',
+		bottom: 'max(token(spacing.2xl), calc(var(--app-tabbar-height) + token(spacing.md)))',
+		// With the keyboard up on a phone the tab bar is hidden and .app-overlay ends at the keys.
+		'html.keyboard-open &': { bottom: 'md' },
+		// With the keyboard up, an open composer's footer sits right above the keys;
+		// float the undo bar above it so it never covers Attach/Canvas/Labels.
+		'html.keyboard-open:has([data-note-composer][data-open]) &': { bottom: '4.75rem' },
+		// Over an open note, float above its footer (never over footer controls).
+		'html.editor-open &': { bottom: 'calc(var(--app-sheet-pad-bottom) + 4rem)' },
+		'html.editor-open.editor-expanded &': { bottom: '4.5rem' },
+		'html.editor-open.keyboard-open &': { bottom: '4.75rem' },
+		'@media (min-width: 768px) and (max-height: 45rem)': {
+			'html.editor-open &': { bottom: '4.75rem' },
+			'html.editor-open.editor-expanded &': { bottom: '4.5rem' }
+		},
+		'@media (min-width: 768px) and (min-height: 45.0625rem)': {
+			'html.editor-open:not(.editor-expanded):not(.keyboard-open) &': { bottom: '2xl' }
+		},
 		...rowCenter,
 		gap: 'sm',
 		maxW: 'calc(var(--app-frame-width) - 2rem)',
@@ -4555,7 +4715,12 @@ export const noteComposerStyles = {
 		// The gap under the closed bar. The open sheet ends at its own edge, with no
 		// band of the page's colour under it.
 		pb: 'sm',
-		'&:has([data-open])': { pb: 0 }
+		'&:has([data-open])': { pb: 0 },
+		// Keep a compact top gap while the keyboard is up so short landscape frames
+		// still have room for both the caret row and Done without shifting the feed grid.
+		'html.keyboard-open &': {
+			'&:has([data-open])': { pt: { base: '2xs', md: 'sm' } }
+		}
 	}),
 	root: css({ position: 'relative', w: 'full', rounded: 'card' }),
 	bar: hstack({
@@ -4588,10 +4753,36 @@ export const noteComposerStyles = {
 		borderWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
 		boxShadow: 'noteSheet',
-		overflow: 'hidden'
+		overflow: 'hidden',
+		maxH: {
+			base: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-tabbar-height) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.sm) * 2)',
+			md: 'none'
+		},
+		'html.keyboard-open &': {
+			maxH: {
+				base: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.2xs) * 2)',
+				md: 'calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - token(spacing.sm) * 2)'
+			},
+			'& [data-preview-panel]': {
+				minH: 0,
+				maxH: 'min(20rem, 35dvh, max(0px, calc((100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom)) * 0.35)), max(0px, calc(100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-topbar-height) - var(--app-sync-banner-height, 0px) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - 4.5rem)))'
+			}
+		},
+		'& > footer': { flexShrink: 0 },
+		'& > [data-preview-dock]': { flexShrink: 0 }
+	}),
+	scroller: css({
+		display: 'flex',
+		flexDirection: 'column',
+		flex: '1 1 auto',
+		minH: 0,
+		overflowY: 'auto',
+		maxH: { base: 'none', md: 'calc(50vh + 3.5rem)' },
+		'html.keyboard-open &': { maxH: 'none' }
 	}),
 	title: css({
 		...growingTitleField,
+		flexShrink: 0,
 		px: 'lg',
 		pt: 'md',
 		// Sets the title off from the first line by about the step between two lines.
@@ -4602,7 +4793,18 @@ export const noteComposerStyles = {
 		color: 'scrapscache.text',
 		_placeholder: mutedText
 	}),
-	body: css({ px: 'lg', pb: 'sm', maxH: '50vh', overflowY: 'auto' }),
-	chip: css({ alignSelf: 'flex-start', mx: 'lg', mb: 'xs', rounded: 'pill', outline: 'none' }),
+	body: css({
+		px: 'lg',
+		pb: 'sm',
+		'html.keyboard-open &': { pb: '2xs' }
+	}),
+	chip: css({
+		flexShrink: 0,
+		alignSelf: 'flex-start',
+		mx: 'lg',
+		mb: 'xs',
+		rounded: 'pill',
+		outline: 'none'
+	}),
 	done: css({ ml: 'xs' })
 };

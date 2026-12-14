@@ -96,7 +96,7 @@ describe('NoteEditor photo markers', () => {
 
 		editor.dispatchEvent(pasteEvent([new File(['x'], 'cove.png', { type: 'image/png' })]));
 		await vi.waitFor(() => {
-			expect(container.querySelector('#photo-quality-title')).not.toBeNull();
+			expect(document.querySelector('#photo-quality-title')).not.toBeNull();
 		});
 		(document.querySelector('button[class*="primary"]') as HTMLButtonElement).click();
 
@@ -134,7 +134,7 @@ describe('NoteEditor photo markers', () => {
 		});
 		input.dispatchEvent(new Event('change'));
 		await vi.waitFor(() => {
-			expect(container.querySelector('#photo-quality-title')).not.toBeNull();
+			expect(document.querySelector('#photo-quality-title')).not.toBeNull();
 		});
 		(document.querySelector('button[class*="primary"]') as HTMLButtonElement).click();
 

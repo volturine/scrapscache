@@ -39,7 +39,8 @@
 	import { pagePanLock } from '#lib/pagePanLock.js';
 	import { readRecentNotes } from '#lib/recentNotes.js';
 	import { matchSegments, type MatchSegment } from '#lib/search.js';
-	import { notesStore } from '#lib/stores/notes.svelte.js';
+	import { composerStore } from '#lib/stores/composer.svelte.js';
+	import { noteContentTime, notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import type { Note } from '#lib/types.js';
@@ -139,10 +140,10 @@
 		};
 	}
 
-	function go(view: View, labelId: string | null = null) {
+	async function go(view: View, labelId: string | null = null) {
 		const target = pathForView(view, labelId);
 		if (!target) return;
-		closeNote();
+		await closeNote();
 		uiStore.setView(view, labelId);
 		void goto(target);
 	}
@@ -170,7 +171,7 @@
 				key: `go-${entry.view}`,
 				title: entry.title,
 				icon: entry.icon,
-				run: () => go(entry.view)
+				run: () => void go(entry.view)
 			})),
 			{
 				key: 'theme',
@@ -191,14 +192,24 @@
 				title: 'Back up notes…',
 				icon: Download,
 				keywords: 'export download save',
-				run: onBackup
+				run: () => {
+					void (async () => {
+						await closeNote();
+						onBackup();
+					})();
+				}
 			},
 			{
 				key: 'sync',
 				title: 'Sync settings',
 				icon: Cloud,
 				keywords: 'cloud devices pair',
-				run: () => (uiStore.syncOpen = true)
+				run: () => {
+					void (async () => {
+						await closeNote();
+						uiStore.syncOpen = true;
+					})();
+				}
 			}
 		];
 	});
@@ -227,16 +238,27 @@
 	}
 
 	const entries = $derived.by((): Entry[] => {
+		const activeDraftId = composerStore.writing ? composerStore.draftId : null;
+		const searchableNotes = activeDraftId
+			? notesStore.notes.filter((note) => note.id !== activeDraftId)
+			: notesStore.notes;
 		if (!needle) {
 			const recent = recentIds
+				.filter((noteId) => noteId !== activeDraftId)
 				.map((noteId) => notesStore.notes.find((note) => note.id === noteId))
 				.filter((note): note is Note => !!note)
 				.slice(0, 5)
-				.map((note) => noteEntry(note, 'Recent', noteActivity(note).label));
+				.map((note) =>
+					noteEntry(
+						note,
+						'Recent',
+						noteActivity({ ...note, updatedAt: noteContentTime(note) }).label
+					)
+				);
 			return phone.current ? recent : [...recent, ...actions.map(actionEntry)];
 		}
 		const notes = notesStore
-			.search(q, notesStore.notes)
+			.search(q, searchableNotes)
 			.map((note, index) => ({ note, index }))
 			.sort((a, b) => placeRank(a.note) - placeRank(b.note) || a.index - b.index)
 			.slice(0, NOTE_LIMIT)
@@ -264,7 +286,7 @@
 					badge: null,
 					note: null,
 					icon: Tag,
-					run: () => go('label', label.id)
+					run: () => void go('label', label.id)
 				};
 			});
 		return [...notes, ...labels, ...actions.filter(actionMatches).map(actionEntry)];

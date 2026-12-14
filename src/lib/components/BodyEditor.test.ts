@@ -1245,6 +1245,99 @@ describe('BodyEditor native editing', () => {
 		expect(lineTexts(container)).toEqual(['Hello']);
 	});
 
+	it('releases Shift+Tab only after outdenting the first row', async () => {
+		const { container } = render(BodyEditor, { props: { body: '  Hello' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		showTask(container, 0, 0);
+		const back = () => fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
+		expect(await back()).toBe(false);
+		expect(lineTexts(container)).toEqual(['Hello']);
+		expect(await back()).toBe(true);
+	});
+
+	function withFooter(body: string) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const footer = document.createElement('footer');
+		const attach = document.createElement('button');
+		footer.append(attach);
+		container.append(footer);
+		const tab = () => fireEvent.keyDown(editor, { key: 'Tab' });
+		return { container, component, editor, footer, attach, tab };
+	}
+
+	it.each(['last', '[ ] last', '[ ] first\n  [ ] last', '- last', '- first\n        - last'])(
+		'leaves a final row that cannot nest and skips inner controls for %j',
+		async (body) => {
+			const { container, component, footer, attach, tab } = withFooter(body);
+			const disabled = document.createElement('button');
+			disabled.disabled = true;
+			const skipped = document.createElement('button');
+			skipped.tabIndex = -1;
+			const hidden = document.createElement('button');
+			hidden.hidden = true;
+			const inert = document.createElement('div');
+			inert.setAttribute('inert', '');
+			inert.append(document.createElement('button'));
+			footer.prepend(disabled, skipped, hidden, inert);
+			showTask(container, body.split('\n').length - 1, 4);
+			expect(await tab()).toBe(false);
+			expect(document.activeElement).toBe(attach);
+			expect(component.syncBodyNow()).toBe(body);
+		}
+	);
+
+	it.each(['[ ] ', '- '])('nests a final %sitem under one of its kind', async (prefix) => {
+		const { container, component, editor, tab } = withFooter(prefix + 'one\n' + prefix + 'two');
+		showTask(container, 1, 3);
+		await tab();
+		expect(document.activeElement).toBe(editor);
+		expect(component.syncBodyNow()).toBe(prefix + 'one\n  ' + prefix + 'two');
+	});
+
+	it('keeps Tab inside a middle row even at its end', async () => {
+		const { container, editor, tab } = withFooter('one\ntwo\nthree');
+		showTask(container, 1, 3);
+		await tab();
+		expect(document.activeElement).toBe(editor);
+		expect(lineTexts(container)).toEqual(['one', '  two', 'three']);
+	});
+
+	it('indents at the end of the last code row instead of focusing the footer', async () => {
+		const { container, editor, tab } = withFooter('~~~js\ncode');
+		showTask(container, 1, 4);
+		await tab();
+		expect(document.activeElement).toBe(editor);
+		expect(lineTexts(container)).toEqual(['~~~js', '  code']);
+	});
+
+	it('skips the language and copy controls of a preceding block on the way out', async () => {
+		const { container, attach, tab } = withFooter('~~~js\ncode\n~~~\nlast');
+		showTask(container, 3, 4);
+		await tab();
+		expect(document.activeElement).toBe(attach);
+	});
+
+	it('leaves a deepest draft for the footer, removing it on blur', async () => {
+		const { container, editor, attach, tab } = withFooter('[ ] task');
+		showTask(container, 0, 4);
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await tab();
+		expect(document.activeElement).toBe(editor);
+		expect(container.querySelector('[aria-label="Make top-level task"]')).not.toBeNull();
+		await tab();
+		expect(document.activeElement).toBe(attach);
+		expect(lineTexts(container)).toEqual(['task']);
+	});
+
+	it('lets the browser handle Tab when no control follows the body', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'end' } });
+		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		showTask(container, 0, 3);
+		expect(await fireEvent.keyDown(editor, { key: 'Tab' })).toBe(true);
+		expect(lineTexts(container)).toEqual(['end']);
+	});
+
 	it('outdents a text segment with Shift+Tab', async () => {
 		const { container } = render(BodyEditor, { props: { body: '  Hello' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -3359,15 +3452,34 @@ describe('BodyEditor rendered table writing', () => {
 			expect(caretPoint(container)).toBe('1:0');
 		});
 
-		it('breaks the line as before above a paragraph', async () => {
+		it('keeps the following paragraph separate when Enter replaces the first row', async () => {
 			const { container, editor } = renderBetween('above\nnext\nbelow');
 			selectBetween(container, [0, 0], [0, 5]);
 
 			await fireEvent.keyDown(editor, { key: 'Enter' });
 			await tick();
 
-			expect(lineTexts(container)).toEqual(['', 'next', 'below']);
+			expect(lineTexts(container)).toEqual(['', '', 'next', 'below']);
 			expect(caretPoint(container)).toBe('1:0');
+		});
+
+		it.each(enters)(
+			'keeps both sides of a selected middle row intact, from %s',
+			async (_path, enter) => {
+				const { container, editor } = renderBetween('A\nB\nC');
+				selectBetween(container, [1, 0], [1, 1]);
+				await enter(editor);
+				await typeText(editor, 'Next');
+				expect(lineTexts(container)).toEqual(['A', '', 'Next', 'C']);
+			}
+		);
+
+		it('replaces the selected last row with a break and keeps the caret after it', async () => {
+			const { container, editor } = renderBetween('A\nB');
+			selectBetween(container, [1, 0], [1, 1]);
+			await fireEvent.keyDown(editor, { key: 'Enter' });
+			await typeText(editor, 'Next');
+			expect(lineTexts(container)).toEqual(['A', '', 'Next']);
 		});
 	});
 
@@ -4651,6 +4763,107 @@ describe('BodyEditor task lists', () => {
 		expect(lineTexts(list.container)).toEqual(['Parent', '']);
 		expect(list.saved()).toBe('[ ] Parent');
 	});
+
+	it.each(['deleteContentBackward', 'deleteContentForward', 'insertText'])(
+		'keeps the completed task when %s replaces the blank line break above it',
+		async (type) => {
+			const list = taskList('\n[x] Paid');
+			showTask(list.container, 1);
+			selectBetween(list.container, [1, 0], [0, 0]);
+			const text = type === 'insertText' ? 'X' : '';
+			input(list.editor, type, text);
+			await tick();
+			expect(list.saved()).toBe('[x] ' + text + 'Paid');
+			expect(caretPoint(list.container)).toBe('0:' + text.length);
+		}
+	);
+
+	it('undoing the first typing in a draft task restores the caret before Enter', async () => {
+		const list = taskList('[ ] a');
+		showTask(list.container, 0, 1);
+		await list.press('Enter');
+		await typeText(list.editor, 'b');
+		await list.press('z', { ctrlKey: true });
+		expect(list.saved()).toBe('[ ] a');
+		expect(caretPoint(list.container)).toBe('0:1');
+	});
+
+	it('still records a title edit after Enter opens a draft with the same saved text', async () => {
+		const onRestoreTitle = vi.fn();
+		const { container, component, rerender } = render(BodyEditor, {
+			props: { body: '[ ] a', title: 'Old', onRestoreTitle }
+		});
+		showTask(container, 0, 1);
+		await fireEvent.keyDown(container.querySelector('[data-body-editor]')!, { key: 'Enter' });
+		component.noteTitleEdit('Old', { start: 1, end: 2 }, 'insertText');
+		await rerender({ title: 'New' });
+		expect(component.undo()).toBe(true);
+		expect(onRestoreTitle).toHaveBeenCalledWith('Old', { start: 1, end: 2 });
+	});
+
+	function beginPress(init: MouseEventInit = {}) {
+		const down = new MouseEvent('pointerdown', { bubbles: true, ...init });
+		Object.defineProperties(down, { isPrimary: { value: true }, pointerId: { value: 1 } });
+		window.dispatchEvent(down);
+	}
+
+	it.each([{ button: 2 }, { button: 0, ctrlKey: true }])(
+		'does not wait for a pointer release after a context click %j',
+		async (init) => {
+			const list = taskList('[ ] Parent');
+			showTask(list.container, 0, 6);
+			await list.press('Enter');
+			beginPress(init);
+			list.editor.blur();
+			await tick();
+			expect(lineTexts(list.container)).toEqual(['Parent']);
+		}
+	);
+
+	it.each(['contextmenu', 'dragend', 'blur'])(
+		'settles an interrupted press on %s',
+		async (type) => {
+			const list = taskList('[ ] Parent');
+			showTask(list.container, 0, 6);
+			await list.press('Enter');
+			beginPress();
+			list.editor.blur();
+			await tick();
+			expect(lineTexts(list.container)).toEqual(['Parent', '']);
+			window.dispatchEvent(new Event(type));
+			await tick();
+			expect(lineTexts(list.container)).toEqual(['Parent']);
+		}
+	);
+
+	it('defers discarding an empty draft row during a pointer press until after release', async () => {
+		const list = taskList('[ ] Parent');
+		showTask(list.container, 0, 'Parent'.length);
+		await list.press('Enter');
+		expect(lineTexts(list.container)).toEqual(['Parent', '']);
+
+		beginPress();
+		list.editor.blur();
+		await tick();
+
+		// The row stays in flow while the pointer is down, but is omitted from saved text.
+		expect(lineTexts(list.container)).toEqual(['Parent', '']);
+		expect(list.saved()).toBe('[ ] Parent');
+
+		const unrelated = new Event('pointerup', { bubbles: true });
+		Object.defineProperty(unrelated, 'pointerId', { value: 2 });
+		window.dispatchEvent(unrelated);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(lineTexts(list.container)).toEqual(['Parent', '']);
+
+		const up = new Event('pointerup', { bubbles: true });
+		Object.defineProperty(up, 'pointerId', { value: 1 });
+		window.dispatchEvent(up);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await tick();
+
+		expect(lineTexts(list.container)).toEqual(['Parent']);
+	});
 });
 
 describe('BodyEditor shared undo', () => {
@@ -4816,6 +5029,150 @@ describe('BodyEditor shared undo', () => {
 		expect(event.defaultPrevented).toBe(true);
 		expect(restored).toEqual(['Old']);
 	});
+
+	it('leaves a synced or later title untouched when undoing and redoing a body-only edit', async () => {
+		const restored: string[] = [];
+		const { component, container, rerender } = render(BodyEditor, {
+			props: {
+				body: 'Milk',
+				title: 'Trip',
+				onRestoreTitle: (title: string) => restored.push(title)
+			}
+		});
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 4);
+		editor.dispatchEvent(
+			new InputEvent('beforeinput', {
+				bubbles: true,
+				cancelable: true,
+				inputType: 'insertText',
+				data: '!'
+			})
+		);
+		await tick();
+		expect(component.syncBodyNow()).toBe('Milk!');
+
+		// A newer title arrives from sync without changing the body.
+		await rerender({ title: 'Summer trip' });
+
+		expect(component.undo()).toBe(true);
+		await tick();
+		expect(component.syncBodyNow()).toBe('Milk');
+		expect(restored).toEqual([]);
+
+		expect(component.redo()).toBe(true);
+		await tick();
+		expect(component.syncBodyNow()).toBe('Milk!');
+		expect(restored).toEqual([]);
+	});
+
+	it('restores both title and body for a pasted heading, including without a resolved caret', async () => {
+		for (const withCaret of [true, false]) {
+			const restored: string[] = [];
+			let currentTitle = '';
+			const { component, container, rerender, unmount } = render(BodyEditor, {
+				props: {
+					body: '',
+					title: currentTitle,
+					transformPaste: (text: string) => {
+						if (!text.startsWith('# ')) return null;
+						const [heading, ...rest] = text.split('\n');
+						currentTitle = heading.slice(2);
+						return rest.join('\n');
+					},
+					onRestoreTitle: (title: string) => {
+						currentTitle = title;
+						restored.push(title);
+					}
+				}
+			});
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			if (withCaret) {
+				editor.focus();
+				caretAt(container, 0, 0);
+			} else {
+				window.getSelection()?.removeAllRanges();
+			}
+			const paste = new Event('paste', { bubbles: true, cancelable: true });
+			Object.defineProperty(paste, 'clipboardData', {
+				value: { getData: () => '# Trip\nPacking list' }
+			});
+			editor.dispatchEvent(paste);
+			await rerender({ title: currentTitle });
+			await tick();
+			expect(currentTitle).toBe('Trip');
+			expect(component.syncBodyNow()).toBe('Packing list');
+
+			expect(component.undo()).toBe(true);
+			await rerender({ title: currentTitle });
+			await tick();
+			expect(restored).toEqual(['']);
+			expect(component.syncBodyNow()).toBe('');
+
+			expect(component.redo()).toBe(true);
+			await rerender({ title: currentTitle });
+			await tick();
+			expect(restored).toEqual(['', 'Trip']);
+			expect(component.syncBodyNow()).toBe('Packing list');
+			unmount();
+		}
+	});
+
+	it('keeps title origin on redo of a title-only edit even when undone from the body', async () => {
+		const calls: { title: string; selection: { start: number; end: number } | null }[] = [];
+		const { component, container, rerender } = render(BodyEditor, {
+			props: {
+				body: 'Hello',
+				title: 'Old',
+				onRestoreTitle: (title: string, selection: { start: number; end: number } | null) =>
+					calls.push({ title, selection })
+			}
+		});
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		component.noteTitleEdit('Old', { start: 0, end: 0 }, 'insertText');
+		await rerender({ title: 'New' });
+		editor.focus();
+
+		expect(component.undo()).toBe(true);
+		await rerender({ title: 'Old' });
+		await tick();
+		expect(component.redo()).toBe(true);
+		await tick();
+
+		expect(calls).toEqual([
+			{ title: 'Old', selection: { start: 0, end: 0 } },
+			{ title: 'New', selection: { start: 3, end: 3 } }
+		]);
+	});
+
+	it('keeps a reversed selection on the same text across a synced insertion above', () => {
+		const { component, container } = render(BodyEditor, {
+			props: { body: 'Shopping\nMilk\nTea' }
+		});
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, [1, 4], [1, 0]);
+
+		expect(component.adoptBody('Saturday\nShopping\nMilk\nTea')).toBe(true);
+
+		const selection = window.getSelection()!;
+		expect(selection.toString()).toBe('Milk');
+		expect(selectionLine()).toBe(2);
+		expect(selection.anchorOffset).toBe(4);
+		expect(selection.focusOffset).toBe(0);
+	});
+
+	it('closes an unclosed fence when leaving below it with ArrowDown', async () => {
+		const { component, container } = render(BodyEditor, { props: { body: '```js\ncode' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 4);
+		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
+		await tick();
+
+		expect(component.syncBodyNow()).toBe('```js\ncode\n```\n');
+	});
 });
 
 describe('BodyEditor find and replace', () => {
@@ -4879,6 +5236,21 @@ describe('BodyEditor find and replace', () => {
 		expect(document.activeElement).toBe(editor);
 		expect(window.getSelection()?.toString()).toBe('two');
 		expect(rawCaretText(container.querySelector('[data-line-text]')!)).toBe('one two ');
+	});
+
+	it('does not replace a photo name even when it also occurs in the body', async () => {
+		const marker = '![beach.jpg](photo:photo)';
+		const { container, component } = render(BodyEditor, { props: { body: marker + '\nbeach' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		await openFind(editor, { code: 'KeyH', key: 'h' });
+		await fireEvent.input(container.querySelector('[data-editor-find-query]')!, {
+			target: { value: 'beach' }
+		});
+		expect(findCount(container)).toBe('1 of 1');
+		const replacement = container.querySelector('[data-editor-find-replacement]')!;
+		await fireEvent.input(replacement, { target: { value: ']' } });
+		await fireEvent.keyDown(replacement, { key: 'Enter', ctrlKey: true, altKey: true });
+		expect(component.syncBodyNow()).toBe(marker + '\n]');
 	});
 
 	it('matches case when toggled', async () => {

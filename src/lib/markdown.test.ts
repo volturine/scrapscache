@@ -8,8 +8,14 @@ import {
 	parseEditorMarkdownBlocks,
 	parseInlineMarkdown,
 	parseMarkdownBlocks,
+	tableCellText,
 	tokenizeMarkdownTableRow
 } from './markdown';
+
+it('keeps multiline cell paste and already escaped pipes in one column', () => {
+	expect(tableCellText('a | b\r\nc\\|d')).toBe('a \\| b c\\|d');
+	expect(tableCellText('a\\\\|b')).toBe('a\\\\\\|b');
+});
 
 describe('inline Markdown tokenizer', () => {
 	it.each(['_'.repeat(50_000), '**a '.repeat(20_000), '`'.repeat(50_000)])(

@@ -12,7 +12,13 @@
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { onMount } from 'svelte';
 	import { isCanvasAttachment } from '#lib/canvasAttachment.js';
-	import { canvasPreview, filePreview, photoPreview, markdownStyles } from '$panda/styles';
+	import {
+		canvasPreview,
+		filePreview,
+		photoPreview,
+		markdownStyles,
+		noteActionsStyles
+	} from '$panda/styles';
 	import { checklist } from 'styled-system/recipes';
 	import {
 		highlightCodeLine,
@@ -25,7 +31,7 @@
 	import { markTokens, type MatchSegment } from '#lib/search.js';
 	import { searchStyles } from '$panda/styles';
 
-	let { note }: { note: Note } = $props();
+	let { note, topRoom = false }: { note: Note; topRoom?: boolean } = $props();
 
 	const CARD_PREVIEW_LIMIT = 64;
 	const blocks = $derived(parseMarkdownBlocks(note.body ?? ''));
@@ -49,6 +55,17 @@
 			return card ? [card] : [];
 		})
 	);
+	const truncated = $derived(blocks.length > CARD_PREVIEW_LIMIT);
+
+	function needsTopRoom(index: number): boolean {
+		if (!topRoom) return false;
+		if (index === 0) return true;
+		if (index === 1) {
+			const first = displayBlocks[0];
+			return first?.type === 'line' && first.segment.type === 'text' && !first.segment.text;
+		}
+		return false;
+	}
 	let contentElement: HTMLDivElement | null = $state(null);
 
 	onMount(() => {
@@ -116,13 +133,13 @@
 	</span>
 {/snippet}
 
-{#snippet bodyLine(seg: BodySegment)}
+{#snippet bodyLine(seg: BodySegment, clearRight: boolean)}
 	{#if seg.type === 'check'}
 		{@const check = checklist({ checked: seg.checked, indented: seg.indent > 0 })}
 		<!-- The box is painted, so the row itself says whether the item is done. Its text is
 		     its name; a blank item would have none, so it says that it is blank. -->
 		<div
-			class={body.row}
+			class={[body.row, clearRight && noteActionsStyles.topRoom]}
 			data-check-line={seg.lineIndex}
 			style={seg.indent > 0 ? `padding-left: ${seg.indent * 1.625}rem` : undefined}
 			role="checkbox"
@@ -140,7 +157,7 @@
 		</div>
 	{:else if seg.type === 'bullet'}
 		<div
-			class={body.row}
+			class={[body.row, clearRight && noteActionsStyles.topRoom]}
 			data-bullet-line={seg.lineIndex}
 			style={seg.indent > 0 ? `padding-left: ${seg.indent * 1.25}rem` : undefined}
 		>
@@ -150,122 +167,135 @@
 			</span>
 		</div>
 	{:else if seg.text}
-		<p class={body.paragraph}>{@render inlineContent(seg.text)}</p>
+		<p class={[body.paragraph, clearRight && noteActionsStyles.topRoomParagraph]}>
+			{@render inlineContent(seg.text)}
+		</p>
 	{:else}
 		<div class={body.spacer}></div>
 	{/if}
 {/snippet}
 
-<div
-	bind:this={contentElement}
-	class={[body.container, markdownStyles, 'markdown-content', 'markdown-raw']}
-	data-note-body-display
->
-	{#each displayBlocks as block (block.type === 'line' ? block.segment.lineIndex : block.lineIndex)}
-		{#if block.type === 'line'}
-			{@render bodyLine(block.segment)}
-		{:else if block.type === 'table'}
-			<div class="markdown-block-surface markdown-table-frame">
-				<div class="markdown-table-scroll" data-markdown-table-container use:tableScroll>
-					<table class="markdown-table" data-markdown-table>
-						<thead>
-							<tr>
-								{#each block.header as cell, columnIndex (columnIndex)}
-									<th scope="col" style={`text-align: ${block.alignments[columnIndex]};`}>
-										{@render inlineContent(cell)}
-									</th>
-								{/each}
-							</tr>
-						</thead>
-						<tbody>
-							{#each block.rows as row, rowIndex (rowIndex)}
+<div bind:this={contentElement} data-body-truncated={truncated ? '' : undefined}>
+	<div
+		class={[body.container, markdownStyles, 'markdown-content', 'markdown-raw']}
+		data-note-body-display
+	>
+		{#each displayBlocks as block, blockIndex (block.type === 'line' ? block.segment.lineIndex : block.lineIndex)}
+			{@const clearRight = needsTopRoom(blockIndex)}
+			{#if block.type === 'line'}
+				{@render bodyLine(block.segment, clearRight)}
+			{:else if block.type === 'table'}
+				<div
+					class={[
+						'markdown-block-surface markdown-table-frame',
+						clearRight && noteActionsStyles.topRoomBlock
+					]}
+				>
+					<div class="markdown-table-scroll" data-markdown-table-container use:tableScroll>
+						<table class="markdown-table" data-markdown-table>
+							<thead>
 								<tr>
-									{#each block.header as _, columnIndex (columnIndex)}
-										<td style={`text-align: ${block.alignments[columnIndex]};`}>
-											{@render inlineContent(row[columnIndex] ?? '')}
-										</td>
+									{#each block.header as cell, columnIndex (columnIndex)}
+										<th scope="col" style={`text-align: ${block.alignments[columnIndex]};`}>
+											{@render inlineContent(cell)}
+										</th>
 									{/each}
 								</tr>
-							{/each}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{#each block.rows as row, rowIndex (rowIndex)}
+									<tr>
+										{#each block.header as _, columnIndex (columnIndex)}
+											<td style={`text-align: ${block.alignments[columnIndex]};`}>
+												{@render inlineContent(row[columnIndex] ?? '')}
+											</td>
+										{/each}
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 				</div>
-			</div>
-		{:else}
-			{@const codeLines = block.code.split('\n')}
-			<pre
-				class="markdown-block-surface markdown-code-block note-scrollbar-hidden"
-				data-markdown-code-block
-				data-language={block.language || undefined}><code
-					>{#each codeLines as codeLine, codeLineIndex (`${block.lineIndex}-${codeLineIndex}`)}<span
-							class="markdown-code-line"
-							>{#each markTokens(highlightCodeLine(codeLine, block.language), uiStore.search) as { token, segments }, tokenIndex (tokenIndex)}{#if token.kind === 'plain'}{@render marked(
-										segments
-									)}{:else}<span class="markdown-code-token-{token.kind}"
-										>{@render marked(segments)}</span
-									>{/if}{/each}</span
-						>{/each}</code
-				></pre>
-		{/if}
-	{/each}
-</div>
+			{:else}
+				{@const codeLines = block.code.split('\n')}
+				<pre
+					class={[
+						'markdown-block-surface markdown-code-block note-scrollbar-hidden',
+						clearRight && noteActionsStyles.topRoomBlock
+					]}
+					data-markdown-code-block
+					data-card-hscroll
+					data-language={block.language || undefined}><code
+						>{#each codeLines as codeLine, codeLineIndex (`${block.lineIndex}-${codeLineIndex}`)}<span
+								class="markdown-code-line"
+								>{#each markTokens(highlightCodeLine(codeLine, block.language), uiStore.search) as { token, segments }, tokenIndex (tokenIndex)}{#if token.kind === 'plain'}{@render marked(
+											segments
+										)}{:else}<span class="markdown-code-token-{token.kind}"
+											>{@render marked(segments)}</span
+										>{/if}{/each}</span
+							>{/each}</code
+					></pre>
+			{/if}
+		{/each}
+	</div>
 
-{#if canvases.length > 0}
-	<div class={c.strip} aria-label="Canvases">
-		{#each canvases as canvas (canvas.id)}
-			<div class={c.btn}>
-				{#if displayImageSrc(canvas)}
+	{#if canvases.length > 0}
+		<div class={c.strip} aria-label="Canvases" data-card-hscroll>
+			{#each canvases as canvas (canvas.id)}
+				<div class={c.btn}>
+					{#if displayImageSrc(canvas)}
+						<img
+							src={displayImageSrc(canvas)}
+							alt={canvas.name ?? 'Canvas'}
+							class={c.img}
+							loading="lazy"
+							decoding="async"
+						/>
+					{:else}
+						<div class={c.loading}>Loading canvas…</div>
+					{/if}
+					<span class={c.caption}>
+						{canvas.name ?? 'Canvas'}
+					</span>
+				</div>
+			{/each}
+		</div>
+	{/if}
+
+	{#if files.length > 0 || links.length > 0}
+		<div class={f.list} aria-label="Files and links">
+			{#each files as file (file.id)}
+				<div class={f.row} aria-busy={!file.dataUrl}>
+					<span class={f.badge}>{fileIconLabel(file.mime, file.name)}</span>
+					<span class={f.title}>{file.name || 'File'}</span>
+				</div>
+			{/each}
+			{#each links as card (card.url)}
+				<div class={f.row}>
+					<LinkBadge {card} size="display" />
+					<span class={f.title}>{card.title}</span>
+				</div>
+			{/each}
+		</div>
+	{/if}
+
+	{#if photos.length > 0 || pendingPhotos.length > 0}
+		<div class={p.strip} aria-label="Photos" data-card-hscroll>
+			{#each photos as img (img.id)}
+				<div class={p.wrap}>
 					<img
-						src={displayImageSrc(canvas)}
-						alt={canvas.name ?? 'Canvas'}
-						class={c.img}
+						src={displayImageSrc(img)}
+						alt={img.name ?? 'Photo'}
+						class={p.img}
 						loading="lazy"
 						decoding="async"
+						draggable="false"
 					/>
-				{:else}
-					<div class={c.loading}>Loading canvas…</div>
-				{/if}
-				<span class={c.caption}>
-					{canvas.name ?? 'Canvas'}
-				</span>
-			</div>
-		{/each}
-	</div>
-{/if}
-
-{#if files.length > 0 || links.length > 0}
-	<div class={f.list} aria-label="Files and links">
-		{#each files as file (file.id)}
-			<div class={f.row} aria-busy={!file.dataUrl}>
-				<span class={f.badge}>{fileIconLabel(file.mime, file.name)}</span>
-				<span class={f.title}>{file.name || 'File'}</span>
-			</div>
-		{/each}
-		{#each links as card (card.url)}
-			<div class={f.row}>
-				<LinkBadge {card} size="display" />
-				<span class={f.title}>{card.title}</span>
-			</div>
-		{/each}
-	</div>
-{/if}
-
-{#if photos.length > 0 || pendingPhotos.length > 0}
-	<div class={p.strip} aria-label="Photos">
-		{#each photos as img (img.id)}
-			<div class={p.wrap}>
-				<img
-					src={displayImageSrc(img)}
-					alt={img.name ?? 'Photo'}
-					class={p.img}
-					loading="lazy"
-					decoding="async"
-					draggable="false"
-				/>
-			</div>
-		{/each}
-		{#each pendingPhotos as img (img.id)}
-			<div class={p.skeleton} role="img" aria-label={`Loading ${img.name ?? 'photo'}`}></div>
-		{/each}
-	</div>
-{/if}
+				</div>
+			{/each}
+			{#each pendingPhotos as img (img.id)}
+				<div class={p.skeleton} role="img" aria-label={`Loading ${img.name ?? 'photo'}`}></div>
+			{/each}
+		</div>
+	{/if}
+</div>

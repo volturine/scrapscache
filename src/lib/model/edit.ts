@@ -1,10 +1,10 @@
 // The one way to change a note. Every writer (the app, imports, the MCP server)
-// goes through applyNoteEdit, so none can stamp a field it did not change: a
+// uses the same patch logic, so none can stamp a field it did not change: a
 // stamped but unchanged field would carry a stale value past a newer edit made
 // elsewhere.
 import type { Note, NoteField, NoteFieldTimes, NoteImage } from './types.js';
 import { stableStringify } from './stableStringify.js';
-import { BodyAuthor } from './bodyDoc.js';
+import { BodyAuthor, mergeBodies } from './bodyDoc.js';
 import { NOTE_FIELDS, fieldTime, sortAttachments } from './merge.js';
 import { uid } from './uid.js';
 import { sameRepeat } from './reminderRepeat.js';
@@ -137,27 +137,40 @@ function editAttachments(note: Note, next: NoteImage[], at: number): Partial<Not
  * Returns the same note object when nothing changed.
  */
 export function applyNoteEdit(note: Note, patch: NotePatch, context: EditContext): Note {
+	return applyDraftEdit(note, patch, context).merged;
+}
+
+/** An editor still composing may have to keep editing its own text until it can show the merge. */
+export function applyDraftEdit(
+	note: Note,
+	patch: NotePatch,
+	context: EditContext,
+	bodyBase: Note = note
+): { authored: Note; merged: Note } {
 	const changed = NOTE_FIELDS.filter(
 		(field) =>
 			(field in patch || (field === 'reminder' && 'repeat' in patch)) &&
-			!sameValue(field, note, patch)
+			!sameValue(field, note, patch) &&
+			(field !== 'body' || patch.body !== bodyBase.body)
 	);
 	const trashedAt = 'trashedAt' in patch ? (patch.trashedAt ?? null) : note.trashedAt;
-	if (changed.length === 0 && trashedAt === note.trashedAt) return note;
+	if (changed.length === 0 && trashedAt === note.trashedAt) return { authored: note, merged: note };
 
 	const next: Note = { ...note, trashedAt };
 	const at = context.now();
 	for (const field of changed) {
 		switch (field) {
-			case 'body':
-				Object.assign(
-					next,
-					context.author.edit(note.id, note, patch.body ?? '', {
-						time: fieldTime(note, 'body'),
-						writer: note.fieldWriters?.body
-					})
-				);
+			case 'body': {
+				// Diff only the document the writer saw. A diff against a newer
+				// document would explicitly delete its concurrent insertions.
+				const base = bodyBase.body === note.body ? note : bodyBase;
+				const edited = context.author.edit(note.id, base, patch.body ?? '', {
+					time: fieldTime(base, 'body'),
+					writer: base.fieldWriters?.body
+				});
+				Object.assign(next, edited);
 				break;
+			}
 			case 'images': {
 				const attachments = editAttachments(note, patch.images ?? [], at);
 				Object.assign(next, attachments);
@@ -192,5 +205,18 @@ export function applyNoteEdit(note: Note, patch: NotePatch, context: EditContext
 				Object.assign(next, { [field]: patch[field] });
 		}
 	}
-	return touchNoteFields(next, changed, context);
+	const authored = touchNoteFields(next, changed, context);
+	if (
+		bodyBase.body === note.body ||
+		!changed.includes('body') ||
+		!note.bodyDoc ||
+		!authored.bodyDoc
+	)
+		return { authored, merged: authored };
+	const body = mergeBodies(
+		{ body: authored.body, bodyDoc: authored.bodyDoc },
+		{ body: note.body, bodyDoc: note.bodyDoc },
+		'left'
+	);
+	return { authored, merged: { ...authored, ...body } };
 }

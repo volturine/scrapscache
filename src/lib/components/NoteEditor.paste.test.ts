@@ -3,6 +3,8 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { getAllNotesMetadata } from '#lib/db/idb.js';
+import { syncStore } from '#lib/stores/sync.svelte.js';
 import NoteEditor from './NoteEditor.svelte';
 
 const imageConversion = vi.hoisted(() => ({ fileToNoteImage: vi.fn() }));
@@ -111,7 +113,7 @@ describe('NoteEditor paste photo', () => {
 		expect(pasteEvent.defaultPrevented).toBe(true);
 
 		await vi.waitFor(() => {
-			expect(container.querySelector('#photo-quality-title')?.textContent).toContain(
+			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
 				'Photo quality'
 			);
 		});
@@ -153,15 +155,16 @@ describe('NoteEditor paste photo', () => {
 		});
 	});
 
-	it('waits for an accepted photo import before closing the editor', async () => {
+	it.each([false, true])('finishes a photo after unmount (new draft %s)', async (newDraft) => {
 		const pending = deferred<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
-		const onClose = vi.fn();
+		const onClose = vi.fn(() => unmount());
 		let registeredClose: (() => Promise<void>) | undefined;
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
+		const target = notesStore.createNote(newDraft ? {} : { title: 'Photo', body: 'Milk' });
+		const { container, unmount } = render(NoteEditor, {
 			props: {
-				noteId: 'note-1',
+				noteId: target.id,
+				newDraft,
 				onClose,
 				registerClose: (close) => (registeredClose = close)
 			}
@@ -173,8 +176,8 @@ describe('NoteEditor paste photo', () => {
 
 		if (!registeredClose) throw new Error('Editor close was not registered');
 		const closing = registeredClose();
-		await Promise.resolve();
-		expect(onClose).not.toHaveBeenCalled();
+		expect(onClose).toHaveBeenCalledOnce();
+		expect(container.querySelector('[data-editor-overlay]')).toBeNull();
 		pending.resolve({
 			id: 'slow-photo',
 			mime: 'image/webp',
@@ -188,7 +191,31 @@ describe('NoteEditor paste photo', () => {
 		await closing;
 
 		expect(onClose).toHaveBeenCalledOnce();
-		expect(notesStore.notes[0].images?.map((attachment) => attachment.id)).toEqual(['slow-photo']);
+		const stored = (await getAllNotesMetadata(syncStore.activePid)).find((n) => n.id === target.id);
+		expect(stored?.images?.map((attachment) => attachment.id)).toEqual(['slow-photo']);
+		expect(stored?.body).toBe((newDraft ? '' : 'Milk\n') + '![slow.webp](photo:slow-photo)');
+		expect(stored?.trashed).toBe(false);
+	});
+
+	it('keeps a queued import on the original note when another editor replaces it', async () => {
+		const target = notesStore.createNote({ title: 'Source' });
+		const other = notesStore.createNote({ title: 'Other' });
+		const view = render(NoteEditor, { props: { noteId: target.id, onClose: vi.fn() } });
+		const file = new File(['todo'], 'tasks.txt', { type: 'text/plain' });
+		const pending = deferred<NoteImage>();
+		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
+		editorOverlay(view.container).dispatchEvent(createClipboardEvent([file]));
+		view.unmount();
+		render(NoteEditor, { props: { noteId: other.id, onClose: vi.fn() } });
+		notesStore.updateNote(target.id, { body: 'Changed while importing' });
+		pending.resolve(convertedFile(file));
+		await notesStore.waitForPendingProfileWrites();
+		const stored = await getAllNotesMetadata(syncStore.activePid);
+		expect(stored.find((n) => n.id === target.id)).toMatchObject({
+			body: 'Changed while importing',
+			images: [{ name: 'tasks.txt' }]
+		});
+		expect(stored.find((n) => n.id === other.id)?.images).toHaveLength(0);
 	});
 
 	it('intercepts paste and attaches photo when focused inside BodyEditor', async () => {
@@ -206,7 +233,7 @@ describe('NoteEditor paste photo', () => {
 		expect(pasteEvent.defaultPrevented).toBe(true);
 
 		await vi.waitFor(() => {
-			expect(container.querySelector('#photo-quality-title')?.textContent).toContain(
+			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
 				'Photo quality'
 			);
 		});
@@ -227,7 +254,7 @@ describe('NoteEditor paste photo', () => {
 		expect(pasteEvent.defaultPrevented).toBe(true);
 
 		await vi.waitFor(() => {
-			expect(container.querySelector('#photo-quality-title')?.textContent).toContain(
+			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
 				'Photo quality'
 			);
 		});
@@ -255,7 +282,7 @@ describe('NoteEditor paste photo', () => {
 
 		// Plain text paste should NOT show photo quality dialog
 		await tick();
-		expect(container.querySelector('#photo-quality-title')).toBeNull();
+		expect(document.querySelector('#photo-quality-title')).toBeNull();
 	});
 
 	it('lifts a pasted markdown heading into the title of an empty note', async () => {
@@ -407,6 +434,6 @@ describe('NoteEditor paste photo', () => {
 
 		await tick();
 		expect(pasteEvent.defaultPrevented).toBe(false);
-		expect(container.querySelector('#photo-quality-title')).toBeNull();
+		expect(document.querySelector('#photo-quality-title')).toBeNull();
 	});
 });

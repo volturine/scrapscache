@@ -119,4 +119,19 @@ describe('picking search results in Notes and Archive', () => {
 		await waitFor(() => expect(bar()).toBeNull());
 		expect(selectionStore.active).toBe(false);
 	});
+
+	it('drops notes from selection when their active label is removed in label view (C20)', async () => {
+		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		notesStore.notes = [note('Task A', { labels: ['work'] }), note('Task B', { labels: ['work'] })];
+		uiStore.setView('label', 'work');
+		render(Topbar);
+
+		selectionStore.toggle('Task A');
+		selectionStore.toggle('Task B');
+		await waitFor(() => expect(within(bar()!).getByText('2 selected')).toBeTruthy());
+
+		notesStore.setLabelMany(['Task A', 'Task B'], 'work', false);
+		await waitFor(() => expect(bar()).toBeNull());
+		expect(selectionStore.ids).toEqual([]);
+	});
 });

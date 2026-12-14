@@ -63,6 +63,47 @@ describe('scrollTopForReveal', () => {
 		expect(document.querySelector('[aria-hidden="true"]')).toBeNull();
 	});
 
+	it('reveals the focus end of a selection in a tall body paragraph', () => {
+		const scroller = document.createElement('div');
+		const row = document.createElement('div');
+		row.dataset.bodyEditor = '';
+		row.tabIndex = 0;
+		row.textContent = 'wrapped';
+		scroller.append(row);
+		document.body.append(scroller);
+		row.focus();
+		scroller.scrollTop = 300;
+		window.getSelection()!.setBaseAndExtent(row.firstChild!, 6, row.firstChild!, 2);
+		vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(100, 500));
+		vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(rect(-200, 900));
+		const caret = document.createRange();
+		caret.getBoundingClientRect = () => rect(280, 300);
+		vi.spyOn(document, 'createRange').mockReturnValue(caret);
+		revealEditorField(scroller, row);
+		expect(caret.collapsed).toBe(true);
+		expect(caret.startOffset).toBe(2);
+		expect(scroller.scrollTop).toBe(300);
+	});
+
+	it('reveals a focused language field instead of a stale body selection', () => {
+		const scroller = document.createElement('div');
+		const editor = document.createElement('div');
+		editor.dataset.bodyEditor = '';
+		const field = document.createElement('input');
+		editor.append('code', field);
+		scroller.append(editor);
+		document.body.append(scroller);
+		field.focus();
+		window.getSelection()!.collapse(editor.firstChild, 2);
+		vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(100, 500));
+		vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(rect(510, 530));
+		const caret = document.createRange();
+		caret.getBoundingClientRect = () => rect(280, 300);
+		vi.spyOn(document, 'createRange').mockReturnValue(caret);
+		revealEditorField(scroller, field);
+		expect(scroller.scrollTop).toBe(42);
+	});
+
 	it('moves an edge touch point into the editor gutter before native caret placement', () => {
 		const scroller = document.createElement('div');
 		document.body.append(scroller);

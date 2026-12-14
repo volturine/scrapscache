@@ -424,6 +424,13 @@ export function tokenizeMarkdownTableRow(source: string): MarkdownTableSourceTok
 	return tokens;
 }
 
+/** A cell occupies one source line. Keep pasted pipes literal, including existing escapes. */
+export function tableCellText(text: string): string {
+	return text
+		.replace(/\|/g, (pipe, index: number) => (isEscaped(text, index) ? pipe : '\\|'))
+		.replace(/\r\n?|\n/g, ' ');
+}
+
 /** Source text of each cell in a table row, with Markdown escapes intact. */
 export function markdownTableCells(source: string): string[] {
 	return tokenizeMarkdownTableRow(source).flatMap((token) =>

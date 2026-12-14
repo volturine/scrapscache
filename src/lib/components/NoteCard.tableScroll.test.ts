@@ -87,4 +87,62 @@ describe('NoteCard gallery table scroll', () => {
 		expect(scroll.scrollLeft).toBe(30);
 		expect(wheel.defaultPrevented).toBe(true);
 	});
+
+	it('drags the visible table scrollbar without opening or swiping the card', () => {
+		const onOpen = vi.fn();
+		const trash = vi.spyOn(notesStore, 'trashNote').mockImplementation(() => {});
+		render(NoteCard, { props: { note: note(), onOpen } });
+		const scroll = document.querySelector('[data-markdown-table-container]') as HTMLElement;
+		const bar = document.querySelector('.markdown-table-hscroll') as HTMLElement;
+		expect(bar).toBeTruthy();
+		Object.defineProperty(scroll, 'scrollWidth', { configurable: true, get: () => 400 });
+		Object.defineProperty(scroll, 'clientWidth', { configurable: true, get: () => 100 });
+		Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => 128 });
+		vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+			left: 0,
+			right: 128,
+			top: 0,
+			bottom: 6,
+			width: 128,
+			height: 6,
+			x: 0,
+			y: 0,
+			toJSON: () => ({})
+		});
+		document.elementsFromPoint = () => [bar];
+
+		const card = screen.getByRole('button', { name: 'Open Wide table' });
+		card.dispatchEvent(pointer('pointerdown', 14, 3));
+		card.dispatchEvent(pointer('pointermove', 64, 3));
+		card.dispatchEvent(pointer('pointerup', 64, 3));
+		fireEvent.click(card);
+
+		expect(scroll.scrollLeft).toBeGreaterThan(0);
+		expect(onOpen).not.toHaveBeenCalled();
+		expect(trash).not.toHaveBeenCalled();
+	});
+
+	it('pans a wide code block sideways without opening the note', () => {
+		const onOpen = vi.fn();
+		const codeNote: Note = {
+			...note(),
+			title: 'Wide code',
+			body: '```ts\nconst veryLongLine = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";\n```'
+		};
+		notesStore.notes = [codeNote];
+		render(NoteCard, { props: { note: codeNote, onOpen } });
+		const code = document.querySelector('[data-markdown-code-block]') as HTMLElement;
+		Object.defineProperty(code, 'scrollWidth', { configurable: true, get: () => 500 });
+		Object.defineProperty(code, 'clientWidth', { configurable: true, get: () => 150 });
+		document.elementsFromPoint = () => [code];
+
+		const card = screen.getByRole('button', { name: 'Open Wide code' });
+		card.dispatchEvent(pointer('pointerdown', 120, 40));
+		card.dispatchEvent(pointer('pointermove', 60, 41));
+		card.dispatchEvent(pointer('pointerup', 60, 41));
+		fireEvent.click(card);
+
+		expect(code.scrollLeft).toBe(60);
+		expect(onOpen).not.toHaveBeenCalled();
+	});
 });

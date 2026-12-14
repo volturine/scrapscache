@@ -921,9 +921,7 @@ test.describe('on a phone', () => {
 		);
 	});
 
-	test('a composer taller than the room above the keyboard scrolls clear of it', async ({
-		page
-	}) => {
+	test('a composer taller than the room above the keyboard stays clear of it', async ({ page }) => {
 		await openEmptyApp(page);
 		await composerPrompt(page).click();
 		const bar = composer(page);
@@ -933,23 +931,15 @@ test.describe('on a phone', () => {
 			Array.from({ length: 14 }, (_, line) => `Line ${line + 1}`).join('\n')
 		);
 		// The keyboard, as the viewport code reports it: measured up from the feed's foot.
-		await page.evaluate(() =>
-			document.documentElement.style.setProperty('--app-keyboard-bottom', '420px')
-		);
-		const feed = page.getByRole('main');
-		const feedBox = (await feed.boundingBox())!;
+		await page.evaluate(() => {
+			document.documentElement.classList.add('keyboard-open');
+			document.documentElement.style.setProperty('--app-keyboard-bottom', '420px');
+		});
+		const feedBox = (await page.getByRole('main').boundingBox())!;
 		const keyboardTop = feedBox.y + feedBox.height - 420;
-		const done = bar.getByRole('button', { name: 'Done', exact: true });
-		const doneBottom = async () => {
-			const box = (await done.boundingBox())!;
-			return box.y + box.height;
-		};
-		// The check means nothing unless the keys cover the sheet's foot to begin with.
-		expect(await doneBottom()).toBeGreaterThan(keyboardTop);
-		await feed.evaluate((element) =>
-			element.scrollTo({ top: element.scrollHeight, behavior: 'instant' })
-		);
-		expect(await doneBottom()).toBeLessThanOrEqual(keyboardTop);
+		// The sheet ends above the keys and its text scrolls inside it: nothing to scroll clear.
+		const done = (await bar.getByRole('button', { name: 'Done', exact: true }).boundingBox())!;
+		expect(done.y + done.height).toBeLessThanOrEqual(keyboardTop);
 	});
 
 	test('the notes keep their scroll place across a visit to Labels', async ({ page }) => {

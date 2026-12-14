@@ -34,7 +34,7 @@
 	} from '#lib/multiCursor.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { isApplePlatform } from '#lib/platform.js';
-	import { coversTable, rangePieces, type RowSpan } from '#lib/rangePieces.js';
+	import { coversTable, mapRowSpan, rangePieces, type RowSpan } from '#lib/rangePieces.js';
 	import { matchTrailingEmoticon } from '#lib/emoticons.js';
 	import { css } from 'styled-system/css';
 	import { checklist, noteBody } from 'styled-system/recipes';
@@ -54,12 +54,14 @@
 		parseEditorMarkdownBlocks,
 		parseInlineMarkdown,
 		parseMarkdownBlocks,
+		tableCellText,
 		tokenizeMarkdownTableRow,
 		type CodeToken,
 		type EditorMarkdownBlockInfo,
 		type MarkdownBlock
 	} from '#lib/markdown.js';
 	import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
+	import { isPhotoMarkerLine } from '#lib/photoMarker.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { actionUndo, undoStamp } from '#lib/stores/actionUndo.svelte.js';
 	import { tableScroll } from '#lib/tableScroll.js';
@@ -112,6 +114,7 @@
 	type HistoryEntry = {
 		body: string;
 		title: string;
+		editsTitle: boolean;
 		origin: 'body' | 'title';
 		titleStart: number;
 		titleEnd: number;
@@ -147,9 +150,23 @@
 		return rowsFromText(joinWrappedHttpUrls(raw));
 	}
 
+	/** Find literal rows before list parsing can strip any source characters. */
+	function codeRows(parts: string[], opener?: string): Set<number> {
+		const rows = new Set<number>();
+		const source = opener ? [opener, ...parts] : parts;
+		for (const block of parseEditorMarkdownBlocks(source)) {
+			if (block.type !== 'code') continue;
+			for (let i = block.lineIndex; i < block.end; i++) rows.add(opener ? i - 1 : i);
+		}
+		return rows;
+	}
+
 	function rowsFromText(text: string): Line[] {
 		if (!text) return [newLine()];
-		return text.split('\n').map((line) => {
+		const parts = text.split('\n');
+		const code = codeRows(parts);
+		return parts.map((line, index) => {
+			if (code.has(index)) return newLine(line);
 			const check = parseCheckLine(line);
 			if (check) return newLine(check.text, true, check.checked, check.indent);
 			const bullet = parseBulletLine(line);
@@ -208,7 +225,9 @@
 	/** Caret and row text when an IME composition started, to restore the caret after it. */
 	let compositionStart: EditorRange | null = null;
 	/** Consecutive typing on one row shares an undo step. */
-	let lastTyping: { kind: 'insert' | 'delete'; line: number; at: number } | null = null;
+	let lastTyping: { kind: 'insert' | 'delete'; line: number; offset: number; at: number } | null =
+		null;
+	let nativeHistory: HistoryEntry | null = null;
 	/** Consecutive title typing shares an undo step. */
 	let lastTitleTyping: { kind: 'insert' | 'delete'; at: number } | null = null;
 	/** An edit happened since tables were last formatted. */
@@ -428,7 +447,7 @@
 		const caretCell = markdownTableCellRanges(lines[range.start.line].text).findIndex(
 			(candidate) => range.start.offset <= candidate.end
 		);
-		formatTable(span);
+		let changed = formatTable(span);
 		const columns = markdownTableCells(lines[span.start].text).length;
 		const positions: { row: number; cell: number }[] = [];
 		for (let row = span.start; row < span.end; row++) {
@@ -448,11 +467,12 @@
 
 		let target = positions[Math.max(0, current + direction)];
 		if (!target) {
+			changed = true;
 			lines.splice(span.end, 0, newLine(emptyMarkdownTableRow(columns)));
 			formatTable({ start: span.start, end: span.end + 1 });
 			target = { row: span.end, cell: 0 };
 		}
-		syncBody();
+		if (changed) syncBody();
 		tablesNeedFormat = false;
 		selectTableCell(target.row, target.cell);
 		return true;
@@ -776,11 +796,10 @@
 		const outside = direction < 0 ? block.lineIndex - 1 : block.end;
 		if (outside < 0 || outside >= lines.length) {
 			rememberEdit(range);
-			const line = newLine();
-			const insertAt = outside < 0 ? 0 : lines.length;
-			lines.splice(insertAt, 0, line);
+			if (direction > 0) return exitCode(range);
+			lines.unshift(newLine());
 			syncBody();
-			focusLineAt(insertAt, 0);
+			focusLineAt(0, 0);
 			return true;
 		}
 		const goal = goalFor(range.start);
@@ -970,12 +989,20 @@
 	 * keeps its length as a character no query holds, so a match's offsets are the note's.
 	 */
 	function searchRows(): string[] {
+		function visibleText(text: string) {
+			// A chip's name is part of the marker too. Replacing it could break the link.
+			return isPhotoMarkerLine(text) ? '\u0000'.repeat(text.length) : text;
+		}
 		return lines.map((line, index) => {
 			if (hiddenRow(index)) return '';
-			if (markdownBlockAt(index)?.type !== 'table') return line.text;
+			const block = markdownBlockAt(index);
+			if (block?.type === 'code') return line.text;
+			if (!block) return visibleText(line.text);
 			let drawn = '';
 			for (const cell of markdownTableCellRanges(line.text)) {
-				drawn += '\u0000'.repeat(cell.start - drawn.length) + line.text.slice(cell.start, cell.end);
+				drawn +=
+					'\u0000'.repeat(cell.start - drawn.length) +
+					visibleText(line.text.slice(cell.start, cell.end));
 			}
 			return drawn + '\u0000'.repeat(line.text.length - drawn.length);
 		});
@@ -1032,9 +1059,10 @@
 		const match = findResults[findIndex];
 		if (!match) return;
 		rememberEdit();
-		lines[match.line].text = replaceInRow(lines[match.line].text, [match], findReplacement);
+		const replacement = tableSpanAt(match.line) ? tableCellText(findReplacement) : findReplacement;
+		lines[match.line].text = replaceInRow(lines[match.line].text, [match], replacement);
 		syncBody();
-		findOrigin = { line: match.line, offset: match.start + findReplacement.length };
+		findOrigin = { line: match.line, offset: match.start + replacement.length };
 		searchFromOrigin();
 	}
 
@@ -1045,7 +1073,8 @@
 		for (const match of findResults)
 			byLine.set(match.line, [...(byLine.get(match.line) ?? []), match]);
 		for (const [line, matches] of byLine) {
-			lines[line].text = replaceInRow(lines[line].text, matches, findReplacement);
+			const replacement = tableSpanAt(line) ? tableCellText(findReplacement) : findReplacement;
+			lines[line].text = replaceInRow(lines[line].text, matches, replacement);
 		}
 		syncBody();
 		findCurrent = -1;
@@ -1217,14 +1246,17 @@
 	}
 
 	function editAllCursors(primary: Cursor, edit: CursorEdit) {
+		const cursors = [primary, ...extraCursors];
+		const result = applyCursorEdit(
+			lines.map((line) => line.text),
+			cursors,
+			edit,
+			new Set(cursors.filter((cursor) => tableSpanAt(cursor.line)).map((cursor) => cursor.line))
+		);
+		if (!result.changed.size) return;
 		if (cursorEditKind !== edit.kind) rememberEdit();
 		cursorEditKind = edit.kind;
 		lastTyping = null;
-		const result = applyCursorEdit(
-			lines.map((line) => line.text),
-			[primary, ...extraCursors],
-			edit
-		);
 		for (const [line, text] of result.changed) lines[line].text = text;
 		syncBody();
 		const [next, ...rest] = result.cursors;
@@ -1329,13 +1361,25 @@
 		return openCodeBlockAt(range.start.line);
 	}
 
+	function paragraphAfter(block: EditorMarkdownBlock): number {
+		let index = block.end;
+		if (
+			block.type === 'code' &&
+			!(index - 1 > block.lineIndex && isCodeFenceLine(block, index - 1))
+		) {
+			const opening = matchOpeningCodeFence(lines[block.lineIndex].text);
+			if (opening) lines.splice(index++, 0, newLine(opening.marker));
+		}
+		lines.splice(index, 0, newLine());
+		syncBody();
+		focusLineAt(index, 0);
+		return index;
+	}
+
 	function exitCode(range: EditorRange): boolean {
 		const block = markdownBlockAt(range.start.line);
 		if (block?.type !== 'code') return false;
-		const line = newLine();
-		lines.splice(block.end, 0, line);
-		syncBody();
-		focusLineAt(block.end, 0);
+		paragraphAfter(block);
 		return true;
 	}
 
@@ -1469,6 +1513,7 @@
 	}
 
 	let syncBodyTimer: ReturnType<typeof setTimeout> | null = null;
+	let bodyRevision = 0;
 	function syncBody(immediate = false) {
 		if (immediate) {
 			if (syncBodyTimer) {
@@ -1484,6 +1529,7 @@
 			oninput?.();
 			return;
 		}
+		bodyRevision++;
 		tablesNeedFormat = true;
 		oninput?.();
 		if (syncBodyTimer) clearTimeout(syncBodyTimer);
@@ -1501,14 +1547,14 @@
 	}
 
 	/** End an open composition and keep its text; the editor is about to close. */
-	export function finishInput() {
+	export function finishInput(): string {
 		if (composing) {
 			setComposing(false);
 			compositionStart = null;
 			// Closing or blurring must never put the caret back and reopen the keyboard.
 			reconcileDom(null, 0);
 		}
-		syncBody(true);
+		return syncBodyNow();
 	}
 
 	/**
@@ -1521,6 +1567,8 @@
 		if (text === lastSerializedBody) return true;
 		clearExtraCursors();
 		const caret = container && document.activeElement === container ? editorRange() : null;
+		const reversed = !!caret && selectionIsReversed();
+		const previous = lines;
 		applyingEdit = true;
 		try {
 			lines = parseBodyToLines(text);
@@ -1535,14 +1583,14 @@
 			tablesNeedFormat = false;
 			caretTableId = null;
 			if (caret) {
-				flushSync();
-				const line = Math.min(caret.start.line, lines.length - 1);
-				// Other rows lie under the caret now: a fence or a table's pipes may be among them.
-				const drawn = drawnPoint({
-					line,
-					offset: Math.min(caret.start.offset, lines[line].text.length)
-				});
-				focusAt(drawn.line, drawn.offset);
+				const mapped = mapRowSpan(
+					caret,
+					previous.map((row) => row.text),
+					lines.map((row) => row.text)
+				);
+				const start = drawnPoint(mapped.start);
+				const end = drawnPoint(mapped.end);
+				selectAt(start.line, start.offset, end.line, end.offset, reversed);
 			}
 		} finally {
 			applyingEdit = false;
@@ -1592,6 +1640,19 @@
 		return { line, offset: lines[line]?.text.length ?? 0 };
 	}
 
+	/** Only an empty row or cell owns a synthetic space. Native input can land on either side. */
+	function domText(element: HTMLElement, range?: Range): string {
+		const text = range ? range.toString() : (element.textContent ?? '');
+		if (!text.includes(CARET_HOLDER)) return text;
+		if (element.hasAttribute('data-caret-holder')) return text.replace(CARET_HOLDER, '');
+		if (!element.querySelector('[data-caret-holder]')) return text;
+		const copy = range ? range.cloneContents() : (element.cloneNode(true) as HTMLElement);
+		for (const holder of copy.querySelectorAll('[data-caret-holder]')) {
+			holder.textContent = (holder.textContent ?? '').replace(CARET_HOLDER, '');
+		}
+		return copy.textContent ?? '';
+	}
+
 	function pointFromDom(node: Node | null, offset: number): EditorPoint | null {
 		if (!container || !node) return null;
 		if (node === container || (node instanceof HTMLElement && node.dataset.editorChunk === '')) {
@@ -1607,13 +1668,11 @@
 		}
 		const line = lineIndexOfElement(row);
 		if (line === null || !lines[line]) return null;
-		// The empty-line caret holder is not note text.
-		if (lines[line].text.length === 0) return { line, offset: 0 };
 		const text = row.querySelector('[data-line-text]') as HTMLElement | null;
 		if (!text) return null;
 
 		if (node === row) {
-			const local = offset >= row.childNodes.length ? lines[line].text.length : 0;
+			const local = offset >= row.childNodes.length ? domText(text).length : 0;
 			return { line, offset: local };
 		}
 
@@ -1623,7 +1682,7 @@
 				const range = document.createRange();
 				range.selectNodeContents(text);
 				range.setEnd(node, offset);
-				local = range.toString().replaceAll('\u200b', '').length;
+				local = domText(text, range).length;
 			} else if (row.contains(node)) {
 				const position = text.compareDocumentPosition(node);
 				local = position & Node.DOCUMENT_POSITION_FOLLOWING ? lines[line].text.length : 0;
@@ -1691,6 +1750,16 @@
 		let [start, end] = comparePoints(anchor, focus) <= 0 ? [anchor, focus] : [focus, anchor];
 		let collapsed = start.line === end.line && start.offset === end.offset;
 		if (!collapsed) {
+			// A line break alone has no intersecting text node, but is still editable.
+			if (
+				end.line === start.line + 1 &&
+				end.offset === 0 &&
+				start.offset === lines[start.line].text.length &&
+				!markdownBlockAt(start.line) &&
+				!markdownBlockAt(end.line)
+			) {
+				return { start, end, collapsed };
+			}
 			const indices = intersectingLines(selection, start.line, end.line);
 			if (indices.length > 0) {
 				const first = indices[0];
@@ -1744,12 +1813,13 @@
 	}
 
 	function historyEntry(range = editorRange()): HistoryEntry {
-		const snapshotBody = syncBodyTimer ? serializeLines(savedLines()) : lastSerializedBody;
+		const snapshotBody = syncBodyTimer ? serializedBody() : lastSerializedBody;
 		const fallbackLine = Math.max(0, lines.length - 1);
 		const fallbackOffset = lines[fallbackLine]?.text.length ?? 0;
 		return {
 			body: snapshotBody,
 			title,
+			editsTitle: false,
 			origin: 'body',
 			titleStart: 0,
 			titleEnd: 0,
@@ -1762,17 +1832,34 @@
 	}
 
 	function sameSnapshot(entry: HistoryEntry, current: HistoryEntry): boolean {
-		return entry.body === current.body && entry.title === current.title;
+		return entry.body === current.body && (!entry.editsTitle || entry.title === current.title);
 	}
 
 	function rememberEdit(range = editorRange()) {
-		lastTitleTyping = null;
-		const entry = historyEntry(range);
+		pushEdit(historyEntry(range));
+	}
+
+	function pushEdit(entry: HistoryEntry) {
+		lastTyping = null;
+		if (entry.origin === 'body') lastTitleTyping = null;
 		const previous = undoStack.at(-1);
+		// A draft task shares the pre-Enter text. Keep that earlier caret, unless
+		// the new step also owns a title change that the previous step would lose.
 		if (!previous || !sameSnapshot(previous, entry)) undoStack.push(entry);
+		else if (entry.editsTitle) undoStack[undoStack.length - 1] = entry;
 		if (undoStack.length > 100) undoStack.shift();
 		redoStack.length = 0;
 		actionUndo.recordEdit();
+	}
+
+	/** Navigation and blocked edits must leave both text and action redo intact. */
+	function editAt(range: EditorRange, apply: () => void, continues = false): boolean {
+		const revision = bodyRevision;
+		const entry = continues ? null : historyEntry(range);
+		apply();
+		if (bodyRevision === revision) return false;
+		if (entry) pushEdit(entry);
+		return true;
 	}
 
 	/** Title text before the browser applies this input. Consecutive typing is one step. */
@@ -1795,24 +1882,19 @@
 			kind !== null && lastTitleTyping?.kind === kind && now - lastTitleTyping.at < 1000;
 		lastTitleTyping = kind ? { kind, at: now } : null;
 		if (continues) return;
-		lastTyping = null;
 		const entry = historyEntry();
 		entry.title = before;
+		entry.editsTitle = true;
 		entry.origin = 'title';
 		entry.titleStart = selection.start;
 		entry.titleEnd = selection.end;
-		const previous = undoStack.at(-1);
-		if (previous && sameSnapshot(previous, entry)) return;
-		undoStack.push(entry);
-		if (undoStack.length > 100) undoStack.shift();
-		redoStack.length = 0;
-		actionUndo.recordEdit();
+		pushEdit(entry);
 	}
 
 	async function restoreHistory(entry: HistoryEntry) {
 		applyingEdit = true;
 		try {
-			if (entry.title !== title || entry.origin === 'title') {
+			if (entry.editsTitle) {
 				onRestoreTitle?.(
 					entry.title,
 					entry.origin === 'title' ? { start: entry.titleStart, end: entry.titleEnd } : null
@@ -1840,6 +1922,20 @@
 	function popChanged(stack: HistoryEntry[], current: HistoryEntry): HistoryEntry | undefined {
 		let entry = stack.pop();
 		while (entry && sameSnapshot(entry, current)) entry = stack.pop();
+		// Inverting a step touches the same fields. A body-only edit never owns a synced title.
+		if (entry?.editsTitle) {
+			current.editsTitle = true;
+			const field = document.activeElement;
+			if (field instanceof HTMLTextAreaElement && field.hasAttribute('data-note-title')) {
+				current.origin = 'title';
+				current.titleStart = field.selectionStart;
+				current.titleEnd = field.selectionEnd;
+			} else if (entry.origin === 'title' && entry.body === current.body) {
+				current.origin = 'title';
+				current.titleStart = current.title.length;
+				current.titleEnd = current.title.length;
+			}
+		}
 		return entry;
 	}
 
@@ -2074,8 +2170,8 @@
 	function parentTaskIndex(index: number): number {
 		const line = lines[index];
 		if (!line?.isCheck || line.indent === 0) return index;
-		for (let cursor = index - 1; cursor >= 0; cursor--) {
-			if (lines[cursor].isCheck && lines[cursor].indent === 0) return cursor;
+		for (let cursor = index - 1; lines[cursor]?.isCheck; cursor--) {
+			if (lines[cursor].indent === 0) return cursor;
 		}
 		return index;
 	}
@@ -2297,6 +2393,7 @@
 
 	function beginPointerGesture(event: PointerEvent) {
 		cancelCaretLock();
+		lastTyping = null;
 		clearExtraCursors();
 		if (event.pointerType === 'mouse' && event.button !== 0) return;
 		if (gestureSettleTimer) clearTimeout(gestureSettleTimer);
@@ -2341,6 +2438,7 @@
 
 	onMount(() => () => {
 		cancelCaretLock();
+		clearTimeout(blurTimer);
 		if (gestureSettleTimer) clearTimeout(gestureSettleTimer);
 	});
 
@@ -2412,11 +2510,7 @@
 		const block = markdownBlockAt(last);
 		if (block && block.end === last + 1) {
 			rememberEdit();
-			const line = newLine();
-			lines.splice(block.end, 0, line);
-			syncBody();
-			focusLineAt(block.end, 0);
-			lockCaret(block.end, 0);
+			lockCaret(paragraphAfter(block), 0);
 			return;
 		}
 		const offset = lines[last].text.length;
@@ -2533,12 +2627,14 @@
 		caretIsPostMutation = false
 	) {
 		if (!container) return;
+		const entry = nativeHistory;
+		nativeHistory = null;
 		let changed = false;
 		let caret = caretOffset;
-		for (let index = 0; index < lines.length; index++) {
-			const element = textElement(index);
-			if (!element) continue;
-			const text = (element.textContent ?? '').replaceAll('\u00a0', ' ').replaceAll('\u200b', '');
+		for (const element of container.querySelectorAll<HTMLElement>('[data-line-text]')) {
+			const index = lineIndexOfElement(element);
+			if (index === null) continue;
+			const text = domText(element).replaceAll('\u00a0', ' ');
 			const line = lines[index];
 			if (text === line.text) continue;
 			changed = true;
@@ -2552,6 +2648,7 @@
 			if (line.id === draftTaskId && line.text.trim()) draftTaskId = null;
 		}
 		if (!changed) return;
+		if (entry) pushEdit(entry);
 		syncBody();
 		if (caretLine === null) return;
 		const line = Math.min(caretLine, lines.length - 1);
@@ -2615,9 +2712,9 @@
 	function handleCompositionStart() {
 		cancelCaretLock();
 		clearExtraCursors();
-		rememberEdit();
 		lastTyping = null;
 		compositionStart = editorRange();
+		nativeHistory = historyEntry(compositionStart);
 		setComposing(true);
 	}
 
@@ -2654,7 +2751,7 @@
 	/**
 	 * Replace a selection. Hidden syntax inside it stays unless its whole block is selected:
 	 * each drawn stretch is replaced on its own, so text never joins across a fence or a pipe.
-	 * `insertFollows` keeps the row such a split range starts on, for a caller about to write there.
+	 * `insertFollows` keeps the row the range starts on, for a caller about to write there.
 	 */
 	function replaceSelectedRange(
 		range: EditorRange,
@@ -2693,7 +2790,7 @@
 			}
 			if (replacement) caret = replacePiece({ start: caret, end: caret }, replacement);
 		} else {
-			caret = replacePiece(range, replacement);
+			caret = replacePiece(range, replacement, insertFollows);
 		}
 		// With the selection gone, the caret may have arrived on a fence or among a table's pipes.
 		return drawnPoint(caret);
@@ -2726,6 +2823,14 @@
 
 		const first = lines[start.line];
 		const last = lines[end.line];
+		// Replacing the break above a task must keep the task's row, including its checkmark.
+		if (!keep && blankRow(first) && start.offset === 0 && end.offset === 0) {
+			lines.splice(start.line, end.line - start.line);
+			last.text = replacement + last.text;
+			if (last.id === draftTaskId && last.text.trim()) draftTaskId = null;
+			syncBody();
+			return { line: start.line, offset: replacement.length };
+		}
 		const merged = first.text.slice(0, start.offset) + replacement + last.text.slice(end.offset);
 		const removesWholeRows =
 			!keep && start.offset === 0 && end.offset === last.text.length && replacement.length === 0;
@@ -2806,13 +2911,12 @@
 			insertTableColumn(span, inside >= 0 ? inside + 1 : last + 1, index);
 			return 'column';
 		}
-		const escaped = text.replace(/(?<!\\)\|/g, '\\|');
-		if (inside >= 0) return { text: escaped, offset };
+		if (inside >= 0) return { text, offset };
 		let owner = -1;
 		for (let cellIndex = 0; cellIndex < cells.length; cellIndex++) {
 			if (offset > cells[cellIndex].end) owner = cellIndex;
 		}
-		return { text: escaped, offset: cells[owner >= 0 ? owner : 0].end };
+		return { text, offset: cells[owner >= 0 ? owner : 0].end };
 	}
 
 	function insertText(range: EditorRange, rawText: string) {
@@ -2851,8 +2955,6 @@
 					collapsed: true
 				};
 			}
-		} else if (!text.includes('\n') && protectedCellAt(range.start.line, range.start.offset)) {
-			text = text.replace(/(?<!\\)\|/g, '\\|');
 		} else if (
 			range.collapsed &&
 			!text.includes('\n') &&
@@ -2882,7 +2984,7 @@
 		finishEdit({ ...caret, offset: Math.max(0, caret.offset - consumed) });
 	}
 
-	function deleteBackward(range: EditorRange, unit: DeleteUnit) {
+	function deleteBackward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
 		const index = range.start.line;
 		const offset = range.start.offset;
 		const line = lines[index];
@@ -2903,7 +3005,7 @@
 				? graphemeBefore(line.text, offset)
 				: unit === 'word'
 					? offset - (line.text.slice(0, offset).match(WORD_BEFORE_RE)?.[0].length ?? 0)
-					: 0;
+					: (softEdge ?? 0);
 		const cell = protectedCellAt(index, offset);
 		if (cell) {
 			if (offset === cell.cell.start) {
@@ -2921,7 +3023,7 @@
 		finishEdit({ line: index, offset: start });
 	}
 
-	function deleteForward(range: EditorRange, unit: DeleteUnit) {
+	function deleteForward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
 		const index = range.start.line;
 		const offset = range.start.offset;
 		const line = lines[index];
@@ -2930,7 +3032,7 @@
 				? graphemeAfter(line.text, offset)
 				: unit === 'word'
 					? offset + (line.text.slice(offset).match(WORD_AFTER_RE)?.[0].length ?? 0)
-					: line.text.length;
+					: (softEdge ?? line.text.length);
 		const cell = protectedCellAt(index, offset);
 		if (cell) {
 			end = Math.min(end, cell.cell.end);
@@ -2943,9 +3045,13 @@
 			const below = markdownBlockAt(index + 1);
 			// Text does not join a table's header across its pipes. An empty row above one goes.
 			if (line.text && below?.type === 'table' && markdownBlockAt(index) !== below) return;
-			line.text += next.text;
-			lines.splice(index + 1, 1);
-			if (next.id === draftTaskId) draftTaskId = null;
+			if (blankRow(line)) {
+				lines.splice(index, 1);
+			} else {
+				line.text += next.text;
+				lines.splice(index + 1, 1);
+				if (next.id === draftTaskId) draftTaskId = null;
+			}
 			syncBody();
 			// The row that came up may be a table's header: the caret goes into its first cell.
 			finishEdit(drawnPoint(range.start));
@@ -3047,7 +3153,7 @@
 			clearExtraCursors();
 		}
 		if (composing || event.isComposing || NATIVE_INPUT_TYPES.has(event.inputType)) {
-			if (event.inputType === 'insertReplacementText') rememberEdit();
+			if (event.inputType === 'insertReplacementText' && !composing) nativeHistory = historyEntry();
 			return;
 		}
 		const type = event.inputType;
@@ -3073,40 +3179,43 @@
 			type !== 'insertLineBreak' &&
 			!payload;
 		if (!range || emptyInsert) {
-			rememberEdit(range);
+			nativeHistory = historyEntry(range);
 			return;
 		}
 		event.preventDefault();
 
 		if (type === 'insertText' && payload === '\t' && lines[range.start.line]?.isCheck) {
-			rememberEdit(range);
-			lastTyping = null;
-			indentRange(range, 1);
+			editAt(range, () => indentRange(range, 1));
 			return;
 		}
 		const kind =
 			type === 'insertText' ? 'insert' : type === 'deleteContentBackward' ? 'delete' : null;
-		if (kind && range.collapsed) {
-			const now = Date.now();
-			const continues =
-				lastTyping?.kind === kind &&
-				lastTyping.line === range.start.line &&
-				now - lastTyping.at < 1000 &&
-				!/\s/.test(event.data ?? '');
-			if (!continues) rememberEdit(range);
-			lastTyping = { kind, line: range.start.line, at: now };
-		} else {
-			lastTyping = null;
-			rememberEdit(range);
-		}
+		const now = Date.now();
+		const continues =
+			!!kind &&
+			range.collapsed &&
+			lastTyping?.kind === kind &&
+			lastTyping.line === range.start.line &&
+			lastTyping.offset === range.start.offset &&
+			now - lastTyping.at < 1000 &&
+			!/\s/.test(payload);
+		const changed = editAt(range, () => applyInput(event, range, payload), continues);
+		const next = changed && kind && range.collapsed ? editorRange() : null;
+		lastTyping =
+			kind && next?.collapsed && next.start.line === range.start.line
+				? { kind, ...next.start, at: now }
+				: null;
+	}
 
+	function applyInput(event: InputEvent, range: EditorRange, payload: string) {
+		const type = event.inputType;
 		if (type === 'insertParagraph' || type === 'insertLineBreak') {
 			if (openCodeBlock(range)) return;
 			if (!handleTableEnter(range)) handleEnter(range);
 			return;
 		}
 		if (type.startsWith('insert')) {
-			insertText(range, event.data ?? event.dataTransfer?.getData('text/plain') ?? '');
+			insertText(range, payload);
 			return;
 		}
 		if (!type.startsWith('delete')) return;
@@ -3123,8 +3232,25 @@
 			: type.includes('Line')
 				? 'line'
 				: 'character';
-		if (type.endsWith('Forward')) deleteForward(range, unit);
-		else deleteBackward(range, unit);
+		const forward = type.endsWith('Forward');
+		let softEdge: number | undefined;
+		if (type.startsWith('deleteSoftLine')) {
+			const { line, offset } = range.start;
+			const target = event.getTargetRanges?.()[0];
+			const edge =
+				target &&
+				(forward
+					? pointFromDom(target.endContainer, target.endOffset)
+					: pointFromDom(target.startContainer, target.startOffset));
+			if (edge?.line === line && (forward ? edge.offset >= offset : edge.offset <= offset)) {
+				softEdge = edge.offset;
+			} else {
+				const stops = visualLineAt(line, offset);
+				softEdge = (forward ? stops.at(-1) : stops[0])?.offset ?? offset;
+			}
+		}
+		if (forward) deleteForward(range, unit, softEdge);
+		else deleteBackward(range, unit, softEdge);
 	}
 
 	/** What a copy takes: the drawn text, and a block's hidden syntax only with the whole block. */
@@ -3195,8 +3321,13 @@
 			const caret = replaceSelectedRange(range, '', true);
 			range = { start: caret, end: caret, collapsed: true };
 		}
+		const block = markdownBlockAt(range.start.line);
+		if (block?.type === 'table' && !hiddenRow(range.start.line)) {
+			return replaceSelectedRange(range, tableCellText(rawText));
+		}
 		const parts = rawText.replace(/\r\n?/g, '\n').split('\n');
 		if (parts.length === 1) {
+			if (block) return replaceSelectedRange(range, parts[0]);
 			const first = lines[range.start.line];
 			const last = lines[range.end.line];
 			const prefix = first.text.slice(0, range.start.offset);
@@ -3240,8 +3371,12 @@
 		);
 		const prefix = first.text.slice(0, range.start.offset);
 		const suffix = last.text.slice(range.end.offset);
-		const firstCheck = prefix.length === 0 ? parseCheckLine(parts[0]) : null;
-		const firstBullet = !firstCheck && prefix.length === 0 ? parseBulletLine(parts[0]) : null;
+		const source = parts.slice();
+		source[0] = prefix + source[0];
+		source[source.length - 1] += suffix;
+		const code = codeRows(source, block?.type === 'code' ? lines[block.lineIndex].text : undefined);
+		const firstCheck = !code.has(0) && !prefix ? parseCheckLine(parts[0]) : null;
+		const firstBullet = !code.has(0) && !firstCheck && !prefix ? parseBulletLine(parts[0]) : null;
 		const inserted: Line[] = [
 			firstCheck
 				? {
@@ -3260,9 +3395,15 @@
 							isBullet: true,
 							indent: Math.min(MAX_LIST_INDENT, firstBullet.indent)
 						}
-					: { ...first, text: prefix + parts[0] }
+					: code.has(0)
+						? newLine(source[0])
+						: { ...first, text: source[0] }
 		];
 		for (let index = 1; index < parts.length; index++) {
+			if (code.has(index)) {
+				inserted.push(newLine(source[index]));
+				continue;
+			}
 			const check = parseCheckLine(parts[index]);
 			const bullet = !check ? parseBulletLine(parts[index]) : null;
 			const trailing = index === parts.length - 1 ? suffix : '';
@@ -3311,12 +3452,16 @@
 			clearExtraCursors();
 		}
 
+		if (!range && body) return false;
+		// A heading lifted into the title and its body are one shared history step.
+		const entry = historyEntry(range);
+		const transformed = transformPaste?.(text) ?? null;
+		entry.editsTitle = transformed !== null;
+		pushEdit(entry);
 		if (!range) {
 			// The caret could not be resolved inside the editor. Normal editing
 			// keeps native browser insertion; an empty note still honors the owner's
 			// transform so a markdown heading can become its title.
-			if (body) return false;
-			const transformed = transformPaste ? transformPaste(text) : null;
 			lines = parseBodyToLines(transformed === null ? text : transformed);
 			draftTaskId = null;
 			syncBody();
@@ -3327,9 +3472,9 @@
 
 		// The owner may lift part of the paste (e.g. a markdown heading into the
 		// note title); it returns the body text that should actually be inserted.
-		const transformed = transformPaste ? transformPaste(text) : null;
-		const bodyText = joinWrappedHttpUrls(transformed === null ? text : transformed);
-		rememberEdit(range);
+		const pasted = transformed ?? text;
+		const bodyText =
+			markdownBlockAt(range.start.line)?.type === 'code' ? pasted : joinWrappedHttpUrls(pasted);
 		// A pasted block ends in its closing fence, a pasted table in a pipe: the caret goes to what is drawn.
 		const caret = drawnPoint(replaceRangeWithText(range, bodyText));
 		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
@@ -3394,8 +3539,10 @@
 		rememberEdit();
 		const targetIndex = lines.findIndex((line) => line.id === lineId);
 		if (targetIndex < 0) return;
-		const tasks = lines.filter((line) => line.isCheck);
-		toggleCheckEntries(tasks, tasks.indexOf(lines[targetIndex]));
+		toggleCheckEntries(
+			lines.map((line) => (line.isCheck ? line : null)),
+			targetIndex
+		);
 		syncBody();
 	}
 
@@ -3428,9 +3575,37 @@
 	}
 
 	function canIndentTask(index: number): boolean {
-		for (let i = index - 1; i >= 0; i--) {
-			if (lines[i].isCheck) return true;
+		return !!lines[index - 1]?.isCheck;
+	}
+
+	function canNestRow(index: number): boolean {
+		const row = lines[index];
+		if (row.isCheck) return row.indent < MAX_TASK_INDENT && canIndentTask(index);
+		return row.isBullet && row.indent < MAX_LIST_INDENT && !!lines[index - 1]?.isBullet;
+	}
+
+	/** Native Tab enters the host's own checkboxes and block controls. Start beyond them. */
+	function focusAfterEditor(): boolean {
+		if (!container) return false;
+		const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+		walker.currentNode = container;
+		while (!walker.nextSibling()) {
+			if (!walker.parentNode()) return false;
 		}
+		do {
+			const target = walker.currentNode;
+			if (
+				!(target instanceof HTMLElement) ||
+				target.tabIndex < 0 ||
+				target.matches(':disabled, input[type="hidden"]') ||
+				target.closest('[hidden], [inert]')
+			) {
+				continue;
+			}
+			// A control hidden by CSS cannot take focus. Continue to the next one.
+			target.focus();
+			if (document.activeElement === target) return true;
+		} while (walker.nextNode());
 		return false;
 	}
 
@@ -3496,7 +3671,7 @@
 	 * place. With the rows gone the block would stand under the caret, and Enter there writes
 	 * into the block.
 	 */
-	function breakRowsAboveBlock(range: EditorRange): boolean {
+	function breakWholeRows(range: EditorRange): boolean {
 		let { start, end } = range;
 		// A table taken whole, from its first cell to its last, is whole rows too.
 		const rows = lines.map((line) => line.text);
@@ -3530,7 +3705,7 @@
 		let index = range.start.line;
 		let offset = range.start.offset;
 		if (!range.collapsed) {
-			if (breakRowsAboveBlock(range)) return;
+			if (breakWholeRows(range)) return;
 			const inTable = markdownBlockAt(range.start.line)?.type === 'table';
 			const caret = replaceSelectedRange(range, '', true);
 			// With the selection gone this is Enter at a caret: in a table it adds a row, and splits none.
@@ -3615,14 +3790,13 @@
 		const line = lines[index];
 		if (index === 0) {
 			if (!line.isCheck && !line.isBullet) return false;
-			if (line.isBullet && line.indent > 0 && line.text.trim() !== '') {
+			if (line.indent > 0 && line.text.trim() !== '') {
 				line.indent -= 1;
 				syncBody();
 				focusAt(0, 0, line.id);
 				return true;
 			}
-			if (line.text.trim() !== '') return false;
-			const replacement = newLine();
+			const replacement = newLine(line.text);
 			lines.splice(0, 1, replacement);
 			if (line.id === draftTaskId) draftTaskId = null;
 			syncBody();
@@ -3668,6 +3842,12 @@
 			return true;
 		}
 		const previous = lines[index - 1];
+		if (blankRow(previous) && (line.isCheck || line.isBullet)) {
+			lines.splice(index - 1, 1);
+			syncBody();
+			focusAt(index - 1, 0, line.id);
+			return true;
+		}
 		const join = previous.text.length;
 		previous.text += line.text;
 		lines.splice(index, 1);
@@ -3682,6 +3862,7 @@
 			return;
 		cancelCaretLock();
 		const primaryModifier = event.ctrlKey || event.metaKey;
+		if (/^(Arrow|Home$|End$|Page|Tab$)/.test(event.key)) lastTyping = null;
 		if (composing || event.isComposing || (event.key === 'Enter' && composingKey(event))) return;
 		const cursorShortcut = multiCursorShortcut(event, applePlatform);
 		if (cursorShortcut) {
@@ -3730,14 +3911,38 @@
 			return;
 		}
 		if (event.key === 'Tab' && !event.altKey && !event.metaKey) {
-			if (composing) return;
-			event.preventDefault();
 			const range = editorRange();
-			if (!range) return;
-			rememberEdit(range);
-			lastTyping = null;
-			if (moveTableCell(range, event.shiftKey ? -1 : 1)) return;
-			indentRange(range, event.shiftKey || event.ctrlKey ? -1 : 1);
+			if (!range) {
+				event.preventDefault();
+				return;
+			}
+			const { line, offset } = range.start;
+			const row = lines[line];
+			if (!event.ctrlKey && range.collapsed && !markdownBlockAt(line)) {
+				if (
+					event.shiftKey &&
+					line === 0 &&
+					offset === 0 &&
+					!row.indent &&
+					(row.isCheck || row.isBullet || !/^[ \t]/.test(row.text))
+				) {
+					return;
+				}
+				if (
+					!event.shiftKey &&
+					line === lines.length - 1 &&
+					offset === row.text.length &&
+					!canNestRow(line)
+				) {
+					if (focusAfterEditor()) event.preventDefault();
+					return;
+				}
+			}
+			event.preventDefault();
+			editAt(range, () => {
+				if (moveTableCell(range, event.shiftKey ? -1 : 1)) return;
+				indentRange(range, event.shiftKey || event.ctrlKey ? -1 : 1);
+			});
 			return;
 		}
 		const range = editorRange();
@@ -3818,8 +4023,9 @@
 			range.start.offset === 0 &&
 			(range.start.line > 0 || lines[0]?.isCheck || lines[0]?.isBullet)
 		) {
-			rememberEdit(range);
-			if (handleBackspace(range)) event.preventDefault();
+			editAt(range, () => {
+				if (handleBackspace(range)) event.preventDefault();
+			});
 		}
 	}
 
@@ -3843,8 +4049,38 @@
 			return;
 		}
 		lines.splice(index, 1);
+		if (lines.length === 0) lines.push(newLine());
 		draftTaskId = null;
 		syncBody();
+	}
+
+	// Blurring on mousedown must not move the button out from under the pointer.
+	// The draft is already omitted from savedLines, so only layout needs to wait.
+	let press: { id: number; pendingBlur: boolean } | null = null;
+	let blurTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function settleBlur() {
+		if (!container) return;
+		if (press) {
+			press.pendingBlur = true;
+			return;
+		}
+		discardEmptyDraft();
+		formatSettledTables(false);
+		focusedTaskId = null;
+	}
+
+	function endPress(pointer?: PointerEvent) {
+		if (!press || (pointer && pointer.pointerId !== press.id)) return;
+		const { pendingBlur } = press;
+		press = null;
+		if (!pendingBlur) return;
+		const finish = () => {
+			if (!container?.contains(document.activeElement)) settleBlur();
+		};
+		// Only a normal release has a click that still needs to land.
+		if (pointer?.type === 'pointerup') blurTimer = setTimeout(finish);
+		else finish();
 	}
 
 	function handleEditorBlur(event: FocusEvent) {
@@ -3852,9 +4088,7 @@
 		if (event.relatedTarget instanceof Node && container?.contains(event.relatedTarget)) return;
 		// WebKit may omit compositionend. Adopt its text before testing an empty draft.
 		finishInput();
-		discardEmptyDraft();
-		formatSettledTables(false);
-		focusedTaskId = null;
+		settleBlur();
 	}
 
 	/**
@@ -3954,6 +4188,7 @@
 				class:markdown-table-last-cell={token.columnIndex === lastCellIndex}
 				style={`text-align: ${block.alignments[token.columnIndex] ?? 'left'};`}
 				data-markdown-table-cell={token.columnIndex}
+				data-caret-holder={token.text ? undefined : ''}
 			>
 				{#each cellTextParts(token.text) as part, partIndex (partIndex)}
 					{#if part.hidden}
@@ -4044,6 +4279,7 @@
 				{@const codeTokens = line.text ? highlightCodeLine(line.text, codeBlock.language) : null}
 				<span
 					data-line-text
+					data-caret-holder={line.text ? undefined : ''}
 					spellcheck="false"
 					class={['markdown-inline-content', 'markdown-editor-code-line', css({ minH: '1lh' })]}
 				>
@@ -4060,6 +4296,7 @@
 			{:else if !line.text || (!/[*_~`#]/.test(line.text) && !line.text.startsWith('!['))}
 				<span
 					data-line-text
+					data-caret-holder={line.text ? undefined : ''}
 					data-checked={line.checked ? '' : undefined}
 					data-placeholder={bodyHint}
 					class={[
@@ -4112,8 +4349,20 @@
 	onscrollcapture={extraCursors.length > 0 ? () => paintCursors() : undefined}
 />
 <svelte:window
-	onpointerdowncapture={() => (checklistPointerId = null)}
-	onpointercancelcapture={cancelPointer}
+	onpointerdowncapture={(event) => {
+		checklistPointerId = null;
+		if (event.isPrimary && event.button === 0 && !event.ctrlKey) {
+			press = { id: event.pointerId, pendingBlur: false };
+		}
+	}}
+	onpointerupcapture={endPress}
+	onpointercancelcapture={(event) => {
+		endPress(event);
+		cancelPointer(event);
+	}}
+	oncontextmenucapture={() => endPress()}
+	ondragendcapture={() => endPress()}
+	onblur={() => endPress()}
 	onpointerup={(event) => {
 		finishPointer(event);
 		releasePointerGesture(event);

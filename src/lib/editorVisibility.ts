@@ -78,9 +78,22 @@ export function scrollTopForReveal(
 	return scrollTop;
 }
 
+function revealTarget(field: HTMLElement): VerticalRect {
+	if (field instanceof HTMLTextAreaElement) return textareaCaretRect(field);
+	const editor = field.closest('[data-body-editor]');
+	const selection = editor === document.activeElement ? window.getSelection() : null;
+	if (selection?.focusNode && editor?.contains(selection.focusNode)) {
+		const caret = document.createRange();
+		caret.setStart(selection.focusNode, selection.focusOffset);
+		caret.collapse(true);
+		const rect = caret.getBoundingClientRect?.();
+		if (rect?.height > 0) return rect;
+	}
+	return field.getBoundingClientRect();
+}
+
 export function revealEditorField(scroller: HTMLElement, field: HTMLElement, padding = 12): void {
-	const target =
-		field instanceof HTMLTextAreaElement ? textareaCaretRect(field) : field.getBoundingClientRect();
+	const target = revealTarget(field);
 	const viewport = scroller.getBoundingClientRect();
 	if (viewport.bottom <= viewport.top) return;
 	scroller.scrollTop = scrollTopForReveal(scroller.scrollTop, target, viewport, padding);

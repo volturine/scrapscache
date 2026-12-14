@@ -201,7 +201,6 @@ describe('sync version mismatch while an editor is open', () => {
 		expect(reload).not.toHaveBeenCalled();
 		await closeEditor();
 		expect(storedNote().body).toBe('Body!');
-		expect(notesStore.flushNote).toHaveBeenCalledWith('note-1');
 	});
 
 	it('keeps a dirty canvas open through mismatch and lets it save', async () => {

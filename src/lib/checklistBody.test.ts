@@ -194,6 +194,15 @@ describe('plain-text segment indent', () => {
 describe('checklist toggle propagation', () => {
 	const body = ['[ ] parent', '  [ ] a', '  [ ] b', '[ ] other'].join('\n');
 
+	it.each(['', '# Work', 'paragraph'])('stops propagation in both directions at %j', (gap) => {
+		const separate = `[ ] parent\n${gap}\n  [ ] child`;
+		expect(toggleLineAt(separate, 0)).toBe(`[x] parent\n${gap}\n  [ ] child`);
+		expect(toggleLineAt(separate, 2)).toBe(`[ ] parent\n${gap}\n  [x] child`);
+		expect(toggleLineAt(`[x] parent\n${gap}\n  [x] child`, 2)).toBe(
+			`[x] parent\n${gap}\n  [ ] child`
+		);
+	});
+
 	it('completes all sub-tasks when the main task is completed', () => {
 		expect(toggleLineAt(body, 0)).toBe(
 			['[x] parent', '  [x] a', '  [x] b', '[ ] other'].join('\n')

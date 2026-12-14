@@ -1,0 +1,442 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { composer, composerPrompt, createNote, editor, noteCard, openEmptyApp } from './app';
+
+async function draft(page: Page) {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const title = composer(page).getByPlaceholder('Title', { exact: true });
+	await expect(title).toBeFocused();
+	await title.fill('Writing');
+	await title.press('Enter');
+	const body = composer(page).locator('[data-body-editor]');
+	await expect(body).toBeFocused();
+	return body;
+}
+
+async function paste(target: Locator, text: string) {
+	await target.evaluate((element, source) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData('text/plain', source);
+		element.dispatchEvent(
+			new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
+		);
+	}, text);
+}
+
+test('one press on Done keeps the footer still and leaves the empty draft task out of the note', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await body.pressSequentially('[ ] milk\n');
+	await expect(body.locator('[data-task-row]')).toHaveCount(2);
+	const done = composer(page).getByRole('button', { name: 'Done' });
+	await done.hover();
+	const box = await done.boundingBox();
+	await page.mouse.down();
+	await page.evaluate(() => new Promise(requestAnimationFrame));
+	expect((await done.boundingBox())!.y).toBeCloseTo(box!.y, 0);
+	await page.mouse.up();
+	await expect(body).toBeHidden();
+	await noteCard(page, 'Writing').click();
+	await expect(editor(page).locator('[data-line-text]')).toHaveText(['milk']);
+});
+
+for (const position of ['middle', 'last']) {
+	test(`Enter replaces a fully selected ${position} row without joining its neighbours`, async ({
+		page
+	}) => {
+		const body = await draft(page);
+		const tail = position === 'middle' ? ['Below'] : [];
+		await paste(body, ['Keep', 'Remove', ...tail].join('\n'));
+		if (tail.length) {
+			await page.keyboard.press('ArrowUp');
+			await page.keyboard.press('End');
+		}
+		await page.keyboard.press('Shift+Home');
+		await page.keyboard.press('Enter');
+		await page.keyboard.type('Next');
+		await expect(body.locator('[data-line-text]')).toHaveText(['Keep', '\u200b', 'Next', ...tail]);
+	});
+}
+
+test('Backspace over just the selected newline joins the paragraphs at the caret', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, 'one\ntwo');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Shift+ArrowLeft');
+	await page.keyboard.press('Backspace');
+	await page.keyboard.type('!');
+	await expect(body.locator('[data-line-text]')).toHaveText(['one!two']);
+});
+
+test('Delete above a completed task preserves its checkbox and state', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '\n[x] Paid');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('Delete');
+	await expect(body.locator('[data-line-text]')).toHaveText(['Paid']);
+	await expect(body.getByRole('checkbox')).toBeChecked();
+});
+
+for (const key of ['Backspace', 'Delete', 'x']) {
+	test(`${key} over the selected break above a completed task keeps its checkmark`, async ({
+		page
+	}) => {
+		const body = await draft(page);
+		await paste(body, '\n[x] Paid');
+		await page.keyboard.press('Home');
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect
+			.poll(() =>
+				page.evaluate(() => {
+					const node = window.getSelection()?.focusNode;
+					const element = node instanceof Element ? node : node?.parentElement;
+					return element?.closest('[data-editor-line]')?.getAttribute('data-editor-line');
+				})
+			)
+			.toBe('0');
+		await page.keyboard.press(key);
+		await expect(body.locator('[data-line-text]')).toHaveText([key === 'x' ? 'xPaid' : 'Paid']);
+		await expect(body.getByRole('checkbox')).toBeChecked();
+	});
+}
+
+test('a heading and blank row end the preceding checklist', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '[ ] Tickets\n\n## Work\n[ ] Invoice');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Tab');
+	await expect(body.getByRole('checkbox', { name: 'Toggle item' })).toHaveCount(2);
+	await body.getByRole('checkbox').first().click();
+	await expect(body.getByRole('checkbox').last()).not.toBeChecked();
+});
+
+for (const prefix of ['[x] ', '- ']) {
+	test(`Backspace at the first ${prefix}item removes only its formatting`, async ({ page }) => {
+		const body = await draft(page);
+		await paste(body, prefix + 'Milk');
+		await page.keyboard.press('Home');
+		await page.keyboard.press('Backspace');
+		await page.keyboard.type('Oat ');
+		await expect(body.locator('[data-task-row], [data-bullet-row]')).toHaveCount(0);
+		await expect(body.locator('[data-line-text]')).toHaveText(['Oat Milk']);
+	});
+}
+
+test('typing after paste has its own undo step', async ({ page }) => {
+	const body = await draft(page);
+	await page.keyboard.type('a');
+	await paste(body, 'b');
+	await page.keyboard.type('c');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(body.locator('[data-line-text]')).toHaveText('ab');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(body.locator('[data-line-text]')).toHaveText('a');
+});
+
+test('a no-op outdent, blocked Delete and cancelled composition all preserve redo', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, 'one');
+	await page.keyboard.type('more');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(body.locator('[data-line-text]')).toHaveText('one');
+	await page.keyboard.press('Shift+Tab');
+	await page.keyboard.press('Delete');
+	await body.dispatchEvent('compositionstart');
+	await body.dispatchEvent('compositionend');
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(body.locator('[data-line-text]')).toHaveText('onemore');
+});
+
+test('Tab reaches the composer footer and Shift+Tab leaves the first row only after outdenting', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, '  one');
+	await page.keyboard.press('Tab');
+	await expect(composer(page).getByRole('button', { name: 'Attach', exact: true })).toBeFocused();
+	await expect(body.locator('[data-line-text]')).toHaveJSProperty('textContent', '  one');
+	await body.click();
+	await page.keyboard.press('End');
+	// Home first reaches the text, then column zero.
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Shift+Tab');
+	await expect(body).toBeFocused();
+	await expect(body.locator('[data-line-text]')).toHaveJSProperty('textContent', 'one');
+	await page.keyboard.press('Shift+Tab');
+	await expect(composer(page).getByPlaceholder('Title', { exact: true })).toBeFocused();
+	await expect(body.locator('[data-line-text]')).toHaveText('one');
+});
+
+test('Tab skips checklist controls, removes the deepest draft and focuses Attach', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Checklist', '[ ] Parent');
+	await noteCard(page, 'Checklist').click();
+	const sheet = editor(page);
+	const body = sheet.locator('[data-body-editor]');
+	const rows = body.locator('[data-task-row]');
+	await rows.first().locator('[data-line-text]').click();
+	await page.keyboard.press('End');
+	await page.keyboard.press('Enter');
+	await expect(rows).toHaveCount(2);
+	await page.keyboard.press('Tab');
+	await expect(body).toBeFocused();
+	await expect(body.getByRole('button', { name: 'Make top-level task' })).toBeVisible();
+	await page.keyboard.press('Tab');
+	await expect(sheet.getByRole('button', { name: 'Attach', exact: true })).toBeFocused();
+	await expect(rows).toHaveCount(1);
+	await expect(body.locator('[data-line-text]')).toHaveText(['Parent']);
+	await rows.first().locator('[data-line-text]').click();
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Shift+Tab');
+	await expect(sheet.locator('[data-note-title]')).toBeFocused();
+});
+
+test('fenced list source survives paste, reopen, another edit and close', async ({ page }) => {
+	const body = await draft(page);
+	const source = ['```text', '- [ ] x', '* a', '+ b', '```', 'after'];
+	await paste(body, source.join('\n'));
+	await expect(body.locator('[data-task-row], [data-bullet-row]')).toHaveCount(0);
+	await composer(page).getByRole('button', { name: 'Done' }).click();
+	for (const suffix of ['', '!']) {
+		await noteCard(page, 'Writing').click();
+		const sheet = editor(page);
+		await expect(sheet.locator('[data-task-row], [data-bullet-row]')).toHaveCount(0);
+		await expect(sheet.locator('[data-line-text]')).toHaveText([
+			...source.slice(0, -1),
+			'after' + suffix
+		]);
+		if (!suffix) {
+			await sheet.getByText('after', { exact: true }).click();
+			await page.keyboard.press('End');
+			await page.keyboard.type('!');
+		}
+		await sheet.getByRole('button', { name: 'Close note' }).click();
+		await expect(sheet).toBeHidden();
+	}
+});
+
+test('leaving an unfinished tilde fence inserts the matching closer and a paragraph', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, '~~~~js\ncode');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.keyboard.type('plain');
+	await expect(body.locator('[data-line-text]')).toHaveText(['~~~~js', 'code', '~~~~', 'plain']);
+	await expect(body.locator('[data-markdown-code-line]')).toHaveCount(1);
+});
+
+test('a native emoji in an empty row keeps the following caret and a real zero-width space', async ({
+	page
+}) => {
+	const body = await draft(page);
+	await paste(body, 'A\u200bB');
+	await page.keyboard.type('X');
+	await page.keyboard.press('Enter');
+	await body.evaluate((host) => {
+		const text = host.querySelectorAll('[data-line-text]')[1].firstChild!;
+		text.textContent = '😊' + text.textContent;
+		window.getSelection()!.collapse(text, 2);
+		host.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+	});
+	await page.keyboard.type('!');
+	await expect(body.locator('[data-line-text]').first()).toHaveJSProperty(
+		'textContent',
+		'A\u200bBX'
+	);
+	await expect(body.locator('[data-line-text]').last()).toHaveJSProperty('textContent', '😊!');
+});
+
+test('a title redo restores focus and the insertion point in the title', async ({ page }) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Trip');
+	await noteCard(page, 'Trip').click();
+	const title = editor(page).locator('[data-note-title]');
+	await title.focus();
+	await title.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(0, 0));
+	await page.keyboard.type('A');
+	await expect(title).toHaveValue('ATrip');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(title).toHaveValue('Trip');
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(title).toBeFocused();
+	await page.keyboard.type(' ');
+	await expect(title).toHaveValue('A Trip');
+});
+
+test('pasting a heading into an empty note undoes both title and body together', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Temp');
+	await noteCard(page, 'Temp').click();
+	const sheet = editor(page);
+	const title = sheet.locator('[data-note-title]');
+	const body = sheet.locator('[data-body-editor]');
+	await title.focus();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.press('Backspace');
+	await expect(title).toHaveValue('');
+	await body.click();
+	await paste(body, '# Trip\nPacking list');
+	await expect(title).toHaveValue('Trip');
+	await expect(body.locator('[data-line-text]')).toHaveText(['Packing list']);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(title).toHaveValue('');
+	await expect(body.locator('[data-line-text]')).toHaveText(['\u200b']);
+	await page.keyboard.press('ControlOrMeta+Shift+z');
+	await expect(title).toHaveValue('Trip');
+	await expect(body.locator('[data-line-text]')).toHaveText(['Packing list']);
+});
+
+test('undoing body typing keeps the preceding title edit', async ({ page }) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Temp');
+	await noteCard(page, 'Temp').click();
+	const title = editor(page).locator('[data-note-title]');
+	const body = editor(page).locator('[data-body-editor]');
+	await title.focus();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('Trip');
+	await body.click();
+	await page.keyboard.type('Packing');
+	await expect(body.locator('[data-line-text]')).toHaveText('Packing');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(title).toHaveValue('Trip');
+	await expect(body.locator('[data-line-text]')).toHaveText(['\u200b']);
+});
+
+test('raw Markdown distinguishes syntax from content on the editor and card', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '## Heading\n**bold** _em_ ~~strike~~ `inline`\n[x] **checked** `code`');
+	for (const scope of [body, noteCard(page, 'Writing')]) {
+		const heading = scope.locator('.markdown-token-heading-2');
+		await expect(heading).toHaveCSS('font-weight', '700');
+		const plain = await heading.evaluate((el) => getComputedStyle(el.parentElement!).color);
+		const size = await heading.evaluate((el) => getComputedStyle(el.parentElement!).fontSize);
+		await expect(heading).toHaveCSS('font-size', size);
+		await expect(heading).toHaveCSS('color', plain);
+		const strong = scope.locator('.markdown-token-strong');
+		await expect(strong.first()).toHaveCSS('font-weight', '700');
+		await expect(strong.first()).toHaveCSS('color', plain);
+		await expect(scope.locator('.markdown-token-emphasis')).toHaveCSS('font-style', 'italic');
+		await expect(scope.locator('.markdown-token-emphasis')).toHaveCSS('color', plain);
+		await expect(scope.locator('.markdown-token-strikethrough')).toHaveCSS(
+			'text-decoration-line',
+			'line-through'
+		);
+		await expect(scope.locator('.markdown-token-strikethrough')).toHaveCSS('color', plain);
+		const muted = await scope
+			.locator('.markdown-token-marker')
+			.first()
+			.evaluate((el) => getComputedStyle(el).color);
+		expect(muted).not.toBe(plain);
+		const code = scope.locator('.markdown-token-code');
+		const codeColor = await code.first().evaluate((el) => getComputedStyle(el).color);
+		expect(codeColor).not.toBe(plain);
+		expect(codeColor).not.toBe(muted);
+		await expect(strong.last()).toHaveCSS('color', muted);
+		await expect(code.last()).toHaveCSS('color', muted);
+		if (scope === body) await composer(page).getByRole('button', { name: 'Done' }).click();
+	}
+});
+
+test('Replace All skips the entire photo marker, including its name', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '![photo.jpg](photo:photo)\nphoto');
+	await page.keyboard.press('ControlOrMeta+f');
+	const find = composer(page).getByRole('search', { name: 'Find in note' });
+	await find.getByRole('textbox', { name: 'Find', exact: true }).fill('photo');
+	await expect(find.locator('[data-editor-find-count]')).toHaveText('1 of 1');
+	await find.getByRole('button', { name: 'Show replace' }).click();
+	await find.getByRole('textbox', { name: 'Replace', exact: true }).fill('image]');
+	await find.getByRole('button', { name: 'Replace all' }).click();
+	await expect(body.locator('[data-line-text]').first()).toHaveJSProperty(
+		'textContent',
+		'![photo.jpg](photo:photo)'
+	);
+	await expect(body.locator('[data-line-text]').last()).toHaveText('image]');
+});
+
+test('pasting a pipe and a line break into a header keeps the table intact', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '| A | B |\n|---|---|\n| X | Y |');
+	const header = body.locator('[data-markdown-table-cell]').first();
+	await header.click();
+	await page.keyboard.press('Home');
+	await paste(body, 'east | west\nnorth ');
+	await expect(header).toHaveJSProperty('textContent', 'east \\| west north A');
+	await expect(body.locator('[data-markdown-table-cell]')).toHaveCount(4);
+});
+
+test('multiple cursors cannot backspace through the pipes of emptied cells', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '|A|B|\n|-|-|\n|cat|cat|');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('ControlOrMeta+Shift+l');
+	await page.keyboard.press('Backspace');
+	await page.keyboard.press('Backspace');
+	await expect(body.locator('[data-markdown-table-cell]')).toHaveCount(4);
+	await page.keyboard.type('x');
+	await expect(body.locator('[data-markdown-table-cell]')).toHaveText(['A', 'B', 'x', 'x']);
+});
+
+test('copy keeps an empty column between selected spreadsheet cells', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, '| A | B | C |\n|---|---|---|\n| Monday | | Friday |');
+	await page.keyboard.press('Home');
+	await page.keyboard.press('Shift+End');
+	const copied = await body.evaluate((host) => {
+		const clipboardData = new DataTransfer();
+		host.dispatchEvent(
+			new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData })
+		);
+		return clipboardData.getData('text/plain');
+	});
+	expect(copied).toBe('Monday\t\tFriday');
+});
+
+test('deleteSoftLineBackward obeys the native target inside a paragraph', async ({ page }) => {
+	const body = await draft(page);
+	await paste(body, 'keep remove');
+	await body.evaluate((host) => {
+		const node = host.querySelector('[data-line-text]')!.firstChild!;
+		const event = new InputEvent('beforeinput', {
+			bubbles: true,
+			cancelable: true,
+			inputType: 'deleteSoftLineBackward'
+		});
+		Object.defineProperty(event, 'getTargetRanges', {
+			value: () => [{ startContainer: node, startOffset: 5, endContainer: node, endOffset: 11 }]
+		});
+		host.dispatchEvent(event);
+	});
+	await expect(body.locator('[data-line-text]')).toHaveJSProperty('textContent', 'keep ');
+});
+
+test('typing keeps the caret in view inside a paragraph taller than the sheet', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 700 });
+	await openEmptyApp(page);
+	await createNote(page, 'Tall');
+	await noteCard(page, 'Tall').click();
+	const body = editor(page).locator('[data-body-editor]');
+	await body.click();
+	await paste(body, 'long paragraph '.repeat(350));
+	await page.keyboard.type('x');
+	const visible = await body.evaluate((host) => {
+		const viewport = host.closest('.scrollable')!.getBoundingClientRect();
+		const caret = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+		return caret.height > 0 && caret.top >= viewport.top && caret.bottom <= viewport.bottom;
+	});
+	expect(visible).toBe(true);
+});

@@ -37,15 +37,25 @@
 	import Tooltip from './Tooltip.svelte';
 
 	const view = $derived(uiStore.view);
+	const activeLabelId = $derived(uiStore.activeLabelId);
 	/** Notes lists archived matches too while its search reaches into the archive (the In chip). */
 	const archiveInNotes = $derived(
 		view === 'notes' && uiStore.searchArchiveToo && uiStore.search.trim() !== ''
 	);
 	/** Whether a note is still where it was picked: a card's own action may have moved it on. */
-	function inPlace(note: { trashed: boolean; archived: boolean }): boolean {
+	function inPlace(note: {
+		trashed: boolean;
+		archived: boolean;
+		labels: readonly string[];
+		reminder: number | null;
+	}): boolean {
 		if (view === 'trash') return note.trashed;
 		if (note.trashed) return false;
 		if (view === 'archive') return note.archived;
+		if (view === 'label') {
+			return !note.archived && activeLabelId !== null && note.labels.includes(activeLabelId);
+		}
+		if (view === 'reminders') return !note.archived && note.reminder != null;
 		return !note.archived || archiveInNotes;
 	}
 	const notes = $derived(

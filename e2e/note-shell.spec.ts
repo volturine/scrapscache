@@ -1,0 +1,515 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { composer, composerPrompt, createNote, editor, noteCard, openEmptyApp } from './app';
+
+async function waitForAnimations(locator: Locator): Promise<void> {
+	await locator.evaluate((el) =>
+		Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished))
+	);
+}
+
+/**
+ * Emulate an overlaid software keyboard the way attachAppViewport publishes it:
+ * `keyboard-open` on <html> and `--app-keyboard-bottom` set to the keyboard height.
+ */
+async function setEmulatedKeyboard(page: Page, heightPx: number): Promise<void> {
+	await page.evaluate((height) => {
+		const root = document.documentElement;
+		if (height > 0) {
+			root.classList.add('keyboard-open');
+			root.style.setProperty('--app-keyboard-bottom', `${height}px`);
+		} else {
+			root.classList.remove('keyboard-open');
+			root.style.setProperty('--app-keyboard-bottom', '0px');
+		}
+	}, heightPx);
+}
+
+/** Measure the left edges of the title text, meta line, and first plain body line. */
+async function measureLeftEdges(sheet: Locator) {
+	return sheet.evaluate((dialog) => {
+		const title = dialog.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
+		const meta = dialog.querySelector<HTMLElement>('[data-note-meta]')!;
+		const line = dialog.querySelector<HTMLElement>('[data-body-editor] [data-line-text]')!;
+		const titleStyle = getComputedStyle(title);
+		const titleRect = title.getBoundingClientRect();
+		const metaRect = meta.getBoundingClientRect();
+		const lineRect = line.getBoundingClientRect();
+		return {
+			titleTextLeft: titleRect.left + parseFloat(titleStyle.paddingLeft),
+			titleWidth: titleRect.width,
+			metaLeft: metaRect.left,
+			bodyLeft: lineRect.left,
+			bodyWidth: lineRect.width
+		};
+	});
+}
+
+test.describe('open note shell on touch devices', () => {
+	test.use({ hasTouch: true });
+
+	test('at 393×852 with emulated keyboard the sheet is flush, hides meta, keeps text aligned, and holds #473 without keyboard', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 393, height: 852 });
+		await openEmptyApp(page);
+		await createNote(page, 'Morning notes', 'Plain line of text');
+		await noteCard(page, 'Morning notes').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		// Keyboard down: #473 holds (below 56px top bar, card-wide with side gutters, meta visible).
+		const topBar = (await page.locator('header').first().boundingBox())!;
+		expect(topBar.height).toBe(56);
+		const resting = (await sheet.boundingBox())!;
+		expect(resting.y).toBeGreaterThanOrEqual(topBar.y + topBar.height);
+		expect(resting.x).toBeGreaterThan(0);
+		expect(resting.width).toBeLessThanOrEqual(672);
+		await expect(sheet.locator('[data-note-meta]')).toBeVisible();
+
+		// One left edge at 393px wide.
+		const edgesDown = await measureLeftEdges(sheet);
+		expect(Math.abs(edgesDown.titleTextLeft - edgesDown.metaLeft)).toBeLessThanOrEqual(1);
+		expect(Math.abs(edgesDown.titleTextLeft - edgesDown.bodyLeft)).toBeLessThanOrEqual(1);
+
+		// Keyboard up (336px): flush left/right/bottom, square bottom corners, top radius kept,
+		// meta hidden, scroller ≥ 250px, and text left edge does not shift horizontally.
+		await setEmulatedKeyboard(page, 336);
+		const up = (await sheet.boundingBox())!;
+		expect(Math.abs(up.x)).toBeLessThanOrEqual(1);
+		expect(Math.abs(up.x + up.width - 393)).toBeLessThanOrEqual(1);
+		expect(Math.abs(up.y + up.height - (852 - 336))).toBeLessThanOrEqual(1);
+		expect(up.y).toBeGreaterThan(0);
+		expect(up.y).toBeLessThanOrEqual(12);
+
+		const radii = await sheet.evaluate((el) => {
+			const style = getComputedStyle(el);
+			return {
+				topLeft: parseFloat(style.borderTopLeftRadius),
+				topRight: parseFloat(style.borderTopRightRadius),
+				bottomLeft: parseFloat(style.borderBottomLeftRadius),
+				bottomRight: parseFloat(style.borderBottomRightRadius)
+			};
+		});
+		expect(radii.topLeft).toBeGreaterThan(0);
+		expect(radii.topRight).toBeGreaterThan(0);
+		expect(radii.bottomLeft).toBe(0);
+		expect(radii.bottomRight).toBe(0);
+
+		await expect(sheet.locator('[data-note-meta]')).toBeHidden();
+		const scrollerMetrics = await sheet
+			.locator('.scrollable')
+			.first()
+			.evaluate((el) => {
+				const style = getComputedStyle(el);
+				return {
+					height: el.getBoundingClientRect().height,
+					paddingLeft: parseFloat(style.paddingLeft),
+					paddingRight: parseFloat(style.paddingRight)
+				};
+			});
+		expect(scrollerMetrics.height).toBeGreaterThanOrEqual(250);
+		// Symmetric horizontal padding (no wasted 60px history-rail room when no history exists).
+		expect(
+			Math.abs(scrollerMetrics.paddingLeft - scrollerMetrics.paddingRight)
+		).toBeLessThanOrEqual(1);
+
+		const edgesUp = await sheet.evaluate((dialog) => {
+			const title = dialog.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
+			const line = dialog.querySelector<HTMLElement>('[data-body-editor] [data-line-text]')!;
+			const titleStyle = getComputedStyle(title);
+			return {
+				titleTextLeft: title.getBoundingClientRect().left + parseFloat(titleStyle.paddingLeft),
+				bodyLeft: line.getBoundingClientRect().left
+			};
+		});
+		expect(Math.abs(edgesUp.titleTextLeft - edgesDown.titleTextLeft)).toBeLessThanOrEqual(1);
+		expect(Math.abs(edgesUp.bodyLeft - edgesDown.bodyLeft)).toBeLessThanOrEqual(1);
+
+		await setEmulatedKeyboard(page, 0);
+		await expect(sheet.locator('[data-note-meta]')).toBeVisible();
+	});
+
+	for (const target of [
+		{
+			name: 'iPhone 15 portrait (393×659, 336px keyboard)',
+			width: 393,
+			height: 659,
+			keyboard: 336,
+			minScroller: 250,
+			footerHidden: false
+		},
+		{
+			name: 'iPhone SE portrait (320×568, 336px keyboard)',
+			width: 320,
+			height: 568,
+			keyboard: 336,
+			minScroller: 160,
+			footerHidden: true
+		},
+		{
+			name: 'iPhone 15 landscape (734×343, 190px keyboard)',
+			width: 734,
+			height: 343,
+			keyboard: 190,
+			minScroller: 95,
+			footerHidden: true
+		}
+	]) {
+		test(`keyboard-up text room meets target on ${target.name}`, async ({ page }) => {
+			await page.setViewportSize({ width: target.width, height: target.height });
+			await openEmptyApp(page);
+			await createNote(page, 'Draft', 'Line one\nLine two');
+			await noteCard(page, 'Draft').click();
+			const sheet = editor(page);
+			await expect(sheet).toBeVisible();
+			await waitForAnimations(sheet);
+
+			await setEmulatedKeyboard(page, target.keyboard);
+			const box = (await sheet.boundingBox())!;
+			expect(Math.abs(box.x)).toBeLessThanOrEqual(1);
+			expect(Math.abs(box.x + box.width - target.width)).toBeLessThanOrEqual(1);
+			expect(Math.abs(box.y + box.height - (target.height - target.keyboard))).toBeLessThanOrEqual(
+				1
+			);
+			await expect(sheet.locator('[data-note-meta]')).toBeHidden();
+			await expect(sheet.getByRole('button', { name: 'Hide keyboard' })).toBeVisible();
+
+			const footer = sheet.locator('footer');
+			if (target.footerHidden) {
+				await expect(footer).toBeHidden();
+			} else {
+				await expect(footer).toBeVisible();
+			}
+
+			const scrollerHeight = await sheet
+				.locator('.scrollable')
+				.first()
+				.evaluate((el) => el.getBoundingClientRect().height);
+			expect(scrollerHeight).toBeGreaterThanOrEqual(target.minScroller);
+
+			// Dismissing the keyboard brings the footer back.
+			await setEmulatedKeyboard(page, 0);
+			await expect(footer).toBeVisible();
+		});
+	}
+
+	for (const tablet of [
+		{ name: 'iPad mini portrait', width: 768, height: 1024, keyboard: 320, metaHidden: false },
+		{ name: 'iPad Pro landscape', width: 1366, height: 1024, keyboard: 420, metaHidden: false },
+		{ name: 'iPad mini landscape (F6)', width: 1133, height: 744, keyboard: 400, metaHidden: true }
+	]) {
+		test(`${tablet.name} keeps a centred card-wide sheet above the keyboard`, async ({ page }) => {
+			await page.setViewportSize({ width: tablet.width, height: tablet.height });
+			await openEmptyApp(page);
+			await createNote(page, 'Tablet note', 'Body text');
+			await noteCard(page, 'Tablet note').click();
+			const sheet = editor(page);
+			await expect(sheet).toBeVisible();
+			await waitForAnimations(sheet);
+
+			await setEmulatedKeyboard(page, tablet.keyboard);
+			const box = (await sheet.boundingBox())!;
+			expect(box.x).toBeGreaterThan(0);
+			expect(box.width).toBeLessThanOrEqual(672);
+			const rightGap = tablet.width - (box.x + box.width);
+			expect(Math.abs(box.x - rightGap)).toBeLessThanOrEqual(2);
+			expect(box.y + box.height).toBeLessThanOrEqual(tablet.height - tablet.keyboard + 1);
+			await expect(sheet.locator('footer')).toBeVisible();
+			if (tablet.metaHidden) {
+				await expect(sheet.locator('[data-note-meta]')).toBeHidden();
+			} else {
+				await expect(sheet.locator('[data-note-meta]')).toBeVisible();
+			}
+		});
+	}
+
+	test('F20: Android resizing keyboard keeps html.keyboard-open and phone tabs hidden when moving focus between fields', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 412, height: 915 });
+		await openEmptyApp(page);
+		await composerPrompt(page).click();
+		const bar = composer(page);
+		const titleBox = bar.getByPlaceholder('Title', { exact: true });
+		await expect(titleBox).toBeFocused();
+
+		// Shrink the viewport by 320 px (Chrome Android interactive-widget=resizes-content).
+		await page.setViewportSize({ width: 412, height: 595 });
+		await expect(page.locator('html')).toHaveClass(/keyboard-open/);
+		await expect(page.locator('[data-phone-tabs]')).toBeHidden();
+
+		// Move focus from title to body while the resized keyboard is up.
+		const body = bar.getByRole('textbox', { name: 'Note body' });
+		await body.tap();
+		await expect(body).toBeFocused();
+		await expect(page.locator('html')).toHaveClass(/keyboard-open/);
+		await expect(page.locator('[data-phone-tabs]')).toBeHidden();
+	});
+
+	test('touch targets do not overlap between Archive and Delete and previewToggle expands to 44px', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 393, height: 852 });
+		await openEmptyApp(page);
+		await createNote(page, 'Links', 'See https://example.com/one');
+		await noteCard(page, 'Links').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		const hitBoxes = await sheet.evaluate((dialog) => {
+			const rectWithBefore = (el: HTMLElement) => {
+				const r = el.getBoundingClientRect();
+				const before = getComputedStyle(el, '::before');
+				const left = parseFloat(before.left) || 0;
+				const right = parseFloat(before.right) || 0;
+				const top = parseFloat(before.top) || 0;
+				const bottom = parseFloat(before.bottom) || 0;
+				return {
+					left: r.left + left,
+					right: r.right - right,
+					width: r.width - left - right,
+					height: r.height - top - bottom
+				};
+			};
+			const archive = dialog.querySelector<HTMLElement>('footer button[aria-label="Archive"]')!;
+			const del = dialog.querySelector<HTMLElement>('footer button[aria-label="Delete note"]')!;
+			const toggle = dialog.querySelector<HTMLElement>(
+				'[data-preview-dock] button[aria-label="Show previews"]'
+			)!;
+			return {
+				archive: rectWithBefore(archive),
+				del: rectWithBefore(del),
+				toggle: rectWithBefore(toggle)
+			};
+		});
+
+		expect(hitBoxes.archive.right).toBeLessThanOrEqual(hitBoxes.del.left + 0.5);
+		expect(hitBoxes.toggle.height).toBeGreaterThanOrEqual(43.5);
+		expect(hitBoxes.toggle.width).toBeGreaterThanOrEqual(43.5);
+	});
+
+	test('preview panel stays inside the sheet below header on a short keyboard-up sheet and scrolls', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 393, height: 659 });
+		await openEmptyApp(page);
+		await createNote(
+			page,
+			'Many links',
+			[
+				'https://example.com/1',
+				'https://example.com/2',
+				'https://example.com/3',
+				'https://example.com/4',
+				'https://example.com/5',
+				'https://example.com/6',
+				'https://example.com/7',
+				'https://example.com/8'
+			].join('\n')
+		);
+		await noteCard(page, 'Many links').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		await setEmulatedKeyboard(page, 336);
+		await sheet.getByRole('button', { name: 'Show previews' }).tap();
+		const panel = sheet.locator('[data-preview-panel]');
+		await expect(panel).toBeVisible();
+		await waitForAnimations(panel);
+
+		const layout = await sheet.evaluate((dialog) => {
+			const header = dialog.querySelector(':scope > header')!.getBoundingClientRect();
+			const panelRect = dialog.querySelector('[data-preview-panel]')!.getBoundingClientRect();
+			const list = dialog.querySelector('[data-preview-panel] ul')!;
+			return {
+				headerBottom: header.bottom,
+				panelTop: panelRect.top,
+				scrollHeight: list.scrollHeight,
+				clientHeight: list.clientHeight
+			};
+		});
+		expect(layout.panelTop).toBeGreaterThanOrEqual(layout.headerBottom - 1);
+		expect(layout.scrollHeight).toBeGreaterThan(layout.clientHeight);
+	});
+
+	test('closing LabelMenu after focusing its search input with keyboard up restores note focus', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 393, height: 852 });
+		await openEmptyApp(page);
+		await createNote(page, 'Tagged note', 'Writing here');
+		await noteCard(page, 'Tagged note').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		const body = sheet.getByRole('textbox', { name: 'Note body' });
+		await body.focus();
+		await expect(body).toBeFocused();
+		await setEmulatedKeyboard(page, 336);
+
+		await sheet.getByRole('button', { name: 'Labels' }).tap();
+		const search = page.getByRole('textbox', { name: 'Search labels' });
+		await expect(search).toBeVisible();
+		await search.tap();
+		await expect(search).toBeFocused();
+		await page.getByRole('button', { name: 'Done' }).tap();
+		await expect(search).toBeHidden();
+		await expect(body).toBeFocused();
+	});
+});
+
+test.describe('open note shell on desktop', () => {
+	test('at 1440×900 expanded, content column is ≤ 46rem and centred with one left edge while header/footer stay full width', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await openEmptyApp(page);
+		await createNote(
+			page,
+			'Release checklist',
+			'Ship on Thursday after the review so every line aligns on one left edge.'
+		);
+		await noteCard(page, 'Release checklist').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		// Also verify one left edge in non-expanded card mode.
+		const cardEdges = await measureLeftEdges(sheet);
+		expect(Math.abs(cardEdges.titleTextLeft - cardEdges.metaLeft)).toBeLessThanOrEqual(1);
+		expect(Math.abs(cardEdges.titleTextLeft - cardEdges.bodyLeft)).toBeLessThanOrEqual(1);
+
+		await sheet.getByRole('button', { name: 'Expand note' }).click();
+		await expect(page.locator('html')).toHaveClass(/editor-expanded/);
+
+		const expandedEdges = await measureLeftEdges(sheet);
+		expect(Math.abs(expandedEdges.titleTextLeft - expandedEdges.metaLeft)).toBeLessThanOrEqual(1);
+		expect(Math.abs(expandedEdges.titleTextLeft - expandedEdges.bodyLeft)).toBeLessThanOrEqual(1);
+		// 46rem = 736px at 16px root font-size.
+		expect(expandedEdges.titleWidth).toBeLessThanOrEqual(736.5);
+		expect(expandedEdges.bodyWidth).toBeLessThanOrEqual(736.5);
+		const rightGap = 1440 - (expandedEdges.bodyLeft + expandedEdges.bodyWidth);
+		expect(Math.abs(expandedEdges.bodyLeft - rightGap)).toBeLessThanOrEqual(2);
+
+		const chrome = await sheet.evaluate((dialog) => ({
+			headerWidth: dialog.querySelector(':scope > header')!.getBoundingClientRect().width,
+			footerWidth: dialog.querySelector(':scope > footer')!.getBoundingClientRect().width
+		}));
+		expect(Math.abs(chrome.headerWidth - 1440)).toBeLessThanOrEqual(1);
+		expect(Math.abs(chrome.footerWidth - 1440)).toBeLessThanOrEqual(1);
+	});
+
+	test('long wrapped title re-measures when expanding and shrinking the sheet', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await openEmptyApp(page);
+		const longTitle =
+			'A very long weekly planning title that wraps cleanly across several lines when the note sheet shrinks back down';
+		await createNote(page, longTitle, 'Body line');
+		await noteCard(page, longTitle).click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		await sheet.getByRole('button', { name: 'Expand note' }).click();
+		await expect(page.locator('html')).toHaveClass(/editor-expanded/);
+		await sheet.getByRole('button', { name: 'Shrink note' }).click();
+		await expect(page.locator('html')).not.toHaveClass(/editor-expanded/);
+
+		await expect
+			.poll(() =>
+				sheet.locator('[data-note-title]').evaluate((el: HTMLTextAreaElement) => ({
+					overflow: el.scrollHeight - el.clientHeight
+				}))
+			)
+			.toEqual({ overflow: 0 });
+	});
+
+	test('footer buttons have no duplicate native title tooltips, attachError is a dismissible alert, and ColorPalette closes on active swatch tap', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await openEmptyApp(page);
+		await createNote(page, 'Palette check', 'See https://example.com');
+		await noteCard(page, 'Palette check').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		const titleCount = await sheet.evaluate(
+			(dialog) =>
+				dialog.querySelectorAll('footer [title], [data-preview-dock] button[title]').length
+		);
+		expect(titleCount).toBe(0);
+
+		// Oversized file triggers an accessible, dismissible alert.
+		const chooser = page.waitForEvent('filechooser');
+		await sheet.getByRole('button', { name: 'Attach', exact: true }).click();
+		await (
+			await chooser
+		).setFiles([
+			{
+				name: 'huge.bin',
+				mimeType: 'application/octet-stream',
+				buffer: Buffer.alloc(9 * 1024 * 1024)
+			}
+		]);
+		const alert = sheet.getByRole('alert');
+		await expect(alert).toBeVisible();
+		await expect(alert).toContainText('huge.bin');
+		await sheet.getByRole('button', { name: 'Dismiss error' }).click();
+		await expect(alert).toHaveCount(0);
+
+		// Tapping the active swatch keeps the color and closes the palette.
+		await sheet.getByRole('button', { name: 'Color' }).click();
+		const activeSwatch = page.getByRole('radio', { name: 'Set color default' });
+		await expect(activeSwatch).toBeVisible();
+		await activeSwatch.click();
+		await expect(activeSwatch).toBeHidden();
+	});
+
+	test('opening motion runs once without replaying on expand/shrink and is off under reduced motion', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 });
+		await openEmptyApp(page);
+		await createNote(page, 'Motion note', 'Check motion');
+		await noteCard(page, 'Motion note').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+
+		const normalNames = await page.evaluate(() => ({
+			overlay: getComputedStyle(document.querySelector('[data-editor-overlay]')!).animationName,
+			sheet: getComputedStyle(document.querySelector('[role="dialog"][aria-label="Note editor"]')!)
+				.animationName
+		}));
+		expect(normalNames).toEqual({ overlay: 'fadeIn', sheet: 'swapIn' });
+		await waitForAnimations(sheet);
+
+		// Expanding and shrinking must not replay the opening animation.
+		await sheet.getByRole('button', { name: 'Expand note' }).click();
+		await expect(page.locator('html')).toHaveClass(/editor-expanded/);
+		const runningOnExpand = await sheet.evaluate(
+			(el) => el.getAnimations().filter((a) => a.playState === 'running').length
+		);
+		expect(runningOnExpand).toBe(0);
+		await sheet.getByRole('button', { name: 'Close note' }).click();
+		await expect(sheet).toBeHidden();
+
+		// With reduced motion emulated there is no animation on the sheet or overlay.
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await noteCard(page, 'Motion note').click();
+		await expect(sheet).toBeVisible();
+		const reducedNames = await page.evaluate(() => ({
+			overlay: getComputedStyle(document.querySelector('[data-editor-overlay]')!).animationName,
+			sheet: getComputedStyle(document.querySelector('[role="dialog"][aria-label="Note editor"]')!)
+				.animationName
+		}));
+		expect(reducedNames).toEqual({ overlay: 'none', sheet: 'none' });
+	});
+});

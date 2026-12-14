@@ -6,7 +6,11 @@ import { reminderStore } from '#lib/stores/reminders.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import Layout from './+layout.svelte';
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+	goto: vi.fn(),
+	afterNavigate: vi.fn(),
+	beforeNavigate: vi.fn()
+}));
 vi.mock('$app/state', () => ({
 	page: { url: new URL('https://scrapscache.com/'), state: {}, params: {}, route: { id: '/' } }
 }));

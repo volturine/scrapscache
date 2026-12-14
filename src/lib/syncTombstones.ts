@@ -2,6 +2,8 @@
 // permanent delete wins until cleared. Every write here goes on top of what is
 // stored at that moment, for whichever workspace it names.
 import { deleteLabelRecordingIt, getSyncState, mergeWorkspaceState } from '#lib/db/idb.js';
+import { fieldTime, NOTE_FIELDS, type Note } from '#lib/model/index.js';
+import { recordKey } from '#lib/syncRecords.js';
 
 export const NOTE_IDB = 'scrapscache-idb-note-tombstones';
 export const LABEL_IDB = 'scrapscache-idb-label-tombstones';
@@ -35,12 +37,41 @@ export function newestTombstones(held: Tombstones, other: Tombstones): Tombstone
 export async function addTombstones(
 	pid: string,
 	added: Tombstones,
-	syncOutboxKeys: Iterable<string> = []
+	uploads: readonly string[] | { expected: ReadonlyMap<string, Note> } = []
 ): Promise<Tombstones> {
-	const state = await mergeWorkspaceState(pid, [NOTE_IDB], (current) => ({
-		value: { [NOTE_IDB]: newestTombstones(sanitizeTombstones(current[NOTE_IDB]), added) },
-		outboxKeys: syncOutboxKeys
-	}));
+	const expected = 'expected' in uploads ? uploads.expected : undefined;
+	const state = await mergeWorkspaceState(
+		pid,
+		[NOTE_IDB],
+		(current, notes) => {
+			const accepted = Object.fromEntries(
+				Object.entries(added).filter(([id]) => {
+					const stored = notes.get(id);
+					if (!stored) return true;
+					const selected = expected?.get(id);
+					return (
+						selected &&
+						selected.trashed === stored.trashed &&
+						selected.trashedAt === stored.trashedAt &&
+						selected.body === stored.body &&
+						NOTE_FIELDS.every(
+							(field) =>
+								fieldTime(selected, field) === fieldTime(stored, field) &&
+								selected.fieldWriters?.[field] === stored.fieldWriters?.[field]
+						)
+					);
+				})
+			);
+			return {
+				value: { [NOTE_IDB]: newestTombstones(sanitizeTombstones(current[NOTE_IDB]), accepted) },
+				outboxKeys:
+					'expected' in uploads
+						? Object.keys(accepted).map((id) => recordKey('note-tombstone', id))
+						: uploads
+			};
+		},
+		expected ? Object.keys(added) : []
+	);
 	return state[NOTE_IDB];
 }
 

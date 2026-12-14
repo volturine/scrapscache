@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { isKeyboardField } from '#lib/appViewport.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { composing } from '#lib/imeEnter.js';
 	import { labelMenuStyles as styles, popover } from '$panda/styles';
@@ -19,6 +21,41 @@
 
 	let query = $state('');
 	let queryInput = $state<HTMLInputElement | null>(null);
+	let root = $state<HTMLDivElement | null>(null);
+
+	// When opened over an active note with the software keyboard up, NoteEditor disables
+	// AppDialog's restoreFocus so toggling labels keeps the keyboard open. If the user
+	// focuses this menu's search input, closing would drop focus to body and collapse the
+	// keyboard unless we hand focus straight back to the note field.
+	const activeAtOpen = typeof document !== 'undefined' ? document.activeElement : null;
+	const returnField =
+		typeof document !== 'undefined' &&
+		document.documentElement.classList.contains('keyboard-open') &&
+		activeAtOpen instanceof HTMLElement &&
+		isKeyboardField(activeAtOpen) &&
+		activeAtOpen.closest('[role="dialog"][aria-label="Note editor"]') !== null
+			? activeAtOpen
+			: null;
+	let menuTookFocus = false;
+
+	function restoreEditorFocus() {
+		if (!menuTookFocus || !returnField || !returnField.isConnected) return;
+		const active = document.activeElement;
+		if (
+			active === returnField ||
+			(active instanceof HTMLElement && active !== document.body && !root?.contains(active))
+		) {
+			return;
+		}
+		returnField.focus({ preventScroll: true });
+	}
+
+	function handleClose() {
+		restoreEditorFocus();
+		onClose();
+	}
+
+	onDestroy(restoreEditorFocus);
 
 	const note = $derived(notesStore.notes.find((n) => n.id === noteId));
 	const trimmed = $derived(query.trim());
@@ -89,7 +126,9 @@
 </script>
 
 <div
+	bind:this={root}
 	{@attach pressOnTouchRelease}
+	onfocusin={() => (menuTookFocus = true)}
 	class={`${popover} ${vstack({ p: 'sm', w: 'min(20rem, calc(var(--app-frame-width) - 2rem))', gap: '0', alignItems: 'stretch' })}`}
 >
 	<div
@@ -102,7 +141,7 @@
 		})}
 	>
 		<span class={styles.heading}> Labels </span>
-		<button type="button" onclick={onClose} class={button({ variant: 'ghost', size: 'xs' })}>
+		<button type="button" onclick={handleClose} class={button({ variant: 'ghost', size: 'xs' })}>
 			Done
 		</button>
 	</div>

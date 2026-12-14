@@ -81,7 +81,9 @@
 	);
 	const expanded = $derived(pinned);
 	const hoveredCard = $derived(hoveredRow === null || expanded ? null : (rows[hoveredRow] ?? null));
-	const visible = $derived(versions.length > 0 || !!error);
+	export function hasHistory(): boolean {
+		return versions.length > 0 || !!error;
+	}
 	const tickWidths = $derived(
 		rows.map(({ change }) => (change ? 6 + Math.min(4, change.added + change.removed) * 3 : 12))
 	);
@@ -148,14 +150,27 @@
 		await tick();
 		const rows = rowButtons();
 		(rows[activeRow] ?? rows[0])?.focus({ preventScroll: true });
-		rows[activeRow]?.scrollIntoView({ block: 'nearest' });
+		rows[activeRow]?.scrollIntoView?.({ block: 'nearest' });
+	}
+
+	export function cancelOpening() {
+		openRequest++;
+		openingId = null;
+	}
+
+	export function dismissList(): boolean {
+		if (!pinned && openingId === null) return false;
+		cancelOpening();
+		pinned = false;
+		void tick().then(() => trigger?.focus({ preventScroll: true }));
+		return true;
 	}
 
 	function handleListKeyDown(event: KeyboardEvent) {
 		if (event.key === 'Escape' && expanded) {
+			event.preventDefault();
 			event.stopPropagation();
-			pinned = false;
-			void tick().then(() => trigger?.focus({ preventScroll: true }));
+			dismissList();
 			return;
 		}
 		const rows = rowButtons();
@@ -174,7 +189,7 @@
 		if (!target) return;
 		event.preventDefault();
 		target.focus();
-		target.scrollIntoView({ block: 'nearest' });
+		target.scrollIntoView?.({ block: 'nearest' });
 	}
 
 	async function openVersion(entry: NoteHistoryEntry) {
@@ -184,6 +199,7 @@
 		try {
 			const { note: version, missingAttachments } = await hydrateHistoryNote(account, entry);
 			if (request !== openRequest || !currentAccount()) return;
+			pinned = false;
 			onPreviewVersion(version, entry, missingAttachments);
 		} catch (cause) {
 			if (request === openRequest)
@@ -197,8 +213,7 @@
 		if (lastPointerType === 'touch') pinned = false;
 		const entry = rows[index]?.entry;
 		if (index === 0 || !entry) {
-			openRequest++;
-			openingId = null;
+			cancelOpening();
 			if (previewEntry) onCancelPreview();
 			return;
 		}
@@ -282,7 +297,7 @@
 	{/if}
 {/snippet}
 
-{#if visible}
+{#if hasHistory()}
 	<div class={styles.railAnchor} bind:this={anchor}>
 		<nav
 			bind:this={rail}

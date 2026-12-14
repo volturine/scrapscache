@@ -5,6 +5,7 @@
 		iconSizeMd as iconMd,
 		noteEditorStyles,
 		photoPreview,
+		pickerDialogStyles,
 		popover
 	} from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
@@ -20,7 +21,7 @@
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { Format } from '@ark-ui/svelte/format';
-	import { onDestroy, type Snippet } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
@@ -98,6 +99,7 @@
 		onDelete,
 		onImagesChange,
 		onBeforeRemove,
+		onBeforeQueueAttach,
 		onPhotosAdded,
 		trailing
 	}: {
@@ -130,6 +132,8 @@
 		onImagesChange?: (images: NoteImage[]) => void;
 		/** Commit pending editor text before the store removes its photo marker. */
 		onBeforeRemove?: () => void;
+		/** Ensure an unsaved draft note exists before queueing an accepted attachment import. */
+		onBeforeQueueAttach?: () => string | null;
 		/** Photos just attached by the writer, so the body can mark their place. */
 		/** New photos and the caret they were pasted or dropped at, if any. */
 		onPhotosAdded?: (photos: NoteImage[], at: PhotoPlacement | null) => void;
@@ -231,15 +235,23 @@
 		document.body.appendChild(input);
 
 		let done = false;
+		let armTimer: ReturnType<typeof setTimeout> | null = null;
 		const openedAt = Date.now();
 		const releaseKeyboardFrame = holdKeyboardFrame();
+		const onPageInteraction = () => cleanup();
 		const cleanup = () => {
 			if (done) return;
 			done = true;
+			if (armTimer !== null) {
+				clearTimeout(armTimer);
+				armTimer = null;
+			}
 			pickerCleanups.delete(cleanup);
 			releaseKeyboardFrame();
 			window.removeEventListener('focus', onFocus);
 			document.removeEventListener('visibilitychange', onVis);
+			document.removeEventListener('pointerdown', onPageInteraction, true);
+			document.removeEventListener('keydown', onPageInteraction, true);
 			queueMicrotask(() => {
 				try {
 					input.remove();
@@ -276,6 +288,14 @@
 		document.addEventListener('visibilitychange', onVis);
 
 		input.click();
+		// If iOS WKWebView cancels the action sheet silently (or within the 400ms focus
+		// window), release the frame hold as soon as the user interacts with the page again.
+		armTimer = setTimeout(() => {
+			armTimer = null;
+			if (done) return;
+			document.addEventListener('pointerdown', onPageInteraction, true);
+			document.addEventListener('keydown', onPageInteraction, true);
+		}, 0);
 	}
 
 	// A menu stays open when the same tap opens a dialog (the dialog blocks the
@@ -332,8 +352,9 @@
 		profileId: string
 	) {
 		pendingAttachmentCount += 1;
+		const destination = noteId ?? onBeforeQueueAttach?.() ?? null;
 		const work = attachmentQueue
-			.then(() => addFiles(picked, imageQuality, at, profileId))
+			.then(() => addFiles(picked, imageQuality, at, profileId, destination))
 			.finally(() => {
 				pendingAttachmentCount -= 1;
 			});
@@ -342,6 +363,10 @@
 			() => undefined
 		);
 		notesStore.trackAttachmentWork(work);
+	}
+
+	export function hasPendingAttachments(): boolean {
+		return pendingAttachmentCount > 0;
 	}
 
 	/** Stop new picks and let every quality-approved import finish before its owner closes. */
@@ -361,9 +386,10 @@
 		picked: File[],
 		imageQuality: ImageQuality,
 		at: PhotoPlacement | null,
-		profileId: string
+		profileId: string,
+		destination: string | null | undefined
 	) {
-		if (!ownsProfile(profileId)) return;
+		if (syncStore.activePid !== profileId || (disposed && !destination)) return;
 		attachError = '';
 		const notices: string[] = [];
 		// A photo shrinks on the way in; anything else goes in as it is, and past the
@@ -384,7 +410,7 @@
 			const converted = await Promise.allSettled(
 				within.map((file) => fileToNoteImage(file, imageQuality))
 			);
-			if (!ownsProfile(profileId)) return;
+			if (syncStore.activePid !== profileId) return;
 			const added: NoteImage[] = [];
 			converted.forEach((result, index) => {
 				const file = within[index];
@@ -414,10 +440,16 @@
 			});
 			if (notices.length) attachError = notices.join(' ');
 			if (added.length === 0) return;
+			// A queued conversion outlives its sheet. Once disposed, use the
+			// destination's current attachments and body, never its old bindings.
+			if (disposed) {
+				if (destination) await notesStore.appendAttachments(profileId, destination, added);
+				return;
+			}
 			const knownHashes = new Set(
 				await Promise.all(images.map((image) => image.contentHash || sha256(image.dataUrl)))
 			);
-			if (!ownsProfile(profileId)) return;
+			if (syncStore.activePid !== profileId) return;
 			const unique: NoteImage[] = [];
 			// Store merges sort by creation time, then id. Distinct times preserve
 			// picker order when parallel conversions finish in the same millisecond.
@@ -428,10 +460,14 @@
 				knownHashes.add(hash);
 				unique.push({ ...att, createdAt: addedAt++ });
 			}
+			if (syncStore.activePid !== profileId) return;
+			if (disposed) {
+				if (destination) await notesStore.appendAttachments(profileId, destination, added);
+				return;
+			}
 			if (unique.length === 0) return;
 			previewsExpanded = true;
 			const next = [...images, ...unique];
-			if (!ownsProfile(profileId)) return;
 			images = next;
 			onImagesChange?.(next);
 			const photos = unique.filter(isImageAttachment);
@@ -573,6 +609,7 @@
 	const qualityHdCard = choiceCard({ stacked: true });
 	const MIN_PANEL_HEIGHT = 100;
 	let panelHeight = $state<number | null>(null);
+	let maxPanelHeight = $state<number | null>(null);
 	let dragging = $state(false);
 	let dragStartY = 0;
 	let dragStartHeight = 0;
@@ -580,12 +617,54 @@
 
 	function getMaxPanelHeight(): number {
 		if (typeof window === 'undefined') return 600;
-		const editor = panelEl?.closest('[role="dialog"]');
+		const editor = panelEl?.closest<HTMLElement>('[role="dialog"]');
+		if (editor && editor.clientHeight > 0) {
+			const header = editor.querySelector<HTMLElement>(':scope > header');
+			const footer = editor.querySelector<HTMLElement>(':scope > footer');
+			// Leave room for the header, footer, and the toggle pill that straddles the top edge.
+			const chrome = (header?.offsetHeight ?? 0) + (footer?.offsetHeight ?? 0) + 20;
+			return Math.max(0, editor.clientHeight - chrome);
+		}
 		const fallbackH = window.innerHeight > 0 ? window.innerHeight * 0.7 : 600;
-		const editorH = editor && editor.clientHeight > 0 ? editor.clientHeight - 100 : fallbackH;
-		const winMax = window.innerHeight > 0 ? window.innerHeight * 0.8 : 800;
-		return Math.max(MIN_PANEL_HEIGHT, Math.min(winMax, editorH));
+		return Math.max(MIN_PANEL_HEIGHT, fallbackH);
 	}
+
+	// Re-clamp the overlay preview panel whenever the sheet shrinks (keyboard up, resize).
+	$effect(() => {
+		if (!panelEl || fillPhotos || inlinePreviews) {
+			maxPanelHeight = null;
+			return;
+		}
+		const editor = panelEl.closest<HTMLElement>('[role="dialog"]');
+		const update = () => {
+			const maxH = getMaxPanelHeight();
+			maxPanelHeight = maxH;
+			if (panelHeight != null && panelHeight > maxH) {
+				panelHeight = Math.round(maxH);
+			}
+		};
+		untrack(update);
+		if (!editor || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(update);
+		observer.observe(editor);
+		return () => observer.disconnect();
+	});
+
+	const panelStyle = $derived.by(() => {
+		if (fillPhotos) return undefined;
+		const parts: string[] = [];
+		if (panelHeight != null) {
+			const clamped = maxPanelHeight != null ? Math.min(panelHeight, maxPanelHeight) : panelHeight;
+			parts.push(`height: ${clamped}px`);
+			parts.push(`max-height: ${maxPanelHeight != null ? `${maxPanelHeight}px` : 'none'}`);
+			if (dragging) {
+				parts.push('transition: none', 'user-select: none', '-webkit-user-select: none');
+			}
+		} else if (!inlinePreviews && maxPanelHeight != null) {
+			parts.push(`max-height: min(20rem, ${maxPanelHeight}px)`);
+		}
+		return parts.length > 0 ? parts.join('; ') : undefined;
+	});
 
 	function onResizePointerDown(e: PointerEvent) {
 		if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -604,7 +683,8 @@
 		if (!dragging || !panelEl) return;
 		const deltaY = dragStartY - e.clientY;
 		const maxH = getMaxPanelHeight();
-		const next = Math.max(MIN_PANEL_HEIGHT, Math.min(maxH, dragStartHeight + deltaY));
+		const minH = Math.min(MIN_PANEL_HEIGHT, maxH);
+		const next = Math.max(minH, Math.min(maxH, dragStartHeight + deltaY));
 		panelHeight = Math.round(next);
 	}
 
@@ -623,15 +703,16 @@
 				? panelEl.getBoundingClientRect().height
 				: 240);
 		const maxH = getMaxPanelHeight();
+		const minH = Math.min(MIN_PANEL_HEIGHT, maxH);
 		if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			panelHeight = Math.min(maxH, current + 24);
 		} else if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			panelHeight = Math.max(MIN_PANEL_HEIGHT, current - 24);
+			panelHeight = Math.max(minH, current - 24);
 		} else if (e.key === 'Home') {
 			e.preventDefault();
-			panelHeight = MIN_PANEL_HEIGHT;
+			panelHeight = minH;
 		} else if (e.key === 'End') {
 			e.preventDefault();
 			panelHeight = maxH;
@@ -652,9 +733,17 @@
 {/if}
 
 {#if attachError}
-	<p class={css({ px: 'md', pb: '2xs', textStyle: 'label', color: 'scrapscache.danger' })}>
-		{attachError}
-	</p>
+	<div role="alert" class={noteEditorStyles.attachError}>
+		<p class={noteEditorStyles.attachErrorText}>{attachError}</p>
+		<button
+			type="button"
+			class={iconButton({ variant: 'ghost', size: 'xs' })}
+			aria-label="Dismiss error"
+			onclick={() => (attachError = '')}
+		>
+			<X size={14} aria-hidden="true" />
+		</button>
+	</div>
 {/if}
 
 {#if hasPreviews}
@@ -680,9 +769,7 @@
 							inlinePreviews ? noteEditorStyles.previewPanelInline : noteEditorStyles.previewPanel,
 							noteSurface({ color })
 						)}
-				style={!fillPhotos && panelHeight != null
-					? `height: ${panelHeight}px; max-height: none;${dragging ? ' transition: none; user-select: none; -webkit-user-select: none;' : ''}`
-					: undefined}
+				style={panelStyle}
 				transition:slide={{
 					duration: prefersReducedMotion.current ? 0 : 200,
 					easing: cubicOut
@@ -690,13 +777,14 @@
 			>
 				{@render previewToggle()}
 				{#if !fillPhotos}
+					{@const resolvedMaxH = Math.round(maxPanelHeight ?? getMaxPanelHeight())}
 					<div
 						role="slider"
 						aria-orientation="vertical"
 						aria-label="Resize preview panel"
 						aria-valuenow={panelHeight ?? 240}
-						aria-valuemin={MIN_PANEL_HEIGHT}
-						aria-valuemax={Math.round(getMaxPanelHeight())}
+						aria-valuemin={Math.min(MIN_PANEL_HEIGHT, resolvedMaxH)}
+						aria-valuemax={resolvedMaxH}
 						tabindex="0"
 						class={noteEditorStyles.previewResizeHandle}
 						onpointerdown={onResizePointerDown}
@@ -707,131 +795,137 @@
 						onkeydown={onResizeKeydown}
 					></div>
 				{/if}
-				{#if canvases.length > 0}
-					<div class={c.strip} aria-label="Canvases">
-						{#each canvases as canvas (canvas.id)}
-							<div class={c.wrap}>
-								<button
-									type="button"
-									class={c.btn}
-									onclick={() => void openCanvas(canvas)}
-									aria-label={`Edit ${canvas.name ?? 'canvas'}`}
-								>
-									{#if displayImageSrc(canvas)}
+				<div
+					class={fillPhotos
+						? noteEditorStyles.previewPanelFill
+						: cx('note-scrollbar-hidden scrollable', noteEditorStyles.previewPanelBody)}
+				>
+					{#if canvases.length > 0}
+						<div class={c.strip} aria-label="Canvases">
+							{#each canvases as canvas (canvas.id)}
+								<div class={c.wrap}>
+									<button
+										type="button"
+										class={c.btn}
+										onclick={() => void openCanvas(canvas)}
+										aria-label={`Edit ${canvas.name ?? 'canvas'}`}
+									>
+										{#if displayImageSrc(canvas)}
+											<img
+												src={displayImageSrc(canvas)}
+												alt={canvas.name ?? 'Canvas'}
+												class={c.img}
+												loading="lazy"
+												decoding="async"
+												draggable="false"
+											/>
+										{:else}
+											<div class={c.loading}>Loading canvas…</div>
+										{/if}
+										<span class={c.caption}>
+											{canvas.name ?? 'Canvas'}
+										</span>
+									</button>
+									<button
+										type="button"
+										class={c.delBtn}
+										onclick={() => removeAttachment(canvas.id)}
+										aria-label="Remove canvas"
+									>
+										<X size={12} aria-hidden="true" />
+									</button>
+								</div>
+							{/each}
+						</div>
+					{/if}
+
+					{#if files.length > 0 || links.length > 0}
+						<ul class={`note-scrollbar-hidden scrollable ${f.list}`} aria-label="Files and links">
+							{#each files as file (file.id)}
+								<li class={f.row}>
+									<span class={f.badge} aria-hidden="true">
+										{fileIconLabel(file.mime, file.name)}
+									</span>
+									<button
+										type="button"
+										class={f.openBtn}
+										onclick={() => void openFile(file)}
+										aria-label={`Open ${file.name ?? 'file'}`}
+									>
+										<div class={f.title}>
+											{file.name || 'Attachment'}
+										</div>
+										<div class={f.size}>
+											<Format.Byte value={dataUrlByteLength(file.dataUrl)} unitSystem="binary" />
+										</div>
+									</button>
+									<button
+										type="button"
+										class={f.removeBtn}
+										onclick={() => removeAttachment(file.id)}
+										aria-label="Remove file"
+									>
+										<X size={14} aria-hidden="true" />
+									</button>
+								</li>
+							{/each}
+							{#each links as card (card.url)}
+								<li class={f.row}>
+									<LinkBadge {card} size="editor" />
+									<a
+										href={card.url}
+										target="_blank"
+										rel="noreferrer noopener"
+										class={f.openBtn}
+										aria-label={`Open ${card.title}`}
+									>
+										<div class={f.title}>{card.title}</div>
+										<div class={f.address}>{card.address}</div>
+									</a>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+
+					{#if photos.length > 0 || pendingPhotos.length > 0}
+						<div class={p.strip} aria-label="Photos">
+							{#each photos as img (img.id)}
+								<div class={p.wrap}>
+									<button
+										type="button"
+										class={p.btn}
+										onclick={() => void openPhoto(img.id)}
+										aria-label={`Open ${img.name ?? 'photo'}`}
+									>
 										<img
-											src={displayImageSrc(canvas)}
-											alt={canvas.name ?? 'Canvas'}
-											class={c.img}
+											src={fillPhotos ? img.dataUrl || displayImageSrc(img) : displayImageSrc(img)}
+											alt={img.name ?? 'Photo'}
+											class={p.img}
 											loading="lazy"
 											decoding="async"
 											draggable="false"
 										/>
-									{:else}
-										<div class={c.loading}>Loading canvas…</div>
-									{/if}
-									<span class={c.caption}>
-										{canvas.name ?? 'Canvas'}
-									</span>
-								</button>
-								<button
-									type="button"
-									class={c.delBtn}
-									onclick={() => removeAttachment(canvas.id)}
-									aria-label="Remove canvas"
-								>
-									<X size={12} aria-hidden="true" />
-								</button>
-							</div>
-						{/each}
-					</div>
-				{/if}
-
-				{#if files.length > 0 || links.length > 0}
-					<ul class={`note-scrollbar-hidden scrollable ${f.list}`} aria-label="Files and links">
-						{#each files as file (file.id)}
-							<li class={f.row}>
-								<span class={f.badge} aria-hidden="true">
-									{fileIconLabel(file.mime, file.name)}
-								</span>
-								<button
-									type="button"
-									class={f.openBtn}
-									onclick={() => void openFile(file)}
-									aria-label={`Open ${file.name ?? 'file'}`}
-								>
-									<div class={f.title}>
-										{file.name || 'Attachment'}
-									</div>
-									<div class={f.size}>
-										<Format.Byte value={dataUrlByteLength(file.dataUrl)} unitSystem="binary" />
-									</div>
-								</button>
-								<button
-									type="button"
-									class={f.removeBtn}
-									onclick={() => removeAttachment(file.id)}
-									aria-label="Remove file"
-								>
-									<X size={14} aria-hidden="true" />
-								</button>
-							</li>
-						{/each}
-						{#each links as card (card.url)}
-							<li class={f.row}>
-								<LinkBadge {card} size="editor" />
-								<a
-									href={card.url}
-									target="_blank"
-									rel="noreferrer noopener"
-									class={f.openBtn}
-									aria-label={`Open ${card.title}`}
-								>
-									<div class={f.title}>{card.title}</div>
-									<div class={f.address}>{card.address}</div>
-								</a>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-
-				{#if photos.length > 0 || pendingPhotos.length > 0}
-					<div class={p.strip} aria-label="Photos">
-						{#each photos as img (img.id)}
-							<div class={p.wrap}>
-								<button
-									type="button"
-									class={p.btn}
-									onclick={() => void openPhoto(img.id)}
-									aria-label={`Open ${img.name ?? 'photo'}`}
-								>
-									<img
-										src={fillPhotos ? img.dataUrl || displayImageSrc(img) : displayImageSrc(img)}
-										alt={img.name ?? 'Photo'}
-										class={p.img}
-										loading="lazy"
-										decoding="async"
-										draggable="false"
-									/>
-								</button>
-								<button
-									type="button"
-									class={p.delBtn}
-									onclick={() => removeAttachment(img.id)}
-									aria-label="Remove photo"
-								>
-									<X size={14} aria-hidden="true" />
-								</button>
-							</div>
-						{/each}
-						{#each pendingPhotos as img (img.id)}
-							<div
-								class={p.skeleton}
-								role="img"
-								aria-label={`Loading ${img.name ?? 'photo'}`}
-							></div>
-						{/each}
-					</div>
-				{/if}
+									</button>
+									<button
+										type="button"
+										class={p.delBtn}
+										onclick={() => removeAttachment(img.id)}
+										aria-label="Remove photo"
+									>
+										<X size={14} aria-hidden="true" />
+									</button>
+								</div>
+							{/each}
+							{#each pendingPhotos as img (img.id)}
+								<div
+									class={p.skeleton}
+									role="img"
+									aria-label={`Loading ${img.name ?? 'photo'}`}
+								></div>
+							{/each}
+						</div>
+					{/if}
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -867,6 +961,7 @@
 		open
 		onClose={() => (filesAwaitingQuality = null)}
 		classes={{
+			portal: pickerDialogStyles.layer,
 			backdrop: d.backdrop,
 			positioner: css({
 				position: 'fixed',
@@ -941,7 +1036,6 @@
 		<button
 			type="button"
 			class={iconButton({ variant, size: { base: 'compact', sm: 'standard' } })}
-			title={label}
 			aria-label={label}
 			onclick={(event) => {
 				closeMenus();
@@ -958,9 +1052,9 @@
 		{@const label = previewsExpanded ? 'Hide previews' : 'Show previews'}
 		<Tooltip content={label} class={noteEditorStyles.previewToggleAnchor}>
 			<button
+				{@attach pressOnTouchRelease}
 				type="button"
 				class={cx(noteEditorStyles.previewToggle, noteSurface({ color }))}
-				title={label}
 				aria-label={label}
 				aria-expanded={previewsExpanded}
 				onclick={() => (previewsExpanded = !previewsExpanded)}
@@ -983,7 +1077,7 @@
 {#if trashed}
 	<footer
 		{@attach pressOnTouchRelease}
-		class={cx(hstack({ justify: 'flex-end', gap: '2xs' }), noteEditorStyles.footer)}
+		class={cx(hstack({ justify: 'flex-end', gap: 'xs' }), noteEditorStyles.footer)}
 	>
 		{@render footerButton('Restore', 'Restore', RotateCcw, 'ghost', () => onRestore?.())}
 		{@render footerButton('Archive', 'Archive', Archive, 'ghost', () => onArchive?.())}
@@ -992,7 +1086,7 @@
 {:else if archived}
 	<footer
 		{@attach pressOnTouchRelease}
-		class={cx(hstack({ justify: 'flex-end', gap: '2xs' }), noteEditorStyles.footer)}
+		class={cx(hstack({ justify: 'flex-end', gap: 'xs' }), noteEditorStyles.footer)}
 	>
 		{@render footerButton('Restore', 'Restore', ArchiveRestore, 'ghost', () => onArchive?.())}
 		{@render footerButton('Delete note', 'Delete note', Trash2, 'danger', () => onDelete?.())}
@@ -1003,20 +1097,19 @@
 		class={cx(
 			hstack({
 				justify: 'space-between',
-				gap: { base: '2xs', sm: 'sm' },
+				gap: { base: 'xs', sm: 'sm' },
 				flexWrap: 'nowrap'
 			}),
 			noteEditorStyles.footer
 		)}
 	>
-		<div class={hstack({ gap: '2xs', flexShrink: 0 })}>
+		<div class={hstack({ gap: 'xs', flexShrink: 0 })}>
 			{@render footerButton('Attach', 'Attach', Paperclip, 'ghost', openAttach)}
 			{@render footerButton('New canvas', 'New canvas', PenLine, 'ghost', () => void openCanvas())}
 			<Tooltip content="Labels">
 				<button
 					type="button"
 					class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-					title="Labels"
 					onclick={openTags}
 					aria-label="Labels"
 				>
@@ -1026,7 +1119,7 @@
 		</div>
 		<div
 			class={hstack({
-				gap: '2xs',
+				gap: 'xs',
 				flexShrink: 0,
 				justify: 'flex-end'
 			})}
@@ -1040,7 +1133,6 @@
 					<Tooltip content="Share">
 						<Menu.Trigger
 							class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-							title="Share"
 							aria-label="Share"
 						>
 							{#if copyFlash}<Check class={iconMd} aria-hidden="true" />{:else}<Share2

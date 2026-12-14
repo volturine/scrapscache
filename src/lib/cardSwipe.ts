@@ -16,11 +16,17 @@ export type CardSwipeHandlers = {
 export function createCardSwipe(opts: {
 	onSwipeLeft: () => void;
 	onSwipeRight: () => void;
+	/** Whether a left swipe is allowed (defaults to true). */
+	canSwipeLeft?: () => boolean;
+	/** Whether a right swipe is allowed (defaults to true). */
+	canSwipeRight?: () => boolean;
 	threshold?: number;
 	/** Reactive sink so Svelte re-renders while dragging. */
 	setVisual: (state: { offsetX: number; dragging: boolean }) => void;
 }): CardSwipeHandlers {
 	const threshold = opts.threshold ?? 80;
+	const canLeft = () => opts.canSwipeLeft?.() ?? true;
+	const canRight = () => opts.canSwipeRight?.() ?? true;
 	let offsetX = 0;
 	let dragging = false;
 	let tracking = false;
@@ -29,7 +35,6 @@ export function createCardSwipe(opts: {
 	let decidedHorizontal = false;
 	let pointerId: number | null = null;
 	let justDragged = false;
-	let swipeTimer: ReturnType<typeof setTimeout> | null = null;
 	let dragResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function publish() {
@@ -47,6 +52,7 @@ export function createCardSwipe(opts: {
 		// would fight text selection and the card's own click.
 		if (e.pointerType === 'mouse') return;
 		if (tracking) return;
+		if (!canLeft() && !canRight()) return;
 		justDragged = false;
 		// Keep the pointer until we can identify its direction, but do not promote
 		// the card to a transformed layer yet. On iOS, transforming a card before
@@ -66,19 +72,23 @@ export function createCardSwipe(opts: {
 		const dy = e.clientY - startY;
 		if (!decidedHorizontal) {
 			if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-			decidedHorizontal = Math.abs(dx) > Math.abs(dy);
-			if (!decidedHorizontal) {
+			const isHorizontal = Math.abs(dx) > Math.abs(dy);
+			const directionAllowed = dx < 0 ? canLeft() : canRight();
+			if (!isHorizontal || !directionAllowed) {
 				(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
 				finishTracking();
 				return;
 			}
 
+			decidedHorizontal = true;
 			// Only horizontal swipes opt into visual transform/compositing.
 			dragging = true;
 		}
 
 		e.preventDefault();
-		offsetX = Math.max(-120, Math.min(120, dx));
+		const minX = canLeft() ? -120 : 0;
+		const maxX = canRight() ? 120 : 0;
+		offsetX = Math.max(minX, Math.min(maxX, dx));
 		publish();
 	}
 
@@ -92,14 +102,17 @@ export function createCardSwipe(opts: {
 		dragging = false;
 
 		if (wasDrag) {
-			if (offsetX < 0) {
+			if (offsetX < 0 && canLeft()) {
 				offsetX = -300;
 				publish();
-				swipeTimer = setTimeout(() => opts.onSwipeLeft(), 150);
-			} else {
+				opts.onSwipeLeft();
+			} else if (offsetX > 0 && canRight()) {
 				offsetX = 300;
 				publish();
-				swipeTimer = setTimeout(() => opts.onSwipeRight(), 150);
+				opts.onSwipeRight();
+			} else {
+				offsetX = 0;
+				publish();
 			}
 		} else {
 			offsetX = 0;
@@ -133,9 +146,7 @@ export function createCardSwipe(opts: {
 		getOffsetX: () => offsetX,
 		isDragging: () => dragging,
 		dispose: () => {
-			if (swipeTimer !== null) clearTimeout(swipeTimer);
 			if (dragResetTimer !== null) clearTimeout(dragResetTimer);
-			swipeTimer = null;
 			dragResetTimer = null;
 		}
 	};

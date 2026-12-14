@@ -98,6 +98,17 @@ describe('isKeyboardOccluding', () => {
 			true
 		);
 	});
+
+	it('is false when the shorter visual viewport is caused by pinch-zoom', () => {
+		expect(
+			isKeyboardOccluding({
+				fieldFocused: true,
+				visualHeight: 400,
+				layoutHeight: 800,
+				visualScale: 2
+			})
+		).toBe(false);
+	});
 });
 
 describe('isSoftwareKeyboardVisible', () => {
@@ -130,6 +141,18 @@ describe('isSoftwareKeyboardVisible', () => {
 				visualHeight: 844,
 				layoutHeight: 844,
 				restingLayoutHeight: 844
+			})
+		).toBe(false);
+	});
+
+	it('ignores pinch-zoomed viewports on touch devices', () => {
+		expect(
+			isSoftwareKeyboardVisible({
+				fieldFocused: true,
+				visualHeight: 384,
+				layoutHeight: 768,
+				restingLayoutHeight: 768,
+				visualScale: 2
 			})
 		).toBe(false);
 	});
@@ -319,6 +342,237 @@ describe('attachAppViewport', () => {
 		expect(root.classList.contains('keyboard-open')).toBe(false);
 		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('0px');
 		release();
+		detach();
+	});
+
+	it('resets restingLayoutHeight when rotating from portrait to landscape while typing on iOS', () => {
+		vi.stubGlobal('innerWidth', 393);
+		vi.stubGlobal('innerHeight', 844);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 844,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		body.focus();
+		Object.assign(window.visualViewport!, { height: 508 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('336px');
+
+		// Rotate to landscape while still typing: layout shrinks to 390, visual to 190.
+		vi.stubGlobal('innerWidth', 844);
+		vi.stubGlobal('innerHeight', 390);
+		Object.assign(window.visualViewport!, { height: 190 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('200px');
+		detach();
+	});
+
+	it('does not raise keyboard-open when rotating an iPad with a hardware keyboard', () => {
+		vi.stubGlobal('innerWidth', 768);
+		vi.stubGlobal('innerHeight', 1024);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 1024,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		body.focus();
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+
+		vi.stubGlobal('innerWidth', 1024);
+		vi.stubGlobal('innerHeight', 768);
+		Object.assign(window.visualViewport!, { height: 768 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('0px');
+		detach();
+	});
+
+	it('does not blur the focused field when rotating from landscape to portrait in Android resize mode', () => {
+		vi.stubGlobal('innerWidth', 844);
+		vi.stubGlobal('innerHeight', 390);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 390,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+
+		body.focus();
+		// Android resize mode shrinks both layout and visual viewport for the landscape keyboard.
+		vi.stubGlobal('innerHeight', 200);
+		Object.assign(window.visualViewport!, { height: 200 });
+		window.dispatchEvent(new Event('resize'));
+		expect(document.documentElement.classList.contains('keyboard-open')).toBe(true);
+
+		// Rotate to portrait with the keyboard still up (500px layout height > old 390 resting height).
+		vi.stubGlobal('innerWidth', 390);
+		vi.stubGlobal('innerHeight', 500);
+		Object.assign(window.visualViewport!, { height: 500 });
+		window.dispatchEvent(new Event('resize'));
+		expect(document.activeElement).toBe(body);
+		detach();
+	});
+
+	it('does not misread a pinch-zoom on a touch screen as a software keyboard', () => {
+		vi.stubGlobal('innerWidth', 1024);
+		vi.stubGlobal('innerHeight', 768);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 768,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		body.focus();
+		Object.assign(window.visualViewport!, { height: 384, scale: 2 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('0px');
+		expect(document.activeElement).toBe(body);
+		detach();
+	});
+
+	it('keeps keyboard-open across portrait -> landscape rotation with Android resize keyboard up, and clears it when dismissed in landscape (F7)', () => {
+		vi.stubGlobal('innerWidth', 412);
+		vi.stubGlobal('innerHeight', 839);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 839,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		// 1. Body focused, resize keyboard opens in portrait (412x519).
+		body.focus();
+		vi.stubGlobal('innerHeight', 519);
+		Object.assign(window.visualViewport!, { height: 519 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+
+		// 2. Rotate to landscape while the keyboard stays up (839x212).
+		vi.stubGlobal('innerWidth', 839);
+		vi.stubGlobal('innerHeight', 212);
+		Object.assign(window.visualViewport!, { height: 212 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+
+		// 3. Keyboard dismissed in landscape while field is still focused (839x412):
+		// resting height updates to landscape (412), keyboard-open clears, stale focus blurs.
+		vi.stubGlobal('innerHeight', 412);
+		Object.assign(window.visualViewport!, { height: 412 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(false);
+		expect(document.activeElement).not.toBe(body);
+		detach();
+	});
+
+	it('keeps the last keyboard state and occlusion when pinch-zooming while typing on iOS (F7)', () => {
+		vi.stubGlobal('innerWidth', 393);
+		vi.stubGlobal('innerHeight', 844);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 844,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		body.focus();
+		Object.assign(window.visualViewport!, { height: 508, scale: 1 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('336px');
+
+		// Pinch-zoom while typing: keep keyboard-open and the last 336px keyboard occlusion.
+		Object.assign(window.visualViewport!, { height: 300, scale: 1.5 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+		expect(root.style.getPropertyValue('--app-keyboard-bottom')).toBe('336px');
+		detach();
+	});
+
+	it('keeps keyboard-open across focusout -> microtask -> focusin between fields on Android resize mode (F20)', async () => {
+		vi.stubGlobal('innerWidth', 412);
+		vi.stubGlobal('innerHeight', 915);
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('visualViewport', {
+			height: 915,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		const title = document.createElement('textarea');
+		const body = document.createElement('div');
+		body.setAttribute('contenteditable', 'true');
+		body.tabIndex = 0;
+		document.body.append(title, body);
+		const detach = attachAppViewport(document.body);
+		const root = document.documentElement;
+
+		title.focus();
+		vi.stubGlobal('innerHeight', 595);
+		Object.assign(window.visualViewport!, { height: 595 });
+		window.dispatchEvent(new Event('resize'));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+
+		// Case 1: focusout with relatedTarget pointing to the next keyboard field keeps keyboard-open immediately.
+		title.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: body }));
+		await Promise.resolve();
+		expect(root.classList.contains('keyboard-open')).toBe(true);
+
+		// Case 2: focusout with null relatedTarget -> microtask sees activeElement === body -> focusin on next field.
+		title.blur();
+		title.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+		await Promise.resolve();
+		body.focus();
+		body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+		expect(root.classList.contains('keyboard-open')).toBe(true);
 		detach();
 	});
 });

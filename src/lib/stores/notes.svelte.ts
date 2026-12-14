@@ -13,7 +13,9 @@ import {
 	isProfileReleased
 } from '#lib/db/idb.js';
 import {
+	applyDraftEdit,
 	applyNoteEdit,
+	fieldTime,
 	mergeLabelLists,
 	mergeNoteLists,
 	reminderShownAt,
@@ -39,12 +41,18 @@ import { composerStore } from '#lib/stores/composer.svelte.js';
 import { canvasLibraryStore } from '#lib/stores/canvasLibrary.js';
 import { reminderHistoryStore } from '#lib/stores/reminderHistory.js';
 import type { SyncSnapshot } from '#lib/syncRecords.js';
-import { recordKey } from '#lib/syncRecords.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { trashPurgeAt, cloneNote } from '#lib/utils.js';
 import { appClock } from '#lib/appClock.svelte.js';
 import { noteAttachments, toggleLineAt } from '#lib/checklistBody.js';
-import { bodyHasPhotoMarker, parsePhotoMarker, stripPhotoMarkers } from '#lib/photoMarker.js';
+import { isImageAttachment } from '#lib/noteImages.js';
+import { plainLine } from '#lib/noteLine.js';
+import {
+	bodyHasPhotoMarker,
+	parsePhotoMarker,
+	photoMarker,
+	stripPhotoMarkers
+} from '#lib/photoMarker.js';
 import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
 import {
 	noteNeedsDurableWrite,
@@ -85,12 +93,26 @@ type Move = keyof typeof MOVED;
 
 export { noteNeedsDurableWrite };
 
+/** Metadata revisions still sync, but only writing or attaching changes the activity date. */
+export function noteContentTime(note: Note): number {
+	return Math.max(fieldTime(note, 'title'), fieldTime(note, 'body'), fieldTime(note, 'images'));
+}
+
+function byContentTime(a: Note, b: Note): number {
+	return noteContentTime(b) - noteContentTime(a);
+}
+
 /** True when closing the editor should throw the note away. */
-export function noteIsBlank(note: Note): boolean {
+export function noteIsBlank(
+	note: Note,
+	seededReminderAt: number | null = composerStore.seededReminderFor(note.id)
+): boolean {
+	const hasReminder =
+		note.reminder != null && (seededReminderAt == null || note.reminder !== seededReminderAt);
 	return (
 		!note.title.trim() &&
-		!(note.body ?? '').trim() &&
-		note.reminder == null &&
+		!(note.body ?? '').split('\n').some((line) => plainLine(line) !== '') &&
+		!hasReminder &&
 		!noteAttachments(note).some(
 			(attachment) =>
 				attachment.dataUrl.length > 0 || !!attachment.thumbUrl || !!attachment.contentHash
@@ -107,7 +129,9 @@ export class NotesStore {
 	notes = $state<Note[]>([]);
 	labels = $state<Label[]>([]);
 	loaded = $state(false);
+	loading = $state(false);
 	lastPersistError = $state<string | null>(null);
+	failedNoteSaves = $state<Record<string, boolean>>({});
 	deletedNoteIds = $state<Record<string, number>>({});
 	deletedLabelIds = $state<Record<string, number>>({});
 	/** How what this window changes reaches the database: see `noteSaving.ts`. */
@@ -117,12 +141,17 @@ export class NotesStore {
 		labels: () => this.labels,
 		mayMirror: () => this.mayMirror(),
 		failed: (context, err) => this.recordPersistenceError(context, err),
-		saved: () => (this.lastPersistError = null)
+		saved: () => (this.lastPersistError = null),
+		noteSaved: (id, ok) => {
+			if (ok) delete this.failedNoteSaves[id];
+			else this.failedNoteSaves[id] = true;
+		}
 	});
 	private attachmentLoads = new Map<string, Promise<void>>();
 	private attachmentWork = new Set<Promise<void>>();
 	/** Settles once the load under way has ended. A sync's result waits for it. */
 	private boot: Promise<void> = Promise.resolve();
+	private activeLoads = 0;
 	private visibleAttachmentQueue = new AttachmentHydrationQueue((noteId) =>
 		this.ensureNoteAttachments(noteId)
 	);
@@ -132,7 +161,7 @@ export class NotesStore {
 	onProfileReload: ((pid: string, notes: Note[]) => void | Promise<void>) | null = null;
 
 	constructor() {
-		this.notes = readNotesMirror(this.pid);
+		this.notes = readNotesMirror(this.pid).sort(byContentTime);
 		this.labels = readLabelsMirror(this.pid);
 		syncScheduler.whenSynced((pid, saved) => this.show(pid, saved));
 		syncScheduler.whenRewritten((pid) => this.showRewritten(pid));
@@ -171,9 +200,13 @@ export class NotesStore {
 	async init() {
 		let booted: () => void = () => undefined;
 		this.boot = new Promise((resolve) => (booted = resolve));
+		this.activeLoads += 1;
+		this.loading = true;
 		try {
 			await this.load();
 		} finally {
+			this.activeLoads = Math.max(0, this.activeLoads - 1);
+			if (this.activeLoads === 0) this.loading = false;
 			booted();
 		}
 	}
@@ -182,6 +215,7 @@ export class NotesStore {
 		this.staleWhileHidden = null;
 		this.rewrittenWhileHidden = null;
 		await syncStore.ensureProfilesLoaded();
+		const before = new Set(this.notes);
 
 		// One read of the journal: these are the entries this boot replays, so only
 		// these may be settled. Another window may journal more while this awaits.
@@ -204,7 +238,7 @@ export class NotesStore {
 			this.recordPersistenceError('Could not read IndexedDB', err);
 		}
 
-		const notes = mergeNoteLists(mirrorNotes, dbNotes).sort((a, b) => b.updatedAt - a.updatedAt);
+		const read = mergeNoteLists(mirrorNotes, dbNotes);
 		// A label change whose save never landed is laid over what is stored: the label
 		// as it was changed, or the time it was deleted.
 		const labels = mergeLabelLists(
@@ -230,11 +264,12 @@ export class NotesStore {
 		// it was then: one restored or changed since is kept.
 		const owedNoteDeletes = Object.fromEntries(
 			Object.entries(unsavedNoteDeletes).filter(([id, deletedAt]) => {
-				const note = notes.find((candidate) => candidate.id === id);
+				const note = read.find((candidate) => candidate.id === id);
 				return note?.trashed === true && note.updatedAt <= deletedAt;
 			})
 		);
-		this.deletedNoteIds = newestTombstones(tombstones.notes, owedNoteDeletes);
+		if (loadedFor !== this.pid) return;
+		this.deletedNoteIds = newestTombstones(this.deletedNoteIds, tombstones.notes);
 		this.deletedLabelIds = newestTombstones(tombstones.labels, unsavedLabelDeletes);
 		// The boards hydrate from their mirror even when the device store cannot be
 		// read; the rest of the boot must still run, or reminders, the first sync
@@ -253,6 +288,11 @@ export class NotesStore {
 			this.recordPersistenceError('Could not read the canvas library or reminder history', err)
 		);
 
+		// New and edited notes replace their objects. Include only changes made
+		// during this load, never the old workspace or its stale initial mirror.
+		if (loadedFor !== this.pid) return;
+		const changed = this.notes.filter((n) => !before.has(n));
+		const notes = mergeNoteLists(read, changed).sort(byContentTime);
 		if (
 			notes.length === 0 &&
 			labels.length === 0 &&
@@ -293,15 +333,10 @@ export class NotesStore {
 							else this.saving.writeLabel(loadedFor, id, change, true);
 						}
 						if (Object.keys(owedNoteDeletes).length) {
-							const stored = await addTombstones(
-								loadedFor,
-								owedNoteDeletes,
-								Object.keys(owedNoteDeletes).map((id) => recordKey('note-tombstone', id))
-							);
-							reminderHistoryStore.forgetNotes(loadedFor, stored);
-							await Promise.all(
-								Object.keys(owedNoteDeletes).map((id) => deleteNote(loadedFor, id))
-							);
+							const stored = await addTombstones(loadedFor, owedNoteDeletes, {
+								expected: new Map(read.map((n) => [n.id, n]))
+							});
+							await this.finishDeletes(loadedFor, Object.keys(owedNoteDeletes), stored);
 						}
 						// What the journal held when this load read it is deleted now, or was
 						// a delete of something restored since.
@@ -445,9 +480,13 @@ export class NotesStore {
 		await this.saving.saveNow(this.notes[idx]);
 	}
 
-	async discardIfEmpty(id: string): Promise<void> {
+	async discardIfEmpty(
+		id: string,
+		seededReminder: number | null = composerStore.seededReminderFor(id)
+	): Promise<void> {
 		const n = this.notes.find((x) => x.id === id);
-		if (!n || !noteIsBlank(n)) return;
+		composerStore.clearSeededReminder(id);
+		if (!n || !noteIsBlank(n, seededReminder)) return;
 		// Called as a bar or sheet closes, with nothing waiting on it: a workspace
 		// that went away meanwhile is recorded, not thrown past every handler.
 		try {
@@ -455,6 +494,14 @@ export class NotesStore {
 		} catch (err) {
 			this.recordPersistenceError('Could not drop an empty note', err);
 		}
+	}
+
+	/** Clearing an established note is a recoverable deletion, including after an autosave. */
+	trashIfCleared(id: string, original: Pick<Note, 'title' | 'body'>): void {
+		const current = this.notes.find((n) => n.id === id);
+		if (!current || current.trashed || !noteIsBlank(current)) return;
+		this.updateNote(id, { title: original.title, body: original.body });
+		this.trashNote(id);
 	}
 
 	/**
@@ -465,6 +512,7 @@ export class NotesStore {
 	private async dropAbandonedDraft(): Promise<void> {
 		const id = composerStore.abandonedDraft();
 		if (!id || !this.notes.some((n) => n.id === id)) return;
+		if (await composerStore.isDraftLive(id)) return;
 		composerStore.forgetAbandonedDraft(id);
 		await this.discardIfEmpty(id);
 	}
@@ -509,15 +557,16 @@ export class NotesStore {
 		return note;
 	}
 
-	/** Edits are stamped field by field; a patch that changes nothing writes nothing. */
-	updateNote(id: string, patch: NotePatch): void {
+	/** Persist the merge and give the editing surface the document it actually authored. */
+	updateNote(id: string, patch: NotePatch, bodyBase?: Note): Note | void {
 		const idx = this.notes.findIndex((n) => n.id === id);
 		if (idx === -1) return;
 		const current = this.notes[idx];
-		const next = applyNoteEdit(current, patch, editContext);
-		if (next === current) return;
-		this.notes[idx] = next;
+		const { authored, merged } = applyDraftEdit(current, patch, editContext, bodyBase);
+		if (merged === current) return;
+		this.notes[idx] = merged;
 		this.saving.persist(id);
+		return authored;
 	}
 
 	togglePin(id: string): void {
@@ -716,20 +765,7 @@ export class NotesStore {
 	}
 
 	async deleteNoteForever(id: string): Promise<void> {
-		actionUndo.dropNotes([id]);
-		const pid = this.pid;
-		const stored = await this.saving.saveNoteDeletes(pid, { [id]: Date.now() });
-		reminderHistoryStore.forgetNotes(pid, stored);
-		if (pid === this.pid) {
-			this.deletedNoteIds = newestTombstones(this.deletedNoteIds, stored);
-			this.notes = this.notes.filter((n) => n.id !== id);
-			// The tombstone is on disk, so a mirror that still lists the note cannot bring it back.
-			this.saving.scheduleMirror();
-		}
-		await deleteNote(pid, id).catch((err) =>
-			this.recordPersistenceError(`Could not delete note ${id}`, err)
-		);
-		syncScheduler.changed(pid);
+		await this.persistDeletedNotes([id]);
 	}
 
 	emptyTrash(): void {
@@ -900,6 +936,7 @@ export class NotesStore {
 		actionUndo.clear();
 		this.saving.cancelScheduledMirror();
 		this.saving.forgetNotes();
+		this.failedNoteSaves = {};
 		this.attachmentLoads.clear();
 		this.visibleAttachmentQueue.clear();
 		this.lastPersistError = null;
@@ -923,6 +960,36 @@ export class NotesStore {
 			() => this.attachmentWork.delete(work),
 			() => this.attachmentWork.delete(work)
 		);
+	}
+
+	/**
+	 * Append converted attachments (and photo markers for images) to a note whose
+	 * editor has already closed, so accepted imports finish instead of dropping.
+	 */
+	async appendAttachments(pid: string, noteId: string, added: NoteImage[]): Promise<void> {
+		if (pid !== this.pid || added.length === 0) return;
+		const current = this.notes.find((n) => n.id === noteId);
+		if (!current || current.trashed) return;
+		const existing = noteAttachments(current);
+		const seenIds = new Set(existing.map((image) => image.id));
+		const seenHashes = new Set(existing.map((image) => image.contentHash).filter(Boolean));
+		let addedAt = existing.reduce((time, image) => Math.max(time, image.createdAt + 1), Date.now());
+		const fresh: NoteImage[] = [];
+		for (const image of added) {
+			if (seenIds.has(image.id)) continue;
+			if (image.contentHash && seenHashes.has(image.contentHash)) continue;
+			seenIds.add(image.id);
+			if (image.contentHash) seenHashes.add(image.contentHash);
+			fresh.push({ ...image, createdAt: addedAt++ });
+		}
+		if (fresh.length === 0) return;
+		const markers = fresh.filter(isImageAttachment).map(photoMarker);
+		const patch: NotePatch = { images: [...existing, ...fresh] };
+		if (markers.length > 0) {
+			const baseBody = current.body ?? '';
+			patch.body = baseBody ? `${baseBody}\n${markers.join('\n')}` : markers.join('\n');
+		}
+		await this.flushNote(noteId, patch);
 	}
 
 	/** Drain side effects that must remain owned by the outgoing profile. */
@@ -1038,28 +1105,48 @@ export class NotesStore {
 				}
 			},
 			redo: () => {
-				if (revivedId) this.removeLabel(revivedId, options);
+				const id = revivedId;
+				if (!id) return;
+				// Only the notes in the original step can be trashed by its redo.
+				if (options.deleteNotes) {
+					const tagged = new Set(this.notes.filter((n) => n.labels.includes(id)).map((n) => n.id));
+					this.trashNotes(snapshots.filter((n) => tagged.has(n.id) && !n.trashed).map((n) => n.id));
+				}
+				this.removeLabel(id);
 			}
 		});
 	}
 
 	private async persistDeletedNotes(ids: string[]): Promise<void> {
 		if (ids.length === 0) return;
-		actionUndo.dropNotes(ids);
 		const pid = this.pid;
 		const deletedAt = Date.now();
 		const stored = await this.saving.saveNoteDeletes(
 			pid,
 			Object.fromEntries(ids.map((id) => [id, deletedAt]))
 		);
+		await this.finishDeletes(pid, ids, stored);
+		syncScheduler.changed(pid);
+	}
+
+	private async finishDeletes(pid: string, ids: string[], stored: Record<string, number>) {
+		const gone = ids.filter((id) => stored[id] > 0);
 		reminderHistoryStore.forgetNotes(pid, stored);
 		if (pid === this.pid) {
+			actionUndo.dropNotes(gone);
+			for (const id of gone) delete this.failedNoteSaves[id];
 			this.deletedNoteIds = newestTombstones(this.deletedNoteIds, stored);
-			this.notes = this.notes.filter((n) => !ids.includes(n.id));
+			this.notes = withoutTombstoned(this.notes, stored);
 			this.saving.scheduleMirror();
+			if (gone.length !== ids.length) {
+				void this.show(pid).catch((err) =>
+					this.recordPersistenceError('Could not refresh notes after deleting', err)
+				);
+			}
 		}
-		syncScheduler.changed(pid);
-		await Promise.all(ids.map((id) => deleteNote(pid, id)));
+		await Promise.all(gone.map((id) => deleteNote(pid, id))).catch((err) =>
+			this.recordPersistenceError('Could not delete notes', err)
+		);
 	}
 
 	/**
@@ -1213,7 +1300,7 @@ export class NotesStore {
 		};
 		this.notes = withoutTombstoned(mergeNoteLists(this.notes, lean), tombstones)
 			.map((note) => withoutSavedBytes(withAttachmentDecisions(note, decisions)))
-			.sort((a, b) => b.updatedAt - a.updatedAt);
+			.sort(byContentTime);
 		this.labels = withoutTombstoned(
 			mergeLabelLists(this.labels, saved.labels),
 			labelTombstones

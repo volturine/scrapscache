@@ -4368,6 +4368,11 @@ export const markdownStyles = cx(
 			lineHeight: 'body'
 		},
 		'& .markdown-block-scroll.markdown-editor-code-block': { py: 'sm' },
+		// Backticks are drawn at the top of their line, so a closing fence carries its own
+		// space beneath: with the full padding as well it would sit far from the frame's edge.
+		// What is left keeps the caret on that row off the edge.
+		'& .markdown-block-scroll.markdown-editor-code-block:has(> [data-markdown-code-fence]:last-child)':
+			{ pb: '3xs' },
 		'& .markdown-code-block code': {
 			display: 'block',
 			minW: 'max-content',

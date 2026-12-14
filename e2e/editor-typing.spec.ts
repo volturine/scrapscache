@@ -435,3 +435,107 @@ test('typing keeps the caret in view inside a paragraph taller than the sheet', 
 	});
 	expect(visible).toBe(true);
 });
+
+test('closing a code block by hand leaves no stray fence in the editor or on the card', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Fence close', 'first');
+	await noteCard(page, 'Fence close').click();
+	const sheet = editor(page);
+	const body = sheet.locator('[data-body-editor]');
+	await body.locator('[data-line-text]').last().click();
+	await page.keyboard.press('End');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('```');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('jgh');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('```');
+
+	await expect(body.locator('[data-line-text]')).toHaveText(['first', '```', 'jgh', '```']);
+	await expect(body.locator('[data-markdown-code-fence]')).toHaveCount(2);
+	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText(['jgh']);
+
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('after');
+
+	await expect(body.locator('[data-line-text]')).toHaveText([
+		'first',
+		'```',
+		'jgh',
+		'```',
+		'after'
+	]);
+	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(1);
+	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText(['jgh']);
+
+	await sheet.getByRole('button', { name: 'Close note' }).click();
+	await expect(sheet).toBeHidden();
+	const card = noteCard(page, 'Fence close');
+	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['jgh']);
+	await expect(card).toContainText('first');
+	await expect(card).toContainText('after');
+	await expect(card).not.toContainText('```');
+});
+
+test('typing an opening fence above existing code blocks keeps every block intact on editor and card', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(
+		page,
+		'Fence above',
+		['first', '', '```', 'jgh', '```', '```', 'jlhk', '```'].join('\n')
+	);
+	await noteCard(page, 'Fence above').click();
+	const sheet = editor(page);
+	const body = sheet.locator('[data-body-editor]');
+	await body.locator('[data-editor-line="1"]').click({ position: { x: 5, y: 5 } });
+	await page.keyboard.type('```');
+
+	await expect(body.locator('[data-line-text]')).toHaveText([
+		'first',
+		'```',
+		'```',
+		'```',
+		'jgh',
+		'```',
+		'```',
+		'jlhk',
+		'```'
+	]);
+	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(2);
+	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
+		'jgh',
+		'jlhk'
+	]);
+
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('top');
+
+	await expect(body.locator('[data-line-text]')).toHaveText([
+		'first',
+		'```',
+		'top',
+		'```',
+		'```',
+		'jgh',
+		'```',
+		'```',
+		'jlhk',
+		'```'
+	]);
+	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(3);
+	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
+		'top',
+		'jgh',
+		'jlhk'
+	]);
+
+	await sheet.getByRole('button', { name: 'Close note' }).click();
+	await expect(sheet).toBeHidden();
+	const card = noteCard(page, 'Fence above');
+	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['top', 'jgh', 'jlhk']);
+	await expect(card).toContainText('first');
+});

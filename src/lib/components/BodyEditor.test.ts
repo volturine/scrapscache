@@ -3551,6 +3551,16 @@ describe('BodyEditor rendered table writing', () => {
 });
 
 describe('BodyEditor code block writing', () => {
+	function rowKinds(container: HTMLElement): ('fence' | 'code' | 'text')[] {
+		return [...container.querySelectorAll('[data-editor-line]')].map((row) =>
+			row.hasAttribute('data-markdown-code-fence')
+				? 'fence'
+				: row.hasAttribute('data-markdown-code-line')
+					? 'code'
+					: 'text'
+		);
+	}
+
 	it('opens a writable code line from a fence and keeps the following paragraph', async () => {
 		const { container } = render(BodyEditor, { props: { body: '\nhello' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -3574,6 +3584,474 @@ describe('BodyEditor code block writing', () => {
 		expect(code?.contains(container.querySelector('[data-editor-line="3"]') ?? null)).toBe(false);
 		expect(code?.querySelector('[data-placeholder]')).toBeNull();
 	});
+
+	it('removes the editor closing fence when a block is closed by hand', async () => {
+		const { container } = render(BodyEditor, { props: { body: '' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 0);
+
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'jgh');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		expect(lineTexts(container)).toEqual(['```', 'jgh', '', '```']);
+		expect(rowKinds(container)).toEqual(['fence', 'code', 'code', 'fence']);
+
+		await typeText(editor, '```');
+		expect(lineTexts(container)).toEqual(['```', 'jgh', '```']);
+		expect(rowKinds(container)).toEqual(['fence', 'code', 'fence']);
+		expect(caretPoint(container)).toBe('2:3');
+
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'after');
+		expect(lineTexts(container)).toEqual(['```', 'jgh', '```', 'after']);
+		expect(rowKinds(container)).toEqual(['fence', 'code', 'fence', 'text']);
+		expect(caretPoint(container)).toBe('3:5');
+	});
+
+	it('keeps both blocks intact when two blocks are each closed by hand', async () => {
+		const { container } = render(BodyEditor, { props: { body: '' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 0);
+
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'jgh');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'mid');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'jlhk');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, '```');
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await typeText(editor, 'end');
+
+		expect(lineTexts(container)).toEqual(['```', 'jgh', '```', 'mid', '```', 'jlhk', '```', 'end']);
+		expect(rowKinds(container)).toEqual([
+			'fence',
+			'code',
+			'fence',
+			'text',
+			'fence',
+			'code',
+			'fence',
+			'text'
+		]);
+		expect(container.querySelectorAll('[data-markdown-editor-code-block]')).toHaveLength(2);
+	});
+
+	it('splits a closed code block without flipping later rows when a fence is typed inside it', async () => {
+		const initial = ['  ```ts', 'aa', 'bb', '```', 'mid', '```', 'cc', '```', 'end'];
+		const { container } = render(BodyEditor, { props: { body: initial.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 2);
+
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		expect(lineTexts(container)).toEqual([
+			'  ```ts',
+			'aa',
+			'',
+			'bb',
+			'```',
+			'mid',
+			'```',
+			'cc',
+			'```',
+			'end'
+		]);
+		expect(rowKinds(container)).toEqual([
+			'fence',
+			'code',
+			'code',
+			'code',
+			'fence',
+			'text',
+			'fence',
+			'code',
+			'fence',
+			'text'
+		]);
+
+		await typeText(editor, '```');
+		expect(lineTexts(container)).toEqual([
+			'  ```ts',
+			'aa',
+			'```',
+			'  ```ts',
+			'bb',
+			'```',
+			'mid',
+			'```',
+			'cc',
+			'```',
+			'end'
+		]);
+		expect(rowKinds(container)).toEqual([
+			'fence',
+			'code',
+			'fence',
+			'fence',
+			'code',
+			'fence',
+			'text',
+			'fence',
+			'code',
+			'fence',
+			'text'
+		]);
+		expect(caretPoint(container)).toBe('2:3');
+		expect(container.querySelectorAll('[data-markdown-editor-code-block]')).toHaveLength(3);
+	});
+
+	it('seals an opening fence typed above existing code blocks, directly or with paragraphs between', async () => {
+		const adjacent = render(BodyEditor, {
+			props: { body: ['first', '', '```', 'jgh', '```', '```', 'jlhk', '```'].join('\n') }
+		});
+		const adjacentEditor = adjacent.container.querySelector('[data-body-editor]') as HTMLElement;
+		adjacentEditor.focus();
+		caretAt(adjacent.container, 1, 0);
+
+		await typeText(adjacentEditor, '```');
+		expect(lineTexts(adjacent.container)).toEqual([
+			'first',
+			'```',
+			'```',
+			'```',
+			'jgh',
+			'```',
+			'```',
+			'jlhk',
+			'```'
+		]);
+		expect(rowKinds(adjacent.container)).toEqual([
+			'text',
+			'text',
+			'text',
+			'fence',
+			'code',
+			'fence',
+			'fence',
+			'code',
+			'fence'
+		]);
+		expect(caretPoint(adjacent.container)).toBe('1:3');
+		adjacent.unmount();
+
+		const spaced = render(BodyEditor, {
+			props: { body: ['first', '', 'para', '```', 'jgh', '```'].join('\n') }
+		});
+		const spacedEditor = spaced.container.querySelector('[data-body-editor]') as HTMLElement;
+		spacedEditor.focus();
+		caretAt(spaced.container, 1, 0);
+
+		await typeText(spacedEditor, '```');
+		expect(lineTexts(spaced.container)).toEqual([
+			'first',
+			'```',
+			'```',
+			'para',
+			'```',
+			'jgh',
+			'```'
+		]);
+		expect(rowKinds(spaced.container)).toEqual([
+			'text',
+			'text',
+			'text',
+			'text',
+			'fence',
+			'code',
+			'fence'
+		]);
+		expect(caretPoint(spaced.container)).toBe('1:3');
+	});
+
+	it('seals an opening fence typed above tilde and four-backtick blocks', async () => {
+		for (const [typed, below] of [
+			['```', ['~~~py', 'code', '~~~']],
+			['```', ['````md', 'code', '````']],
+			['~~~', ['```js', 'code', '```']]
+		] as const) {
+			const view = render(BodyEditor, { props: { body: ['', ...below].join('\n') } });
+			const editor = view.container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			caretAt(view.container, 0, 0);
+
+			await typeText(editor, typed);
+			expect(lineTexts(view.container)).toEqual([typed, typed, ...below]);
+			expect(rowKinds(view.container)).toEqual(['text', 'text', 'fence', 'code', 'fence']);
+			expect(caretPoint(view.container)).toBe(`0:${typed.length}`);
+			view.unmount();
+		}
+	});
+
+	it('removes the paired closing fence when backspacing the opener of a bare pair', async () => {
+		const { container } = render(BodyEditor, { props: { body: '\npara' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 0);
+
+		await typeText(editor, '```');
+		expect(lineTexts(container)).toEqual(['```', '```', 'para']);
+		expect(rowKinds(container)).toEqual(['text', 'text', 'text']);
+
+		await pressBackspace(editor);
+		expect(lineTexts(container)).toEqual(['``', 'para']);
+		expect(rowKinds(container)).toEqual(['text', 'text']);
+		expect(caretPoint(container)).toBe('0:2');
+	});
+
+	it('re-seals the opener when backspacing the closing fence of a bare pair', async () => {
+		const { container } = render(BodyEditor, { props: { body: '\npara' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 0);
+
+		await typeText(editor, '```');
+		expect(lineTexts(container)).toEqual(['```', '```', 'para']);
+		expect(rowKinds(container)).toEqual(['text', 'text', 'text']);
+
+		caretAt(container, 1, 3);
+		await pressBackspace(editor);
+		expect(lineTexts(container)).toEqual(['```', '```', '``', 'para']);
+		expect(rowKinds(container)).toEqual(['text', 'text', 'text', 'text']);
+		expect(caretPoint(container)).toBe('2:2');
+	});
+
+	it.each([
+		[
+			'flow A (closing a block by hand)',
+			['```', 'jgh', '``', '```'],
+			[2, 2] as const,
+			['```', 'jgh', '```'],
+			['fence', 'code', 'code', 'fence'] as const,
+			['fence', 'code', 'fence'] as const
+		],
+		[
+			'flow B (splitting a closed block)',
+			['```js', 'aa', '``', 'bb', '```', 'mid', '```', 'cc', '```', 'end'],
+			[2, 2] as const,
+			['```js', 'aa', '```', '```js', 'bb', '```', 'mid', '```', 'cc', '```', 'end'],
+			['fence', 'code', 'code', 'code', 'fence', 'text', 'fence', 'code', 'fence', 'text'] as const,
+			[
+				'fence',
+				'code',
+				'fence',
+				'fence',
+				'code',
+				'fence',
+				'text',
+				'fence',
+				'code',
+				'fence',
+				'text'
+			] as const
+		],
+		[
+			'flow C (opening above an existing block)',
+			['first', '``', '```', 'jgh', '```'],
+			[1, 2] as const,
+			['first', '```', '```', '```', 'jgh', '```'],
+			['text', 'text', 'fence', 'code', 'fence'] as const,
+			['text', 'text', 'text', 'fence', 'code', 'fence'] as const
+		]
+	])(
+		'undoes and redoes %s in one step',
+		async (_label, before, [line, offset], after, kindsBefore, kindsAfter) => {
+			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			caretAt(container, line, offset);
+
+			await typeText(editor, '`');
+			expect(lineTexts(container)).toEqual(after);
+			expect(rowKinds(container)).toEqual([...kindsAfter]);
+
+			expect(component.undo()).toBe(true);
+			await vi.waitFor(() => expect(lineTexts(container)).toEqual(before));
+			expect(rowKinds(container)).toEqual([...kindsBefore]);
+
+			expect(component.redo()).toBe(true);
+			await vi.waitFor(() => expect(lineTexts(container)).toEqual(after));
+			expect(rowKinds(container)).toEqual([...kindsAfter]);
+		}
+	);
+
+	it('closes an unclosed code block by hand without adding a fence', async () => {
+		const atEnd = render(BodyEditor, {
+			props: { body: ['```js', 'alpha', 'beta', ''].join('\n') }
+		});
+		const atEndEditor = atEnd.container.querySelector('[data-body-editor]') as HTMLElement;
+		atEndEditor.focus();
+		caretAt(atEnd.container, 3, 0);
+		expect(rowKinds(atEnd.container)).toEqual(['fence', 'code', 'code', 'code']);
+
+		await typeText(atEndEditor, '```');
+		expect(lineTexts(atEnd.container)).toEqual(['```js', 'alpha', 'beta', '```']);
+		expect(rowKinds(atEnd.container)).toEqual(['fence', 'code', 'code', 'fence']);
+		expect(caretPoint(atEnd.container)).toBe('3:3');
+		atEnd.unmount();
+
+		const inMiddle = render(BodyEditor, {
+			props: { body: ['```js', 'alpha', '', 'tail'].join('\n') }
+		});
+		const inMiddleEditor = inMiddle.container.querySelector('[data-body-editor]') as HTMLElement;
+		inMiddleEditor.focus();
+		caretAt(inMiddle.container, 2, 0);
+		expect(rowKinds(inMiddle.container)).toEqual(['fence', 'code', 'code', 'code']);
+
+		await typeText(inMiddleEditor, '```');
+		expect(lineTexts(inMiddle.container)).toEqual(['```js', 'alpha', '```', 'tail']);
+		expect(rowKinds(inMiddle.container)).toEqual(['fence', 'code', 'fence', 'text']);
+		expect(caretPoint(inMiddle.container)).toBe('2:3');
+	});
+
+	async function composeIntoRow(
+		container: HTMLElement,
+		editor: HTMLElement,
+		row: number,
+		nextText: string,
+		inserted: string
+	) {
+		await fireEvent.compositionStart(editor);
+		const native = input(editor, 'insertCompositionText', inserted);
+		expect(native.defaultPrevented).toBe(false);
+		const line = container.querySelector(`[data-editor-line="${row}"] [data-line-text]`)!;
+		line.textContent = nextText;
+		await fireEvent.input(editor, { inputType: 'insertCompositionText', isComposing: true });
+		await fireEvent.compositionEnd(editor);
+		await tick();
+	}
+
+	it('repairs flow A via composition and undoes in one step', async () => {
+		const before = ['first', '```', 'jgh', '``', '```'];
+		const after = ['first', '```', 'jgh', '```'];
+		const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 3, 2);
+
+		await composeIntoRow(container, editor, 3, '```', '`');
+		expect(lineTexts(container)).toEqual(after);
+		expect(rowKinds(container)).toEqual(['text', 'fence', 'code', 'fence']);
+		expect(selectionLine()).toBe(3);
+		expect(caretPoint(container)).toBe('3:3');
+
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(before));
+		expect(rowKinds(container)).toEqual(['text', 'fence', 'code', 'code', 'fence']);
+
+		expect(component.redo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(after));
+		expect(rowKinds(container)).toEqual(['text', 'fence', 'code', 'fence']);
+	});
+
+	it('repairs flow C via composition and keeps the caret on the composed row', async () => {
+		const before = ['first', '``', '```', 'jgh', '```', '```', 'jlhk', '```'];
+		const { container } = render(BodyEditor, { props: { body: before.join('\n') } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 2);
+
+		await composeIntoRow(container, editor, 1, '```', '`');
+		expect(lineTexts(container)).toEqual([
+			'first',
+			'```',
+			'```',
+			'```',
+			'jgh',
+			'```',
+			'```',
+			'jlhk',
+			'```'
+		]);
+		expect(rowKinds(container)).toEqual([
+			'text',
+			'text',
+			'text',
+			'fence',
+			'code',
+			'fence',
+			'fence',
+			'code',
+			'fence'
+		]);
+		expect(selectionLine()).toBe(1);
+		expect(caretPoint(container)).toBe('1:3');
+	});
+
+	it('moves the caret down when composition breaks a bare closing fence', async () => {
+		const { container } = render(BodyEditor, { props: { body: '```\n```\npara' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 0);
+
+		await composeIntoRow(container, editor, 1, 'x```', 'x');
+		expect(lineTexts(container)).toEqual(['```', '```', 'x```', 'para']);
+		expect(rowKinds(container)).toEqual(['text', 'text', 'text', 'text']);
+		expect(selectionLine()).toBe(2);
+		expect(caretPoint(container)).toBe('2:1');
+	});
+
+	it.each([
+		['opener with Backspace', 1, 'deleteContentBackward'],
+		['closer with Delete', 2, 'deleteContentForward']
+	] as const)(
+		'removes both rows of a bare pair on whole-row delete of the %s and undoes in one step',
+		async (_label, row, inputType) => {
+			const before = ['above', '```', '```', 'below'];
+			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			selectBetween(container, [row, 0], [row, 3]);
+
+			input(editor, inputType);
+			await tick();
+			expect(lineTexts(container)).toEqual(['above', 'below']);
+			expect(rowKinds(container)).toEqual(['text', 'text']);
+			expect(caretPoint(container)).toBe('1:0');
+
+			expect(component.undo()).toBe(true);
+			await vi.waitFor(() => expect(lineTexts(container)).toEqual(before));
+			expect(rowKinds(container)).toEqual(['text', 'text', 'text', 'text']);
+		}
+	);
+
+	it.each([
+		['opener', 1],
+		['closer', 2]
+	] as const)(
+		'removes both rows of a bare pair on whole-row cut of the %s and undoes in one step',
+		async (_label, row) => {
+			const before = ['above', '```', '```', '```', 'code', '```'];
+			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			selectBetween(container, [row, 0], [row, 3]);
+
+			const setData = vi.fn();
+			const event = new Event('cut', { bubbles: true, cancelable: true });
+			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+			editor.dispatchEvent(event);
+			await tick();
+
+			expect(setData).toHaveBeenCalledWith('text/plain', '```');
+			expect(lineTexts(container)).toEqual(['above', '```', 'code', '```']);
+			expect(rowKinds(container)).toEqual(['text', 'fence', 'code', 'fence']);
+			expect(caretPoint(container)).toBe('2:0');
+
+			expect(component.undo()).toBe(true);
+			await vi.waitFor(() => expect(lineTexts(container)).toEqual(before));
+			expect(rowKinds(container)).toEqual(['text', 'text', 'text', 'fence', 'code', 'fence']);
+		}
+	);
 
 	it('lets ArrowDown open a trailing fence and then leave the code block', async () => {
 		const { container } = render(BodyEditor, { props: { body: '```' } });

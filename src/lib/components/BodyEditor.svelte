@@ -198,9 +198,9 @@
 	/**
 	 * Table and code blocks, re-parsed directly on every edit.
 	 */
+	const parsedMarkdownBlocks = $derived.by(() => parseEditorMarkdownBlocks(lines));
 	const markdownBlocks = $derived.by<EditorMarkdownBlock[]>(() => {
-		const parsed = parseEditorMarkdownBlocks(lines);
-		return parsed.flatMap((block) => {
+		return parsedMarkdownBlocks.flatMap((block) => {
 			// A fence with no code line would render as an empty shell: both markers are hidden.
 			if (block.type === 'code' && !codeBlockHasBody(block.lineIndex, block.end)) return [];
 			return [
@@ -711,20 +711,120 @@
 		return true;
 	}
 
-	/**
-	 * A fence typed in front of an existing paragraph would swallow that paragraph.
-	 * Close it first so the following lines stay put and the fence stays editable.
-	 */
-	function sealSwallowedFence(index: number) {
+	type FenceBlock = {
+		lineIndex: number;
+		end: number;
+		marker: string;
+		openerText: string;
+		closerIndex: number | null;
+	};
+
+	function openingFenceAt(index: number): { marker: string } | null {
 		const line = lines[index];
-		const opening = line ? matchOpeningCodeFence(line.text) : null;
-		if (!line || !opening || line.isCheck || line.isBullet) return;
-		const block = markdownBlockAt(index);
-		if (block?.type !== 'code' || block.lineIndex !== index) return;
-		if (block.end === index + 1) return;
-		if (isCodeFenceLine(block, block.end - 1) && block.end - 1 !== index) return;
+		return line && !line.isCheck && !line.isBullet ? matchOpeningCodeFence(line.text) : null;
+	}
+
+	function isClosingFenceRow(line: Line | undefined, marker: string): boolean {
+		return !!line && !line.isCheck && !line.isBullet && isClosingCodeFence(line.text, marker);
+	}
+
+	function snapshotFenceBlocks(): FenceBlock[] {
+		const blocks: FenceBlock[] = [];
+		for (const block of parsedMarkdownBlocks) {
+			if (block.type !== 'code') continue;
+			const opening = openingFenceAt(block.lineIndex);
+			if (!opening) continue;
+			const last = block.end - 1;
+			const hasCloser = last > block.lineIndex && isClosingFenceRow(lines[last], opening.marker);
+			blocks.push({
+				lineIndex: block.lineIndex,
+				end: block.end,
+				marker: opening.marker,
+				openerText: lines[block.lineIndex].text,
+				closerIndex: hasCloser ? last : null
+			});
+		}
+		return blocks;
+	}
+
+	/** Seal a new opening fence unless it ends the note or pairs with a lone trailing fence. */
+	function sealOpeningFence(index: number, before: readonly FenceBlock[]): boolean {
+		const opening = openingFenceAt(index);
+		if (!opening) return false;
+		const blockAfter = snapshotFenceBlocks().find((block) => block.lineIndex === index);
+		if (!blockAfter || blockAfter.end === index + 1) return false;
+		if (blockAfter.closerIndex !== null) {
+			const paired = before.find(
+				(block) => blockAfter.closerIndex! >= block.lineIndex && blockAfter.closerIndex! < block.end
+			);
+			// A lone unclosed fence at the end of the note has no body or closer of its own.
+			if (
+				paired &&
+				paired.lineIndex === blockAfter.closerIndex &&
+				paired.closerIndex === null &&
+				paired.end === paired.lineIndex + 1
+			) {
+				return false;
+			}
+		}
 		lines.splice(index + 1, 0, newLine(opening.marker));
+		return true;
+	}
+
+	/**
+	 * Keep a single-row text edit from changing the role of any other row (text, code line,
+	 * opening or closing fence) or moving it to another block. Returns the edited row's new index.
+	 */
+	function repairCodeFences(index: number, before: readonly FenceBlock[]): number {
+		const blockBefore = before.find((block) => index >= block.lineIndex && index < block.end);
+		if (!blockBefore) {
+			if (sealOpeningFence(index, before)) syncBody();
+			return index;
+		}
+		const barePair = blockBefore.closerIndex === blockBefore.lineIndex + 1;
+		if (index === blockBefore.lineIndex) {
+			if (!barePair) return index;
+			const opening = openingFenceAt(index);
+			if (!opening) {
+				lines.splice(index + 1, 1);
+				syncBody();
+			} else if (!isClosingFenceRow(lines[index + 1], opening.marker)) {
+				lines[index + 1].text = opening.marker;
+				syncBody();
+			}
+			return index;
+		}
+		if (index === blockBefore.closerIndex) {
+			if (isClosingFenceRow(lines[index], blockBefore.marker)) return index;
+			if (!barePair) {
+				lines.splice(index + 1, 0, newLine(blockBefore.marker));
+				syncBody();
+				return index;
+			}
+			lines.splice(index, 0, newLine(blockBefore.marker));
+			const shifted = index + 1;
+			const shiftedBefore = before
+				.filter((block) => block.lineIndex > index)
+				.map((block) => ({
+					...block,
+					lineIndex: block.lineIndex + 1,
+					end: block.end + 1,
+					closerIndex: block.closerIndex === null ? null : block.closerIndex + 1
+				}));
+			sealOpeningFence(shifted, shiftedBefore);
+			syncBody();
+			return shifted;
+		}
+		if (blockBefore.closerIndex === null || !isClosingFenceRow(lines[index], blockBefore.marker)) {
+			return index;
+		}
+		if (blockBefore.closerIndex === index + 1) {
+			lines.splice(blockBefore.closerIndex, 1);
+		} else {
+			lines.splice(index + 1, 0, newLine(blockBefore.openerText));
+		}
 		syncBody();
+		return index;
 	}
 
 	function codeLanguageField(block: EditorCodeBlock): HTMLInputElement | null {
@@ -2629,7 +2729,9 @@
 		if (!container) return;
 		const entry = nativeHistory;
 		nativeHistory = null;
-		let changed = false;
+		const fencesBefore = snapshotFenceBlocks();
+		let changedCount = 0;
+		let changedIndex = -1;
 		let caret = caretOffset;
 		for (const element of container.querySelectorAll<HTMLElement>('[data-line-text]')) {
 			const index = lineIndexOfElement(element);
@@ -2637,7 +2739,8 @@
 			const text = domText(element).replaceAll('\u00a0', ' ');
 			const line = lines[index];
 			if (text === line.text) continue;
-			changed = true;
+			changedCount++;
+			changedIndex = index;
 			// The input path reads the caret after the browser already wrote the
 			// text, so only the composition path may add the length delta itself.
 			if (index === caretLine && !caretIsPostMutation) caret += text.length - line.text.length;
@@ -2647,11 +2750,16 @@
 			if (index === caretLine) caret -= consumed;
 			if (line.id === draftTaskId && line.text.trim()) draftTaskId = null;
 		}
-		if (!changed) return;
+		if (changedCount === 0) return;
+		let targetLine = caretLine;
+		if (changedCount === 1) {
+			const repaired = repairCodeFences(changedIndex, fencesBefore);
+			if (targetLine === changedIndex) targetLine = repaired;
+		}
 		if (entry) pushEdit(entry);
 		syncBody();
-		if (caretLine === null) return;
-		const line = Math.min(caretLine, lines.length - 1);
+		if (targetLine === null) return;
+		const line = Math.min(targetLine, lines.length - 1);
 		focusAt(line, Math.max(0, Math.min(caret, lines[line]?.text.length ?? 0)), lines[line]?.id);
 	}
 
@@ -2969,19 +3077,16 @@
 				insertRange = { start: after, end: after, collapsed: true };
 			}
 		}
-		const openingBefore = matchOpeningCodeFence(line.text);
+		const singleRowEdit = insertRange.start.line === insertRange.end.line && !text.includes('\n');
+		const fencesBefore = singleRowEdit ? snapshotFenceBlocks() : null;
 		const caret = replaceRangeWithText(insertRange, text);
 		const consumed = applyLinePrefix(caret.line);
-		if (
-			range.collapsed &&
-			!text.includes('\n') &&
-			!openingBefore &&
-			matchOpeningCodeFence(lines[caret.line]?.text ?? '')
-		) {
-			sealSwallowedFence(caret.line);
-		}
+		const repairedLine =
+			fencesBefore && caret.line === insertRange.start.line
+				? repairCodeFences(caret.line, fencesBefore)
+				: caret.line;
 		if (consumed > 0) syncBody();
-		finishEdit({ ...caret, offset: Math.max(0, caret.offset - consumed) });
+		finishEdit({ line: repairedLine, offset: Math.max(0, caret.offset - consumed) });
 	}
 
 	function deleteBackward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
@@ -3017,10 +3122,12 @@
 			if (splitsEscapedPipe(line.text, start)) start -= 1;
 		}
 		if (start === offset) return;
+		const fencesBefore = snapshotFenceBlocks();
 		// Remove characters, never the whole row: the caret stays on this line.
 		line.text = line.text.slice(0, start) + line.text.slice(offset);
+		const repairedLine = repairCodeFences(index, fencesBefore);
 		syncBody();
-		finishEdit({ line: index, offset: start });
+		finishEdit({ line: repairedLine, offset: start });
 	}
 
 	function deleteForward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
@@ -3058,9 +3165,11 @@
 			return;
 		}
 		if (end === offset) return;
+		const fencesBefore = snapshotFenceBlocks();
 		line.text = line.text.slice(0, offset) + line.text.slice(end);
+		const repairedLine = repairCodeFences(index, fencesBefore);
 		syncBody();
-		finishEdit(range.start);
+		finishEdit({ line: repairedLine, offset });
 	}
 
 	/** Backspace at the start of a cell removes an empty column or row, or the whole table. */
@@ -3207,6 +3316,28 @@
 				: null;
 	}
 
+	function deleteSelectedRange(range: EditorRange): EditorPoint {
+		if (range.start.line !== range.end.line) return replaceSelectedRange(range);
+		const index = range.start.line;
+		const line = lines[index];
+		const fencesBefore = snapshotFenceBlocks();
+		const wholeRow = !!line && range.start.offset === 0 && range.end.offset === line.text.length;
+		if (wholeRow) {
+			const block = fencesBefore.find((item) => index >= item.lineIndex && index < item.end);
+			if (block && block.closerIndex === block.lineIndex + 1) {
+				lines.splice(block.lineIndex, 2);
+				if (lines.length === 0) lines.push(newLine());
+				syncBody();
+				return drawnPoint({ line: Math.min(block.lineIndex, lines.length - 1), offset: 0 });
+			}
+			return replaceSelectedRange(range);
+		}
+		const caret = replaceSelectedRange(range);
+		const repairedLine =
+			caret.line === index ? repairCodeFences(caret.line, fencesBefore) : caret.line;
+		return { line: repairedLine, offset: caret.offset };
+	}
+
 	function applyInput(event: InputEvent, range: EditorRange, payload: string) {
 		const type = event.inputType;
 		if (type === 'insertParagraph' || type === 'insertLineBreak') {
@@ -3220,7 +3351,7 @@
 		}
 		if (!type.startsWith('delete')) return;
 		if (!range.collapsed) {
-			finishEdit(replaceSelectedRange(range));
+			finishEdit(deleteSelectedRange(range));
 			return;
 		}
 		if (holdsNothingDrawn(range)) {
@@ -3310,8 +3441,7 @@
 		const range = writeSelectionToClipboard(event);
 		if (!range) return;
 		rememberEdit(range);
-		const caret = replaceSelectedRange(range);
-		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
+		finishEdit(deleteSelectedRange(range));
 	}
 
 	function replaceRangeWithText(selected: EditorRange, rawText: string): EditorPoint {

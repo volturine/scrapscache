@@ -3091,6 +3091,7 @@ const attachmentPreviewPanel = {
 
 const editorFrameNarrow = '@container editor-frame (max-width: 767px)';
 const editorFrameShort = '@container editor-frame (max-height: 360px)';
+const editorFrameShortWide = '@container editor-frame (min-width: 768px) and (max-height: 360px)';
 const compactTouchKeyboard = <T extends Record<string, unknown>>(styles: T) => ({
 	[editorFrameNarrow]: { 'html.keyboard-open &': styles },
 	[editorFrameShort]: { 'html.keyboard-open &': styles }
@@ -3136,13 +3137,13 @@ export const noteEditorStyles = {
 					'html.keyboard-open &': { pt: 'sm' },
 					pb: 'var(--app-sheet-pad-bottom)',
 					'@media (min-width: 768px) and (max-height: 45rem)': { pb: 'sm' },
-					// Narrow touch frames (≤767 px) go flush with the edges while typing; wider
+					// Narrow touch frames (≤767 px) fill the frame while typing; wider
 					// short frames (tablets in landscape) stay centred and card-wide.
 					_touch: {
 						[editorFrameNarrow]: {
-							'html.keyboard-open &': { px: 0, pt: '2xs', pb: 0 }
+							'html.keyboard-open &': { px: 0, pt: 0, pb: 0 }
 						},
-						[editorFrameShort]: {
+						[editorFrameShortWide]: {
 							'html.keyboard-open &': { pt: '2xs', pb: 0, alignItems: 'flex-start' }
 						}
 					}
@@ -3166,9 +3167,14 @@ export const noteEditorStyles = {
 					boxShadow: 'noteSheet',
 					_touch: {
 						[editorFrameNarrow]: {
-							'html.keyboard-open &': { h: 'full', maxW: 'none', roundedBottom: 0 }
+							'html.keyboard-open &': {
+								h: 'full',
+								maxW: 'none',
+								rounded: 0,
+								boxShadow: 'none'
+							}
 						},
-						[editorFrameShort]: {
+						[editorFrameShortWide]: {
 							'html.keyboard-open &': { h: 'full', roundedBottom: 0 }
 						}
 					}
@@ -4368,28 +4374,14 @@ export const markdownStyles = cx(
 			py: 'md',
 			_codeWrap: { minW: 0 }
 		},
-		'& .markdown-code-language-row': { px: '0.75rem', pt: 'xs' },
-		'& .markdown-code-language': {
-			display: 'block',
-			w: '8rem',
-			maxW: 'full',
-			border: 'none',
-			bg: 'transparent',
-			color: 'scrapscache.textMuted',
-			fontFamily: 'sans',
-			fontSize: 'compact',
-			lineHeight: 'body',
-			p: '0',
-			outline: 'none',
-			'&::placeholder': { color: 'scrapscache.textMuted' }
-		},
-		'& .markdown-editor-code-block [data-markdown-code-fence]': { display: 'none' },
-		'& .markdown-editor-code-block [data-markdown-code-line]': {
-			w: 'max-content',
-			minW: 'full',
-			flexWrap: 'nowrap',
-			padding: '0 2.75rem 0 0.75rem'
-		},
+		'& .markdown-editor-code-block [data-markdown-code-line], & .markdown-editor-code-block [data-markdown-code-fence]':
+			{
+				w: 'max-content',
+				minW: 'full',
+				flexWrap: 'nowrap',
+				padding: '0 2.75rem 0 0.75rem'
+			},
+		'& .markdown-code-fence-info': { color: 'scrapscache.textMuted' },
 		'& .markdown-block-copy svg': square('0.875rem'),
 		// max-content on an empty line is 0 wide, so the caret has no box to land in.
 		// Grow to the row, which is already at least as wide as the code block.

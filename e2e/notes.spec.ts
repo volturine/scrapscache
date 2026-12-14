@@ -544,12 +544,12 @@ async function composeCodeNote(page: Page): Promise<Locator> {
 	return body;
 }
 
-test('a selection across a hidden code fence leaves the block whole', async ({ page }) => {
+test('a selection across a code fence boundary leaves the block whole', async ({ page }) => {
 	const body = await composeCodeNote(page);
 	const block = body.locator('[data-markdown-editor-code-block]');
 	const code = body.locator('[data-markdown-code-line]');
 
-	// One step right from the end of the paragraph selects nothing but the opening fence.
+	// One step right from the end of the paragraph selects only the line break before the opening fence.
 	await body.getByText('above', { exact: true }).click();
 	await page.keyboard.press('End');
 	await page.keyboard.press('Shift+ArrowRight');
@@ -557,7 +557,7 @@ test('a selection across a hidden code fence leaves the block whole', async ({ p
 	await expect(block).toHaveCount(1);
 	await expect(code).toHaveText(['const a = 1;']);
 
-	// And one step right from the end of the code selects nothing but the closing fence.
+	// And one step right from the end of the code selects only the line break before the closing fence.
 	await code.click();
 	await page.keyboard.press('End');
 	await page.keyboard.press('Shift+ArrowRight');
@@ -567,18 +567,27 @@ test('a selection across a hidden code fence leaves the block whole', async ({ p
 	await expect(code).toHaveText(['const a = 1;']);
 });
 
-test('deleting the line above a code block leaves the caret in the code', async ({ page }) => {
+test('deleting the line above a code block leaves the caret on the opening fence', async ({
+	page
+}) => {
 	const body = await composeCodeNote(page);
 
 	await body.getByText('above', { exact: true }).click({ clickCount: 3 });
 	await page.keyboard.press('Backspace');
-	await page.keyboard.type('X');
 
-	await expect(body.locator('[data-markdown-code-line]')).toHaveText(['Xconst a = 1;']);
+	await expect(body.locator('[data-line-text]')).toHaveText([
+		'```js',
+		'const a = 1;',
+		'```',
+		'below'
+	]);
 	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(1);
 	await expect(body.locator('[data-editor-line]:visible').filter({ hasText: '```' })).toHaveCount(
-		0
+		2
 	);
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.type('X');
+	await expect(body.locator('[data-markdown-code-line]')).toHaveText(['Xconst a = 1;']);
 });
 
 test('text pasted into a composer row lands once, even when it redraws the row', async ({

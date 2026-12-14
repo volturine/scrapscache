@@ -57,7 +57,7 @@ export function mapRowSpan(
 	return { start, end: compare(start, end) > 0 ? start : end };
 }
 
-/** The code rows of a block. The fence rows around them are in the note and never drawn. */
+/** The code rows of a block. Empty when a fence pair has no code rows yet. */
 function codeBody(block: DrawnBlock, rows: readonly string[]): { first: number; last: number } {
 	const opening = matchOpeningCodeFence(rows[block.lineIndex] ?? '');
 	const closed =
@@ -109,12 +109,21 @@ export function rangePieces(
 		if (block.end <= range.start.line || block.lineIndex > range.end.line) continue;
 		let whole: boolean;
 		if (block.type === 'code') {
+			// A selection wholly inside one fence or code row is an ordinary edit of that row.
+			if (range.start.line === range.end.line) continue;
 			const body = codeBody(block, rows);
-			// All its code, and a row beyond it: the block goes with the selection.
+			// All its code, and a row beyond it (or the whole frame when it has no code):
+			// the block goes with the selection.
 			whole =
-				compare(range.start, { line: body.first, offset: 0 }) <= 0 &&
-				compare(range.end, { line: body.last, offset: (rows[body.last] ?? '').length }) >= 0 &&
-				(range.start.line < body.first || range.end.line > body.last);
+				body.first <= body.last
+					? compare(range.start, { line: body.first, offset: 0 }) <= 0 &&
+						compare(range.end, { line: body.last, offset: (rows[body.last] ?? '').length }) >= 0 &&
+						(range.start.line < body.first || range.end.line > body.last)
+					: compare(range.start, { line: block.lineIndex, offset: 0 }) <= 0 &&
+						compare(range.end, {
+							line: block.end - 1,
+							offset: (rows[block.end - 1] ?? '').length
+						}) >= 0;
 			if (!whole) {
 				for (let line = block.lineIndex; line < block.end; line++) {
 					roles.set(line, line >= body.first && line <= body.last ? { code: block } : 'hidden');

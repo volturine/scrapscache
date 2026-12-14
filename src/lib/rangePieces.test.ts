@@ -91,6 +91,22 @@ describe('rangePieces around a code block', () => {
 		];
 		expect(pieces(two, both, [1, 1], [5, 1])).toEqual(['1:1-1:2', '3:0-3:0', '5:0-5:1']);
 	});
+
+	it('returns a selection wholly inside one fence row as itself', () => {
+		expect(split([1, 0], [1, 5])).toEqual(['1:0-1:5']);
+		expect(split([1, 3], [1, 5])).toEqual(['1:3-1:5']);
+		expect(split([4, 0], [4, 3])).toEqual(['4:0-4:3']);
+	});
+
+	it('treats a bodyless fence pair as whole only when both fences are covered', () => {
+		const bare = ['above', '```', '```', 'below'];
+		const block: DrawnBlock[] = [{ type: 'code', lineIndex: 1, end: 3 }];
+		expect(pieces(bare, block, [1, 0], [1, 3])).toEqual(['1:0-1:3']);
+		expect(pieces(bare, block, [2, 0], [2, 3])).toEqual(['2:0-2:3']);
+		expect(pieces(bare, block, [0, 2], [1, 2])).toEqual(['0:2-0:5']);
+		expect(pieces(bare, block, [1, 0], [2, 3])).toEqual(['1:0-2:3']);
+		expect(pieces(bare, block, [0, 2], [3, 2])).toEqual(['0:2-3:2']);
+	});
 });
 
 describe('rangePieces around a table', () => {

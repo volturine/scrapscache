@@ -80,21 +80,22 @@ html.editor-open .app-canvas {
 /* The note's scrim dims the frame (see noteEditorStyles.overlay). The bands outside
  * the frame (the strip under the tab bar, the side insets and iPhone Duo's column
  * behind its controls) take the same shade, so the whole screen dims as one; a picker
- * over the note adds its own shade the same way. A full-page note paints those bands
- * in its own colour (below), so only a picker shades them. */
+ * over the note adds its own shade the same way. A note that fills the frame
+ * (expanded, or a narrow touch frame while typing) paints those bands in its own
+ * colour (below), so only a picker shades them. */
 html.editor-open body::before {
 	content: '';
 	position: fixed;
 	inset: 0;
 	pointer-events: none;
 }
-html.editor-open:not(.editor-expanded) body::before,
-html.editor-open:not(.editor-expanded) [data-tabbar-safe-area],
-html.editor-expanded:has([data-editor-popup]) body::before {
+html.editor-open:not(.editor-filled) body::before,
+html.editor-open:not(.editor-filled) [data-tabbar-safe-area],
+html.editor-filled:has([data-editor-popup]) body::before {
 	box-shadow: inset 0 0 0 100vmax var(--colors-scrapscache-backdrop-soft);
 }
-html.editor-open:not(.editor-expanded):has([data-editor-popup]) body::before,
-html.editor-open:not(.editor-expanded):has([data-editor-popup]) [data-tabbar-safe-area] {
+html.editor-open:not(.editor-filled):has([data-editor-popup]) body::before,
+html.editor-open:not(.editor-filled):has([data-editor-popup]) [data-tabbar-safe-area] {
 	box-shadow:
 		inset 0 0 0 100vmax var(--colors-scrapscache-backdrop-soft),
 		inset 0 0 0 100vmax var(--colors-scrapscache-backdrop-soft);
@@ -103,30 +104,30 @@ html.editor-open:not(.editor-expanded):has([data-editor-popup]) [data-tabbar-saf
  * a shadow does not change, so the strip takes the shaded colour itself: black at 30%
  * is one backdropSoft layer over the colour beneath, 51% is two. !important beats the
  * inline theme background set by the UI store. */
-html.editor-open:not(.editor-expanded) [data-status-sample] {
+html.editor-open:not(.editor-filled) [data-status-sample] {
 	background-color: color-mix(in srgb, var(--colors-scrapscache-bg), black 30%) !important;
 }
-html.editor-open:not(.editor-expanded):has([data-editor-popup]) [data-status-sample] {
+html.editor-open:not(.editor-filled):has([data-editor-popup]) [data-status-sample] {
 	background-color: color-mix(in srgb, var(--colors-scrapscache-bg), black 51%) !important;
 }
-html.editor-expanded:has([data-editor-popup]) [data-status-sample] {
+html.editor-filled:has([data-editor-popup]) [data-status-sample] {
 	background-color: color-mix(in srgb, var(--editor-page-bg), black 30%) !important;
 }
 /* Keep the editor above positioned feed content, including the reminders calendar. */
 html.editor-open .app-float {
 	z-index: 25;
 }
-/* Safe areas sit outside .app-viewport; match them to the full-page note.
+/* Safe areas sit outside .app-viewport; match them to a frame-filling note.
  * !important beats the inline theme background set by the UI store. */
-html.editor-expanded,
-html.editor-expanded body,
-html.editor-expanded [data-status-sample] {
+html.editor-filled,
+html.editor-filled body,
+html.editor-filled [data-status-sample] {
 	background-color: var(--editor-page-bg) !important;
 }
 /* The note covers the tab bar, so the strip that carries the bar's surface
  * under the home indicator would sit below the note as a band of another
  * colour. */
-html.editor-expanded [data-tabbar-safe-area] {
+html.editor-filled [data-tabbar-safe-area] {
 	display: none;
 }
 

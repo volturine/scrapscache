@@ -161,6 +161,7 @@
 		openPhoto(id: string): Promise<void>;
 		waitForPendingAttachments(): Promise<void>;
 	} | null>(null);
+	let editorOverlay = $state<HTMLDivElement | null>(null);
 	let editorDialog = $state<HTMLDivElement | null>(null);
 	let fileDropActive = $state(false);
 	let editorScroller = $state<HTMLDivElement | null>(null);
@@ -319,18 +320,103 @@
 		};
 	});
 
+	const EDITOR_FRAME_NARROW_MAX_PX = 767;
+
+	function isCoarsePointer(): boolean {
+		return (
+			typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+		);
+	}
+
+	function editorOverlayWidth(overlay: HTMLElement): number {
+		const rectWidth = overlay.getBoundingClientRect().width;
+		return rectWidth > 0 ? rectWidth : overlay.clientWidth;
+	}
+
+	function isTypingFilled(overlay: HTMLElement | null): boolean {
+		if (!overlay) return false;
+		if (!document.documentElement.classList.contains('keyboard-open')) return false;
+		if (!isCoarsePointer()) return false;
+		const width = editorOverlayWidth(overlay);
+		return width > 0 && width <= EDITOR_FRAME_NARROW_MAX_PX;
+	}
+
+	function syncEditorBands(
+		dialog: HTMLElement | null,
+		overlay: HTMLElement | null,
+		isExpanded: boolean
+	) {
+		const root = document.documentElement;
+		const filled = Boolean(dialog && (isExpanded || isTypingFilled(overlay)));
+		if (filled && dialog) {
+			// Paint the safe areas around a frame-filling note in the note's own colour.
+			const bg = getComputedStyle(dialog).backgroundColor;
+			if (root.style.getPropertyValue('--editor-page-bg') !== bg) {
+				root.style.setProperty('--editor-page-bg', bg);
+			}
+			root.classList.add('editor-filled');
+		} else {
+			root.classList.remove('editor-filled');
+			root.style.removeProperty('--editor-page-bg');
+		}
+	}
+
 	$effect(() => {
 		if (!isOpen || !expanded || !editorDialog) return;
-		void note?.color;
-		void uiStore.effectiveDark;
 		const root = document.documentElement;
-		// Paint the safe areas around a full-page note in the note's own colour.
-		root.style.setProperty('--editor-page-bg', getComputedStyle(editorDialog).backgroundColor);
 		root.classList.add('editor-expanded');
 		return () => {
 			root.classList.remove('editor-expanded');
+		};
+	});
+
+	// Keep html.editor-filled and --editor-page-bg in lockstep with the frame's
+	// fill state (expanded, or narrow touch frame with the keyboard up) in the
+	// same frame so the outside bands never flash behind or ahead of the sheet.
+	$effect(() => {
+		if (!isOpen || !editorDialog || !editorOverlay) return;
+		const dialog = editorDialog;
+		const overlay = editorOverlay;
+		const root = document.documentElement;
+		const sync = () => syncEditorBands(dialog, overlay, expanded);
+		let hadKeyboardOpen = root.classList.contains('keyboard-open');
+
+		const classObserver = new MutationObserver(() => {
+			const hasKeyboardOpen = root.classList.contains('keyboard-open');
+			if (hasKeyboardOpen === hadKeyboardOpen) return;
+			hadKeyboardOpen = hasKeyboardOpen;
+			sync();
+		});
+		classObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
+
+		const resizeObserver =
+			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => sync());
+		resizeObserver?.observe(overlay);
+
+		const coarseQuery =
+			typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+		coarseQuery?.addEventListener?.('change', sync);
+
+		const onResize = () => sync();
+		window.addEventListener('resize', onResize);
+		window.visualViewport?.addEventListener('resize', onResize);
+
+		return () => {
+			classObserver.disconnect();
+			resizeObserver?.disconnect();
+			coarseQuery?.removeEventListener?.('change', sync);
+			window.removeEventListener('resize', onResize);
+			window.visualViewport?.removeEventListener('resize', onResize);
+			root.classList.remove('editor-filled');
 			root.style.removeProperty('--editor-page-bg');
 		};
+	});
+
+	$effect(() => {
+		if (!isOpen || !editorDialog) return;
+		void note?.color;
+		void uiStore.effectiveDark;
+		syncEditorBands(editorDialog, editorOverlay, expanded);
 	});
 
 	function toggleExpanded() {
@@ -1224,6 +1310,7 @@
 
 {#if isOpen && note}
 	<div
+		bind:this={editorOverlay}
 		class={styles.overlay}
 		data-editor-overlay
 		role="presentation"

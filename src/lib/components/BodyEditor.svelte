@@ -199,18 +199,12 @@
 	 * Table and code blocks, re-parsed directly on every edit.
 	 */
 	const parsedMarkdownBlocks = $derived.by(() => parseEditorMarkdownBlocks(lines));
-	const markdownBlocks = $derived.by<EditorMarkdownBlock[]>(() => {
-		return parsedMarkdownBlocks.flatMap((block) => {
-			// A fence with no code line would render as an empty shell: both markers are hidden.
-			if (block.type === 'code' && !codeBlockHasBody(block.lineIndex, block.end)) return [];
-			return [
-				{
-					...block,
-					startLineId: lines[block.lineIndex]?.id ?? -1
-				}
-			];
-		});
-	});
+	const markdownBlocks = $derived.by<EditorMarkdownBlock[]>(() =>
+		parsedMarkdownBlocks.map((block) => ({
+			...block,
+			startLineId: lines[block.lineIndex]?.id ?? -1
+		}))
+	);
 	let container: HTMLDivElement | null = $state(null);
 	/**
 	 * An empty task the editor opened with Enter. It is not part of the
@@ -264,11 +258,15 @@
 		return !!opening && isClosingCodeFence(lines[index]?.text ?? '', opening.marker);
 	}
 
-	/** A row that is in the note and never on screen: a drawn code block's fence, a table's delimiter. */
+	/** A row that is in the note and never on screen: a table's delimiter. */
 	function hiddenRow(index: number): boolean {
 		const block = markdownBlockAt(index);
-		if (block?.type === 'code') return isCodeFenceLine(block, index);
 		return block?.type === 'table' && index === block.lineIndex + 1;
+	}
+
+	function splitCodeFence(text: string): { marker: string; info: string } {
+		const match = text.match(/^( {0,3}(?:`{3,}|~{3,}))(.*)$/);
+		return match ? { marker: match[1], info: match[2] } : { marker: text, info: '' };
 	}
 
 	/** The first drawn row at `from` or beyond it in `direction`, or null. */
@@ -325,31 +323,6 @@
 		if (markdownBlockAt(drawn.line)?.type !== 'table' || hiddenRow(drawn.line)) return drawn;
 		const offset = tableOffset(lines[drawn.line].text, drawn.offset, toward);
 		return offset === drawn.offset ? drawn : { line: drawn.line, offset };
-	}
-
-	function codeBlockHasBody(start: number, end: number): boolean {
-		const opening = matchOpeningCodeFence(lines[start]?.text ?? '');
-		if (!opening) return false;
-		for (let index = start + 1; index < end; index++) {
-			if (!isClosingCodeFence(lines[index]?.text ?? '', opening.marker)) return true;
-		}
-		return false;
-	}
-
-	/** Opener of a ``` / ``` pair that has no code line yet, or null. */
-	function bareCodeOpenerIndex(index: number): number | null {
-		const line = lines[index];
-		if (!line || line.isCheck || line.isBullet || markdownBlockAt(index)) return null;
-		const opening = matchOpeningCodeFence(line.text);
-		if (opening) {
-			const next = lines[index + 1];
-			if (!next || isClosingCodeFence(next.text, opening.marker)) return index;
-			return null;
-		}
-		if (index === 0) return null;
-		const opener = matchOpeningCodeFence(lines[index - 1]?.text ?? '');
-		if (!opener || markdownBlockAt(index - 1)) return null;
-		return isClosingCodeFence(line.text, opener.marker) ? index - 1 : null;
 	}
 
 	type TableSpan = { start: number; end: number };
@@ -633,7 +606,7 @@
 			return true;
 		}
 		const goal = goalFor(range.start);
-		if (focusNeighboringBlock(target, direction, goal)) return true;
+		if (focusNeighboringBlock(target, direction)) return true;
 		focusRowAtGoal(target, direction, goal);
 		return true;
 	}
@@ -658,19 +631,6 @@
 		focusLineAt(end.line, end.offset);
 	}
 
-	/** Vertical arrows keep the row edge: a row's start when moving up, its end when moving down. */
-	function focusRowEdge(index: number, direction: 1 | -1) {
-		focusLineAt(index, direction < 0 ? 0 : lines[index].text.length);
-	}
-
-	function focusCodeEdge(block: EditorCodeBlock, edge: 'start' | 'end', column: number): boolean {
-		const body = codeBodyIndexes(block);
-		if (body.length === 0) return false;
-		const target = edge === 'start' ? body[0] : body[body.length - 1];
-		focusLineAt(target, Math.min(Math.max(0, column), lines[target].text.length));
-		return true;
-	}
-
 	function focusTableEdge(span: TableSpan, edge: 'start' | 'end'): boolean {
 		let row = edge === 'start' ? span.start : span.end - 1;
 		if (row === span.start + 1) row += edge === 'start' ? 1 : -1;
@@ -680,35 +640,10 @@
 		return true;
 	}
 
-	/** Land inside a table or code block instead of on its hidden fence or delimiter. */
-	function focusNeighboringBlock(index: number, direction: 1 | -1, goal: VerticalGoal): boolean {
-		const block = markdownBlockAt(index);
-		if (block?.type === 'code') {
-			const body = codeBodyIndexes(block);
-			const target = direction > 0 ? body[0] : body[body.length - 1];
-			if (target === undefined) return false;
-			focusRowAtGoal(target, direction, goal);
-			return true;
-		}
+	/** Land inside a table instead of on its hidden delimiter. */
+	function focusNeighboringBlock(index: number, direction: 1 | -1): boolean {
 		const table = tableSpanAt(index);
-		if (table) return focusTableEdge(table, direction > 0 ? 'start' : 'end');
-		const opener = bareCodeOpenerIndex(index);
-		if (opener === null) return false;
-		rememberEdit();
-		return openCodeBlockAt(opener);
-	}
-
-	function openCodeBlockAt(index: number): boolean {
-		const line = lines[index];
-		const opening = line ? matchOpeningCodeFence(line.text) : null;
-		if (!line || !opening || line.isCheck || line.isBullet || markdownBlockAt(index)) return false;
-		const next = lines[index + 1];
-		const body = newLine();
-		if (next && isClosingCodeFence(next.text, opening.marker)) lines.splice(index + 1, 0, body);
-		else lines.splice(index + 1, 0, body, newLine(opening.marker));
-		syncBody();
-		focusLineAt(index + 1, 0);
-		return true;
+		return table ? focusTableEdge(table, direction > 0 ? 'start' : 'end') : false;
 	}
 
 	type FenceBlock = {
@@ -717,6 +652,7 @@
 		marker: string;
 		openerText: string;
 		closerIndex: number | null;
+		closerText: string | null;
 	};
 
 	function openingFenceAt(index: number): { marker: string } | null {
@@ -741,18 +677,19 @@
 				end: block.end,
 				marker: opening.marker,
 				openerText: lines[block.lineIndex].text,
-				closerIndex: hasCloser ? last : null
+				closerIndex: hasCloser ? last : null,
+				closerText: hasCloser ? lines[last].text : null
 			});
 		}
 		return blocks;
 	}
 
-	/** Seal a new opening fence unless it ends the note or pairs with a lone trailing fence. */
+	/** Seal a new opening fence unless it pairs with a lone unclosed trailing fence. */
 	function sealOpeningFence(index: number, before: readonly FenceBlock[]): boolean {
 		const opening = openingFenceAt(index);
 		if (!opening) return false;
 		const blockAfter = snapshotFenceBlocks().find((block) => block.lineIndex === index);
-		if (!blockAfter || blockAfter.end === index + 1) return false;
+		if (!blockAfter) return false;
 		if (blockAfter.closerIndex !== null) {
 			const paired = before.find(
 				(block) => blockAfter.closerIndex! >= block.lineIndex && blockAfter.closerIndex! < block.end
@@ -781,39 +718,33 @@
 			if (sealOpeningFence(index, before)) syncBody();
 			return index;
 		}
-		const barePair = blockBefore.closerIndex === blockBefore.lineIndex + 1;
 		if (index === blockBefore.lineIndex) {
-			if (!barePair) return index;
+			if (blockBefore.closerIndex === null) return index;
 			const opening = openingFenceAt(index);
+			const closer = lines[blockBefore.closerIndex];
 			if (!opening) {
-				lines.splice(index + 1, 1);
+				lines.splice(blockBefore.closerIndex, 1);
 				syncBody();
-			} else if (!isClosingFenceRow(lines[index + 1], opening.marker)) {
-				lines[index + 1].text = opening.marker;
+			} else if (closer && !isClosingFenceRow(closer, opening.marker)) {
+				const indent = closer.text.match(/^ {0,3}/)?.[0] ?? '';
+				closer.text = `${indent}${opening.marker}`;
 				syncBody();
 			}
 			return index;
 		}
 		if (index === blockBefore.closerIndex) {
 			if (isClosingFenceRow(lines[index], blockBefore.marker)) return index;
-			if (!barePair) {
-				lines.splice(index + 1, 0, newLine(blockBefore.marker));
+			if (
+				blockBefore.closerText !== null &&
+				lines[index].text.length < blockBefore.closerText.length
+			) {
+				lines.splice(blockBefore.lineIndex, 1);
 				syncBody();
-				return index;
+				return index - 1;
 			}
-			lines.splice(index, 0, newLine(blockBefore.marker));
-			const shifted = index + 1;
-			const shiftedBefore = before
-				.filter((block) => block.lineIndex > index)
-				.map((block) => ({
-					...block,
-					lineIndex: block.lineIndex + 1,
-					end: block.end + 1,
-					closerIndex: block.closerIndex === null ? null : block.closerIndex + 1
-				}));
-			sealOpeningFence(shifted, shiftedBefore);
+			lines.splice(index + 1, 0, newLine(blockBefore.marker));
 			syncBody();
-			return shifted;
+			return index;
 		}
 		if (blockBefore.closerIndex === null || !isClosingFenceRow(lines[index], blockBefore.marker)) {
 			return index;
@@ -827,74 +758,13 @@
 		return index;
 	}
 
-	function codeLanguageField(block: EditorCodeBlock): HTMLInputElement | null {
-		return container?.querySelector(
-			`[data-code-language="${block.lineIndex}"]`
-		) as HTMLInputElement | null;
-	}
-
-	function setCodeLanguage(block: EditorCodeBlock, raw: string) {
-		const line = lines[block.lineIndex];
-		const opening = line ? matchOpeningCodeFence(line.text) : null;
-		if (!line || !opening) return;
-		const indent = line.text.match(/^[ \t]*/)?.[0] ?? '';
-		const language = raw.replace(/[^\w.+#-]/g, '').slice(0, 32);
-		const next = `${indent}${opening.marker}${language}`;
-		if (line.text === next) return;
-		line.text = next;
-		syncBody();
-	}
-
-	function onCodeLanguageKeydown(event: KeyboardEvent, block: EditorCodeBlock) {
-		event.stopPropagation();
-		if (event.key === 'Enter' && composingKey(event)) return;
-		if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== 'ArrowUp') return;
-		event.preventDefault();
-		if (event.key === 'ArrowUp') {
-			const previous = block.lineIndex - 1;
-			if (previous >= 0) {
-				focusLineAt(previous, lines[previous].text.length);
-				return;
-			}
-			rememberEdit();
-			const line = newLine();
-			lines.splice(0, 0, line);
-			syncBody();
-			focusLineAt(0, 0);
-			return;
-		}
-		const body = codeBodyIndexes(block);
-		if (body.length > 0) focusLineAt(body[0], 0);
-	}
-
 	function moveCodeRow(range: EditorRange, direction: 1 | -1): boolean {
 		if (!range.collapsed) return false;
 		const index = range.start.line;
 		const block = markdownBlockAt(index);
 		if (block?.type !== 'code') return false;
-		const body = codeBodyIndexes(block);
-		const position = body.indexOf(index);
-		if (position < 0) {
-			const target = direction > 0 ? body[0] : body[body.length - 1];
-			if (target === undefined) return false;
-			focusRowEdge(target, direction);
-			return true;
-		}
-		if (direction < 0 && position === 0) {
-			const field = codeLanguageField(block);
-			if (field) {
-				field.focus();
-				field.select();
-				return true;
-			}
-		}
-		const next = position + direction;
-		if (next >= 0 && next < body.length) {
-			focusRowAtGoal(body[next], direction, goalFor(range.start));
-			return true;
-		}
-		const outside = direction < 0 ? block.lineIndex - 1 : block.end;
-		if (outside < 0 || outside >= lines.length) {
+		const next = index + direction;
+		if (next < 0 || next >= lines.length) {
 			rememberEdit(range);
 			if (direction > 0) return exitCode(range);
 			lines.unshift(newLine());
@@ -903,8 +773,8 @@
 			return true;
 		}
 		const goal = goalFor(range.start);
-		if (focusNeighboringBlock(outside, direction, goal)) return true;
-		focusRowAtGoal(outside, direction, goal);
+		if (focusNeighboringBlock(next, direction)) return true;
+		focusRowAtGoal(next, direction, goal);
 		return true;
 	}
 
@@ -914,11 +784,10 @@
 		const next = index + direction;
 		if (next < 0 || next >= lines.length) {
 			// The first line's ArrowUp goes to its start and the last line's ArrowDown to its end.
-			if (moveIntoMarkdownBlock(range, direction)) return true;
 			landVertical(index, direction < 0 ? 0 : lines[index].text.length, goalFor(range.start));
 			return true;
 		}
-		if (moveIntoMarkdownBlock(range, direction)) return true;
+		if (focusNeighboringBlock(next, direction)) return true;
 		focusRowAtGoal(next, direction, goalFor(range.start));
 		return true;
 	}
@@ -1441,26 +1310,6 @@
 		caretLockFrame = null;
 	}
 
-	function moveIntoMarkdownBlock(range: EditorRange, direction: 1 | -1): boolean {
-		if (!range.collapsed || markdownBlockAt(range.start.line)) return false;
-		const index = range.start.line;
-		const neighbor = index + direction;
-		if (neighbor >= lines.length) {
-			if (direction < 0 || bareCodeOpenerIndex(index) !== index) return false;
-			rememberEdit(range);
-			return openCodeBlockAt(index);
-		}
-		if (neighbor < 0) return false;
-		return focusNeighboringBlock(neighbor, direction, goalFor(range.start));
-	}
-
-	function openCodeBlock(range: EditorRange): boolean {
-		if (!range.collapsed || range.start.offset !== lines[range.start.line]?.text.length)
-			return false;
-		if (bareCodeOpenerIndex(range.start.line) !== range.start.line) return false;
-		return openCodeBlockAt(range.start.line);
-	}
-
 	function paragraphAfter(block: EditorMarkdownBlock): number {
 		let index = block.end;
 		if (
@@ -1491,45 +1340,6 @@
 		if (current?.type === 'code' && next !== current) return true;
 		if (next?.type === 'code' && current !== next) return true;
 		return false;
-	}
-
-	function handleCodeBackspace(index: number): boolean {
-		const block = markdownBlockAt(index);
-		if (block?.type !== 'code') {
-			if (index > 0 && codeFenceBetween(index - 1, index)) {
-				const previous = markdownBlockAt(index - 1);
-				const landing =
-					previous?.type === 'code' ? (codeBodyIndexes(previous).at(-1) ?? index - 1) : index - 1;
-				focusLineAt(landing, lines[landing]?.text.length ?? 0);
-				return true;
-			}
-			return false;
-		}
-		if (isCodeFenceLine(block, index)) {
-			focusCodeEdge(block, 'start', 0);
-			return true;
-		}
-		const body = codeBodyIndexes(block);
-		if (index !== body[0]) {
-			if (isCodeFenceLine(block, index - 1)) return true;
-			const previous = lines[index - 1];
-			const join = previous.text.length;
-			previous.text += lines[index].text;
-			lines.splice(index, 1);
-			syncBody();
-			focusLineAt(index - 1, join);
-			return true;
-		}
-		if (lines[index].text.length === 0 && body.length === 1) {
-			const replacement = newLine();
-			lines.splice(block.lineIndex, block.end - block.lineIndex, replacement);
-			syncBody();
-			focusLineAt(block.lineIndex, 0);
-			return true;
-		}
-		if (block.lineIndex === 0) return true;
-		focusLineAt(block.lineIndex - 1, lines[block.lineIndex - 1].text.length);
-		return true;
 	}
 
 	// A dragged handle can land on either side of the checkbox or level arrow.
@@ -1800,10 +1610,16 @@
 		if (!text) return false;
 		const lineRange = document.createRange();
 		try {
-			const content = text.firstChild;
-			if (content?.nodeType === Node.TEXT_NODE) lineRange.selectNodeContents(content);
-			else if (content) lineRange.selectNodeContents(text);
-			else lineRange.selectNode(text);
+			const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+			const first = walker.nextNode();
+			if (first) {
+				let last = first;
+				for (let next = walker.nextNode(); next; next = walker.nextNode()) last = next;
+				lineRange.setStart(first, 0);
+				lineRange.setEnd(last, last.textContent?.length ?? 0);
+			} else {
+				lineRange.selectNode(text);
+			}
 			// Exclusive overlap against the text node. A Shift+ArrowUp caret parked at
 			// the end of the previous line is the same visual start as this row, but
 			// Range.intersectsNode still reports that previous line as selected.
@@ -1879,24 +1695,13 @@
 					end = { line, offset };
 				}
 			}
-			const block = markdownBlockAt(start.line);
-			const lastCode =
-				block?.type === 'code' && start.line === block.lineIndex
-					? codeBodyIndexes(block).at(-1)
-					: undefined;
-			// From the line above a code block to the end of its code, or beyond, is the block, whole.
-			const holdsBlock =
-				lastCode !== undefined &&
-				comparePoints(end, { line: lastCode, offset: lines[lastCode].text.length }) >= 0;
-			if (!holdsBlock) {
-				// The ends step off hidden rows toward each other. A selection that held only
-				// such rows is a caret at the next drawn position.
-				start = drawnPoint(start, 1);
-				end = drawnPoint(end, -1);
-				if (comparePoints(start, end) > 0) {
-					end = start;
-					collapsed = true;
-				}
+			// The ends step off hidden rows toward each other. A selection that held only
+			// such rows or a bare line break is a caret at the next drawn position.
+			start = drawnPoint(start, 1);
+			end = drawnPoint(end, -1);
+			if (comparePoints(start, end) >= 0) {
+				end = start;
+				collapsed = true;
 			}
 		}
 		return { start, end, collapsed };
@@ -2569,7 +2374,7 @@
 		return target instanceof Node ? target.parentElement : null;
 	}
 
-	/** Bottom of the last rendered row. Hidden fences and separators contribute no box. */
+	/** Bottom of the last rendered row. Hidden separators contribute no box. */
 	function contentBottom(): number {
 		if (!container) return 0;
 		let bottom = container.getBoundingClientRect().top;
@@ -2589,11 +2394,7 @@
 	function eventBelowLastRow(event: MouseEvent): boolean {
 		if (!container) return false;
 		const target = eventTargetElement(event);
-		if (
-			target?.closest(
-				'button, input, textarea, [data-editor-line], [data-code-language], [data-checklist-toggle]'
-			)
-		) {
+		if (target?.closest('button, input, textarea, [data-editor-line], [data-checklist-toggle]')) {
 			return false;
 		}
 		return event.clientY > contentBottom();
@@ -2624,8 +2425,7 @@
 		// that case Safari may retarget its synthetic click to the task row. Keep
 		// the whole gesture owned by the checkbox so it cannot open the keyboard.
 		if (checklistPointerId !== null) return;
-		if ((event.target as Element)?.closest?.('[data-checklist-toggle], [data-code-language]'))
-			return;
+		if ((event.target as Element)?.closest?.('[data-checklist-toggle]')) return;
 		const index = lineIndexFromEvent(event);
 		if (index === null) {
 			const shell = (event.target as Element | null)?.closest?.('[data-markdown-block-line]');
@@ -2634,7 +2434,7 @@
 			}
 			const start = Number(shell.getAttribute('data-markdown-block-line'));
 			const block = markdownBlockAt(start);
-			if (block?.type === 'code') focusCodeEdge(block, 'start', 0);
+			if (block?.type === 'code') focusLineAt(codeBodyIndexes(block)[0] ?? block.lineIndex, 0);
 			else if (block?.type === 'table')
 				focusTableEdge({ start: block.lineIndex, end: block.end }, 'start');
 			return;
@@ -2654,11 +2454,7 @@
 		if (event.detail < 3 || event.button !== 0 || event.shiftKey) return;
 		const range = editorRange();
 		if (range && range.start.line !== range.end.line) return;
-		if (
-			eventTargetElement(event)?.closest(
-				'button, input, textarea, [data-checklist-toggle], [data-code-language]'
-			)
-		) {
+		if (eventTargetElement(event)?.closest('button, input, textarea, [data-checklist-toggle]')) {
 			return;
 		}
 		const index = lineIndexFromEvent(event);
@@ -2772,15 +2568,6 @@
 			return;
 		}
 		cancelCaretLock();
-		const languageField = rawEvent.target;
-		if (
-			languageField instanceof HTMLInputElement &&
-			languageField.dataset.codeLanguage !== undefined
-		) {
-			const block = markdownBlockAt(Number(languageField.dataset.codeLanguage));
-			if (block?.type === 'code') setCodeLanguage(block, languageField.value);
-			return;
-		}
 		if (applyingEdit) return;
 		const event = rawEvent as InputEvent;
 		if (composing) {
@@ -3148,7 +2935,21 @@
 		}
 		if (offset === line.text.length) {
 			const next = lines[index + 1];
-			if (!next || cell || codeFenceBetween(index, index + 1)) return;
+			if (!next || cell) return;
+			if (codeFenceBetween(index, index + 1)) {
+				if (blankRow(line)) {
+					lines.splice(index, 1);
+					syncBody();
+					finishEdit(drawnPoint({ line: index, offset: 0 }));
+				} else if (blankRow(next)) {
+					lines.splice(index + 1, 1);
+					syncBody();
+					finishEdit({ line: index, offset });
+				} else {
+					finishEdit(drawnPoint({ line: index + 1, offset: 0 }));
+				}
+				return;
+			}
 			const below = markdownBlockAt(index + 1);
 			// Text does not join a table's header across its pipes. An empty row above one goes.
 			if (line.text && below?.type === 'table' && markdownBlockAt(index) !== below) return;
@@ -3247,12 +3048,6 @@
 	function handleBeforeInput(rawEvent: Event) {
 		cancelCaretLock();
 		const event = rawEvent as InputEvent;
-		if (
-			event.target instanceof HTMLInputElement &&
-			event.target.dataset.codeLanguage !== undefined
-		) {
-			return;
-		}
 		if (applyingEdit) {
 			event.preventDefault();
 			return;
@@ -3319,29 +3114,21 @@
 	function deleteSelectedRange(range: EditorRange): EditorPoint {
 		if (range.start.line !== range.end.line) return replaceSelectedRange(range);
 		const index = range.start.line;
-		const line = lines[index];
+		const lineId = lines[index]?.id;
 		const fencesBefore = snapshotFenceBlocks();
-		const wholeRow = !!line && range.start.offset === 0 && range.end.offset === line.text.length;
-		if (wholeRow) {
-			const block = fencesBefore.find((item) => index >= item.lineIndex && index < item.end);
-			if (block && block.closerIndex === block.lineIndex + 1) {
-				lines.splice(block.lineIndex, 2);
-				if (lines.length === 0) lines.push(newLine());
-				syncBody();
-				return drawnPoint({ line: Math.min(block.lineIndex, lines.length - 1), offset: 0 });
-			}
-			return replaceSelectedRange(range);
-		}
-		const caret = replaceSelectedRange(range);
+		const block = markdownBlockAt(index);
+		const keepFenceRow = block?.type === 'code' && isCodeFenceLine(block, index);
+		const caret = replaceSelectedRange(range, '', keepFenceRow);
 		const repairedLine =
-			caret.line === index ? repairCodeFences(caret.line, fencesBefore) : caret.line;
+			caret.line === index && lines[caret.line]?.id === lineId
+				? repairCodeFences(caret.line, fencesBefore)
+				: caret.line;
 		return { line: repairedLine, offset: caret.offset };
 	}
 
 	function applyInput(event: InputEvent, range: EditorRange, payload: string) {
 		const type = event.inputType;
 		if (type === 'insertParagraph' || type === 'insertLineBreak') {
-			if (openCodeBlock(range)) return;
 			if (!handleTableEnter(range)) handleEnter(range);
 			return;
 		}
@@ -3775,8 +3562,11 @@
 		let startDelta = 0;
 		let endDelta = 0;
 		for (let index = startLine; index <= endLine; index++) {
-			// A fence or a table row starts with syntax that is not drawn: nothing to indent.
-			if (hiddenRow(index) || markdownBlockAt(index)?.type === 'table') continue;
+			// A fence or a table row owns block syntax: nothing to indent.
+			const block = markdownBlockAt(index);
+			if (block?.type === 'table' || (block?.type === 'code' && isCodeFenceLine(block, index))) {
+				continue;
+			}
 			const result = indentLine(index, delta);
 			if (index === startLine) startDelta = result.offsetDelta;
 			if (index === endLine) endDelta = result.offsetDelta;
@@ -3916,7 +3706,6 @@
 	function handleBackspace(range: EditorRange) {
 		if (!range.collapsed || range.start.offset !== 0) return false;
 		const index = range.start.line;
-		if (handleCodeBackspace(index)) return true;
 		const line = lines[index];
 		if (index === 0) {
 			if (!line.isCheck && !line.isBullet) return false;
@@ -3959,6 +3748,23 @@
 			line.indent = 0;
 			syncBody();
 			focusAt(index, 0, line.id);
+			return true;
+		}
+		if (codeFenceBetween(index - 1, index)) {
+			const previous = lines[index - 1];
+			if (blankRow(line)) {
+				lines.splice(index, 1);
+				syncBody();
+				focusRowEnd(index - 1);
+				return true;
+			}
+			if (blankRow(previous)) {
+				lines.splice(index - 1, 1);
+				syncBody();
+				focusAt(index - 1, 0, line.id);
+				return true;
+			}
+			focusRowEnd(index - 1);
 			return true;
 		}
 		const above = markdownBlockAt(index - 1);
@@ -4141,7 +3947,6 @@
 			rememberEdit(range);
 			lastTyping = null;
 			if (primaryModifier && (exitCode(range) || exitTable(range))) return;
-			if (openCodeBlock(range)) return;
 			if (handleTableEnter(range)) return;
 			handleEnter(range);
 			return;
@@ -4405,6 +4210,20 @@
 				>
 					{@render tableEditorContent(line.text, tableBlock, index === tableBlock.lineIndex)}
 				</span>
+			{:else if codeBlock && codeFence}
+				{@const fence = splitCodeFence(line.text)}
+				<span
+					data-line-text
+					spellcheck="false"
+					class={['markdown-inline-content', 'markdown-editor-code-line', css({ minH: '1lh' })]}
+				>
+					<span
+						class="markdown-token markdown-token-marker markdown-token-marker-code"
+						data-markdown-token="code"
+					>
+						{fence.marker}
+					</span>{#if fence.info}<span class="markdown-code-fence-info">{fence.info}</span>{/if}
+				</span>
 			{:else if codeBlock && !codeFence}
 				{@const codeTokens = line.text ? highlightCodeLine(line.text, codeBlock.language) : null}
 				<span
@@ -4575,26 +4394,6 @@
 					text={() => markdownBlockCopyText(block)}
 					label={block.type === 'table' ? 'table' : 'code'}
 				/>
-				{#if block.type === 'code'}
-					<div contenteditable="false" class="markdown-code-language-row">
-						<input
-							contenteditable="false"
-							spellcheck="false"
-							autocomplete="off"
-							autocapitalize="off"
-							autocorrect="off"
-							aria-label="Code language"
-							placeholder="language"
-							data-code-language={block.lineIndex}
-							class="markdown-code-language"
-							value={block.language}
-							disabled={readOnly}
-							onfocus={() => rememberEdit()}
-							onbeforeinput={(event) => event.stopPropagation()}
-							onkeydown={(event) => onCodeLanguageKeydown(event, block)}
-						/>
-					</div>
-				{/if}
 				<div
 					class="markdown-block-scroll"
 					class:note-scrollbar-hidden={block.type !== 'table'}

@@ -42,6 +42,8 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
+	document.documentElement.classList.remove('keyboard-open', 'editor-filled', 'editor-expanded');
+	document.documentElement.style.removeProperty('--editor-page-bg');
 });
 
 describe('NoteEditor Keep-style layout', () => {
@@ -237,6 +239,160 @@ describe('NoteEditor Keep-style layout', () => {
 		expect(shrink.getAttribute('aria-pressed')).toBe('true');
 		expect(sheet.className).toMatch(/max-w_none/);
 		expect(document.documentElement.classList.contains('editor-expanded')).toBe(true);
+		expect(document.documentElement.classList.contains('editor-filled')).toBe(true);
+	});
+
+	describe('typing-filled document bands', () => {
+		const originalMatchMedia = window.matchMedia;
+		const originalResizeObserver = globalThis.ResizeObserver;
+
+		function mockPointer(coarse: boolean) {
+			window.matchMedia = (query: string) =>
+				({
+					matches: coarse && query === '(pointer: coarse)',
+					media: query,
+					onchange: null,
+					addEventListener: () => {},
+					removeEventListener: () => {},
+					addListener: () => {},
+					removeListener: () => {},
+					dispatchEvent: () => false
+				}) as MediaQueryList;
+		}
+
+		function mockOverlayWidth(getWidth: () => number) {
+			vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+				this: HTMLElement
+			) {
+				const width = this.hasAttribute('data-editor-overlay') ? getWidth() : 0;
+				return {
+					x: 0,
+					y: 0,
+					top: 0,
+					left: 0,
+					right: width,
+					bottom: 0,
+					width,
+					height: 0,
+					toJSON: () => ({})
+				} as DOMRect;
+			});
+		}
+
+		function mockDialogBg(color: () => string) {
+			const computed = window.getComputedStyle;
+			vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+				const style = computed(el, pseudo);
+				if ((el as Element).getAttribute('role') !== 'dialog') return style;
+				return new Proxy(style, {
+					get: (target, key) => (key === 'backgroundColor' ? color() : Reflect.get(target, key))
+				});
+			});
+		}
+
+		afterEach(() => {
+			window.matchMedia = originalMatchMedia;
+			globalThis.ResizeObserver = originalResizeObserver;
+		});
+
+		it('sets editor-filled and --editor-page-bg for coarse pointer + keyboard-open + narrow overlay, and clears when keyboard closes', async () => {
+			mockPointer(true);
+			mockOverlayWidth(() => 393);
+			mockDialogBg(() => 'rgb(219, 234, 254)');
+			notesStore.notes = [note({ color: 'blue' })];
+			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+
+			const root = document.documentElement;
+			expect(root.classList.contains('editor-filled')).toBe(false);
+			expect(root.classList.contains('editor-expanded')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+
+			root.classList.add('keyboard-open');
+			await waitFor(() => expect(root.classList.contains('editor-filled')).toBe(true));
+			expect(root.classList.contains('editor-expanded')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('rgb(219, 234, 254)');
+
+			root.classList.remove('keyboard-open');
+			await waitFor(() => expect(root.classList.contains('editor-filled')).toBe(false));
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+		});
+
+		it('does not set editor-filled for a wide overlay (> 767px)', async () => {
+			mockPointer(true);
+			mockOverlayWidth(() => 768);
+			mockDialogBg(() => 'rgb(255, 255, 255)');
+			notesStore.notes = [note()];
+			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+
+			const root = document.documentElement;
+			root.classList.add('keyboard-open');
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(root.classList.contains('editor-filled')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+		});
+
+		it('does not set editor-filled for a fine pointer even on a narrow overlay', async () => {
+			mockPointer(false);
+			mockOverlayWidth(() => 393);
+			mockDialogBg(() => 'rgb(255, 255, 255)');
+			notesStore.notes = [note()];
+			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+
+			const root = document.documentElement;
+			root.classList.add('keyboard-open');
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(root.classList.contains('editor-filled')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+		});
+
+		it('clears editor-filled when the overlay widens past 767px', async () => {
+			let width = 393;
+			const callbacks: Array<() => void> = [];
+			globalThis.ResizeObserver = class {
+				constructor(cb: ResizeObserverCallback) {
+					callbacks.push(() => cb([], this));
+				}
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			} as unknown as typeof ResizeObserver;
+
+			mockPointer(true);
+			mockOverlayWidth(() => width);
+			mockDialogBg(() => 'rgb(254, 243, 199)');
+			notesStore.notes = [note({ color: 'yellow' })];
+			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+
+			const root = document.documentElement;
+			root.classList.add('keyboard-open');
+			await waitFor(() => expect(root.classList.contains('editor-filled')).toBe(true));
+
+			width = 800;
+			for (const cb of callbacks) cb();
+			expect(root.classList.contains('editor-filled')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+		});
+
+		it('clears editor-filled and --editor-page-bg on close/unmount', async () => {
+			mockPointer(true);
+			mockOverlayWidth(() => 393);
+			mockDialogBg(() => 'rgb(220, 252, 231)');
+			notesStore.notes = [note({ color: 'green' })];
+			const root = document.documentElement;
+			root.classList.add('keyboard-open');
+			const { unmount } = render(NoteEditor, {
+				props: { noteId: 'note-1', onClose: () => {} }
+			});
+
+			expect(root.classList.contains('editor-filled')).toBe(true);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('rgb(220, 252, 231)');
+
+			unmount();
+			expect(root.classList.contains('editor-filled')).toBe(false);
+			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('');
+		});
 	});
 
 	describe('auto-expand', () => {

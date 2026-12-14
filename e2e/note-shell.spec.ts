@@ -72,15 +72,14 @@ test.describe('open note shell on touch devices', () => {
 		expect(Math.abs(edgesDown.titleTextLeft - edgesDown.metaLeft)).toBeLessThanOrEqual(1);
 		expect(Math.abs(edgesDown.titleTextLeft - edgesDown.bodyLeft)).toBeLessThanOrEqual(1);
 
-		// Keyboard up (336px): flush left/right/bottom, square bottom corners, top radius kept,
+		// Keyboard up (336px): fills the frame flush on all four sides with square corners,
 		// meta hidden, scroller ≥ 250px, and text left edge does not shift horizontally.
 		await setEmulatedKeyboard(page, 336);
 		const up = (await sheet.boundingBox())!;
 		expect(Math.abs(up.x)).toBeLessThanOrEqual(1);
 		expect(Math.abs(up.x + up.width - 393)).toBeLessThanOrEqual(1);
+		expect(Math.abs(up.y)).toBeLessThanOrEqual(1);
 		expect(Math.abs(up.y + up.height - (852 - 336))).toBeLessThanOrEqual(1);
-		expect(up.y).toBeGreaterThan(0);
-		expect(up.y).toBeLessThanOrEqual(12);
 
 		const radii = await sheet.evaluate((el) => {
 			const style = getComputedStyle(el);
@@ -91,8 +90,8 @@ test.describe('open note shell on touch devices', () => {
 				bottomRight: parseFloat(style.borderBottomRightRadius)
 			};
 		});
-		expect(radii.topLeft).toBeGreaterThan(0);
-		expect(radii.topRight).toBeGreaterThan(0);
+		expect(radii.topLeft).toBe(0);
+		expect(radii.topRight).toBe(0);
 		expect(radii.bottomLeft).toBe(0);
 		expect(radii.bottomRight).toBe(0);
 
@@ -128,6 +127,124 @@ test.describe('open note shell on touch devices', () => {
 
 		await setEmulatedKeyboard(page, 0);
 		await expect(sheet.locator('[data-note-meta]')).toBeVisible();
+	});
+
+	test('on a phone with emulated keyboard the note fills the frame with square corners and paints the outside bands', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 393, height: 852 });
+		await openEmptyApp(page);
+		await createNote(page, 'Filled sheet', 'Typing fills the display');
+		await noteCard(page, 'Filled sheet').click();
+		const sheet = editor(page);
+		await expect(sheet).toBeVisible();
+		await waitForAnimations(sheet);
+
+		// Give the note a colour distinct from the app background so band matching is unambiguous.
+		await sheet.getByRole('button', { name: 'Color' }).click();
+		await page.getByRole('radio', { name: 'Set color blue' }).click();
+
+		const readChrome = () =>
+			page.evaluate(() => {
+				const root = document.documentElement;
+				const overlay = document.querySelector<HTMLElement>('[data-editor-overlay]')!;
+				const dialog = document.querySelector<HTMLElement>(
+					'[role="dialog"][aria-label="Note editor"]'
+				)!;
+				const sheetBox = dialog.parentElement!;
+				const sample = document.querySelector<HTMLElement>('[data-status-sample]')!;
+				const dialogStyle = getComputedStyle(dialog);
+				const boxStyle = getComputedStyle(sheetBox);
+				return {
+					filled: root.classList.contains('editor-filled'),
+					expanded: root.classList.contains('editor-expanded'),
+					pageBgVar: root.style.getPropertyValue('--editor-page-bg'),
+					frame: overlay.getBoundingClientRect().toJSON() as {
+						x: number;
+						y: number;
+						width: number;
+						height: number;
+					},
+					sheet: dialog.getBoundingClientRect().toJSON() as {
+						x: number;
+						y: number;
+						width: number;
+						height: number;
+					},
+					topLeft: dialogStyle.borderTopLeftRadius,
+					topRight: dialogStyle.borderTopRightRadius,
+					bottomLeft: dialogStyle.borderBottomLeftRadius,
+					bottomRight: dialogStyle.borderBottomRightRadius,
+					boxShadow: boxStyle.boxShadow,
+					dialogBg: dialogStyle.backgroundColor,
+					htmlBg: getComputedStyle(root).backgroundColor,
+					bodyBg: getComputedStyle(document.body).backgroundColor,
+					sampleBg: getComputedStyle(sample).backgroundColor,
+					bodyBeforeShadow: getComputedStyle(document.body, '::before').boxShadow
+				};
+			});
+
+		// Resting state: rounded card, dimmed bands.
+		const before = await readChrome();
+		expect(before.filled).toBe(false);
+		expect(before.expanded).toBe(false);
+		expect(parseFloat(before.topLeft)).toBeGreaterThan(0);
+		expect(before.sampleBg).not.toBe(before.dialogBg);
+		expect(before.bodyBeforeShadow).not.toBe('none');
+
+		// Focus the body as while typing, then emulate the phone keyboard:
+		// flush to frame top & edges, square corners, note-coloured bands.
+		const body = sheet.getByRole('textbox', { name: 'Note body' });
+		await body.focus();
+		await expect(body).toBeFocused();
+		await setEmulatedKeyboard(page, 336);
+		await expect(page.locator('html')).toHaveClass(/editor-filled/);
+		const typing = await readChrome();
+		expect(typing.filled).toBe(true);
+		expect(typing.expanded).toBe(false);
+		expect(Math.abs(typing.sheet.y - typing.frame.y)).toBeLessThanOrEqual(1);
+		expect(Math.abs(typing.sheet.x - typing.frame.x)).toBeLessThanOrEqual(1);
+		expect(Math.abs(typing.sheet.width - typing.frame.width)).toBeLessThanOrEqual(1);
+		expect(Math.abs(typing.sheet.height - typing.frame.height)).toBeLessThanOrEqual(1);
+		expect(typing.topLeft).toBe('0px');
+		expect(typing.topRight).toBe('0px');
+		expect(typing.bottomLeft).toBe('0px');
+		expect(typing.bottomRight).toBe('0px');
+		expect(typing.boxShadow).toBe('none');
+		expect(typing.sampleBg).toBe(typing.dialogBg);
+		expect(typing.htmlBg).toBe(typing.dialogBg);
+		expect(typing.bodyBg).toBe(typing.dialogBg);
+		expect(typing.bodyBeforeShadow).toBe('none');
+
+		// Opening a picker over the filled note keeps the keyboard/filled state,
+		// shades the bands once (over the note colour), and picking a new colour updates them.
+		await sheet.getByRole('button', { name: 'Color' }).tap();
+		await expect(page.getByRole('radio', { name: 'Set color green' })).toBeVisible();
+		const withPopup = await readChrome();
+		expect(withPopup.filled).toBe(true);
+		expect(withPopup.bodyBeforeShadow).not.toBe('none');
+		expect(withPopup.sampleBg).not.toBe(withPopup.dialogBg);
+		expect(withPopup.sampleBg).not.toBe(before.sampleBg);
+
+		await page.getByRole('radio', { name: 'Set color green' }).tap();
+		await expect(page.getByRole('radio', { name: 'Set color green' })).toBeHidden();
+		const recoloured = await readChrome();
+		expect(recoloured.filled).toBe(true);
+		expect(recoloured.dialogBg).not.toBe(typing.dialogBg);
+		expect(recoloured.sampleBg).toBe(recoloured.dialogBg);
+		expect(recoloured.htmlBg).toBe(recoloured.dialogBg);
+		expect(recoloured.bodyBeforeShadow).toBe('none');
+
+		// Removing keyboard-open restores rounded corners and dimmed bands cleanly.
+		await setEmulatedKeyboard(page, 0);
+		await expect(page.locator('html')).not.toHaveClass(/editor-filled/);
+		const after = await readChrome();
+		expect(after.filled).toBe(false);
+		expect(after.pageBgVar).toBe('');
+		expect(parseFloat(after.topLeft)).toBeGreaterThan(0);
+		expect(parseFloat(after.topRight)).toBeGreaterThan(0);
+		expect(after.sampleBg).not.toBe(after.dialogBg);
+		expect(after.bodyBeforeShadow).not.toBe('none');
 	});
 
 	for (const target of [
@@ -215,6 +332,12 @@ test.describe('open note shell on touch devices', () => {
 			const rightGap = tablet.width - (box.x + box.width);
 			expect(Math.abs(box.x - rightGap)).toBeLessThanOrEqual(2);
 			expect(box.y + box.height).toBeLessThanOrEqual(tablet.height - tablet.keyboard + 1);
+			// Wide touch frames stay a centred card with rounded top corners and dimmed bands.
+			await expect(page.locator('html')).not.toHaveClass(/editor-filled/);
+			const topRadius = await sheet.evaluate((el) =>
+				parseFloat(getComputedStyle(el).borderTopLeftRadius)
+			);
+			expect(topRadius).toBeGreaterThan(0);
 			await expect(sheet.locator('footer')).toBeVisible();
 			if (tablet.metaHidden) {
 				await expect(sheet.locator('[data-note-meta]')).toBeHidden();

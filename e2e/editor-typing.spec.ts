@@ -456,6 +456,11 @@ test('closing a code block by hand leaves no stray fence in the editor or on the
 	await expect(body.locator('[data-line-text]')).toHaveText(['first', '```', 'jgh', '```']);
 	await expect(body.locator('[data-markdown-code-fence]')).toHaveCount(2);
 	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText(['jgh']);
+	await expect(body.locator('[data-code-language]')).toHaveCount(0);
+	const fenceHeights = await body
+		.locator('[data-editor-line]')
+		.evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+	expect(fenceHeights.every((height) => height > 0)).toBe(true);
 
 	await page.keyboard.press('Enter');
 	await page.keyboard.type('after');
@@ -505,7 +510,7 @@ test('typing an opening fence above existing code blocks keeps every block intac
 		'jlhk',
 		'```'
 	]);
-	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(2);
+	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(3);
 	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
 		'jgh',
 		'jlhk'
@@ -538,4 +543,57 @@ test('typing an opening fence above existing code blocks keeps every block intac
 	const card = noteCard(page, 'Fence above');
 	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['top', 'jgh', 'jlhk']);
 	await expect(card).toContainText('first');
+});
+
+test('visible fences draw empty blocks, step on ArrowDown, and delete cleanly without adding rows (F1-F3)', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Fence delete', ['first', '', '```', 'dhdh', '```'].join('\n'));
+	await noteCard(page, 'Fence delete').click();
+	const sheet = editor(page);
+	const body = sheet.locator('[data-body-editor]');
+
+	const checkState = async (expectedRows: string[], expectedBlocks: number) => {
+		await expect(body.locator('[data-line-text]')).toHaveText(expectedRows);
+		await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(expectedBlocks);
+		const zeroHeightCount = await body
+			.locator('[data-editor-line]')
+			.evaluateAll((rows) => rows.filter((row) => row.getBoundingClientRect().height === 0).length);
+		expect(zeroHeightCount).toBe(0);
+	};
+
+	await body.locator('[data-editor-line="1"]').click({ position: { x: 5, y: 5 } });
+
+	// F1: typing ``` draws an empty code block above the existing block
+	await page.keyboard.type('```');
+	await checkState(['first', '```', '```', '```', 'dhdh', '```'], 2);
+
+	// F2: ArrowDown lands on the new closing fence without adding a row
+	await page.keyboard.press('ArrowDown');
+	await checkState(['first', '```', '```', '```', 'dhdh', '```'], 2);
+	const caretRow = await body.evaluate((host) => {
+		const node = window.getSelection()?.focusNode;
+		const el = node instanceof Element ? node : node?.parentElement;
+		return el?.closest('[data-editor-line]')?.getAttribute('data-editor-line') ?? null;
+	});
+	expect(caretRow).toBe('2');
+
+	// F3: Backspace at end of new closing fence removes the opening fence, never adds a row
+	await page.keyboard.press('End');
+	await page.keyboard.press('Backspace');
+	await checkState(['first', '``', '```', 'dhdh', '```'], 1);
+
+	await page.keyboard.press('Backspace');
+	await checkState(['first', '`', '```', 'dhdh', '```'], 1);
+
+	await page.keyboard.press('Backspace');
+	await checkState(['first', '\u200b', '```', 'dhdh', '```'], 1);
+
+	await sheet.getByRole('button', { name: 'Close note' }).click();
+	await expect(sheet).toBeHidden();
+	const card = noteCard(page, 'Fence delete');
+	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['dhdh']);
+	await expect(card).toContainText('first');
+	await expect(card).not.toContainText('```');
 });

@@ -395,16 +395,26 @@ test.describe('composer in the top bar', () => {
 		const settingsBtn = header.getByRole('button', { name: 'Settings', exact: true });
 		const beforeSync = (await syncBtn.boundingBox())!;
 		const beforeSettings = (await settingsBtn.boundingBox())!;
+		const frame = (element: Element) => {
+			const style = getComputedStyle(element);
+			return [
+				style.borderRadius,
+				style.borderWidth,
+				style.borderColor,
+				style.backgroundColor,
+				style.boxShadow
+			];
+		};
 		const barBox = (await composer(page).boundingBox())!;
+		const barFrame = await header.locator('[data-note-composer] > div').evaluate(frame);
 		const searchBtnBox = (await searchBtn.boundingBox())!;
 
 		// Click Search -> field focused, composer and Search button hidden, sync & settings stationary.
 		const field = await openTopbarSearch(page);
-		// The field has the note bar's left and right edges, and the close button stands
-		// exactly where the Search button was.
-		const fieldBox = (await header.getByRole('search').boundingBox())!;
-		expect(fieldBox.x).toBe(barBox.x);
-		expect(fieldBox.width).toBe(barBox.width);
+		// The bar turns into the field in place: the same box and the same frame, and the
+		// close button stands exactly where the Search button was.
+		expect(await header.getByRole('search').boundingBox()).toEqual(barBox);
+		expect(await header.getByRole('search').evaluate(frame)).toEqual(barFrame);
 		expect(
 			await header.getByRole('button', { name: 'Close search', exact: true }).boundingBox()
 		).toEqual(searchBtnBox);

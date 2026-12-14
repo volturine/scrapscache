@@ -383,22 +383,7 @@
 {#snippet searchBox(compact = false)}
 	<div
 		role="search"
-		class={cx(
-			hstack({
-				h: '2.5rem',
-				minH: '2.5rem',
-				maxH: '2.5rem',
-				minW: 0,
-				flex: '1',
-				rounded: 'pill',
-				borderWidth: 'hairline',
-				borderColor: 'scrapscache.border',
-				bg: 'scrapscache.surface',
-				px: { base: 'sm', sm: 'md' },
-				gap: { base: 'xs', sm: 'sm' }
-			}),
-			compact && styles.searchBoxCompact
-		)}
+		class={cx(styles.searchBox, compact && styles.searchBoxCompact)}
 		onfocusin={compact ? () => (searchOpen = true) : undefined}
 		onfocusout={compact ? onSearchFocusOut : undefined}
 	>

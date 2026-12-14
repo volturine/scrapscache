@@ -132,6 +132,14 @@ const DRAWER_WIDTH = '18rem';
 /** The closed "Take a note…" bar's height in the top bar: compact on a phone, standard on tablet and desktop. */
 const COMPOSER_BAR_HEIGHT_PHONE = '2.75rem';
 const COMPOSER_BAR_HEIGHT = '3rem';
+/** The frame the note bar and the search field share in the top row: one turns into the other in place. */
+const TOP_ROW_FIELD = {
+	h: { base: COMPOSER_BAR_HEIGHT_PHONE, md: COMPOSER_BAR_HEIGHT },
+	rounded: 'card',
+	borderWidth: 'hairline',
+	borderColor: 'scrapscache.borderFaint',
+	bg: 'scrapscache.bg'
+} as const;
 /** The closed bar's top edge in the row, where the open sheet starts: the bar is centred in the row. */
 const COMPOSER_TOP_PHONE = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT_PHONE}) / 2)`;
 const COMPOSER_TOP = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT}) / 2)`;
@@ -3915,7 +3923,22 @@ export const topbarStyles = {
 		textAlign: 'left',
 		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
 	}),
-	searchInput: css({ h: 'full', flex: '1', appearance: 'none', _placeholder: mutedText }),
+	/** The search field wears the note bar's frame, and its icon starts where the bar's words do. */
+	searchBox: hstack({
+		minW: 0,
+		flex: '1',
+		pl: { base: 'md', sm: 'lg' },
+		pr: 'xs',
+		gap: 'sm',
+		...TOP_ROW_FIELD
+	}),
+	searchInput: css({
+		h: 'full',
+		flex: '1',
+		appearance: 'none',
+		textStyle: 'subtitle',
+		_placeholder: mutedText
+	}),
 	/** Search box in search mode: takes the note bar's box in the top row. */
 	searchBoxCompact: css({ maxW: '40rem', mx: 'auto' }),
 	searchIcon: css(mutedText),
@@ -4891,13 +4914,9 @@ export const noteComposerStyles = {
 	}),
 	bar: hstack({
 		gap: '3xs',
-		h: { base: COMPOSER_BAR_HEIGHT_PHONE, md: COMPOSER_BAR_HEIGHT },
 		pl: { base: 'md', sm: 'lg' },
 		pr: 'xs',
-		rounded: 'card',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.borderFaint',
-		bg: 'scrapscache.bg'
+		...TOP_ROW_FIELD
 	}),
 	prompt: css({
 		flex: '1',

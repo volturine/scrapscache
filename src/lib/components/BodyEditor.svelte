@@ -191,6 +191,8 @@
 	/** A table or code block with the row index just past its last row. */
 	type EditorMarkdownBlock = EditorMarkdownBlockInfo & {
 		startLineId: number;
+		/** A code block's rows between its fences, highlighted as one piece. Empty for a table. */
+		tokenRows: CodeToken[][];
 	};
 	type EditorTableBlock = Extract<EditorMarkdownBlock, { type: 'table' }>;
 	type EditorCodeBlock = Extract<EditorMarkdownBlock, { type: 'code' }>;
@@ -199,12 +201,6 @@
 	 * Table and code blocks, re-parsed directly on every edit.
 	 */
 	const parsedMarkdownBlocks = $derived.by(() => parseEditorMarkdownBlocks(lines));
-	const markdownBlocks = $derived.by<EditorMarkdownBlock[]>(() =>
-		parsedMarkdownBlocks.map((block) => ({
-			...block,
-			startLineId: lines[block.lineIndex]?.id ?? -1
-		}))
-	);
 	let settledHighlightVersion = codeHighlightVersion();
 	const activeHighlightVersion = $derived.by(() => {
 		if (!composing) settledHighlightVersion = codeHighlightVersion();
@@ -213,29 +209,33 @@
 	let renderedHighlightVersion = settledHighlightVersion;
 	let pendingHighlightCaret: { range: EditorRange; reversed: boolean } | null = null;
 
-	/** Highlight each code block once per change instead of once per row. */
-	const codeBlockTokens = $derived.by(() => {
-		void activeHighlightVersion;
-		const byStartLine = new Map<number, CodeToken[][]>();
-		for (const block of markdownBlocks) {
-			if (block.type !== 'code') continue;
-			const bodyStart = block.lineIndex + 1;
-			const hasCloser = block.end - 1 > block.lineIndex && isCodeFenceLine(block, block.end - 1);
-			const bodyEnd = hasCloser ? block.end - 1 : block.end;
-			if (bodyEnd <= bodyStart) {
-				// Start loading the grammar as soon as a fenced language header exists.
-				untrack(() => highlightCodeBlock('', block.language));
-				byStartLine.set(block.lineIndex, []);
-				continue;
-			}
-			const bodyLines: string[] = [];
-			for (let i = bodyStart; i < bodyEnd; i++) {
-				bodyLines.push(lines[i]?.text ?? '');
-			}
-			const tokens = untrack(() => highlightCodeBlock(bodyLines.join('\n'), block.language));
-			byStartLine.set(block.lineIndex, tokens);
+	/**
+	 * A code block is highlighted once per edit, not once per row. The rows ride on the block
+	 * every row already depends on: a derived of their own that all code rows read would have
+	 * each changed row mark every code row, which is quadratic in a long note. The row texts
+	 * are read untracked because the parse above re-runs on any of them.
+	 */
+	function highlightedRows(block: EditorMarkdownBlockInfo): CodeToken[][] {
+		if (block.type !== 'code') return [];
+		const bodyStart = block.lineIndex + 1;
+		const hasCloser = block.end - 1 > block.lineIndex && isCodeFenceLine(block, block.end - 1);
+		const bodyEnd = hasCloser ? block.end - 1 : block.end;
+		// A block without rows still starts loading its grammar, ready for the first one.
+		if (bodyEnd <= bodyStart) {
+			highlightCodeBlock('', block.language);
+			return [];
 		}
-		return byStartLine;
+		const body: string[] = [];
+		for (let index = bodyStart; index < bodyEnd; index++) body.push(lines[index]?.text ?? '');
+		return highlightCodeBlock(body.join('\n'), block.language);
+	}
+	const markdownBlocks = $derived.by<EditorMarkdownBlock[]>(() => {
+		void activeHighlightVersion;
+		return parsedMarkdownBlocks.map((block) => ({
+			...block,
+			startLineId: lines[block.lineIndex]?.id ?? -1,
+			tokenRows: untrack(() => highlightedRows(block))
+		}));
 	});
 	let container: HTMLDivElement | null = $state(null);
 	/**
@@ -283,7 +283,7 @@
 		return parseMarkdownBlocks(source).find((parsed) => parsed.type === 'code')?.code ?? '';
 	}
 
-	function isCodeFenceLine(block: EditorCodeBlock, index: number) {
+	function isCodeFenceLine(block: Pick<EditorCodeBlock, 'lineIndex' | 'end'>, index: number) {
 		if (index === block.lineIndex) return true;
 		if (index !== block.end - 1) return false;
 		const opening = matchOpeningCodeFence(lines[block.lineIndex]?.text ?? '');
@@ -4293,8 +4293,7 @@
 					</span>{#if fence.info}<span class="markdown-code-fence-info">{fence.info}</span>{/if}
 				</span>
 			{:else if codeBlock && !codeFence}
-				{@const codeTokens =
-					codeBlockTokens.get(codeBlock.lineIndex)?.[index - codeBlock.lineIndex - 1] ?? null}
+				{@const codeTokens = codeBlock.tokenRows[index - codeBlock.lineIndex - 1] ?? null}
 				<span
 					data-line-text
 					data-caret-holder={line.text ? undefined : ''}

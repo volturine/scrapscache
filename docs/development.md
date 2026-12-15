@@ -312,7 +312,7 @@ Store Connect › Users and Access › Integrations › App Store Connect API; a
 `IOS_DIST_CERT_P12`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROFILE_PROD` and
 `IOS_PROFILE_DEV`, which `npm run ios:signing` sets. Without them, or on a
 runner whose Xcode 27 lacks the iOS 27.1 SDK the shell needs, the dev app steps
-aside with a notice, and a production release stops before its approval.
+aside with a notice, and a production release stops before it deploys.
 
 #### Signing material
 
@@ -566,16 +566,19 @@ release rehearsal: a red run there means the change is not ready for `master`.
 ## Releasing and rolling back
 
 `.github/workflows/release.yaml` runs when CI/CD passes on `master` and releases
-the Workers and the iPhone app from one commit, behind one approval:
+the Workers and the iPhone app from one commit. Nobody approves it: merging to
+`master` is the release.
 
 1. The app is built, signed and checked by App Store Connect. If that fails the
    release stops, and production stays as it is.
-2. The run waits for the approval of the `production` environment.
-3. The Workers are deployed, and then the app is uploaded to TestFlight.
+2. The Workers are deployed, and then the app is uploaded to TestFlight.
 
-A newer commit replaces a release that has not been approved yet, and never stops
-one that has. If the upload fails after the Workers are out, re-run the failed
-job, unless a newer release has gone out since: the app is kept for 30 days.
+A commit merged while the app is being built goes out in its own release, and the
+outdated one stops before it deploys. A deployment under way is never stopped. If
+the upload fails after the Workers are out, re-run the failed job, unless a newer
+release has gone out since: the app is kept for 7 days.
+
+The `production` environment gives its secrets to `master` only.
 
 The two cannot switch at the same instant. Apple processes a build after the
 upload, and a phone keeps its app until it updates, so a change to the sync API
@@ -585,9 +588,8 @@ Step by step:
 
 1. Label the release candidate's pull request `deploy-dev` and wait for the
    development deploy, smoke tests included, to pass.
-2. Merge to `master`, and approve the Release run once its app is built. The
-   deploy verifies `/health/ready`; the commit it
-   runs is served at `https://scrapscache.com/_app/version.json`.
+2. Merge to `master`. The deploy verifies `/health/ready`; the commit it runs is
+   served at `https://scrapscache.com/_app/version.json`.
 3. Tag the merge commit `vX.Y.Z` so the container images carry a version tag and
    self-hosters can pin it.
 4. Watch `https://scrapscache.com/health/ready`, the Workers Logs and Issues

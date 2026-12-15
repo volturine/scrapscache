@@ -7,7 +7,7 @@
 #   ios-testflight.sh upload    send that app
 #   ios-testflight.sh           both
 #
-# A release has its approval and the server's deployment between the two.
+# A release has the server's deployment between the two.
 #
 #   IOS_VARIANT       prod (default): "Scraps Cache", com.scrapscache.app,
 #                     syncing with https://scrapscache.com

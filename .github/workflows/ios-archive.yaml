@@ -135,7 +135,7 @@ jobs:
           openssl enc -aes-256-cbc -pbkdf2 -pass env:IOS_DIST_CERT_PASSWORD
           -in "$RUNNER_TEMP/ios-release/App.ipa" -out "$RUNNER_TEMP/App.ipa.enc"
 
-      # Kept as long as a release can wait for its approval.
+      # Kept for a failed upload to be run again.
       - name: Keep the app for the upload
         if: steps.gate.outputs.ready == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -143,5 +143,5 @@ jobs:
           name: ios-app-${{ inputs.variant }}
           path: ${{ runner.temp }}/App.ipa.enc
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
           overwrite: true

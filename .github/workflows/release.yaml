@@ -1,9 +1,12 @@
 name: Release
 
-# Production, as one release behind one approval: the Workers, then the iPhone app
-# built from the same commit. The app is built, signed and checked by Apple before
-# the approval opens, so a release never starts with an app that cannot ship, and
-# its upload follows the Workers within minutes.
+# Production, as one release: the Workers, then the iPhone app built from the same
+# commit. The app is built, signed and checked by Apple first, so a release never
+# starts with an app that cannot ship, and its upload follows the Workers within
+# minutes.
+#
+# Nobody approves it: what is merged to master goes out. The `production`
+# environment keeps its secrets to master.
 #
 # A workflow of its own because CI/CD cancels the run of an older commit on master.
 # A merge must not stop a release halfway, with the Workers out and the app not.
@@ -20,16 +23,14 @@ permissions:
   contents: read
 
 jobs:
-  replace-waiting:
-    name: Replace a release still waiting for approval
+  newest:
+    name: Check for a newer commit
     # `branches` matches the branch's name, which a fork's pull request can share.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
     steps:
       # A re-run, of this workflow or of an older commit's CI, brings the old commit back.
       - &newest-commit
@@ -43,18 +44,9 @@ jobs:
             exit 1
           fi
 
-      # A release under way is in progress, not waiting, and is left to finish.
-      - name: Cancel waiting releases of older commits
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh run list --workflow release.yaml --status waiting --json databaseId --jq '.[].databaseId' |
-            while read -r run; do gh run cancel "$run"; done
-
   ios:
     name: Build app
-    needs: replace-waiting
+    needs: newest
     permissions:
       contents: read
     uses: ./.github/workflows/ios-archive.yaml
@@ -70,18 +62,9 @@ jobs:
       IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
       IOS_PROFILE: ${{ secrets.IOS_PROFILE_PROD }}
 
-  # A commit merged while the app was being built makes this release outdated. It stops
-  # here rather than ask for an approval it would refuse, in the newer one's way.
-  still-newest:
-    name: Check for a newer commit
-    needs: ios
-    runs-on: ubuntu-latest
-    steps:
-      - *newest-commit
-
   deploy-cloudflare-production:
     name: Deploy Cloudflare production
-    needs: still-newest
+    needs: ios
     runs-on: ubuntu-latest
     concurrency:
       group: cloudflare-production
@@ -92,6 +75,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      # One merged while the app was being built goes out in its own release.
       - *newest-commit
 
       - name: Check out repository

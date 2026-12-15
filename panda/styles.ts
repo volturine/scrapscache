@@ -3991,29 +3991,7 @@ export const topbarStyles = {
 	 */
 	searchToggle: css({ mr: 'auto' }),
 	searchIcon: css(mutedText),
-	syncIcon: css({ display: 'block' }),
-	/** The palette's shortcut at the end of the empty search field. */
-	paletteHint: css({
-		flexShrink: 0,
-		display: 'inline-flex',
-		alignItems: 'center',
-		rounded: 'compact',
-		cursor: 'pointer',
-		outline: 'none',
-		_focusVisible: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
-	}),
-	paletteKbd: css({
-		px: 'xs',
-		py: '3xs',
-		rounded: 'compact',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surfaceSubtle',
-		fontFamily: 'inherit',
-		textStyle: 'micro',
-		color: 'scrapscache.textMuted',
-		whiteSpace: 'nowrap'
-	})
+	syncIcon: css({ display: 'block' })
 };
 
 /** The phone's bottom tab bar: four places, the current one lit. */

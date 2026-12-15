@@ -198,7 +198,6 @@
 
 	/** The palette's shortcut: Cmd+K on Apple devices, Ctrl+K elsewhere. */
 	const apple = isApplePlatform();
-	const paletteShortcut = apple ? '⌘K' : 'Ctrl K';
 
 	function openPairingLink() {
 		const found = pairingCodeFromUrl(window.location.href);
@@ -405,20 +404,6 @@
 			aria-label="Search notes"
 			class={cx(input({ variant: 'unstyled' }), styles.searchInput)}
 		/>
-		<!-- Search mode has no palette hint; the plain field drops it once there is text or a filter. -->
-		{#if !compact && !uiStore.searchInput && !uiStore.searchFiltering}
-			<Tooltip content="Search notes, labels and actions">
-				<button
-					type="button"
-					class={styles.paletteHint}
-					onclick={() => (uiStore.paletteOpen = true)}
-					aria-label="Search notes, labels and actions"
-					aria-keyshortcuts={apple ? 'Meta+K' : 'Control+K'}
-				>
-					<kbd class={styles.paletteKbd}>{paletteShortcut}</kbd>
-				</button>
-			</Tooltip>
-		{/if}
 		{#if searchedView}
 			<!-- Opening a filter is being in search: one cleared after the field lost focus keeps the field. -->
 			<SearchFilters

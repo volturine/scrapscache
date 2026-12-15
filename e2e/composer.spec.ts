@@ -519,13 +519,16 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
 
-		// Navigating to a view without a composer shows the plain search field with its palette hint.
+		// Navigating to a view without a composer shows the plain search field without a palette button.
 		await page.getByRole('button', { name: 'Archive', exact: true }).click();
 		await expect(page).toHaveURL(/\/archive$/);
 		await expect(header.locator('[data-note-composer]')).toHaveCount(0);
 		await expect(
-			header.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
+			header.getByRole('search').getByRole('searchbox', { name: 'Search notes' })
 		).toBeVisible();
+		await expect(
+			header.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
+		).toHaveCount(0);
 	});
 
 	test('desktop & 768px tablet: single Filters panel, toggle-to-clear, multi-filter visit, scope/Archive/Label, keyboard/blur, bounds/scroll, and light/dark', async ({
@@ -791,25 +794,24 @@ test.describe('composer in the top bar', () => {
 		await expect(clearSearch).toHaveCount(0);
 		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
 
-		// Archive plain field: nothing on shows ⌘K, Label, Filters, magnifier; typing replaces magnifier with Clear search ✕ with zero layout shift.
+		// Archive plain field: nothing on shows Label, Filters, magnifier (no palette button); typing replaces magnifier with Clear search ✕ with zero layout shift.
 		const archiveField = searchBox.getByRole('searchbox', { name: 'Search notes', exact: true });
-		const archiveHint = searchBox.getByRole('button', { name: 'Search notes, labels and actions' });
 		const archiveLabel = searchBox.getByRole('button', { name: 'Label', exact: true });
 		const archiveFilters = searchBox.getByRole('button', { name: 'Filters', exact: true });
 		const archiveMark = searchBox.locator('[data-search-mark]');
-		await expect(archiveHint).toBeVisible();
+		await expect(
+			searchBox.getByRole('button', { name: 'Search notes, labels and actions' })
+		).toHaveCount(0);
 		const labelBoxBefore = (await archiveLabel.boundingBox())!;
 		const filtersBoxBefore = (await archiveFilters.boundingBox())!;
 		const markBoxBefore = (await archiveMark.boundingBox())!;
 		await archiveField.fill('mint');
-		await expect(archiveHint).toHaveCount(0);
 		await expect(clearSearch).toBeVisible();
 		expect(await archiveLabel.boundingBox()).toEqual(labelBoxBefore);
 		expect(await archiveFilters.boundingBox()).toEqual(filtersBoxBefore);
 		expect(await clearSearch.boundingBox()).toEqual(markBoxBefore);
 		await clearSearch.click();
 		await expect(clearSearch).toHaveCount(0);
-		await expect(archiveHint).toBeVisible();
 		await expect(archiveField).toHaveValue('');
 		await expect(archiveField).toBeFocused();
 		expect(await archiveMark.boundingBox()).toEqual(markBoxBefore);

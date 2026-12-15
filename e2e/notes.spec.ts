@@ -907,11 +907,11 @@ test('the palette finds notes in every place, labels and actions from the keyboa
 	await field.fill('trash');
 	await palette.getByRole('option', { name: /Go to Trash/ }).click();
 	await expect(page).toHaveURL(/\/trash$/);
-	// Views without a composer keep the plain search field with its palette shortcut hint.
-	await page
-		.getByRole('search')
-		.getByRole('button', { name: 'Search notes, labels and actions' })
-		.click();
+	// Views without a composer keep the plain search field without a palette button; the keyboard shortcut opens the palette.
+	await expect(
+		page.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
+	).toHaveCount(0);
+	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(palette).toBeHidden();

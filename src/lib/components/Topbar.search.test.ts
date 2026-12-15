@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isApplePlatform } from '#lib/platform.js';
 import { NO_FILTERS } from '#lib/search.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -19,6 +20,7 @@ const notesComposer = { labels: [], reminderDay: null, placeholder: 'Take a note
 describe('Topbar search', () => {
 	afterEach(() => {
 		uiStore.setView('notes');
+		uiStore.paletteOpen = false;
 		composerStore.writing = false;
 		composerStore.draftId = null;
 		closeNote.mockClear();
@@ -36,9 +38,6 @@ describe('Topbar search', () => {
 		const clear = within(landmark).getByRole('button', { name: 'Clear search' });
 		expect(clear.hasAttribute('data-search-mark')).toBe(true);
 		expect(landmark.querySelectorAll('[data-search-mark]').length).toBe(1);
-		expect(
-			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeNull();
 
 		const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
 		clear.dispatchEvent(mouseDown);
@@ -50,21 +49,30 @@ describe('Topbar search', () => {
 		expect(field.value).toBe('');
 		expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
 		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
-		expect(
-			within(landmark).getByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeTruthy();
 		expect(document.activeElement).toBe(field);
 	});
 
-	it('names the plain search field, puts it in a search landmark, and shows the palette hint when no composer is present', () => {
+	it('names the plain search field, puts it in a search landmark, and renders no palette button when no composer is present', () => {
 		render(Topbar);
 
 		const landmark = screen.getByRole('search');
 		const field = within(landmark).getByRole('searchbox', { name: 'Search notes' });
 		expect(field.getAttribute('placeholder')).toBe('Search');
 		expect(
-			within(landmark).getByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeTruthy();
+			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeNull();
+	});
+
+	it('opens the command palette with Cmd/Ctrl+K when the plain search field is shown', async () => {
+		render(Topbar);
+		expect(screen.getByRole('search')).toBeTruthy();
+		expect(uiStore.paletteOpen).toBe(false);
+
+		const mod = isApplePlatform() ? { metaKey: true } : { ctrlKey: true };
+		await fireEvent.keyDown(window, { key: 'k', ...mod });
+
+		expect(uiStore.paletteOpen).toBe(true);
+		await screen.findByRole('combobox', { name: 'Search notes, labels and actions' });
 	});
 
 	it('renders the note bar and Search button in the top row when a composer is provided', () => {
@@ -91,7 +99,7 @@ describe('Topbar search', () => {
 		]);
 	});
 
-	it('enters search mode on Search click, hides the note bar and hint, shows at most three icons, and exits via Close search or Escape with focus restored', async () => {
+	it('enters search mode on Search click, hides the note bar, renders no palette button, shows at most three icons, and exits via Close search or Escape with focus restored', async () => {
 		render(Topbar, { props: { composer: notesComposer } });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
@@ -213,17 +221,13 @@ describe('Topbar search', () => {
 			within(screen.getByRole('search'))
 				.getAllByRole('button')
 				.map((btn) => btn.getAttribute('aria-label'))
-		).toEqual(['Search notes, labels and actions', 'Label', 'Filters']);
+		).toEqual(['Label', 'Filters']);
 		expect(screen.getByRole('search').querySelectorAll('svg').length).toBe(3);
 		archive.unmount();
 
 		uiStore.setView('kanban');
 		const kanban = render(Topbar);
-		expect(
-			within(screen.getByRole('search'))
-				.getAllByRole('button')
-				.map((btn) => btn.getAttribute('aria-label'))
-		).toEqual(['Search notes, labels and actions']);
+		expect(within(screen.getByRole('search')).queryAllByRole('button')).toEqual([]);
 		kanban.unmount();
 
 		uiStore.setView('reminders', null, 'call');
@@ -284,17 +288,11 @@ describe('Topbar search', () => {
 
 		const clear = within(landmark).getByRole('button', { name: 'Clear search' });
 		expect(clear.hasAttribute('data-search-mark')).toBe(true);
-		expect(
-			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeNull();
 
 		await fireEvent.click(clear);
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 		expect(within(landmark).queryByRole('button', { name: 'Clear search' })).toBeNull();
 		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
-		expect(
-			within(landmark).getByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeTruthy();
 		expect(document.activeElement).toBe(field);
 	});
 

@@ -32,7 +32,8 @@ jobs:
       actions: write
     steps:
       # A re-run, of this workflow or of an older commit's CI, brings the old commit back.
-      - name: Check that this is the newest commit
+      - &newest-commit
+        name: Check that this is the newest commit
         env:
           COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
@@ -69,9 +70,18 @@ jobs:
       IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
       IOS_PROFILE: ${{ secrets.IOS_PROFILE_PROD }}
 
+  # A commit merged while the app was being built makes this release outdated. It stops
+  # here rather than ask for an approval it would refuse, in the newer one's way.
+  still-newest:
+    name: Check for a newer commit
+    needs: ios
+    runs-on: ubuntu-latest
+    steps:
+      - *newest-commit
+
   deploy-cloudflare-production:
     name: Deploy Cloudflare production
-    needs: ios
+    needs: still-newest
     runs-on: ubuntu-latest
     concurrency:
       group: cloudflare-production
@@ -82,15 +92,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check that this is still the newest commit
-        env:
-          COMMIT: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          newest="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/master | cut -f1)"
-          if [ "$newest" != "$COMMIT" ]; then
-            echo "::error title=Not released::master has moved on to $newest. Approve the release of that commit instead." >&2
-            exit 1
-          fi
+      - *newest-commit
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -11,7 +11,6 @@
 		searchStyles
 	} from '$panda/styles';
 	import { tick } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { composing } from '#lib/imeEnter.js';
 	import { goto } from '$app/navigation';
 	import {
@@ -33,7 +32,7 @@
 		Trash2,
 		type LucideIcon
 	} from '@lucide/svelte';
-	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { plainLine } from '#lib/noteLine.js';
 	import { pagePanLock } from '#lib/pagePanLock.js';
@@ -75,7 +74,6 @@
 	};
 
 	const { openNote, startNewNote, closeNote } = useEditorActions();
-	const phone = new MediaQuery(PHONE_MEDIA, false);
 	const id = $props.id();
 	const listId = `${id}-list`;
 	const optionId = (index: number) => `${id}-option-${index}`;
@@ -255,7 +253,7 @@
 						noteActivity({ ...note, updatedAt: noteContentTime(note) }).label
 					)
 				);
-			return phone.current ? recent : [...recent, ...actions.map(actionEntry)];
+			return layout.narrow ? recent : [...recent, ...actions.map(actionEntry)];
 		}
 		const notes = notesStore
 			.search(q, searchableNotes)
@@ -351,15 +349,15 @@
 	initialFocusEl={() => field}
 	classes={{
 		...d,
-		positioner: cx(d.positioner, phone.current && styles.phonePositioner),
-		panel: cx(d.panel, styles.panel, phone.current && styles.phonePanel)
+		positioner: cx(d.positioner, layout.narrow && styles.phonePositioner),
+		panel: cx(d.panel, styles.panel, layout.narrow && styles.phonePanel)
 	}}
 	label="Search notes, labels and actions"
 	lazyMount
 	unmountOnExit
 >
 	<div class={styles.inputRow}>
-		{#if phone.current}
+		{#if layout.narrow}
 			<button
 				type="button"
 				class={iconButton({ variant: 'ghost', size: 'compact' })}
@@ -390,10 +388,10 @@
 			enterkeyhint="go"
 			class={cx(input({ variant: 'unstyled' }), styles.input)}
 		/>
-		{#if !phone.current}<kbd class={styles.kbd}>esc</kbd>{/if}
+		{#if !layout.narrow}<kbd class={styles.kbd}>esc</kbd>{/if}
 	</div>
 	<!-- The phone's sheet has the keys up: a drag scrolls this list, never the page under it. -->
-	<div class={styles.results} {@attach phone.current && pagePanLock}>
+	<div class={styles.results} {@attach layout.narrow && pagePanLock}>
 		<div id={listId} role="listbox" aria-label="Results">
 			{#each groups as group (group.name)}
 				<div role="group" aria-labelledby={`${id}-${group.name}`} class={styles.group}>
@@ -430,7 +428,7 @@
 								{/if}
 							</span>
 							{#if entry.badge}<span class={styles.badge}>{entry.badge}</span>{/if}
-							{#if index === current && !phone.current}
+							{#if index === current && !layout.narrow}
 								<CornerDownLeft class={styles.enter} aria-hidden="true" />
 							{/if}
 						</div>
@@ -444,7 +442,7 @@
 			<p class={styles.empty}>The notes you open show up here.</p>
 		{/if}
 	</div>
-	{#if !phone.current}
+	{#if !layout.narrow}
 		<div class={styles.footer} aria-hidden="true">
 			<span><kbd class={styles.kbd}>↑</kbd><kbd class={styles.kbd}>↓</kbd> move</span>
 			<span><kbd class={styles.kbd}>↵</kbd> open</span>

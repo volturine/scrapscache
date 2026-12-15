@@ -15,8 +15,7 @@
 	import { Slider } from '@ark-ui/svelte/slider';
 	import { Switch } from '@ark-ui/svelte/switch';
 	import { ArrowLeft, Palette, TextWrap, X } from '@lucide/svelte';
-	import { MediaQuery } from 'svelte/reactivity';
-	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { markdownTokenClass, parseInlineMarkdown } from '#lib/markdown.js';
 	import AppDialog from './AppDialog.svelte';
 	import {
@@ -32,7 +31,6 @@
 
 	let { onClose }: { onClose: () => void } = $props();
 
-	const phone = new MediaQuery(PHONE_MEDIA, false);
 	const d = dialog({ presentation: 'appOverlay' });
 	const id = $props.id();
 	// The settings menu hands focus on by script, which Chrome counts as keyboard focus
@@ -128,14 +126,14 @@
 	{onClose}
 	classes={{
 		...d,
-		positioner: cx(d.positioner, phone.current && styles.phonePositioner),
-		panel: cx(d.panel, styles.panel, phone.current && styles.phonePanel)
+		positioner: cx(d.positioner, layout.narrow && styles.phonePositioner),
+		panel: cx(d.panel, styles.panel, layout.narrow && styles.phonePanel)
 	}}
 	lazyMount
 	unmountOnExit
 >
-	<div class={cx(styles.header, phone.current && styles.phoneHeader)}>
-		{#if phone.current}
+	<div class={cx(styles.header, layout.narrow && styles.phoneHeader)}>
+		{#if layout.narrow}
 			<Dialog.CloseTrigger
 				class={iconButton({ variant: 'ghost', size: 'compact' })}
 				aria-label="Back"
@@ -144,7 +142,7 @@
 			</Dialog.CloseTrigger>
 		{/if}
 		<Dialog.Title class={styles.title}>Text and code</Dialog.Title>
-		{#if !phone.current}
+		{#if !layout.narrow}
 			<Dialog.CloseTrigger
 				class={iconButton({ variant: 'ghost', size: 'compact' })}
 				aria-label="Close"

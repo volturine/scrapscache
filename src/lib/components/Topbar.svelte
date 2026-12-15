@@ -9,8 +9,9 @@
 	import { iconButton, input } from 'styled-system/recipes';
 	import { hstack } from 'styled-system/patterns';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
-	import { PHONE_MEDIA, portalToColumnActions } from '#lib/appViewport.js';
-	import { sideColumn } from '#lib/sideColumn.svelte.js';
+	import { portalToColumnActions } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
+	import { hasFilters, topbarPlan, type ComposerDock, type Screen } from '#lib/topbarPlan.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
@@ -41,7 +42,6 @@
 	import type { EncryptedScrapsCacheBackup } from '#lib/backupCrypto.js';
 	import { loadLazyModule } from '#lib/staleModuleReload.js';
 	import { Cloud, Menu as MenuIcon, Search, SquarePen, X } from '@lucide/svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import type { View } from '#lib/stores/ui.svelte.js';
 	import { isApplePlatform } from '#lib/platform.js';
 
@@ -88,24 +88,15 @@
 	let closeSearchButton = $state<HTMLButtonElement | undefined>();
 	let searchField = $state<HTMLInputElement | undefined>();
 
-	const mobile = new MediaQuery(PHONE_MEDIA);
-	const hasInlineComposer = $derived(
-		!mobile.current && !sideColumn.side && Boolean(composer && !composer.overlay)
-	);
-	const searchedView = $derived<SearchedView | null>(
-		uiStore.labelsOpen || uiStore.view === 'kanban' || uiStore.view === 'reminders'
-			? null
-			: uiStore.view
-	);
+	const screen = $derived<Screen>(uiStore.labelsOpen ? 'labels' : uiStore.view);
+	const dock = $derived<ComposerDock>(!composer ? 'none' : composer.overlay ? 'overlay' : 'docked');
+	const plan = $derived(topbarPlan(layout.kind, screen, dock));
+	const hasInlineComposer = $derived(plan.search === 'swap');
+	const searchedView = $derived<SearchedView | null>(hasFilters(screen) ? screen : null);
 	const searchMode = $derived(
 		hasInlineComposer && (searchOpen || uiStore.searchInput !== '' || uiStore.searchFiltering)
 	);
-	const showSearchBox = $derived(
-		searchMode ||
-			(sideColumn.side
-				? !uiStore.labelsOpen
-				: !mobile.current && (!composer || Boolean(composer.overlay)))
-	);
+	const showSearchBox = $derived(plan.search === 'field' || searchMode);
 	const VIEW_TITLES: Record<Exclude<View, 'label'>, string> = {
 		notes: 'Notes',
 		kanban: 'Kanban',
@@ -127,7 +118,7 @@
 	 * would show it or clear it there, and it would keep filtering the notes.
 	 */
 	$effect(() => {
-		if (mobile.current && !sideColumn.side) untrack(() => uiStore.clearSearch());
+		if (layout.navigation === 'tabBar') untrack(() => uiStore.clearSearch());
 	});
 
 	/**
@@ -135,7 +126,7 @@
 	 * rail at any width. A window widened past it with no rail has the sidebar instead.
 	 */
 	$effect(() => {
-		if (!mobile.current && !sideColumn.side) untrack(() => (uiStore.labelsOpen = false));
+		if (layout.navigation === 'sidebar') untrack(() => (uiStore.labelsOpen = false));
 	});
 
 	/**
@@ -505,7 +496,7 @@
 		<!-- The bar works on the picked notes until the selection is let go. -->
 		<SelectionBar />
 	{:else}
-		{#if !sideColumn.side && !mobile.current}
+		{#if plan.lead === 'sidebarToggle'}
 			<Tooltip content="Toggle sidebar">
 				<button
 					class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
@@ -516,13 +507,15 @@
 					<MenuIcon class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
-		{:else if sideColumn.side && (mobile.current || uiStore.labelsOpen)}
-			<!-- Beside iPhone Duo's column, folded or on the Labels screen: the view name
-			     heads the bar, ahead of the search field where the view is searchable. -->
-			<span class={styles.columnTitle} data-view-title>{viewTitle}</span>
-		{:else if mobile.current && (!composer || composer.overlay)}
-			<!-- A phone view without a composer names the view; views with a composer put the bar here. -->
-			<span class={styles.phoneTitle} data-view-title>{viewTitle}</span>
+		{:else if plan.lead === 'title'}
+			<!-- Beside iPhone Duo's column, folded or on the Labels screen, or on a phone view
+			     without a composer: the view name heads the bar. -->
+			<span
+				class={plan.actions === 'column' ? styles.columnTitle : styles.phoneTitle}
+				data-view-title
+			>
+				{viewTitle}
+			</span>
 		{/if}
 
 		<!-- Kept in a single branch across posture and viewport transitions so an open
@@ -578,13 +571,13 @@
 			</button>
 		{/if}
 
-		{#if sideColumn.side}
+		{#if plan.actions === 'column'}
 			<!-- Beside iPhone Duo's column: sync and settings stand in the column's stack
 			     (portalToColumnActions). -->
 			<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
 				{@render syncButton()}
 				<SettingsMenu
-					phone={mobile.current}
+					phone={layout.narrow}
 					placement="left-start"
 					bind:open={settingsOpen}
 					onExport={startBackupExport}
@@ -598,7 +591,7 @@
 		{:else}
 			{@render syncButton()}
 			<SettingsMenu
-				phone={mobile.current}
+				phone={layout.narrow}
 				bind:open={settingsOpen}
 				onExport={startBackupExport}
 				onImport={startBackupImport}

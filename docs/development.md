@@ -406,6 +406,21 @@ themselves, and `src/lib/native/appIcon.test.ts` fails if its choices, the
 masters and the alternate icon list fall out of step, so a new master needs a
 choice there too.
 
+## Layouts
+
+The app runs in four layouts: `phone`, `wide`, `duoFolded`, and `duoOpen`. Two
+typed tables define them:
+
+- `src/lib/layout.svelte.ts` (`layout`) maps
+  viewport width and side-column presence to the active layout and its
+  navigation (`tabBar`, `rail`, or `sidebar`).
+- `src/lib/topbarPlan.ts` (`SCREEN_SEARCH`, `topbarPlan`) decides what the top
+  bar shows for each layout, screen, and composer state.
+
+A new screen or layout fails to compile until the tables list it. Add it to
+`e2e/layouts.spec.ts` too, and check any change to a screen's bar, panel, or menu across every
+cell of `e2e/layouts.spec.ts`.
+
 ## Browser smoke tests
 
 `e2e/` holds Playwright tests for the flows a first-time visitor relies on: a

@@ -1,4 +1,31 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
+
+/** Safe-area insets iPhone Duo reports for its side status column (right edge). */
+export const DUO_COLUMN_INSETS = { top: 0, right: 84, bottom: 34, left: 0 } as const;
+
+/** Open the app on an empty workspace with iPhone Duo's side column emulated via CDP. */
+export async function openWithSideColumn(
+	page: Page,
+	side: 'left' | 'right' = 'right',
+	path = '/'
+): Promise<CDPSession> {
+	const session = await page.context().newCDPSession(page);
+	const insets =
+		side === 'right'
+			? DUO_COLUMN_INSETS
+			: {
+					...DUO_COLUMN_INSETS,
+					right: DUO_COLUMN_INSETS.left,
+					left: DUO_COLUMN_INSETS.right
+				};
+	await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+	// Not openEmptyApp: beside the column there is no composer to wait for.
+	await page.addInitScript(() => localStorage.setItem('scrapscache-seeded', '1'));
+	await page.goto(path);
+	await expect(page.locator('html')).toHaveAttribute('data-side-column', side);
+	await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
+	return session;
+}
 
 /** Open the app on an empty workspace: no starter notes, sidebar as the desktop layout shows it. */
 export async function openEmptyApp(page: Page, path = '/'): Promise<void> {

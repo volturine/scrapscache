@@ -16,8 +16,7 @@
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { RadioGroup } from '@ark-ui/svelte/radio-group';
 	import { ArrowLeft, X } from '@lucide/svelte';
-	import { MediaQuery } from 'svelte/reactivity';
-	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { iconArt } from '#lib/appIconArt.js';
 	import {
 		NOTES,
@@ -35,7 +34,6 @@
 
 	let { onClose }: { onClose: () => void } = $props();
 
-	const phone = new MediaQuery(PHONE_MEDIA, false);
 	const d = dialog({ presentation: 'appOverlay' });
 	const id = $props.id();
 	const ids = { tile: `${id}-tile`, notes: `${id}-notes`, colour: `${id}-colour` };
@@ -81,14 +79,14 @@
 	{onClose}
 	classes={{
 		...d,
-		positioner: cx(d.positioner, phone.current && page.phonePositioner),
-		panel: cx(d.panel, page.panel, phone.current && page.phonePanel)
+		positioner: cx(d.positioner, layout.narrow && page.phonePositioner),
+		panel: cx(d.panel, page.panel, layout.narrow && page.phonePanel)
 	}}
 	lazyMount
 	unmountOnExit
 >
-	<div class={cx(page.header, phone.current && page.phoneHeader)}>
-		{#if phone.current}
+	<div class={cx(page.header, layout.narrow && page.phoneHeader)}>
+		{#if layout.narrow}
 			<Dialog.CloseTrigger
 				class={iconButton({ variant: 'ghost', size: 'compact' })}
 				aria-label="Back"
@@ -97,7 +95,7 @@
 			</Dialog.CloseTrigger>
 		{/if}
 		<Dialog.Title class={page.title}>App icon</Dialog.Title>
-		{#if !phone.current}
+		{#if !layout.narrow}
 			<Dialog.CloseTrigger
 				class={iconButton({ variant: 'ghost', size: 'compact' })}
 				aria-label="Close"

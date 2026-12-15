@@ -1,0 +1,173 @@
+name: Release
+
+# Production, as one release behind one approval: the Workers, then the iPhone app
+# built from the same commit. The app is built, signed and checked by Apple before
+# the approval opens, so a release never starts with an app that cannot ship, and
+# its upload follows the Workers within minutes.
+#
+# A workflow of its own because CI/CD cancels the run of an older commit on master.
+# A merge must not stop a release halfway, with the Workers out and the app not.
+on:
+  workflow_run:
+    workflows:
+      - CI/CD
+    types:
+      - completed
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  replace-waiting:
+    name: Replace a release still waiting for approval
+    # `branches` matches the branch's name, which a fork's pull request can share.
+    # github.sha is the newest commit on master: an older one, whose CI was run
+    # again, is not released.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A release under way is in progress, not waiting, and is left to finish.
+      - name: Cancel waiting releases of older commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run list --workflow release.yaml --status waiting --json databaseId --jq '.[].databaseId' |
+            while read -r run; do gh run cancel "$run"; done
+
+  ios:
+    name: Build app
+    needs: replace-waiting
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-archive.yaml
+    with:
+      variant: prod
+      ref: ${{ github.event.workflow_run.head_sha }}
+    secrets:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      IOS_DIST_CERT_P12: ${{ secrets.IOS_DIST_CERT_P12 }}
+      IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+      IOS_PROFILE: ${{ secrets.IOS_PROFILE_PROD }}
+
+  deploy-cloudflare-production:
+    name: Deploy Cloudflare production
+    needs: ios
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cloudflare-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://scrapscache.com
+    permissions:
+      contents: read
+    steps:
+      - name: Check that this is still the newest commit
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          newest="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/master | cut -f1)"
+          if [ "$newest" != "$COMMIT" ]; then
+            echo "::error title=Not released::master has moved on to $newest. Approve the release of that commit instead." >&2
+            exit 1
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy production Workers
+        run: |
+          test -n "$SCRAPSCACHE_ADMIN_TOKEN"
+          test -n "$SCRAPSCACHE_TICK_SECRET"
+          test -n "$TURNSTILE_SECRET"
+          npm run build:cloudflare
+          npx wrangler d1 migrations apply SCRAPSCACHE_DB --remote --env=""
+          # The reminders Worker queues due accounts for the app, and the app binds its
+          # schedulers: the queue, then the reminders Worker, then the app.
+          npx wrangler queues info scrapscache-reminder-wakes >/dev/null 2>&1 || npx wrangler queues create scrapscache-reminder-wakes
+          npx wrangler deploy --config cf/wrangler.reminders.jsonc --env=""
+          npx wrangler deploy --env=""
+          # The admin Worker binds the app, so it follows it.
+          npx wrangler deploy --config cf/wrangler.admin.jsonc --env=""
+          printf '%s' "$SCRAPSCACHE_ADMIN_TOKEN" | npx wrangler secret put SCRAPSCACHE_ADMIN_TOKEN --env=""
+          printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --env=""
+          printf '%s' "$TURNSTILE_SECRET" | npx wrangler secret put TURNSTILE_SECRET --env=""
+          # The iPhone app: iOS opens note and pairing links to this server in it.
+          if [ -n "$APPLE_TEAM_ID" ]; then
+            printf '%s' "$APPLE_TEAM_ID.com.scrapscache.app" | npx wrangler secret put SCRAPSCACHE_IOS_APP_IDS --env=""
+          fi
+          # Optional: keeps the Web Push signing key out of the database. Skipped
+          # until both halves are configured, because one half alone is an error.
+          if [ -n "$SCRAPSCACHE_VAPID_PRIVATE_KEY" ] && [ -n "$SCRAPSCACHE_VAPID_PUBLIC_KEY" ]; then
+            printf '%s' "$SCRAPSCACHE_VAPID_PRIVATE_KEY" | npx wrangler secret put SCRAPSCACHE_VAPID_PRIVATE_KEY --env=""
+            printf '%s' "$SCRAPSCACHE_VAPID_PUBLIC_KEY" | npx wrangler secret put SCRAPSCACHE_VAPID_PUBLIC_KEY --env=""
+          fi
+          # Optional: reminder pushes to the iPhone app. Skipped until all four are
+          # configured; the relay sends to no phone with fewer.
+          if [ -n "$SCRAPSCACHE_APNS_KEY" ] && [ -n "$SCRAPSCACHE_APNS_KEY_ID" ] && [ -n "$SCRAPSCACHE_APNS_TEAM_ID" ] && [ -n "$SCRAPSCACHE_APNS_TOPICS" ]; then
+            printf '%s' "$SCRAPSCACHE_APNS_KEY" | npx wrangler secret put SCRAPSCACHE_APNS_KEY --env=""
+            printf '%s' "$SCRAPSCACHE_APNS_KEY_ID" | npx wrangler secret put SCRAPSCACHE_APNS_KEY_ID --env=""
+            printf '%s' "$SCRAPSCACHE_APNS_TEAM_ID" | npx wrangler secret put SCRAPSCACHE_APNS_TEAM_ID --env=""
+            printf '%s' "$SCRAPSCACHE_APNS_TOPICS" | npx wrangler secret put SCRAPSCACHE_APNS_TOPICS --env=""
+          fi
+          npx wrangler deploy --config cf/wrangler.cron.jsonc --env=""
+          printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --config cf/wrangler.cron.jsonc --env=""
+          npx wrangler deploy --config recipes/mcp-server/cloudflare/wrangler.jsonc --env=""
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SCRAPSCACHE_ADMIN_TOKEN: ${{ secrets.SCRAPSCACHE_ADMIN_TOKEN }}
+          SCRAPSCACHE_TICK_SECRET: ${{ secrets.SCRAPSCACHE_TICK_SECRET }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
+          SCRAPSCACHE_VAPID_PUBLIC_KEY: ${{ secrets.SCRAPSCACHE_VAPID_PUBLIC_KEY }}
+          SCRAPSCACHE_VAPID_PRIVATE_KEY: ${{ secrets.SCRAPSCACHE_VAPID_PRIVATE_KEY }}
+          SCRAPSCACHE_APNS_KEY: ${{ secrets.SCRAPSCACHE_APNS_KEY }}
+          SCRAPSCACHE_APNS_KEY_ID: ${{ secrets.SCRAPSCACHE_APNS_KEY_ID }}
+          SCRAPSCACHE_APNS_TEAM_ID: ${{ secrets.SCRAPSCACHE_APNS_TEAM_ID }}
+          SCRAPSCACHE_APNS_TOPICS: ${{ secrets.SCRAPSCACHE_APNS_TOPICS }}
+
+      - name: Verify production deployment
+        run: >-
+          curl --fail-with-body --retry 12 --retry-delay 5 --retry-all-errors
+          https://scrapscache.com/health/ready
+
+  testflight-prod:
+    name: Upload app to TestFlight
+    needs:
+      - ios
+      - deploy-cloudflare-production
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-upload.yaml
+    with:
+      variant: prod
+      ref: ${{ github.event.workflow_run.head_sha }}
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}

@@ -1,0 +1,60 @@
+name: Upload iPhone app
+
+# Sends the app ios-archive.yaml built in this run to App Store Connect, where it
+# appears under TestFlight once Apple has processed it.
+on:
+  workflow_call:
+    inputs:
+      variant:
+        description: dev or prod, as given to ios-archive.yaml
+        required: true
+        type: string
+      ref:
+        description: Commit the app was built from
+        required: true
+        type: string
+    secrets:
+      ASC_KEY_ID:
+        required: true
+      ASC_ISSUER_ID:
+        required: true
+      ASC_PRIVATE_KEY:
+        required: true
+      IOS_DIST_CERT_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Upload
+    runs-on: xcode-27
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Fetch the app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-app-${{ inputs.variant }}
+          path: ${{ runner.temp }}
+
+      - name: Upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_OUT_DIR: ${{ runner.temp }}/ios-release
+        run: |
+          umask 077
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
+          mkdir -p "$IOS_OUT_DIR"
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:IOS_DIST_CERT_PASSWORD \
+            -in "$RUNNER_TEMP/App.ipa.enc" -out "$IOS_OUT_DIR/App.ipa"
+          scripts/ios-testflight.sh upload

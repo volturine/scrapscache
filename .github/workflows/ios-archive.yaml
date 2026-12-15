@@ -1,13 +1,14 @@
-name: TestFlight
+name: Build iPhone app
 
 # One iPhone app archived in Release, signed with the CI distribution
-# certificate and the variant's App Store profile, and uploaded with an App
-# Store Connect API key (scripts/ios-testflight.sh). CI/CD calls this after each deployment: the
-# dev app after the development Workers, the production app after production.
+# certificate and the variant's App Store profile, and checked by App Store
+# Connect (scripts/ios-testflight.sh). It is kept for ios-upload.yaml, which
+# sends it out once its deployment is done.
 # The shell reads iOS 27.1's reserved regions, so it needs that SDK: the job
 # takes the newest Xcode 27 on the runner and steps aside, with a notice, while
 # the image has an older one. Without the Apple secrets it steps aside the same
-# way, so a fork or a fresh clone of this workflow does not fail on them.
+# way. Only the dev app may: for the production app the job fails instead, which
+# stops the release, so the Workers never go out without it.
 on:
   workflow_call:
     inputs:
@@ -15,6 +16,14 @@ on:
         description: dev ("Scraps Cache Dev") or prod ("Scraps Cache"); see IOS_VARIANT in scripts/ios-testflight.sh
         required: true
         type: string
+      ref:
+        description: Commit to build
+        required: true
+        type: string
+    outputs:
+      ready:
+        description: Whether there is an app to upload; "false" when the job stepped aside
+        value: ${{ jobs.archive.outputs.ready }}
     # Optional, so the job can step aside with a notice when they are unset.
     secrets:
       APPLE_TEAM_ID:
@@ -38,9 +47,11 @@ permissions:
   contents: read
 
 jobs:
-  upload:
-    name: Archive and upload
+  archive:
+    name: Archive and check
     runs-on: xcode-27
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
     env:
       IOS_VARIANT: ${{ inputs.variant }}
       IOS_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -55,26 +66,29 @@ jobs:
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
         run: |
-          if [ -z "$IOS_TEAM_ID" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ] ||
-            [ -z "$IOS_DIST_CERT_P12" ] || [ -z "$IOS_DIST_CERT_PASSWORD" ] || [ -z "$IOS_PROFILE" ]; then
-            echo "::notice title=TestFlight skipped::Set APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY, and the signing secrets from npm run ios:signing (repository secrets), to upload the $IOS_VARIANT app after each deployment."
+          step_aside() {
+            if [ "$IOS_VARIANT" = prod ]; then
+              echo "::error title=No app to release::$1"
+              exit 1
+            fi
+            echo "::notice title=TestFlight skipped::$1"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          if [ -z "$IOS_TEAM_ID" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_PRIVATE_KEY" ] ||
+            [ -z "$IOS_DIST_CERT_P12" ] || [ -z "$IOS_DIST_CERT_PASSWORD" ] || [ -z "$IOS_PROFILE" ]; then
+            step_aside "Set APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY, and the signing secrets from npm run ios:signing (repository secrets), to upload the $IOS_VARIANT app after each deployment."
           fi
           shopt -s nullglob
           xcodes=(/Applications/Xcode_27*.app)
           xcode="$(printf '%s\n' "${xcodes[@]}" | sort -V | tail -1)"
           if [ -z "$xcode" ]; then
-            echo "::notice title=TestFlight skipped::No Xcode 27 on this runner; the app's shell needs the iOS 27.1 SDK."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            step_aside "No Xcode 27 on this runner; the app's shell needs the iOS 27.1 SDK."
           fi
           sudo xcode-select -s "$xcode"
           sdk="$(xcodebuild -showsdks 2>/dev/null | sed -n 's/.*-sdk iphoneos\([0-9.]*\).*/\1/p' | sort -V | tail -1)"
           if [ "$(printf '%s\n' 27.1 "$sdk" | sort -V | head -1)" != "27.1" ]; then
-            echo "::notice title=TestFlight skipped::$xcode has the iOS $sdk SDK; the app's shell needs 27.1 or newer. Try again once the xcode-27 image updates."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            step_aside "$xcode has the iOS $sdk SDK; the app's shell needs 27.1 or newer. Try again once the xcode-27 image updates."
           fi
           echo "Using $xcode with the iOS $sdk SDK"
           echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -82,6 +96,8 @@ jobs:
       - name: Check out repository
         if: steps.gate.outputs.ready == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Set up Node.js
         if: steps.gate.outputs.ready == 'true'
@@ -94,7 +110,7 @@ jobs:
         if: steps.gate.outputs.ready == 'true'
         run: npm ci
 
-      - name: Archive and upload
+      - name: Archive and check
         if: steps.gate.outputs.ready == 'true'
         env:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
@@ -107,4 +123,25 @@ jobs:
           umask 077
           trap 'rm -f "$ASC_KEY_PATH"' EXIT
           printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
-          npm run ios:testflight
+          npm run ios:testflight -- archive
+
+      # The repository is public and so are its artifacts, and a signed app names
+      # the team it belongs to.
+      - name: Encrypt the app
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+        run: >-
+          openssl enc -aes-256-cbc -pbkdf2 -pass env:IOS_DIST_CERT_PASSWORD
+          -in "$RUNNER_TEMP/ios-release/App.ipa" -out "$RUNNER_TEMP/App.ipa.enc"
+
+      # Kept as long as a release can wait for its approval.
+      - name: Keep the app for the upload
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-app-${{ inputs.variant }}
+          path: ${{ runner.temp }}/App.ipa.enc
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true

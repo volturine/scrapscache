@@ -9,18 +9,19 @@
 		popover
 	} from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
-	import { iconButton, menuItem, noteSurface } from 'styled-system/recipes';
+	import { iconButton, menuItem } from 'styled-system/recipes';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
 	import AppDialog from './AppDialog.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { reminderStore } from '#lib/stores/reminders.svelte.js';
-	import { NOTE_COLOR_ORDER, type Note, type NoteColor, NOTE_COLOR_NAMES } from '#lib/types.js';
+	import type { Note, NoteColor } from '#lib/types.js';
 	import { writeClipboardText } from '#lib/utils.js';
 	import { noteToPlainText } from '#lib/checklistBody.js';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import LabelMenu from './LabelMenu.svelte';
+	import MenuColorSwatches from './MenuColorSwatches.svelte';
 	import {
 		Archive,
 		ArchiveRestore,
@@ -122,9 +123,8 @@
 		labelDialogOpen = true;
 	}
 
-	function recolor(value: string) {
-		if (NOTE_COLOR_ORDER.includes(value as NoteColor) && value !== note.color)
-			notesStore.updateNote(note.id, { color: value as NoteColor });
+	function recolor(color: NoteColor) {
+		notesStore.updateNote(note.id, { color });
 	}
 
 	/** How long after its pointerup a press may still deliver its click. */
@@ -267,25 +267,7 @@
 						</Menu.Item>
 						<Menu.ItemGroup class={styles.colorGroup}>
 							<Menu.ItemGroupLabel class={styles.colorLabel}>Colour</Menu.ItemGroupLabel>
-							<Menu.RadioItemGroup
-								value={note.color}
-								onValueChange={(details) => recolor(details.value)}
-								class={styles.swatches}
-							>
-								{#each NOTE_COLOR_ORDER as color (color)}
-									<Menu.RadioItem
-										value={color}
-										closeOnSelect={false}
-										class={cx(styles.swatch, noteSurface({ color }))}
-										aria-label={NOTE_COLOR_NAMES[color]}
-										title={NOTE_COLOR_NAMES[color]}
-									>
-										<Menu.ItemIndicator class={styles.swatchCheck}>
-											<Check size={12} aria-hidden="true" />
-										</Menu.ItemIndicator>
-									</Menu.RadioItem>
-								{/each}
-							</Menu.RadioItemGroup>
+							<MenuColorSwatches value={note.color} onChange={recolor} />
 						</Menu.ItemGroup>
 						{#if moveTo}
 							<Menu.ItemGroup class={styles.colorGroup}>

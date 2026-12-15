@@ -177,48 +177,12 @@ const MENU_CONTROL_ROW = {
 	px: 'md',
 	py: '2xs'
 } as const;
-const MENU_CONTROL_LABEL = { ...flexFill, textStyle: 'body' } as const;
 const MENU_SEGMENT = {
 	gap: '3xs',
 	p: '3xs',
 	rounded: 'control',
 	bg: 'scrapscache.surfaceSubtle',
 	flexShrink: 0
-} as const;
-const MENU_SEGMENT_ITEM = {
-	...clickable,
-	rounded: 'compact',
-	...gridCenter,
-	px: 'sm',
-	py: '2xs',
-	minW: { base: 'auto', _touch: '4rem' },
-	// 44 px targets for touch; a fine pointer hits what it sees.
-	minH: { base: 'auto', _touch: '2.75rem' },
-	textAlign: 'center',
-	textStyle: 'label',
-	...mutedText,
-	outline: 'none',
-	transitionProperty: 'background-color, color, box-shadow',
-	transitionDuration: '120ms',
-	transitionTimingFunction: 'ease',
-	_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
-	_active: { bg: 'scrapscache.interactiveActive' },
-	'&[data-state=checked]': {
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.text',
-		fontWeight: 'strong',
-		boxShadow: 'sm'
-	},
-	// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
-	// segment as well, whose shadow is its own. A radio's focus is always on the
-	// chosen one.
-	'&[data-highlighted], &[data-focus-visible]': {
-		color: 'scrapscache.text',
-		outline: '2px solid token(colors.scrapscache.focus)',
-		outlineOffset: '-2px'
-	},
-	// Settings > App icon greys out the notes while the icon is Automatic.
-	'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
 } as const;
 const MENU_LINK = {
 	textStyle: 'label',
@@ -229,20 +193,6 @@ const MENU_LINK = {
 	'&[data-highlighted]': { textDecoration: 'underline' }
 } as const;
 const COLOR_SWATCH_GROUP = { px: 'md', pt: 'xs', pb: 'xs' } as const;
-const COLOR_SWATCHES = { display: 'flex', flexWrap: 'wrap', gap: 'xs' } as const;
-const COLOR_SWATCH = {
-	...gridCenter,
-	w: '1.5rem',
-	h: '1.5rem',
-	rounded: 'full',
-	borderWidth: 'strong',
-	borderColor: 'scrapscache.borderSubtle',
-	cursor: 'pointer',
-	outline: 'none',
-	'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
-	'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
-} as const;
-const COLOR_SWATCH_CHECK = { ...gridCenter, color: 'scrapscache.text' } as const;
 const SWITCH_CONTROL = {
 	display: 'inline-flex',
 	alignItems: 'center',
@@ -268,6 +218,82 @@ const SWITCH_THUMB = {
 	'&[data-state=checked], [data-state=checked] > * > &': { transform: 'translateX(1rem)' },
 	_motionReduce: { transition: 'none' }
 } as const;
+
+/**
+ * The controls inside a menu: MenuChoiceRow (a name and its choices) and MenuColorSwatches.
+ * Every menu that has one renders the component, so a fix to a control reaches them all.
+ */
+export const menuControlStyles = {
+	/**
+	 * A row whose choices do not fit beside its name (folded iPhone Duo, large text) puts
+	 * them on a line of their own, across the panel. On a shared line the name takes the
+	 * free space (its grow factor dwarfs the choices'), so the choices keep their own width.
+	 */
+	row: hstack({ ...MENU_CONTROL_ROW, flexWrap: 'wrap' }),
+	label: css({ flex: '999 0 auto', textStyle: 'body' }),
+	segment: hstack({ ...MENU_SEGMENT, flex: '1 0 auto', flexWrap: 'wrap', maxW: 'full' }),
+	segmentItem: css({
+		flex: '1 0 auto',
+		...clickable,
+		rounded: 'compact',
+		...gridCenter,
+		px: 'sm',
+		py: '2xs',
+		minW: { base: 'auto', _touch: '4rem' },
+		// 44 px targets for touch; a fine pointer hits what it sees.
+		minH: { base: 'auto', _touch: '2.75rem' },
+		textAlign: 'center',
+		textStyle: 'label',
+		...mutedText,
+		outline: 'none',
+		transitionProperty: 'background-color, color, box-shadow',
+		transitionDuration: '120ms',
+		transitionTimingFunction: 'ease',
+		_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
+		_active: { bg: 'scrapscache.interactiveActive' },
+		'&[data-state=checked]': {
+			bg: 'scrapscache.surface',
+			color: 'scrapscache.text',
+			fontWeight: 'strong',
+			boxShadow: 'sm'
+		},
+		// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
+		// segment as well, whose shadow is its own. A radio's focus is always on the
+		// chosen one.
+		'&[data-highlighted], &[data-focus-visible]': {
+			color: 'scrapscache.text',
+			outline: '2px solid token(colors.scrapscache.focus)',
+			outlineOffset: '-2px'
+		},
+		// Settings > App icon greys out the notes while the icon is Automatic.
+		'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
+	}),
+	/**
+	 * Below md the twelve colours stand as two even rows of six across the menu, not eleven
+	 * and one. The width is that of all twelve in a row, so the menu is as wide either way.
+	 */
+	swatches: css({
+		display: { base: 'grid', md: 'flex' },
+		gridTemplateColumns: 'repeat(6, 1.5rem)',
+		justifyContent: { base: 'space-between', md: 'flex-start' },
+		gap: 'xs',
+		w: 'calc(12 * 1.5rem + 11 * token(spacing.xs))',
+		maxW: 'full'
+	}),
+	swatch: css({
+		...gridCenter,
+		w: '1.5rem',
+		h: '1.5rem',
+		rounded: 'full',
+		borderWidth: 'strong',
+		borderColor: 'scrapscache.borderSubtle',
+		cursor: 'pointer',
+		outline: 'none',
+		'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
+		'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
+	}),
+	swatchCheck: css({ ...gridCenter, color: 'scrapscache.text' })
+};
 
 export const appLayout = {
 	shell: css({
@@ -996,24 +1022,6 @@ export const searchStyles = {
 	sectionLabel: css(MENU_SECTION_LABEL),
 	clear: css({ ...MENU_LINK, ...clickable }),
 	colorGroup: css({ ...COLOR_SWATCH_GROUP, pt: '3xs' }),
-	/** Below md the twelve colours stand as two even rows of six across the panel, not eleven and one. */
-	swatches: css({
-		...COLOR_SWATCHES,
-		display: { base: 'grid', md: 'flex' },
-		gridTemplateColumns: 'repeat(6, 1.5rem)',
-		justifyContent: { base: 'space-between', md: 'flex-start' }
-	}),
-	swatch: css(COLOR_SWATCH),
-	swatchCheck: css(COLOR_SWATCH_CHECK),
-	/**
-	 * A row whose choices do not fit beside its name (folded iPhone Duo, large text) puts
-	 * them on a line of their own, across the panel. On a shared line the name takes the
-	 * free space (its grow factor dwarfs the choices'), so the choices keep their own width.
-	 */
-	controlRow: hstack({ ...MENU_CONTROL_ROW, flexWrap: 'wrap' }),
-	controlLabel: css({ flex: '999 0 auto', textStyle: 'body' }),
-	segment: hstack({ ...MENU_SEGMENT, flex: '1 0 auto', flexWrap: 'wrap', maxW: 'full' }),
-	segmentItem: css({ ...MENU_SEGMENT_ITEM, flex: '1 0 auto' }),
 	switchRow: hstack({
 		...MENU_CONTROL_ROW,
 		w: 'full',
@@ -2322,12 +2330,8 @@ export const settingsMenuStyles = {
 	section: css({
 		'& + &': { borderTopWidth: 'hairline', borderColor: 'scrapscache.border', mt: 'xs' }
 	}),
-	controlRow: hstack(MENU_CONTROL_ROW),
 	/** A one-line action row: the menu item's height for a mouse, a 48 px row for touch. */
 	row: css({ minH: { base: '2rem', _touch: '3rem' } }),
-	controlLabel: css(MENU_CONTROL_LABEL),
-	segment: hstack(MENU_SEGMENT),
-	segmentItem: css(MENU_SEGMENT_ITEM),
 	/** A row with a sentence under its label; the menu item recipe's fixed height gives way. */
 	deviceRow: css({
 		h: 'auto',
@@ -2546,6 +2550,7 @@ export const appIconStyles = {
 	}),
 	heroCaption: css({ textStyle: 'caption', textAlign: 'center' }),
 	controlRow: hstack({ gap: 'sm', minH: { base: '3.25rem', _touch: '3.5rem' }, px: 'md' }),
+	segment: hstack(MENU_SEGMENT),
 	swatches: hstack({ gap: '3xs', flexShrink: 0 }),
 	/** A 44 px target around the swatch it shows. */
 	swatchItem: css({
@@ -3012,10 +3017,7 @@ export const noteActionsStyles = {
 	danger: css({ color: 'scrapscache.danger', _hoverable: { bg: 'scrapscache.dangerSubtle' } }),
 	separator: css(MENU_SEPARATOR),
 	colorGroup: css(COLOR_SWATCH_GROUP),
-	colorLabel: css({ textStyle: 'overline', ...mutedText, mb: '2xs' }),
-	swatches: css(COLOR_SWATCHES),
-	swatch: css(COLOR_SWATCH),
-	swatchCheck: css(COLOR_SWATCH_CHECK)
+	colorLabel: css({ textStyle: 'overline', ...mutedText, mb: '2xs' })
 };
 
 /**

@@ -41,7 +41,7 @@
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { formatReminderCountdown } from '#lib/utils.js';
-	import { PHONE_MEDIA } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import {
 		REMINDER_LANGUAGES,
 		loadPhraseReaders,
@@ -106,10 +106,9 @@
 	// svelte-ignore state_referenced_locally -- snapshot the repeat at open time on purpose
 	let repeatDraft = $state<Omit<ReminderRepeat, 'zone'> | null>(repeat && withoutZone(repeat));
 	let monthYearOpen = $state(false);
-	const phone = new MediaQuery(PHONE_MEDIA, false);
 	/** A touch screen, where focusing a field brings up the on-screen keyboard. */
 	const touch = new MediaQuery('(pointer: coarse)', false);
-	const isMobile = $derived(forceMode ? forceMode === 'mobile' : phone.current);
+	const isMobile = $derived(forceMode ? forceMode === 'mobile' : layout.narrow);
 
 	function withoutZone({ zone: _zone, ...rest }: ReminderRepeat): Omit<ReminderRepeat, 'zone'> {
 		return rest;

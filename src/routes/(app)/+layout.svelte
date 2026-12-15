@@ -30,10 +30,10 @@
 	import { splitPastedHeading } from '#lib/checklistBody.js';
 	import { Drawer } from '@ark-ui/svelte/drawer';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { attachSyncCloudIndicator } from '#lib/syncCloudIndicator.js';
-	import { attachAppViewport, PHONE_MEDIA } from '#lib/appViewport.js';
+	import { attachAppViewport } from '#lib/appViewport.js';
 	import { isNativeApp } from '#lib/native.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { sideColumn } from '#lib/sideColumn.svelte.js';
 	import { dayKey, dayKeySpan, reminderTimeForDay } from '#lib/utils.js';
 	import { appClock } from '#lib/appClock.svelte.js';
@@ -54,7 +54,6 @@
 
 	let { children }: { children: Snippet } = $props();
 
-	const mobile = new MediaQuery(PHONE_MEDIA);
 	const nativeApp = isNativeApp();
 	/** The server question was put away for this launch. */
 	let serverAsked = $state(false);
@@ -274,7 +273,7 @@
 	// Untracked: the setter persists the UI state, and those reads must not make the
 	// drawer's own open state a dependency, or Labels could never open it on a phone.
 	$effect(() => {
-		if (mobile.current) untrack(() => (uiStore.sidebarOpen = false));
+		if (layout.narrow) untrack(() => (uiStore.sidebarOpen = false));
 	});
 
 	onMount(() => {
@@ -456,7 +455,7 @@
 				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
 				: null;
 		}
-		if (sideColumn.side) {
+		if (layout.navigation === 'rail') {
 			return composerStore.writing
 				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
 				: null;
@@ -640,12 +639,12 @@
 <svelte:window onpaste={handleGalleryPaste} onkeydown={runUndoChord} />
 
 <!-- Before the frame in the document, so the frame paints over it. -->
-{#if mobile.current}
+{#if layout.narrow}
 	<div class={styles.tabBarSafeArea} data-tabbar-safe-area aria-hidden="true"></div>
 {/if}
 <div class="app-viewport">
 	<div class={cx('app-shell', styles.shell)}>
-		{#if mobile.current}
+		{#if layout.narrow}
 			<Drawer.Root
 				open={uiStore.sidebarOpen}
 				onOpenChange={(details) => {
@@ -673,7 +672,7 @@
 			</Drawer.Root>
 		{:else}
 			<!-- iPhone Duo's rail carries the navigation; the open phone on its side has no sidebar. -->
-			{#if uiStore.sidebarOpen && !sideColumn.side}
+			{#if uiStore.sidebarOpen && layout.navigation === 'sidebar'}
 				<div class={styles.sidebar}>
 					<Sidebar />
 				</div>
@@ -707,7 +706,7 @@
 					{/key}
 				</div>
 			</div>
-			{#if mobile.current && !sideColumn.side}
+			{#if layout.navigation === 'tabBar'}
 				<PhoneTabBar />
 			{/if}
 		</div>
@@ -718,7 +717,7 @@
      (the top bar portals them in), then the places. Search is the bar's field, so the
      places leave it out. The column stays in use beside an open note (see NoteEditor),
      and each of its controls puts the note away. -->
-{#if sideColumn.side}
+{#if layout.navigation === 'rail'}
 	<div
 		class={cx(
 			phoneTabsStyles.stack,
@@ -735,7 +734,7 @@
 		<PhoneTabBar rail={sideColumn.side} />
 	</div>
 {/if}
-{#if mobile.current && uiStore.sidebarOpen}
+{#if layout.narrow && uiStore.sidebarOpen}
 	<div class={styles.drawerSafeArea} aria-hidden="true"></div>
 {/if}
 <div class="app-overlay" data-app-overlay>

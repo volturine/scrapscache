@@ -12,7 +12,6 @@ function isPinchZoomed(visualScale?: number): boolean {
 
 export const APP_FLOAT_SELECTOR = '[data-app-float]';
 export const APP_OVERLAY_SELECTOR = '[data-app-overlay]';
-export const PHONE_MEDIA = '(max-width: 767px)';
 
 export type Insets = { top: number; right: number; bottom: number; left: number };
 

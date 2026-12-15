@@ -1,5 +1,6 @@
 import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
 import {
+	DUO_COLUMN_INSETS,
 	composer,
 	composerPrompt,
 	createNote,
@@ -7,6 +8,7 @@ import {
 	noteCard,
 	openEmptyApp,
 	openTopbarSearch,
+	openWithSideColumn,
 	quickAction
 } from './app';
 
@@ -1200,19 +1202,9 @@ test('on a phone the composer stays under the top bar while the feed scrolls', a
 // emulates that column through the DevTools safe-area override, which the viewport code
 // reads as the real device's inset.
 test.describe('in iPhone Duo’s side column', () => {
-	const column = { top: 0, right: 84, bottom: 34, left: 0 };
-
-	async function openWithColumn(page: Page, side: 'left' | 'right' = 'right') {
-		const session = await page.context().newCDPSession(page);
-		const insets =
-			side === 'right' ? column : { ...column, right: column.left, left: column.right };
-		await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
-		// Not openEmptyApp: beside the column there is no composer to wait for.
-		await page.addInitScript(() => localStorage.setItem('scrapscache-seeded', '1'));
-		await page.goto('/');
-		await expect(page.locator('html')).toHaveAttribute('data-side-column', side);
-		await expect(page.getByRole('heading', { name: 'Notes', level: 1 })).toBeAttached();
-	}
+	const column = DUO_COLUMN_INSETS;
+	const openWithColumn = (page: Page, side: 'left' | 'right' = 'right') =>
+		openWithSideColumn(page, side);
 
 	/**
 	 * The column's stack: New note, sync and settings as circles, then the places in

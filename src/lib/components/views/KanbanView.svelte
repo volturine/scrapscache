@@ -15,14 +15,14 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { moveCardToColumn, type MoveTargets } from '#lib/kanbanMove.js';
 	import { applyBoardTemplate, BOARD_TEMPLATES, labelNamed } from '#lib/kanbanTemplates.js';
-	import { PHONE_MEDIA, portalToBody } from '#lib/appViewport.js';
+	import { portalToBody } from '#lib/appViewport.js';
+	import { layout } from '#lib/layout.svelte.js';
 	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { Menu } from '@ark-ui/svelte/menu';
-	import { MediaQuery } from 'svelte/reactivity';
 	import { SegmentGroup } from '@ark-ui/svelte/segment-group';
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import {
@@ -77,7 +77,6 @@
 	 * On a phone the board rests on one column at a time, with a tab per column
 	 * above it: the lit tab is the column in view, and a tab brings its column up.
 	 */
-	const mobile = new MediaQuery(PHONE_MEDIA);
 	let activeColumnId = $state<string | null>(null);
 	const activeColumn = $derived(
 		board.columns.find((column) => column.id === activeColumnId) ?? board.columns[0]
@@ -121,7 +120,7 @@
 	let followFrame = 0;
 	/** Light the tab of the column nearest the board's start, wherever a swipe or a drag left it. */
 	function followBoard() {
-		if (followFrame || !mobile.current) return;
+		if (followFrame || !layout.narrow) return;
 		followFrame = requestAnimationFrame(() => {
 			followFrame = 0;
 			if (!boardScroller) return;
@@ -149,7 +148,7 @@
 	// A carried card leaves the row to the drag, which runs it along itself.
 	$effect(() => {
 		const id = activeColumn?.id;
-		if (!mobile.current || !tabRow || !id || kanbanDrag.active) return;
+		if (!layout.narrow || !tabRow || !id || kanbanDrag.active) return;
 		const tab = tabRow.querySelector<HTMLElement>(`[data-kanban-column="${CSS.escape(id)}"]`);
 		if (!tab) return;
 		const row = tabRow.getBoundingClientRect();
@@ -254,7 +253,7 @@
 					order,
 					message: `Moved to ${columnName(destination)}`
 				});
-				if (mobile.current) showColumn(destination);
+				if (layout.narrow) showColumn(destination);
 			}
 		};
 	}
@@ -439,7 +438,7 @@
 			message: `Moved to ${columnName(destination)}`
 		});
 		// Dropped on a tab or the column peeking at the edge: bring that column up.
-		if (mobile.current) showColumn(destination);
+		if (layout.narrow) showColumn(destination);
 	}
 </script>
 
@@ -639,7 +638,7 @@
 		</div>
 	{/if}
 
-	{#if mobile.current}
+	{#if layout.narrow}
 		<!-- A tab per column: it lights for the column in view, brings its column up, and
 		     takes a carried card like a column does, with an empty list to land in. -->
 		<div class={k.phoneTabsRow} data-kanban-keep-clear>
@@ -796,10 +795,10 @@
 			{/each}
 
 			<!-- On a phone these sit above the board instead (see the tabs). -->
-			{#if noLabelColumns && !mobile.current}
+			{#if noLabelColumns && !layout.narrow}
 				{@render starterPanel()}
 			{/if}
-			{#if !mobile.current}
+			{#if !layout.narrow}
 				<div class={k.addColWrap}>
 					{@render addColumnMenu(false)}
 				</div>

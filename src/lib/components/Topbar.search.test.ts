@@ -298,7 +298,7 @@ describe('Topbar search', () => {
 		expect(document.activeElement).toBe(field);
 	});
 
-	it('keeps empty search open across mousedown/blur in root menus and submenus, and exits on ArrowLeft/Escape', async () => {
+	it('keeps empty search open across mousedown/blur anywhere in the Filters panel, and exits on two Escapes', async () => {
 		render(Topbar, { props: { composer: notesComposer } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
 		const field = screen.getByRole('searchbox', { name: 'Search notes' });
@@ -312,32 +312,40 @@ describe('Topbar search', () => {
 			expect(mouseDown.defaultPrevented).toBe(true);
 		}
 
-		// Opening Filters and its Colour submenu prevents mousedown default and keeps empty search open across focusout.
+		// Opening Filters and pressing anywhere inside the panel prevents mousedown default and keeps empty search open across focusout.
 		await fireEvent.click(filtersBtn);
-		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		await fireEvent.focusOut(field, { relatedTarget: filtersMenu });
+		const filtersPanel = await screen.findByRole('menu', { name: 'Filters' });
+		await fireEvent.focusOut(field, { relatedTarget: filtersPanel });
 		expect(screen.getByRole('search')).toBeTruthy();
 
-		const colourTrigger = within(filtersMenu).getByRole('menuitem', { name: 'Colour' });
-		const subTriggerDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-		colourTrigger.dispatchEvent(subTriggerDown);
-		expect(subTriggerDown.defaultPrevented).toBe(true);
+		const greenSwatch = within(filtersPanel).getByRole('menuitemcheckbox', { name: 'Green' });
+		const checklistSeg = within(filtersPanel).getByRole('menuitemcheckbox', { name: 'Checklist' });
+		const reminderRow = within(filtersPanel).getByRole('menuitemcheckbox', {
+			name: 'Has a reminder'
+		});
+		const archiveToggle = within(filtersPanel).getByRole('menuitemcheckbox', {
+			name: 'Include archived'
+		});
+		for (const target of [filtersPanel, greenSwatch, checklistSeg, reminderRow, archiveToggle]) {
+			const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+			target.dispatchEvent(down);
+			expect(down.defaultPrevented).toBe(true);
+		}
 
-		await fireEvent.click(colourTrigger);
-		const colourMenu = await screen.findByRole('menu', { name: 'Colour' });
-		const subContentDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-		colourMenu.dispatchEvent(subContentDown);
-		expect(subContentDown.defaultPrevented).toBe(true);
-		await fireEvent.focusOut(field, { relatedTarget: colourMenu });
+		// Selecting Green shows Clear (also preventing mousedown), and clicking Green again returns to empty search still open.
+		await fireEvent.pointerDown(greenSwatch, { pointerType: 'mouse' });
+		await fireEvent.click(greenSwatch);
+		const clearItem = within(filtersPanel).getByRole('menuitem', { name: 'Clear filters' });
+		const clearDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		clearItem.dispatchEvent(clearDown);
+		expect(clearDown.defaultPrevented).toBe(true);
+		await fireEvent.pointerDown(greenSwatch, { pointerType: 'mouse' });
+		await fireEvent.click(greenSwatch);
 		expect(screen.getByRole('search')).toBeTruthy();
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(filtersPanel);
 
-		// ArrowLeft closes the submenu back to Filters; Escape closes Filters; Escape on Filters closes search.
-		await fireEvent.keyDown(colourMenu, { key: 'ArrowLeft' });
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Colour' })).toBeNull());
-		expect(screen.getByRole('menu', { name: 'Filters' })).toBeTruthy();
-		expect(screen.getByRole('search')).toBeTruthy();
-
-		await fireEvent.keyDown(filtersMenu, { key: 'Escape' });
+		// First Escape closes the panel; second Escape closes search.
+		await fireEvent.keyDown(filtersPanel, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
 		expect(screen.getByRole('search')).toBeTruthy();
 

@@ -634,14 +634,11 @@ test('search filters narrow the feed, matches are marked, and a miss offers a ne
 	// A filter that leaves nothing says so; clearing the filters brings the match back.
 	const searchBox = page.locator('header').first().getByRole('search');
 	await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
-	await page
-		.getByRole('menu', { name: 'Filters' })
-		.getByRole('menuitem', { name: 'Colour', exact: true })
-		.click();
-	await page
-		.getByRole('menu', { name: 'Colour' })
-		.getByRole('menuitemradio', { name: 'Blue', exact: true })
-		.click();
+	const filtersPanel = page.getByRole('menu', { name: 'Filters' });
+	await filtersPanel.getByRole('menuitemcheckbox', { name: 'Blue', exact: true }).click();
+	await expect(filtersPanel).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(filtersPanel).toHaveCount(0);
 	const activeFilters = searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true });
 	await expect(activeFilters).toBeVisible();
 	await expect(activeFilters).toHaveAttribute('data-set', '');

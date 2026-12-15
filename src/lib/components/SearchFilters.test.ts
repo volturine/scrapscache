@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Note } from '#lib/types.js';
-import { NO_FILTERS } from '#lib/search.js';
+import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER, type Note } from '#lib/types.js';
+import { EDITED_NAMES, NO_FILTERS, SEARCH_EDITED, SEARCH_TYPES, TYPE_NAMES } from '#lib/search.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import SearchFilters from './SearchFilters.svelte';
@@ -42,7 +42,7 @@ afterEach(() => {
 	navigation.goto.mockClear();
 });
 
-/** Open a root filter button's menu and pick a radio item directly. */
+/** Open a root filter button's menu and pick a radio item directly (e.g. Label). */
 async function pickRootRadio(trigger: string | RegExp, item: string) {
 	await fireEvent.click(screen.getByRole('button', { name: trigger }));
 	const option = await screen.findByRole('menuitemradio', { name: item });
@@ -51,21 +51,16 @@ async function pickRootRadio(trigger: string | RegExp, item: string) {
 	await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: item })).toBeNull());
 }
 
-/** Open Filters, open a submenu row, and pick a radio item; expects the whole menu tree to close. */
-async function pickFilterSubmenuRadio(submenu: string, item: string) {
+/** Open the Filters panel and return its menu element. */
+async function openFiltersPanel(): Promise<HTMLElement> {
 	await fireEvent.click(screen.getByRole('button', { name: /^Filters/ }));
-	const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-	const triggerItem = within(filtersMenu).getByRole('menuitem', {
-		name: new RegExp(`^${submenu}\\b`)
-	});
-	await fireEvent.pointerDown(triggerItem, { pointerType: 'mouse' });
-	await fireEvent.click(triggerItem);
-	const subMenu = await screen.findByRole('menu', { name: submenu });
-	const option = within(subMenu).getByRole('menuitemradio', { name: item });
-	await fireEvent.pointerDown(option, { pointerType: 'mouse' });
-	await fireEvent.click(option);
-	await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
-	expect(screen.queryByRole('menu', { name: submenu })).toBeNull();
+	return screen.findByRole('menu', { name: 'Filters' });
+}
+
+/** Press a menu item inside the open Filters panel. */
+async function pressItem(item: HTMLElement) {
+	await fireEvent.pointerDown(item, { pointerType: 'mouse' });
+	await fireEvent.click(item);
 }
 
 function cardTitles(): string[] {
@@ -81,7 +76,7 @@ afterEach(() => {
 });
 
 describe('the filter buttons in the search field', () => {
-	it('renders Label and Filters in order, narrows through submenus, shows active values, and clears everything together', async () => {
+	it('renders Label and Filters in order, narrows in one open panel, toggles off on second press, and clears everything together', async () => {
 		notesStore.labels = [{ id: 'travel', name: 'Travel', createdAt: 1, updatedAt: 1 }];
 		notesStore.notes = [
 			note('Lisbon', { labels: ['travel'], color: 'blue', body: '[ ] tram 28' }),
@@ -103,37 +98,65 @@ describe('the filter buttons in the search field', () => {
 		expect(labelBtn.hasAttribute('data-set')).toBe(true);
 		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid']);
 
-		await pickFilterSubmenuRadio('Colour', 'Blue');
+		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder, Search in, Include archived.
+		const panel = await openFiltersPanel();
+		const colorGroup = within(panel).getByRole('group', { name: 'Colour' });
+		expect(within(colorGroup).getAllByRole('menuitemcheckbox')).toHaveLength(
+			NOTE_COLOR_ORDER.length
+		);
+		expect(within(colorGroup).queryByRole('menuitemcheckbox', { name: 'Any colour' })).toBeNull();
+
+		// Picking Blue narrows at once and keeps the panel open.
+		const blue = within(colorGroup).getByRole('menuitemcheckbox', { name: 'Blue' });
+		expect(blue.getAttribute('title')).toBe('Blue');
+		await pressItem(blue);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(blue.getAttribute('aria-checked')).toBe('true');
+		expect(blue.getAttribute('data-state')).toBe('checked');
 		const filtersBtn1 = screen.getByRole('button', { name: 'Filters: 1 on' });
 		expect(filtersBtn1.getAttribute('title')).toBe('Filters: 1 on');
 		expect(filtersBtn1.hasAttribute('data-set')).toBe(true);
 		expect(cardTitles()).toEqual(['Lisbon']);
 
-		await pickFilterSubmenuRadio('Type', 'Checklist');
-		const filtersBtn2 = screen.getByRole('button', { name: 'Filters: 2 on' });
-		expect(filtersBtn2.hasAttribute('data-set')).toBe(true);
+		// Picking Checklist in the same visit narrows further and stays open.
+		const typeGroup = within(panel).getByRole('group', { name: 'Type' });
+		const checklist = within(typeGroup).getByRole('menuitemcheckbox', { name: 'Checklist' });
+		await pressItem(checklist);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(checklist.getAttribute('aria-checked')).toBe('true');
+		expect(checklist.getAttribute('data-state')).toBe('checked');
+		expect(screen.getByRole('button', { name: 'Filters: 2 on' }).hasAttribute('data-set')).toBe(
+			true
+		);
 		expect(cardTitles()).toEqual(['Lisbon']);
 
-		// Reopening Filters shows the current muted values on Colour and Type, and none on Search in.
-		await fireEvent.click(filtersBtn2);
-		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		expect(within(filtersMenu).getByRole('menuitem', { name: 'Colour Blue' })).toBeTruthy();
-		expect(within(filtersMenu).getByRole('menuitem', { name: 'Type Checklist' })).toBeTruthy();
-		expect(within(filtersMenu).getByRole('menuitem', { name: 'Edited' })).toBeTruthy();
-		expect(within(filtersMenu).getByRole('menuitem', { name: 'Search in' })).toBeTruthy();
+		// Pressing a chosen colour or type again toggles it off while keeping the panel open.
+		await pressItem(checklist);
+		expect(checklist.getAttribute('aria-checked')).toBe('false');
+		expect(checklist.getAttribute('data-state')).toBe('unchecked');
+		expect(screen.getByRole('button', { name: 'Filters: 1 on' })).toBeTruthy();
 
-		// Clear filters resets Label, Colour, Type, Edited, and Reminder and closes the menu.
-		const clearItem = within(filtersMenu).getByRole('menuitem', { name: 'Clear filters' });
-		await fireEvent.pointerDown(clearItem, { pointerType: 'mouse' });
-		await fireEvent.click(clearItem);
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
+		await pressItem(blue);
+		expect(blue.getAttribute('aria-checked')).toBe('false');
+		expect(blue.getAttribute('data-state')).toBe('unchecked');
+		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
+		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid']);
+
+		// Re-select Blue and Checklist, then Clear in the heading resets everything (including Label) and stays open.
+		await pressItem(blue);
+		await pressItem(checklist);
+		const clearItem = within(panel).getByRole('menuitem', { name: 'Clear filters' });
+		expect(clearItem.textContent?.trim()).toBe('Clear');
+		await pressItem(clearItem);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
 		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid', 'Porto']);
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 		expect(screen.getByRole('button', { name: 'Label' }).hasAttribute('data-set')).toBe(false);
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
 	});
 
-	it('clears a Label-only filter from Filters -> Clear filters', async () => {
+	it('clears a Label-only filter from Clear in the panel, keeps the panel open, and keeps keyboard navigation working', async () => {
 		notesStore.labels = [{ id: 'travel', name: 'Travel', createdAt: 1, updatedAt: 1 }];
 		notesStore.notes = [note('Lisbon', { labels: ['travel'] }), note('Porto')];
 		render(SearchFilters, { props: { here: 'notes' } });
@@ -141,17 +164,32 @@ describe('the filter buttons in the search field', () => {
 
 		await pickRootRadio('Label', 'Travel');
 		expect(cardTitles()).toEqual(['Lisbon']);
-		// Label is outside Filters, so Filters stays uncounted, yet Clear filters is offered.
+		// Label is outside Filters, so Filters stays uncounted, yet Clear is offered.
 		const filtersBtn = screen.getByRole('button', { name: 'Filters' });
 		expect(filtersBtn.hasAttribute('data-set')).toBe(false);
 
-		await fireEvent.click(filtersBtn);
-		const clearItem = await screen.findByRole('menuitem', { name: 'Clear filters' });
-		await fireEvent.pointerDown(clearItem, { pointerType: 'mouse' });
-		await fireEvent.click(clearItem);
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
+		filtersBtn.focus();
+		await fireEvent.keyDown(filtersBtn, { key: 'ArrowDown' });
+		const panel = await screen.findByRole('menu', { name: 'Filters' });
+		const clearItem = within(panel).getByRole('menuitem', { name: 'Clear filters' });
+		await waitFor(() => expect(clearItem.hasAttribute('data-highlighted')).toBe(true));
+
+		// Activating Clear removes it while keeping the panel open; arrows still reach the remaining items.
+		await fireEvent.keyDown(panel, { key: 'Enter' });
+		await waitFor(() =>
+			expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull()
+		);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
+
+		await fireEvent.keyDown(panel, { key: 'ArrowDown' });
+		const firstSwatch = within(panel).getByRole('menuitemcheckbox', {
+			name: NOTE_COLOR_NAMES[NOTE_COLOR_ORDER[0]]
+		});
+		await waitFor(() => expect(firstSwatch.hasAttribute('data-highlighted')).toBe(true));
+		await fireEvent.keyDown(panel, { key: 'Enter' });
+		expect(uiStore.searchFilters.color).toBe(NOTE_COLOR_ORDER[0]);
 	});
 
 	it('says so when filters leave nothing with text or without text, and offers to clear them', async () => {
@@ -160,7 +198,8 @@ describe('the filter buttons in the search field', () => {
 		render(NotesHomeView);
 
 		// Filter with no typed text: "No notes match these filters" and no Create button.
-		await pickFilterSubmenuRadio('Colour', 'Blue');
+		const panel = await openFiltersPanel();
+		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
 		expect(screen.getByText('No notes match these filters')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
@@ -168,45 +207,89 @@ describe('the filter buttons in the search field', () => {
 
 		// Filter combined with typed text: includes the query and offers Clear filters and Create.
 		uiStore.setView('notes', null, 'tram');
-		await pickFilterSubmenuRadio('Colour', 'Blue');
+		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
 		expect(screen.getByText('No notes match “tram” with these filters')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Create a note titled “tram”' })).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 		expect(cardTitles()).toEqual(['Lisbon']);
 	});
 
-	it('lists archived matches under active ones for "Notes and Archive", with or without text', async () => {
+	it('lists archived matches under active ones for Include archived while keeping the panel open', async () => {
 		notesStore.notes = [note('Lisbon'), note('Old trip', { archived: true })];
 		render(SearchFilters, { props: { here: 'notes' } });
 		render(NotesHomeView);
 		expect(cardTitles()).toEqual(['Lisbon']);
 
-		await pickFilterSubmenuRadio('Search in', 'Notes and Archive');
+		const panel = await openFiltersPanel();
+		const includeArchived = within(panel).getByRole('menuitemcheckbox', {
+			name: 'Include archived'
+		});
+		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
+		await pressItem(includeArchived);
+
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(includeArchived.getAttribute('aria-checked')).toBe('true');
+		expect(includeArchived.getAttribute('data-state')).toBe('checked');
 		const filtersBtn = screen.getByRole('button', { name: 'Filters: 1 on' });
 		expect(filtersBtn.hasAttribute('data-set')).toBe(true);
 		expect(screen.getByRole('heading', { name: 'In Archive' })).toBeTruthy();
 		expect(cardTitles()).toEqual(['Lisbon', 'Old trip']);
 
-		// Search in shows its muted value only for "Notes and Archive".
-		await fireEvent.click(filtersBtn);
-		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		expect(
-			within(filtersMenu).getByRole('menuitem', { name: 'Search in Notes and Archive' })
-		).toBeTruthy();
+		// Choosing the current place ("Notes") leaves the panel open and keeps Include archived on.
+		const notesRadio = within(panel).getByRole('menuitemradio', { name: 'Notes' });
+		expect(notesRadio.getAttribute('aria-checked')).toBe('true');
+		await pressItem(notesRadio);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(uiStore.searchArchiveToo).toBe(true);
+
+		// Turning Include archived back off restores Notes only and keeps the panel open.
+		await pressItem(includeArchived);
+		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
+		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
+		expect(cardTitles()).toEqual(['Lisbon']);
+
+		// Include archived alone offers Clear, and Clear turns it off: the button reads plain again.
+		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
+		await pressItem(includeArchived);
+		expect(screen.getByRole('button', { name: 'Filters: 1 on' })).toBeTruthy();
+		await pressItem(within(panel).getByRole('menuitem', { name: 'Clear filters' }));
+		expect(uiStore.searchArchiveToo).toBe(false);
+		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
+		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
+		expect(cardTitles()).toEqual(['Lisbon']);
 	});
 
-	it('carries the query and filters to another place via Search in', async () => {
+	it('carries the query and filters to another place via Search in, closes the panel, and omits Include archived in Archive', async () => {
 		notesStore.notes = [note('Lisbon', { color: 'blue' })];
 		uiStore.setView('notes', null, 'tram');
-		render(SearchFilters, { props: { here: 'notes' } });
+		const mounted = render(SearchFilters, { props: { here: 'notes' } });
 		render(NotesHomeView);
-		await pickFilterSubmenuRadio('Colour', 'Blue');
 
-		await pickFilterSubmenuRadio('Search in', 'Trash');
+		const panel = await openFiltersPanel();
+		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+
+		await pressItem(within(panel).getByRole('menuitemradio', { name: 'Trash' }));
+		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
 		expect(navigation.goto).toHaveBeenCalledWith('/trash');
 		expect(uiStore.view).toBe('trash');
 		expect(uiStore.search).toBe('tram');
 		expect(uiStore.searchFilters.color).toBe('blue');
+
+		mounted.unmount();
+
+		// In Archive: Search in shows Archive chosen and no Include archived row.
+		render(SearchFilters, { props: { here: 'archive' } });
+		const archivePanel = await openFiltersPanel();
+		const scopeGroup = within(archivePanel).getByRole('group', { name: 'Search in' });
+		const archiveRadio = within(scopeGroup).getByRole('menuitemradio', { name: 'Archive' });
+		expect(archiveRadio.getAttribute('aria-checked')).toBe('true');
+		expect(archiveRadio.getAttribute('data-state')).toBe('checked');
+		expect(
+			within(archivePanel).queryByRole('menuitemcheckbox', { name: 'Include archived' })
+		).toBeNull();
 	});
 
 	it('keeps filters when text is cleared, and drops everything on clearSearch', async () => {
@@ -218,7 +301,9 @@ describe('the filter buttons in the search field', () => {
 		uiStore.setView('notes', null, 'tram');
 		render(SearchFilters, { props: { here: 'notes' } });
 		render(NotesHomeView);
-		await pickFilterSubmenuRadio('Colour', 'Blue');
+
+		const panel = await openFiltersPanel();
+		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
 		expect(cardTitles()).toEqual(['Lisbon']);
 
 		// Clearing typed text keeps the colour filter active.
@@ -232,117 +317,140 @@ describe('the filter buttons in the search field', () => {
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 	});
 
-	it('closes on pick for Edited and Has a reminder, reports root open state only, marks submenu contents, and hides Search in on label view', async () => {
+	it('narrows in one visit for Type, Edited and Has a reminder, toggles Edited off, reports open state, and hides scope section on label view', async () => {
 		const now = Date.now();
 		const DAY = 86_400_000;
 		notesStore.notes = [
-			note('Recent reminded', { updatedAt: now - 2 * DAY, reminder: now + DAY }),
-			note('Recent plain', { updatedAt: now - 2 * DAY, reminder: null }),
-			note('Old reminded', { updatedAt: now - 20 * DAY, reminder: now + DAY })
+			note('Recent reminded', {
+				body: '[ ] pack',
+				updatedAt: now - 2 * DAY,
+				reminder: now + DAY
+			}),
+			note('Recent plain', { body: '[ ] pack', updatedAt: now - 2 * DAY, reminder: null }),
+			note('Old reminded', { body: '[ ] pack', updatedAt: now - 20 * DAY, reminder: now + DAY }),
+			note('Plain text', { body: 'just text', updatedAt: now - 2 * DAY, reminder: now + DAY })
 		];
 		const onOpenChange = vi.fn();
 		const mounted = render(SearchFilters, { props: { here: 'notes', onOpenChange } });
 		render(NotesHomeView);
 
-		// Open Filters -> open Edited submenu: onOpenChange reports root open once, and both menus carry data-search-filter-menu.
-		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+		const panel = await openFiltersPanel();
 		expect(onOpenChange).toHaveBeenCalledTimes(1);
 		expect(onOpenChange).toHaveBeenLastCalledWith(true);
-		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		expect(filtersMenu.hasAttribute('data-search-filter-menu')).toBe(true);
-		expect(within(filtersMenu).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
+		expect(panel.hasAttribute('data-search-filter-menu')).toBe(true);
+		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
 
-		const editedRow = within(filtersMenu).getByRole('menuitem', { name: 'Edited' });
-		await fireEvent.pointerDown(editedRow, { pointerType: 'mouse' });
-		await fireEvent.click(editedRow);
-		const editedMenu = await screen.findByRole('menu', { name: 'Edited' });
-		expect(editedMenu.hasAttribute('data-search-filter-menu')).toBe(true);
-		// Opening a submenu does not toggle root open state.
-		expect(onOpenChange).toHaveBeenCalledTimes(1);
-
-		// Picking Edited -> Past week closes both submenu and parent menu and narrows the feed.
-		const pastWeek = within(editedMenu).getByRole('menuitemradio', { name: 'Past week' });
-		await fireEvent.pointerDown(pastWeek, { pointerType: 'mouse' });
-		await fireEvent.click(pastWeek);
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
-		expect(screen.queryByRole('menu', { name: 'Edited' })).toBeNull();
-		expect(onOpenChange).toHaveBeenLastCalledWith(false);
+		// One visit: Type -> Checklist, Edited -> Week (Past week), Has a reminder -> on.
+		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Checklist' }));
 		expect(screen.getByRole('button', { name: 'Filters: 1 on' })).toBeTruthy();
+		expect(cardTitles().sort()).toEqual(['Old reminded', 'Recent plain', 'Recent reminded']);
+
+		const editedGroup = within(panel).getByRole('group', { name: 'Edited' });
+		const pastWeek = within(editedGroup).getByRole('menuitemcheckbox', { name: 'Past week' });
+		expect(pastWeek.textContent?.trim()).toBe('Week');
+		expect(pastWeek.getAttribute('title')).toBe('Past week');
+		await pressItem(pastWeek);
+		expect(pastWeek.getAttribute('aria-checked')).toBe('true');
+		expect(pastWeek.getAttribute('data-state')).toBe('checked');
+		expect(screen.getByRole('button', { name: 'Filters: 2 on' })).toBeTruthy();
 		expect(cardTitles().sort()).toEqual(['Recent plain', 'Recent reminded']);
 
-		// Toggling Has a reminder closes the menu and narrows further.
-		await fireEvent.click(screen.getByRole('button', { name: 'Filters: 1 on' }));
-		const filtersMenu2 = await screen.findByRole('menu', { name: 'Filters' });
-		expect(within(filtersMenu2).getByRole('menuitem', { name: 'Edited Past week' })).toBeTruthy();
-		const reminderItem = within(filtersMenu2).getByRole('menuitemcheckbox', {
-			name: 'Has a reminder'
-		});
-		await fireEvent.pointerDown(reminderItem, { pointerType: 'mouse' });
-		await fireEvent.click(reminderItem);
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
-		expect(screen.getByRole('button', { name: 'Filters: 2 on' })).toBeTruthy();
+		const reminderItem = within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' });
+		await pressItem(reminderItem);
+		expect(reminderItem.getAttribute('aria-checked')).toBe('true');
+		expect(reminderItem.getAttribute('data-state')).toBe('checked');
+		expect(screen.getByRole('button', { name: 'Filters: 3 on' })).toBeTruthy();
 		expect(cardTitles()).toEqual(['Recent reminded']);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		expect(onOpenChange).toHaveBeenCalledTimes(1);
 
-		// Clicking Clear filters resets filters and closes the menu.
-		await fireEvent.click(screen.getByRole('button', { name: 'Filters: 2 on' }));
-		const clearItem = await screen.findByRole('menuitem', { name: 'Clear filters' });
-		await fireEvent.pointerDown(clearItem, { pointerType: 'mouse' });
-		await fireEvent.click(clearItem);
+		// Pressing Past week again clears Edited while keeping the panel open.
+		await pressItem(pastWeek);
+		expect(pastWeek.getAttribute('aria-checked')).toBe('false');
+		expect(screen.getByRole('button', { name: 'Filters: 2 on' })).toBeTruthy();
+		expect(cardTitles().sort()).toEqual(['Old reminded', 'Recent reminded']);
+
+		// Clear resets filters while keeping the panel open, then Escape closes it and reports open: false.
+		await pressItem(within(panel).getByRole('menuitem', { name: 'Clear filters' }));
+		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		await fireEvent.keyDown(panel, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
 		expect(onOpenChange).toHaveBeenLastCalledWith(false);
-		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 
 		mounted.unmount();
 
-		// Label view: two buttons, Filters menu has no "Search in" row.
+		// Label view: two buttons; Filters panel has no separator, no Search in, and no Include archived.
 		render(SearchFilters, { props: { here: 'label' } });
 		const labelTriggers = within(document.querySelector('[data-search-filters]') as HTMLElement)
 			.getAllByRole('button')
 			.map((btn) => btn.getAttribute('aria-label'));
 		expect(labelTriggers).toEqual(['Label', 'Filters']);
-		await fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-		const labelFiltersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		expect(within(labelFiltersMenu).getByRole('menuitem', { name: 'Colour' })).toBeTruthy();
-		expect(within(labelFiltersMenu).getByRole('menuitem', { name: 'Type' })).toBeTruthy();
-		expect(within(labelFiltersMenu).getByRole('menuitem', { name: 'Edited' })).toBeTruthy();
-		expect(within(labelFiltersMenu).queryByRole('menuitem', { name: /^Search in/ })).toBeNull();
+		const labelPanel = await openFiltersPanel();
+		expect(within(labelPanel).getByRole('group', { name: 'Colour' })).toBeTruthy();
+		expect(within(labelPanel).getByRole('group', { name: 'Type' })).toBeTruthy();
+		expect(within(labelPanel).getByRole('group', { name: 'Edited' })).toBeTruthy();
+		expect(
+			within(labelPanel).getByRole('menuitemcheckbox', { name: 'Has a reminder' })
+		).toBeTruthy();
+		expect(within(labelPanel).queryByRole('separator')).toBeNull();
+		expect(within(labelPanel).queryByRole('group', { name: 'Search in' })).toBeNull();
+		expect(within(labelPanel).queryByRole('menuitemradio', { name: 'Archive' })).toBeNull();
+		expect(
+			within(labelPanel).queryByRole('menuitemcheckbox', { name: 'Include archived' })
+		).toBeNull();
 	});
 
-	it('supports keyboard opening of Filters and submenus (Enter/Space/ArrowDown, ArrowRight, ArrowLeft)', async () => {
+	it('opens Filters with Enter/Space/ArrowDown and lets arrow keys reach Clear, every swatch, every segment, and both switches', async () => {
+		uiStore.setSearchFilter('color', 'green');
 		render(SearchFilters, { props: { here: 'notes' } });
-		const filtersBtn = screen.getByRole('button', { name: 'Filters' });
+		const filtersBtn = screen.getByRole('button', { name: 'Filters: 1 on' });
 
-		// ArrowDown opens Filters with first item (Colour) highlighted; ArrowRight opens Colour submenu; ArrowLeft closes it back to Filters.
+		// Enter opens Filters, Escape closes it.
 		filtersBtn.focus();
-		await fireEvent.keyDown(filtersBtn, { key: 'ArrowDown' });
-		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
-		await waitFor(() =>
-			expect(
-				within(filtersMenu)
-					.getByRole('menuitem', { name: 'Colour' })
-					.hasAttribute('data-highlighted')
-			).toBe(true)
-		);
-		await fireEvent.keyDown(filtersMenu, { key: 'ArrowRight' });
-		const colourMenu = await screen.findByRole('menu', { name: 'Colour' });
-		expect(colourMenu).toBeTruthy();
-
-		await fireEvent.keyDown(colourMenu, { key: 'ArrowLeft' });
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Colour' })).toBeNull());
-		expect(screen.getByRole('menu', { name: 'Filters' })).toBeTruthy();
-
-		// Escape closes Filters back to the trigger button.
-		await fireEvent.keyDown(filtersMenu, { key: 'Escape' });
-		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
-
-		// Enter and Space also open Filters.
 		await fireEvent.keyDown(filtersBtn, { key: 'Enter' });
 		const openedByEnter = await screen.findByRole('menu', { name: 'Filters' });
 		await fireEvent.keyDown(openedByEnter, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
 
+		// Space opens Filters, Escape closes it.
 		await fireEvent.keyDown(filtersBtn, { key: ' ' });
-		expect(await screen.findByRole('menu', { name: 'Filters' })).toBeTruthy();
+		const openedBySpace = await screen.findByRole('menu', { name: 'Filters' });
+		await fireEvent.keyDown(openedBySpace, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
+
+		// ArrowDown opens Filters with Clear highlighted, then steps through every single item in order.
+		await fireEvent.keyDown(filtersBtn, { key: 'ArrowDown' });
+		const panel = await screen.findByRole('menu', { name: 'Filters' });
+		const expectedItems: HTMLElement[] = [
+			within(panel).getByRole('menuitem', { name: 'Clear filters' }),
+			...NOTE_COLOR_ORDER.map((color) =>
+				within(panel).getByRole('menuitemcheckbox', { name: NOTE_COLOR_NAMES[color] })
+			),
+			...SEARCH_TYPES.map((type) =>
+				within(panel).getByRole('menuitemcheckbox', { name: TYPE_NAMES[type] })
+			),
+			...SEARCH_EDITED.map((edited) =>
+				within(panel).getByRole('menuitemcheckbox', { name: EDITED_NAMES[edited] })
+			),
+			within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' }),
+			within(panel).getByRole('menuitemradio', { name: 'Notes' }),
+			within(panel).getByRole('menuitemradio', { name: 'Archive' }),
+			within(panel).getByRole('menuitemradio', { name: 'Trash' }),
+			within(panel).getByRole('menuitemcheckbox', { name: 'Include archived' })
+		];
+
+		for (let i = 0; i < expectedItems.length; i++) {
+			await waitFor(() => expect(expectedItems[i].hasAttribute('data-highlighted')).toBe(true));
+			if (i < expectedItems.length - 1) {
+				await fireEvent.keyDown(panel, { key: 'ArrowDown' });
+			}
+		}
+
+		// Space toggles the highlighted switch (Include archived) without closing the panel.
+		await fireEvent.keyDown(panel, { key: ' ' });
+		expect(uiStore.searchArchiveToo).toBe(true);
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 	});
 });
 

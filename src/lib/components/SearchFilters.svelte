@@ -1,10 +1,10 @@
 <script lang="ts">
-	// The two filter buttons inside the search field: Label, and Filters (Colour, Type,
-	// Edited, Search in as nested submenus, plus Has a reminder and Clear filters).
-	// Filters work with or without typed text.
+	// The two filter buttons inside the search field: Label, and Filters (one panel with
+	// heading + Clear, colour swatches, Type, Edited, Has a reminder, and Search in /
+	// Include archived). Filters work with or without typed text.
 	import { goto } from '$app/navigation';
 	import { Menu } from '@ark-ui/svelte/menu';
-	import { Check, ChevronRight, ListFilter, Tag } from '@lucide/svelte';
+	import { Check, ListFilter, Tag } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
 	import { cx } from 'styled-system/css';
 	import { iconButton, menuItem, noteSurface } from 'styled-system/recipes';
@@ -12,15 +12,13 @@
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
-	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER, type NoteColor } from '#lib/types.js';
+	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER } from '#lib/types.js';
 	import {
-		activeFilterCount,
 		EDITED_NAMES,
 		SEARCH_EDITED,
 		SEARCH_TYPES,
 		TYPE_NAMES,
-		type SearchEdited,
-		type SearchType
+		type SearchEdited
 	} from '#lib/search.js';
 	import { PLACE_NAMES, type SearchedView, type SearchPlace } from '#lib/searchElsewhere.js';
 	import { pathForView } from '#lib/viewRoutes.js';
@@ -33,22 +31,24 @@
 		onOpenChange?: (open: boolean) => void;
 	} = $props();
 
-	type Scope = SearchPlace | 'notes-archive';
-	const SCOPES: readonly Scope[] = ['notes', 'notes-archive', 'archive', 'trash'];
-	const SCOPE_NAMES: Record<Scope, string> = {
-		...PLACE_NAMES,
-		'notes-archive': 'Notes and Archive'
+	const PLACES: readonly SearchPlace[] = ['notes', 'archive', 'trash'];
+	const EDITED_SHORT_NAMES: Record<SearchEdited, string> = {
+		today: 'Today',
+		week: 'Week',
+		month: 'Month',
+		year: 'Year'
 	};
 
-	const menuId = $props.id();
+	const id = $props.id();
+	const ids = {
+		type: `${id}-type`,
+		edited: `${id}-edited`,
+		scope: `${id}-scope`
+	};
+
+	let filtersHighlighted = $state<string | null>(null);
+
 	const filters = $derived(uiStore.searchFilters);
-	const scope = $derived<Scope>(
-		here === 'notes' && uiStore.searchArchiveToo
-			? 'notes-archive'
-			: here === 'label'
-				? 'notes'
-				: here
-	);
 	const labels = $derived(
 		notesStore.labels.toSorted((a, b) =>
 			a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
@@ -56,12 +56,6 @@
 	);
 	const labelName = $derived(
 		filters.label === null ? null : (notesStore.labelsById.get(filters.label)?.name ?? null)
-	);
-	const colorName = $derived(filters.color === null ? null : NOTE_COLOR_NAMES[filters.color]);
-	const typeName = $derived(filters.type === null ? null : TYPE_NAMES[filters.type]);
-	const editedName = $derived(filters.edited === null ? null : EDITED_NAMES[filters.edited]);
-	const scopeValue = $derived(
-		here === 'notes' && uiStore.searchArchiveToo ? SCOPE_NAMES['notes-archive'] : null
 	);
 	const filterCount = $derived(
 		(filters.color !== null ? 1 : 0) +
@@ -80,7 +74,6 @@
 	);
 	const itemClass = cx(menuItem({ density: 'compact' }), styles.item);
 	const positioning = { placement: 'bottom-end' as const, boundary: getAppOverlayHost };
-	const submenuPositioning = { boundary: getAppOverlayHost };
 
 	type MenuKey = 'label' | 'filters';
 	const openMenus: Record<MenuKey, boolean> = {
@@ -107,32 +100,28 @@
 		event.preventDefault();
 	}
 
-	/** Where to look: the archive joins Notes in place; another place is its own view. */
-	function setScope(next: Scope) {
-		if (next === scope) return;
-		const place: SearchPlace = next === 'notes-archive' ? 'notes' : next;
-		if (here === place) {
-			uiStore.searchArchiveToo = next === 'notes-archive';
-			return;
+	/** Clear resets the whole panel (and the label): after it the Filters button reads plain again. */
+	function clearFilters() {
+		uiStore.clearSearchFilters();
+		uiStore.searchArchiveToo = false;
+		// Clear leaves the DOM once no filter is active; drop its highlight so keyboard navigation restarts cleanly.
+		if (filtersHighlighted === 'clear') {
+			filtersHighlighted = null;
 		}
-		const path = pathForView(place);
+	}
+
+	/** Move the search (and its filters) to another place. */
+	function setPlace(next: SearchPlace) {
+		if (next === here) return;
+		const path = pathForView(next);
 		if (!path) return;
-		uiStore.setView(place, null, uiStore.search, filters);
-		uiStore.searchArchiveToo = next === 'notes-archive';
+		uiStore.setView(next, null, uiStore.search, filters);
 		void goto(path);
 	}
 </script>
 
 {#snippet check()}
 	<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
-{/snippet}
-
-{#snippet submenuRow(name: string, value: string | null)}
-	<span class={styles.submenuLabel}>{name}</span>
-	{#if value}
-		<span class={styles.submenuValue}>{value}</span>
-	{/if}
-	<ChevronRight size={14} class={styles.submenuChevron} aria-hidden="true" />
 {/snippet}
 
 <div class={styles.triggers} data-search-filters>
@@ -183,8 +172,10 @@
 	<Menu.Root
 		{positioning}
 		aria-label="Filters"
+		closeOnSelect={false}
 		lazyMount
 		unmountOnExit
+		bind:highlightedValue={filtersHighlighted}
 		onOpenChange={(details) => setMenuOpen('filters', details.open)}
 	>
 		<Menu.Trigger
@@ -199,191 +190,132 @@
 		<div {@attach portalToAppOverlay}>
 			<Menu.Positioner>
 				<Menu.Content
-					class={cx(popover, styles.menu)}
+					class={cx(popover, styles.panel)}
 					data-search-filter-menu
 					onmousedown={keepFocusOnMouseDown}
 				>
-					<Menu.Root
-						id={`${menuId}-color`}
-						positioning={submenuPositioning}
-						aria-label="Colour"
-						lazyMount
-						unmountOnExit
-					>
-						<Menu.TriggerItem class={itemClass} onmousedown={keepFocusOnMouseDown}>
-							{@render submenuRow('Colour', colorName)}
-						</Menu.TriggerItem>
-						<div {@attach portalToAppOverlay}>
-							<Menu.Positioner>
-								<Menu.Content
-									class={cx(popover, styles.menu)}
-									data-search-filter-menu
-									onmousedown={keepFocusOnMouseDown}
+					<div class={styles.heading}>
+						<span class={styles.sectionLabel}>Filters</span>
+						{#if uiStore.searchFiltering}
+							<Menu.Item
+								value="clear"
+								closeOnSelect={false}
+								aria-label="Clear filters"
+								class={styles.clear}
+								onSelect={clearFilters}
+							>
+								Clear
+							</Menu.Item>
+						{/if}
+					</div>
+
+					<div role="group" aria-label="Colour" class={styles.colorGroup}>
+						<div class={styles.swatches}>
+							{#each NOTE_COLOR_ORDER as color (color)}
+								<Menu.CheckboxItem
+									value={color}
+									checked={filters.color === color}
+									closeOnSelect={false}
+									onCheckedChange={(checked) =>
+										uiStore.setSearchFilter('color', checked ? color : null)}
+									class={cx(styles.swatch, noteSurface({ color }))}
+									aria-label={NOTE_COLOR_NAMES[color]}
+									title={NOTE_COLOR_NAMES[color]}
 								>
-									<Menu.RadioItemGroup
-										value={filters.color ?? ''}
-										onValueChange={(details) =>
-											uiStore.setSearchFilter(
-												'color',
-												details.value === '' ? null : (details.value as NoteColor)
-											)}
-									>
-										<Menu.RadioItem value="" class={itemClass}>
-											{@render check()}
-											<Menu.ItemText>Any colour</Menu.ItemText>
-										</Menu.RadioItem>
-										{#each NOTE_COLOR_ORDER as color (color)}
-											<Menu.RadioItem value={color} class={itemClass}>
-												{@render check()}
-												<span class={cx(styles.swatch, noteSurface({ color }))} aria-hidden="true"
-												></span>
-												<Menu.ItemText>{NOTE_COLOR_NAMES[color]}</Menu.ItemText>
-											</Menu.RadioItem>
-										{/each}
-									</Menu.RadioItemGroup>
-								</Menu.Content>
-							</Menu.Positioner>
+									<Menu.ItemIndicator class={styles.swatchCheck}>
+										<Check size={12} aria-hidden="true" />
+									</Menu.ItemIndicator>
+								</Menu.CheckboxItem>
+							{/each}
 						</div>
-					</Menu.Root>
+					</div>
 
-					<Menu.Root
-						id={`${menuId}-type`}
-						positioning={submenuPositioning}
-						aria-label="Type"
-						lazyMount
-						unmountOnExit
-					>
-						<Menu.TriggerItem class={itemClass} onmousedown={keepFocusOnMouseDown}>
-							{@render submenuRow('Type', typeName)}
-						</Menu.TriggerItem>
-						<div {@attach portalToAppOverlay}>
-							<Menu.Positioner>
-								<Menu.Content
-									class={cx(popover, styles.menu)}
-									data-search-filter-menu
-									onmousedown={keepFocusOnMouseDown}
+					<div class={styles.controlRow}>
+						<span id={ids.type} class={styles.controlLabel}>Type</span>
+						<div role="group" aria-labelledby={ids.type} class={styles.segment}>
+							{#each SEARCH_TYPES as type (type)}
+								<Menu.CheckboxItem
+									value={type}
+									checked={filters.type === type}
+									closeOnSelect={false}
+									onCheckedChange={(checked) =>
+										uiStore.setSearchFilter('type', checked ? type : null)}
+									class={styles.segmentItem}
 								>
-									<Menu.RadioItemGroup
-										value={filters.type ?? ''}
-										onValueChange={(details) =>
-											uiStore.setSearchFilter(
-												'type',
-												details.value === '' ? null : (details.value as SearchType)
-											)}
-									>
-										<Menu.RadioItem value="" class={itemClass}>
-											{@render check()}
-											<Menu.ItemText>Any type</Menu.ItemText>
-										</Menu.RadioItem>
-										{#each SEARCH_TYPES as type (type)}
-											<Menu.RadioItem value={type} class={itemClass}>
-												{@render check()}
-												<Menu.ItemText>{TYPE_NAMES[type]}</Menu.ItemText>
-											</Menu.RadioItem>
-										{/each}
-									</Menu.RadioItemGroup>
-								</Menu.Content>
-							</Menu.Positioner>
+									<Menu.ItemText>{TYPE_NAMES[type]}</Menu.ItemText>
+								</Menu.CheckboxItem>
+							{/each}
 						</div>
-					</Menu.Root>
+					</div>
 
-					<Menu.Root
-						id={`${menuId}-edited`}
-						positioning={submenuPositioning}
-						aria-label="Edited"
-						lazyMount
-						unmountOnExit
-					>
-						<Menu.TriggerItem class={itemClass} onmousedown={keepFocusOnMouseDown}>
-							{@render submenuRow('Edited', editedName)}
-						</Menu.TriggerItem>
-						<div {@attach portalToAppOverlay}>
-							<Menu.Positioner>
-								<Menu.Content
-									class={cx(popover, styles.menu)}
-									data-search-filter-menu
-									onmousedown={keepFocusOnMouseDown}
+					<div class={styles.controlRow}>
+						<span id={ids.edited} class={styles.controlLabel}>Edited</span>
+						<div role="group" aria-labelledby={ids.edited} class={styles.segment}>
+							{#each SEARCH_EDITED as edited (edited)}
+								<Menu.CheckboxItem
+									value={edited}
+									checked={filters.edited === edited}
+									closeOnSelect={false}
+									onCheckedChange={(checked) =>
+										uiStore.setSearchFilter('edited', checked ? edited : null)}
+									class={styles.segmentItem}
+									aria-label={EDITED_NAMES[edited]}
+									title={EDITED_NAMES[edited]}
 								>
-									<Menu.RadioItemGroup
-										value={filters.edited ?? ''}
-										onValueChange={(details) =>
-											uiStore.setSearchFilter(
-												'edited',
-												details.value === '' ? null : (details.value as SearchEdited)
-											)}
-									>
-										<Menu.RadioItem value="" class={itemClass}>
-											{@render check()}
-											<Menu.ItemText>Any time</Menu.ItemText>
-										</Menu.RadioItem>
-										{#each SEARCH_EDITED as edited (edited)}
-											<Menu.RadioItem value={edited} class={itemClass}>
-												{@render check()}
-												<Menu.ItemText>{EDITED_NAMES[edited]}</Menu.ItemText>
-											</Menu.RadioItem>
-										{/each}
-									</Menu.RadioItemGroup>
-								</Menu.Content>
-							</Menu.Positioner>
+									<Menu.ItemText>{EDITED_SHORT_NAMES[edited]}</Menu.ItemText>
+								</Menu.CheckboxItem>
+							{/each}
 						</div>
-					</Menu.Root>
-
-					{#if here !== 'label'}
-						<Menu.Root
-							id={`${menuId}-scope`}
-							positioning={submenuPositioning}
-							aria-label="Search in"
-							lazyMount
-							unmountOnExit
-						>
-							<Menu.TriggerItem class={itemClass} onmousedown={keepFocusOnMouseDown}>
-								{@render submenuRow('Search in', scopeValue)}
-							</Menu.TriggerItem>
-							<div {@attach portalToAppOverlay}>
-								<Menu.Positioner>
-									<Menu.Content
-										class={cx(popover, styles.menu)}
-										data-search-filter-menu
-										onmousedown={keepFocusOnMouseDown}
-									>
-										<Menu.RadioItemGroup
-											value={scope}
-											onValueChange={(details) => setScope(details.value as Scope)}
-										>
-											{#each SCOPES as option (option)}
-												<Menu.RadioItem value={option} class={itemClass}>
-													{@render check()}
-													<Menu.ItemText>{SCOPE_NAMES[option]}</Menu.ItemText>
-												</Menu.RadioItem>
-											{/each}
-										</Menu.RadioItemGroup>
-									</Menu.Content>
-								</Menu.Positioner>
-							</div>
-						</Menu.Root>
-					{/if}
-
-					<Menu.Separator class={styles.separator} />
+					</div>
 
 					<Menu.CheckboxItem
 						value="reminder"
 						checked={filters.reminder}
+						closeOnSelect={false}
 						onCheckedChange={(checked) => uiStore.setSearchFilter('reminder', checked)}
-						class={itemClass}
+						class={styles.switchRow}
 					>
-						{@render check()}
-						<Menu.ItemText>Has a reminder</Menu.ItemText>
+						<Menu.ItemText class={styles.controlLabel}>Has a reminder</Menu.ItemText>
+						<span class={styles.switchControl} aria-hidden="true">
+							<span class={styles.switchThumb}></span>
+						</span>
 					</Menu.CheckboxItem>
 
-					{#if activeFilterCount(filters) > 0}
+					{#if here !== 'label'}
 						<Menu.Separator class={styles.separator} />
-						<Menu.Item
-							value="clear"
-							class={itemClass}
-							onSelect={() => uiStore.clearSearchFilters()}
-						>
-							Clear filters
-						</Menu.Item>
+						<div class={styles.controlRow}>
+							<span id={ids.scope} class={styles.controlLabel}>Search in</span>
+							<Menu.RadioItemGroup
+								value={here}
+								onValueChange={(details) => setPlace(details.value as SearchPlace)}
+								class={styles.segment}
+								aria-labelledby={ids.scope}
+							>
+								{#each PLACES as place (place)}
+									<Menu.RadioItem
+										value={place}
+										closeOnSelect={place !== here}
+										class={styles.segmentItem}
+									>
+										<Menu.ItemText>{PLACE_NAMES[place]}</Menu.ItemText>
+									</Menu.RadioItem>
+								{/each}
+							</Menu.RadioItemGroup>
+						</div>
+						{#if here === 'notes'}
+							<Menu.CheckboxItem
+								value="include-archived"
+								checked={uiStore.searchArchiveToo}
+								closeOnSelect={false}
+								onCheckedChange={(checked) => (uiStore.searchArchiveToo = checked)}
+								class={styles.switchRow}
+							>
+								<Menu.ItemText class={styles.controlLabel}>Include archived</Menu.ItemText>
+								<span class={styles.switchControl} aria-hidden="true">
+									<span class={styles.switchThumb}></span>
+								</span>
+							</Menu.CheckboxItem>
+						{/if}
 					{/if}
 				</Menu.Content>
 			</Menu.Positioner>

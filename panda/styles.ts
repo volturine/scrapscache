@@ -144,6 +144,131 @@ const TOP_ROW_FIELD = {
 const COMPOSER_TOP_PHONE = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT_PHONE}) / 2)`;
 const COMPOSER_TOP = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT}) / 2)`;
 
+/**
+ * Shared popover panel pieces reused across Settings, card actions, Text settings, and
+ * search Filters so every control row, swatch row, switch and link keeps one look.
+ */
+const ACTION_MENU_BOX = {
+	minW: '13rem',
+	maxW: 'calc(var(--app-frame-width) - 1rem)',
+	maxH: 'var(--available-height)',
+	overflowY: 'auto',
+	overscrollBehavior: 'contain',
+	py: '2xs'
+} as const;
+const MENU_SEPARATOR = {
+	borderTopWidth: 'hairline',
+	borderColor: 'scrapscache.border',
+	my: '2xs'
+} as const;
+const MENU_SECTION_LABEL = {
+	px: 'md',
+	pt: 'sm',
+	pb: '2xs',
+	textStyle: 'overline',
+	...mutedText
+} as const;
+// Touch sizes follow the pointer, not the width: a phone in landscape and a tablet
+// are coarse pointers wider than the sm breakpoint. A touch segment fills a 48 px
+// row by itself, so the rows keep a gap or stacked segments butt into each other.
+const MENU_CONTROL_ROW = {
+	minH: { base: '2.5rem', _touch: '3rem' },
+	gap: 'sm',
+	px: 'md',
+	py: '2xs'
+} as const;
+const MENU_CONTROL_LABEL = { ...flexFill, textStyle: 'body' } as const;
+const MENU_SEGMENT = {
+	gap: '3xs',
+	p: '3xs',
+	rounded: 'control',
+	bg: 'scrapscache.surfaceSubtle',
+	flexShrink: 0
+} as const;
+const MENU_SEGMENT_ITEM = {
+	...clickable,
+	rounded: 'compact',
+	...gridCenter,
+	px: 'sm',
+	py: '2xs',
+	minW: { base: 'auto', _touch: '4rem' },
+	// 44 px targets for touch; a fine pointer hits what it sees.
+	minH: { base: 'auto', _touch: '2.75rem' },
+	textAlign: 'center',
+	textStyle: 'label',
+	...mutedText,
+	outline: 'none',
+	transitionProperty: 'background-color, color, box-shadow',
+	transitionDuration: '120ms',
+	transitionTimingFunction: 'ease',
+	_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
+	_active: { bg: 'scrapscache.interactiveActive' },
+	'&[data-state=checked]': {
+		bg: 'scrapscache.surface',
+		color: 'scrapscache.text',
+		fontWeight: 'strong',
+		boxShadow: 'sm'
+	},
+	// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
+	// segment as well, whose shadow is its own. A radio's focus is always on the
+	// chosen one.
+	'&[data-highlighted], &[data-focus-visible]': {
+		color: 'scrapscache.text',
+		outline: '2px solid token(colors.scrapscache.focus)',
+		outlineOffset: '-2px'
+	},
+	// Settings > App icon greys out the notes while the icon is Automatic.
+	'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
+} as const;
+const MENU_LINK = {
+	textStyle: 'label',
+	color: 'scrapscache.accent',
+	outline: 'none',
+	rounded: 'compact',
+	_hoverable: { textDecoration: 'underline' },
+	'&[data-highlighted]': { textDecoration: 'underline' }
+} as const;
+const COLOR_SWATCH_GROUP = { px: 'md', pt: 'xs', pb: 'xs' } as const;
+const COLOR_SWATCHES = { display: 'flex', flexWrap: 'wrap', gap: 'xs' } as const;
+const COLOR_SWATCH = {
+	...gridCenter,
+	w: '1.5rem',
+	h: '1.5rem',
+	rounded: 'full',
+	borderWidth: 'strong',
+	borderColor: 'scrapscache.borderSubtle',
+	cursor: 'pointer',
+	outline: 'none',
+	'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
+	'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
+} as const;
+const COLOR_SWATCH_CHECK = { ...gridCenter, color: 'scrapscache.text' } as const;
+const SWITCH_CONTROL = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	flexShrink: 0,
+	w: '2.5rem',
+	h: '1.5rem',
+	p: '3xs',
+	rounded: 'pill',
+	bg: 'scrapscache.checklistBorder',
+	transitionProperty: 'background-color',
+	transitionDuration: '150ms',
+	'&[data-state=checked], [data-state=checked] > &': { bg: 'scrapscache.accent' },
+	// app.css takes outlines away, so keyboard focus is a ring drawn as a shadow.
+	'&[data-focus-visible]': { boxShadow: '0 0 0 3px token(colors.scrapscache.focus)' }
+} as const;
+const SWITCH_THUMB = {
+	...square('1.25rem'),
+	rounded: 'pill',
+	bg: 'scrapscache.knob',
+	boxShadow: 'sm',
+	transitionProperty: 'transform',
+	transitionDuration: '150ms',
+	'&[data-state=checked], [data-state=checked] > * > &': { transform: 'translateX(1rem)' },
+	_motionReduce: { transition: 'none' }
+} as const;
+
 export const appLayout = {
 	shell: css({
 		h: 'full',
@@ -853,29 +978,47 @@ export const searchStyles = {
 			_hoverable: { color: 'scrapscache.accent' }
 		}
 	}),
-	separator: css({
-		my: '2xs',
-		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.border'
-	}),
+	separator: css(MENU_SEPARATOR),
 	menu: choiceMenu,
+	panel: css(ACTION_MENU_BOX),
 	item: css({
 		gap: 'sm',
-		'&[data-highlighted], &[data-part="trigger-item"][data-state="open"]': {
+		'&[data-highlighted]': {
 			bg: 'scrapscache.interactiveHover'
 		}
 	}),
-	submenuLabel: css({ flex: '1', minW: 0, whiteSpace: 'nowrap' }),
-	submenuValue: css({ textStyle: 'caption', ...mutedText, whiteSpace: 'nowrap', flexShrink: 0 }),
-	submenuChevron: css({ flexShrink: 0, ...mutedText }),
-	swatch: css({
-		w: '1rem',
-		h: '1rem',
-		rounded: 'full',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.borderSubtle',
-		flexShrink: 0
+	heading: css({
+		display: 'flex',
+		alignItems: 'baseline',
+		justifyContent: 'space-between',
+		pr: 'md'
 	}),
+	sectionLabel: css(MENU_SECTION_LABEL),
+	clear: css({ ...MENU_LINK, ...clickable }),
+	colorGroup: css({ ...COLOR_SWATCH_GROUP, pt: '3xs' }),
+	swatches: css(COLOR_SWATCHES),
+	swatch: css(COLOR_SWATCH),
+	swatchCheck: css(COLOR_SWATCH_CHECK),
+	controlRow: hstack(MENU_CONTROL_ROW),
+	controlLabel: css(MENU_CONTROL_LABEL),
+	segment: hstack(MENU_SEGMENT),
+	segmentItem: css(MENU_SEGMENT_ITEM),
+	switchRow: hstack({
+		...MENU_CONTROL_ROW,
+		w: 'full',
+		textAlign: 'left',
+		...clickable,
+		outline: 'none',
+		transitionProperty: 'background-color',
+		transitionDuration: '120ms',
+		transitionTimingFunction: 'ease',
+		_hoverable: { bg: 'scrapscache.interactiveHover' },
+		// Where the arrow keys are, as on any menu row; the switch keeps its ring for a real switch.
+		'&[data-highlighted]': { bg: 'scrapscache.interactiveHover' },
+		_active: { bg: 'scrapscache.interactiveActive' }
+	}),
+	switchControl: css(SWITCH_CONTROL),
+	switchThumb: css(SWITCH_THUMB),
 	/** Why a card matched: the query's text, in the find bar's match colour. */
 	mark: css({ bg: 'scrapscache.warningSubtle', color: 'inherit', rounded: 'compact' })
 };
@@ -2164,64 +2307,16 @@ export const settingsMenuStyles = {
 		pt: '2xs',
 		pb: 'xs'
 	}),
-	sectionLabel: css({ px: 'md', pt: 'sm', pb: '2xs', textStyle: 'overline', ...mutedText }),
+	sectionLabel: css(MENU_SECTION_LABEL),
 	section: css({
 		'& + &': { borderTopWidth: 'hairline', borderColor: 'scrapscache.border', mt: 'xs' }
 	}),
-	// Touch sizes follow the pointer, not the width: a phone in landscape and a tablet
-	// are coarse pointers wider than the sm breakpoint. A touch segment fills a 48 px
-	// row by itself, so the rows keep a gap or stacked segments butt into each other.
-	controlRow: hstack({
-		minH: { base: '2.5rem', _touch: '3rem' },
-		gap: 'sm',
-		px: 'md',
-		py: '2xs'
-	}),
+	controlRow: hstack(MENU_CONTROL_ROW),
 	/** A one-line action row: the menu item's height for a mouse, a 48 px row for touch. */
 	row: css({ minH: { base: '2rem', _touch: '3rem' } }),
-	controlLabel: css({ ...flexFill, textStyle: 'body' }),
-	segment: hstack({
-		gap: '3xs',
-		p: '3xs',
-		rounded: 'control',
-		bg: 'scrapscache.surfaceSubtle',
-		flexShrink: 0
-	}),
-	segmentItem: css({
-		...clickable,
-		rounded: 'compact',
-		...gridCenter,
-		px: 'sm',
-		py: '2xs',
-		minW: { base: 'auto', _touch: '4rem' },
-		// 44 px targets for touch; a fine pointer hits what it sees.
-		minH: { base: 'auto', _touch: '2.75rem' },
-		textAlign: 'center',
-		textStyle: 'label',
-		...mutedText,
-		outline: 'none',
-		transitionProperty: 'background-color, color, box-shadow',
-		transitionDuration: '120ms',
-		transitionTimingFunction: 'ease',
-		_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
-		_active: { bg: 'scrapscache.interactiveActive' },
-		'&[data-state=checked]': {
-			bg: 'scrapscache.surface',
-			color: 'scrapscache.text',
-			fontWeight: 'strong',
-			boxShadow: 'sm'
-		},
-		// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
-		// segment as well, whose shadow is its own. A radio's focus is always on the
-		// chosen one.
-		'&[data-highlighted], &[data-focus-visible]': {
-			color: 'scrapscache.text',
-			outline: '2px solid token(colors.scrapscache.focus)',
-			outlineOffset: '-2px'
-		},
-		// Settings > App icon greys out the notes while the icon is Automatic.
-		'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
-	}),
+	controlLabel: css(MENU_CONTROL_LABEL),
+	segment: hstack(MENU_SEGMENT),
+	segmentItem: css(MENU_SEGMENT_ITEM),
 	/** A row with a sentence under its label; the menu item recipe's fixed height gives way. */
 	deviceRow: css({
 		h: 'auto',
@@ -2243,14 +2338,7 @@ export const settingsMenuStyles = {
 	status: css({ textStyle: 'caption', ...mutedText }),
 	statusWarning: css({ textStyle: 'caption', color: 'scrapscache.warning' }),
 	links: hstack({ px: 'md', py: { base: 'sm', _touch: 'md' }, gap: 'md', flexWrap: 'wrap' }),
-	link: css({
-		textStyle: 'label',
-		color: 'scrapscache.accent',
-		outline: 'none',
-		rounded: 'compact',
-		_hoverable: { textDecoration: 'underline' },
-		'&[data-highlighted]': { textDecoration: 'underline' }
-	}),
+	link: css(MENU_LINK),
 	alert: css({ px: 'md', pb: 'sm', textStyle: 'label', color: 'scrapscache.danger' }),
 	/** The iPhone app's server field under its row, indented to the row's text. */
 	serverForm: hstack({ pl: 'calc(token(spacing.md) + 1.5rem)', pr: 'md', pb: 'sm', gap: 'sm' }),
@@ -2426,30 +2514,8 @@ export const textSettingsStyles = {
 		}
 	}),
 	switchRoot: css({ w: 'full', ...clickable }),
-	switchControl: css({
-		display: 'inline-flex',
-		alignItems: 'center',
-		w: '2.5rem',
-		h: '1.5rem',
-		p: '3xs',
-		rounded: 'pill',
-		bg: 'scrapscache.checklistBorder',
-		transitionProperty: 'background-color',
-		transitionDuration: '150ms',
-		'&[data-state=checked]': { bg: 'scrapscache.accent' },
-		// app.css takes outlines away, so keyboard focus is a ring drawn as a shadow.
-		'&[data-focus-visible]': { boxShadow: '0 0 0 3px token(colors.scrapscache.focus)' }
-	}),
-	switchThumb: css({
-		...square('1.25rem'),
-		rounded: 'pill',
-		bg: 'scrapscache.knob',
-		boxShadow: 'sm',
-		transitionProperty: 'transform',
-		transitionDuration: '150ms',
-		'&[data-state=checked]': { transform: 'translateX(1rem)' },
-		_motionReduce: { transition: 'none' }
-	})
+	switchControl: css(SWITCH_CONTROL),
+	switchThumb: css(SWITCH_THUMB)
 };
 
 /**
@@ -2930,33 +2996,15 @@ export const noteActionsStyles = {
 	// long board's Move to list must scroll within it rather than run off the screen.
 	// Its row of swatches is wider than a narrow frame (a small phone, iPhone Duo
 	// folded beside its column): the menu stops at the frame and the row wraps.
-	menu: css({
-		minW: '13rem',
-		maxW: 'calc(var(--app-frame-width) - 1rem)',
-		maxH: 'var(--available-height)',
-		overflowY: 'auto',
-		overscrollBehavior: 'contain',
-		py: '2xs'
-	}),
+	menu: css(ACTION_MENU_BOX),
 	item: css({ gap: 'sm' }),
 	danger: css({ color: 'scrapscache.danger', _hoverable: { bg: 'scrapscache.dangerSubtle' } }),
-	separator: css({ borderTopWidth: 'hairline', borderColor: 'scrapscache.border', my: '2xs' }),
-	colorGroup: css({ px: 'md', py: 'xs' }),
+	separator: css(MENU_SEPARATOR),
+	colorGroup: css(COLOR_SWATCH_GROUP),
 	colorLabel: css({ textStyle: 'overline', ...mutedText, mb: '2xs' }),
-	swatches: css({ display: 'flex', flexWrap: 'wrap', gap: 'xs' }),
-	swatch: css({
-		...gridCenter,
-		w: '1.5rem',
-		h: '1.5rem',
-		rounded: 'full',
-		borderWidth: 'strong',
-		borderColor: 'scrapscache.borderSubtle',
-		cursor: 'pointer',
-		outline: 'none',
-		'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
-		'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
-	}),
-	swatchCheck: css({ ...gridCenter, color: 'scrapscache.text' })
+	swatches: css(COLOR_SWATCHES),
+	swatch: css(COLOR_SWATCH),
+	swatchCheck: css(COLOR_SWATCH_CHECK)
 };
 
 /**

@@ -4,7 +4,6 @@
 	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
 	import { activeFilterCount, noteCount } from '#lib/search.js';
-	import SearchFilterBar from '#lib/components/SearchFilterBar.svelte';
 	import SectionHeader from '#lib/components/SectionHeader.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -16,24 +15,24 @@
 	const { openNote: openEditor } = useEditorActions();
 	const archived = $derived(notesStore.archivedNotes);
 	const search = $derived(uiStore.searchFor('archive'));
+	const searching = $derived(uiStore.searchingIn('archive'));
 	const filters = $derived(uiStore.searchFilters);
-	const visible = $derived(search ? notesStore.search(search, archived, filters) : archived);
+	const visible = $derived(searching ? notesStore.search(search, archived, filters) : archived);
 	const noMatches = $derived(archived.length > 0 && visible.length === 0);
 	const elsewhere = $derived(noMatches ? matchesElsewhere('archive', search, filters) : []);
 	const announcement = $derived(
-		!search
+		!searching
 			? ''
 			: noMatches
 				? noMatchCopy('archive', search, elsewhere, activeFilterCount(filters)).announcement
-				: `${noteCount(visible.length)} match “${search.trim()}”.`
+				: search.trim()
+					? `${noteCount(visible.length)} match “${search.trim()}”.`
+					: `${noteCount(visible.length)} shown.`
 	);
 </script>
 
 <div class={viewPage}>
 	<h1 class={viewHeading}>Archive</h1>
-	{#if search}
-		<SearchFilterBar here="archive" count={visible.length} />
-	{/if}
 	{#if archived.length === 0}
 		<EmptyState
 			icon={Archive}

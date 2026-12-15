@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { selectionStore } from '#lib/stores/selection.svelte.js';
 import NoteCard from './NoteCard.svelte';
 import { slotRecipes } from '../../../panda/recipes';
 
@@ -51,7 +52,9 @@ describe('NoteCard content shield', () => {
 	afterEach(() => {
 		vi.runOnlyPendingTimers();
 		vi.useRealTimers();
+		selectionStore.clear();
 		notesStore.notes = [];
+		vi.restoreAllMocks();
 	});
 
 	it('covers links and photos so a press over them still swipes the card', async () => {
@@ -64,9 +67,48 @@ describe('NoteCard content shield', () => {
 		await pointer(surface, 'pointerdown', 300, 100);
 		await pointer(surface, 'pointermove', 200, 104);
 		await pointer(surface, 'pointerup', 200, 104);
-		vi.advanceTimersByTime(200);
 
+		// Committed immediately on gesture completion (no timer delay).
 		expect(archive).toHaveBeenCalledWith('note-1');
+	});
+
+	it('never deletes forever on a right swipe in Trash, while left swipe restores', async () => {
+		const del = vi.spyOn(notesStore, 'deleteNoteForever').mockResolvedValue();
+		const restore = vi.spyOn(notesStore, 'restoreNote').mockImplementation(() => {});
+		const trashed = note({ trashed: true, trashedAt: 1 });
+		notesStore.notes = [trashed];
+		render(NoteCard, { props: { note: trashed, onOpen: vi.fn() } });
+
+		const surface = shield();
+		await pointer(surface, 'pointerdown', 100, 100);
+		await pointer(surface, 'pointermove', 220, 102);
+		await pointer(surface, 'pointerup', 220, 102);
+		vi.advanceTimersByTime(300);
+		expect(del).not.toHaveBeenCalled();
+
+		await pointer(surface, 'pointerdown', 300, 100);
+		await pointer(surface, 'pointermove', 180, 102);
+		await pointer(surface, 'pointerup', 180, 102);
+		expect(restore).toHaveBeenCalledWith('note-1');
+	});
+
+	it('disables card swipes while select mode is active', async () => {
+		const archive = vi.spyOn(notesStore, 'toggleArchive').mockImplementation(() => {});
+		const trash = vi.spyOn(notesStore, 'trashNote').mockImplementation(() => {});
+		selectionStore.toggle('other');
+		render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
+
+		const surface = shield();
+		await pointer(surface, 'pointerdown', 300, 100);
+		await pointer(surface, 'pointermove', 180, 102);
+		await pointer(surface, 'pointerup', 180, 102);
+		await pointer(surface, 'pointerdown', 100, 100);
+		await pointer(surface, 'pointermove', 220, 102);
+		await pointer(surface, 'pointerup', 220, 102);
+		vi.advanceTimersByTime(300);
+
+		expect(archive).not.toHaveBeenCalled();
+		expect(trash).not.toHaveBeenCalled();
 	});
 
 	it('opens the note when the click lands on the shield rather than dragging', async () => {
@@ -95,14 +137,15 @@ describe('NoteCard gallery scrolling', () => {
 		notesStore.notes = [];
 	});
 
-	it('lets a long preview hand a swipe to the gallery once it runs out', () => {
+	it('clips long previews without an inner vertical scroller so vertical pans scroll the gallery', () => {
 		render(NoteCard, { props: { note: note({ images: [] }), onOpen: vi.fn() } });
-		const scroller = document.querySelector('[class*="ov-y_auto"]') as HTMLElement;
+		const clip = document.querySelector('[data-card-body-clip]') as HTMLElement;
 
-		expect(scroller.className).toMatch(/tch-a_pan-y/);
-		// The shared .scrollable contains overscroll, which stopped Android from
-		// scrolling the gallery from a card.
-		expect(scroller.classList.contains('scrollable')).toBe(false);
+		expect(clip).toBeTruthy();
+		expect(clip.className).toMatch(/ov-y_hidden/);
+		expect(clip.className).not.toMatch(/ov-y_auto/);
+		expect(clip.className).toMatch(/tch-a_pan-y/);
+		expect(clip.classList.contains('scrollable')).toBe(false);
 	});
 
 	it('lets a vertical swipe on the tag row scroll the gallery', () => {

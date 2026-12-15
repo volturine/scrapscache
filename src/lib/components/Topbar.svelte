@@ -1,27 +1,31 @@
 <script lang="ts">
 	import {
-		iconSizeSm as iconSm,
 		iconSizeMd as iconMd,
+		noteComposerStyles,
 		topbarStyles as styles,
 		topbarSyncTone as syncTone
 	} from '$panda/styles';
-	import { css, cx } from 'styled-system/css';
+	import { cx } from 'styled-system/css';
 	import { iconButton, input } from 'styled-system/recipes';
 	import { hstack } from 'styled-system/patterns';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { PHONE_MEDIA, portalToColumnActions } from '#lib/appViewport.js';
 	import { sideColumn } from '#lib/sideColumn.svelte.js';
+	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
 	import { syncScheduler } from '#lib/stores/syncScheduler.js';
 	import { saveFile } from '#lib/saveFile.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { profileCoordinator } from '#lib/stores/profiles.svelte.js';
+	import NoteComposer from './NoteComposer.svelte';
 	import SyncModalUnavailable from './SyncModalUnavailable.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import SettingsMenu from './SettingsMenu.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import SelectionBar from './SelectionBar.svelte';
+	import SearchFilters from './SearchFilters.svelte';
+	import type { SearchedView } from '#lib/searchElsewhere.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import BackupPassphraseDialog from './BackupPassphraseDialog.svelte';
 	import BackupImportModeDialog from './BackupImportModeDialog.svelte';
@@ -31,12 +35,12 @@
 	import { resolveSyncStatus, SyncStatus } from '#lib/syncStatus.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { pairingCodeFromUrl } from '#lib/syncPairing.js';
-	import { onMount, tick, untrack } from 'svelte';
+	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { EncryptedScrapsCacheBackup } from '#lib/backupCrypto.js';
 	import { loadLazyModule } from '#lib/staleModuleReload.js';
-	import { Cloud, Menu as MenuIcon, Search, X } from '@lucide/svelte';
+	import { Cloud, Menu as MenuIcon, Search, SquarePen, X } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { View } from '#lib/stores/ui.svelte.js';
 	import { isApplePlatform } from '#lib/platform.js';
@@ -46,6 +50,15 @@
 		[SyncStatus.Warning]: 'Sync settings, storage nearly full',
 		[SyncStatus.Danger]: 'Sync settings, sync needs attention'
 	};
+
+	type TopbarComposer = {
+		labels: string[];
+		reminderDay: string | null;
+		placeholder: string;
+		overlay?: boolean;
+	};
+
+	let { composer = null }: { composer?: TopbarComposer | null } = $props();
 
 	const { startNewNote, closeNote } = useEditorActions();
 
@@ -69,9 +82,30 @@
 	);
 	let syncControlLabel = $derived(SYNC_CONTROL_LABEL[syncStatus]);
 
-	let searchField: HTMLInputElement | undefined;
+	let searchOpen = $state(false);
+	let filterMenuOpen = $state(false);
+	let searchButton = $state<HTMLButtonElement | undefined>();
+	let closeSearchButton = $state<HTMLButtonElement | undefined>();
+	let searchField = $state<HTMLInputElement | undefined>();
 
 	const mobile = new MediaQuery(PHONE_MEDIA);
+	const hasInlineComposer = $derived(
+		!mobile.current && !sideColumn.side && Boolean(composer && !composer.overlay)
+	);
+	const searchedView = $derived<SearchedView | null>(
+		uiStore.labelsOpen || uiStore.view === 'kanban' || uiStore.view === 'reminders'
+			? null
+			: uiStore.view
+	);
+	const searchMode = $derived(
+		hasInlineComposer && (searchOpen || uiStore.searchInput !== '' || uiStore.searchFiltering)
+	);
+	const showSearchBox = $derived(
+		searchMode ||
+			(sideColumn.side
+				? !uiStore.labelsOpen
+				: !mobile.current && (!composer || Boolean(composer.overlay)))
+	);
 	const VIEW_TITLES: Record<Exclude<View, 'label'>, string> = {
 		notes: 'Notes',
 		kanban: 'Kanban',
@@ -88,12 +122,12 @@
 	);
 
 	/**
-	 * A phone searches in the palette, so its bar has no field. A query typed on a wide
-	 * window goes when the window narrows to the phone layout: nothing would show it or
-	 * clear it there, and it would keep filtering the notes.
+	 * A phone without iPhone Duo's column searches in the palette, so its bar has no field.
+	 * A query typed on a wide window goes when the window narrows to that layout: nothing
+	 * would show it or clear it there, and it would keep filtering the notes.
 	 */
 	$effect(() => {
-		if (mobile.current) untrack(() => uiStore.clearSearch());
+		if (mobile.current && !sideColumn.side) untrack(() => uiStore.clearSearch());
 	});
 
 	/**
@@ -113,9 +147,58 @@
 		if (settingsOpen) untrack(() => void closeNote());
 	});
 
+	$effect(() => {
+		if (!hasInlineComposer) searchOpen = false;
+	});
+
+	$effect(() => {
+		void uiStore.view;
+		void uiStore.activeLabelId;
+		if (!untrack(() => uiStore.searchInput || uiStore.searchFiltering)) searchOpen = false;
+	});
+
+	async function openSearch() {
+		if (composerStore.writing) await closeNote();
+		searchOpen = true;
+		await tick();
+		searchField?.focus();
+	}
+
+	async function closeSearch() {
+		uiStore.clearSearch();
+		searchOpen = false;
+		await tick();
+		searchButton?.focus();
+	}
+
+	function onSearchFocusOut(event: FocusEvent) {
+		if (filterMenuOpen) return;
+		const next = event.relatedTarget;
+		// Focus on its way to the close button or a portalled filter menu is still inside search.
+		if (next === closeSearchButton) return;
+		if (next instanceof Element && next.closest('[data-search-filter-menu]')) return;
+		if (
+			next instanceof Node &&
+			event.currentTarget instanceof Node &&
+			event.currentTarget.contains(next)
+		) {
+			return;
+		}
+		searchOpen = false;
+	}
+
+	function onHeaderPointerDown(event: PointerEvent) {
+		if (
+			event.target instanceof Element &&
+			event.target.closest('[data-composer-dock], [data-note-composer]')
+		) {
+			return;
+		}
+		void closeNote();
+	}
+
 	/** The palette's shortcut: Cmd+K on Apple devices, Ctrl+K elsewhere. */
 	const apple = isApplePlatform();
-	const paletteShortcut = apple ? '⌘K' : 'Ctrl K';
 
 	function openPairingLink() {
 		const found = pairingCodeFromUrl(window.location.href);
@@ -283,6 +366,11 @@
 		// Ctrl+/ focuses composer.
 		if ((e.ctrlKey || e.metaKey) && e.key === '/') {
 			e.preventDefault();
+			if (searchMode) {
+				searchOpen = false;
+				if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
+				flushSync();
+			}
 			startNewNote();
 		}
 		if (importingBackup && e.key === 'Escape') {
@@ -290,37 +378,24 @@
 			e.stopImmediatePropagation();
 		}
 	}
-	const clearButton = cx(
-		iconButton({ variant: 'ghost', size: 'xs' }),
-		css({
-			h: '1.5rem',
-			w: '1.5rem',
-			minH: 0,
-			flexShrink: 0,
-			appearance: 'none',
-			color: 'scrapscache.textMuted'
-		})
-	);
 </script>
 
-{#snippet searchBox()}
+{#snippet searchBox(compact = false)}
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		role="search"
-		class={hstack({
-			h: '2.5rem',
-			minH: '2.5rem',
-			maxH: '2.5rem',
-			minW: 0,
-			flex: '1',
-			rounded: 'pill',
-			borderWidth: 'hairline',
-			borderColor: 'scrapscache.border',
-			bg: 'scrapscache.surface',
-			px: { base: 'sm', sm: 'md' },
-			gap: { base: 'xs', sm: 'sm' }
-		})}
+		class={cx(styles.searchBox, compact && styles.searchBoxCompact)}
+		onfocusin={compact ? () => (searchOpen = true) : undefined}
+		onfocusout={compact ? onSearchFocusOut : undefined}
+		onkeydown={compact
+			? (event) => {
+					if (event.key === 'Escape' && !event.defaultPrevented && !filterMenuOpen) {
+						event.preventDefault();
+						void closeSearch();
+					}
+				}
+			: undefined}
 	>
-		<Search class={cx(iconSm, styles.searchIcon)} aria-hidden="true" />
 		<input
 			bind:this={searchField}
 			value={uiStore.searchInput}
@@ -330,31 +405,47 @@
 			aria-label="Search notes"
 			class={cx(input({ variant: 'unstyled' }), styles.searchInput)}
 		/>
-		{#if uiStore.searchInput}
-			<!-- The button goes with the query, so focus moves back to the field rather than the page. -->
+		{#if searchedView}
+			<!-- Opening a filter is being in search: one cleared after the field lost focus keeps the field. -->
+			<SearchFilters
+				here={searchedView}
+				onOpenChange={(open) => {
+					filterMenuOpen = open;
+					if (open && compact) searchOpen = true;
+				}}
+			/>
+		{/if}
+		{#if !compact && (uiStore.searchInput || uiStore.searchFiltering)}
+			<!-- Plain field with something to clear: replaces the magnifier in the same box so nothing shifts. -->
 			<button
 				type="button"
-				class={clearButton}
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', md: 'standard' } }),
+					styles.searchClear
+				)}
+				data-search-mark
+				onmousedown={(event) => event.preventDefault()}
 				onclick={() => {
 					uiStore.clearSearch();
 					searchField?.focus();
 				}}
 				aria-label="Clear search"
 			>
-				<X class={iconSm} aria-hidden="true" />
+				<X class={iconMd} aria-hidden="true" />
 			</button>
 		{:else}
-			<Tooltip content="Search notes, labels and actions">
-				<button
-					type="button"
-					class={styles.paletteHint}
-					onclick={() => (uiStore.paletteOpen = true)}
-					aria-label="Search notes, labels and actions"
-					aria-keyshortcuts={apple ? 'Meta+K' : 'Control+K'}
-				>
-					<kbd class={styles.paletteKbd}>{paletteShortcut}</kbd>
-				</button>
-			</Tooltip>
+			<!-- A press on the magnifier keeps the cursor in the field: losing it would close an empty search. -->
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<span
+				class={styles.searchMark}
+				data-search-mark
+				onmousedown={(event) => {
+					event.preventDefault();
+					searchField?.focus();
+				}}
+			>
+				<Search class={iconMd} aria-hidden="true" />
+			</span>
 		{/if}
 	</div>
 {/snippet}
@@ -408,36 +499,106 @@
 		position: 'relative',
 		zIndex: 20
 	})}
-	onpointerdown={closeNote}
+	onpointerdown={onHeaderPointerDown}
 >
 	{#if selectionStore.active}
 		<!-- The bar works on the picked notes until the selection is let go. -->
 		<SelectionBar />
-	{:else if sideColumn.side}
-		<!-- Beside iPhone Duo's column: sync and settings stand in the column's stack
-		     (portalToColumnActions), and the bar keeps the view name, on the folded
-		     phone, and a search field. The folded phone's field opens the palette,
-		     where a phone searches; the open phone's filters the feed. -->
-		{#if mobile.current}
+	{:else}
+		{#if !sideColumn.side && !mobile.current}
+			<Tooltip content="Toggle sidebar">
+				<button
+					class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
+					title="Toggle sidebar"
+					onclick={() => uiStore.toggleSidebar()}
+					aria-label="Toggle sidebar"
+				>
+					<MenuIcon class={iconMd} aria-hidden="true" />
+				</button>
+			</Tooltip>
+		{:else if sideColumn.side && (mobile.current || uiStore.labelsOpen)}
+			<!-- Beside iPhone Duo's column, folded or on the Labels screen: the view name
+			     heads the bar, ahead of the search field where the view is searchable. -->
 			<span class={styles.columnTitle} data-view-title>{viewTitle}</span>
-			<button
-				type="button"
-				class={styles.columnSearch}
-				onclick={() => (uiStore.paletteOpen = true)}
-				aria-label="Search notes, labels and actions"
-				aria-keyshortcuts={apple ? 'Meta+K' : 'Control+K'}
-			>
-				<Search class={[iconMd, styles.searchIcon]} aria-hidden="true" />
-				<span>Search</span>
-			</button>
-		{:else}
-			{@render searchBox()}
+		{:else if mobile.current && (!composer || composer.overlay)}
+			<!-- A phone view without a composer names the view; views with a composer put the bar here. -->
+			<span class={styles.phoneTitle} data-view-title>{viewTitle}</span>
 		{/if}
-		<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
+
+		<!-- Kept in a single branch across posture and viewport transitions so an open
+		     composer (and any in-flight attachment) never unmounts when folding or resizing. -->
+		{#if composer && !searchMode}
+			<div
+				class={composer.overlay ? noteComposerStyles.dockOverlay : noteComposerStyles.dock}
+				data-composer-dock={composer.overlay ? 'overlay' : 'inline'}
+			>
+				<NoteComposer
+					labels={composer.labels}
+					reminderDay={composer.reminderDay}
+					placeholder={composer.placeholder}
+				/>
+			</div>
+		{/if}
+
+		{#if showSearchBox}
+			{@render searchBox(searchMode)}
+		{/if}
+
+		<!-- Search and its close button take turns in one place, so the field has the note
+		     bar's exact box. Neither has the app's tooltip: the pointer that pressed one
+		     rests on the other, where a tooltip would open unasked and take the next Escape. -->
+		{#if searchMode}
+			<!-- The press keeps focus in the field until the click closes it. -->
+			<button
+				bind:this={closeSearchButton}
+				type="button"
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } }),
+					styles.searchToggle
+				)}
+				onmousedown={(event) => event.preventDefault()}
+				onclick={() => void closeSearch()}
+				aria-label="Close search"
+			>
+				<SquarePen class={iconMd} aria-hidden="true" />
+			</button>
+		{:else if hasInlineComposer}
+			<button
+				bind:this={searchButton}
+				type="button"
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } }),
+					styles.searchToggle
+				)}
+				title="Search notes"
+				onclick={() => void openSearch()}
+				aria-label="Search notes"
+			>
+				<Search class={iconMd} aria-hidden="true" />
+			</button>
+		{/if}
+
+		{#if sideColumn.side}
+			<!-- Beside iPhone Duo's column: sync and settings stand in the column's stack
+			     (portalToColumnActions). -->
+			<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
+				{@render syncButton()}
+				<SettingsMenu
+					phone={mobile.current}
+					placement="left-start"
+					bind:open={settingsOpen}
+					onExport={startBackupExport}
+					onImport={startBackupImport}
+					onTextSettings={openTextSettings}
+					onAppIcon={openAppIcon}
+					importing={importingBackup || workspaceRewrites.importing}
+					importError={backupImportError}
+				/>
+			</div>
+		{:else}
 			{@render syncButton()}
 			<SettingsMenu
 				phone={mobile.current}
-				placement="left-start"
 				bind:open={settingsOpen}
 				onExport={startBackupExport}
 				onImport={startBackupImport}
@@ -446,43 +607,7 @@
 				importing={importingBackup || workspaceRewrites.importing}
 				importError={backupImportError}
 			/>
-		</div>
-	{:else if mobile.current}
-		<!-- A phone has the tab bar for its places, so the bar only names the view. -->
-		<span class={styles.phoneTitle} data-view-title>{viewTitle}</span>
-		{@render syncButton()}
-		<SettingsMenu
-			phone
-			bind:open={settingsOpen}
-			onExport={startBackupExport}
-			onImport={startBackupImport}
-			onTextSettings={openTextSettings}
-			onAppIcon={openAppIcon}
-			importing={importingBackup || workspaceRewrites.importing}
-			importError={backupImportError}
-		/>
-	{:else}
-		<Tooltip content="Toggle sidebar">
-			<button
-				class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-				title="Toggle sidebar"
-				onclick={() => uiStore.toggleSidebar()}
-				aria-label="Toggle sidebar"
-			>
-				<MenuIcon class={iconMd} aria-hidden="true" />
-			</button>
-		</Tooltip>
-		{@render searchBox()}
-		{@render syncButton()}
-		<SettingsMenu
-			bind:open={settingsOpen}
-			onExport={startBackupExport}
-			onImport={startBackupImport}
-			onTextSettings={openTextSettings}
-			onAppIcon={openAppIcon}
-			importing={importingBackup || workspaceRewrites.importing}
-			importError={backupImportError}
-		/>
+		{/if}
 	{/if}
 </header>
 

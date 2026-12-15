@@ -211,4 +211,65 @@ describe('NoteEditorFooter attachment work', () => {
 
 		expect(input?.isConnected).toBe(false);
 	});
+
+	it('portals the Photo quality dialog into [data-app-overlay] (F15) and exposes hasPendingAttachments (F17)', async () => {
+		const overlay = document.createElement('div');
+		overlay.setAttribute('data-app-overlay', '');
+		document.body.append(overlay);
+		const pending = deferred<NoteImage>();
+		conversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
+		try {
+			const { component } = render(NoteEditorFooter);
+			expect(component.hasPendingAttachments()).toBe(false);
+
+			component.handlePickedFiles([new File(['png'], 'shot.png', { type: 'image/png' })]);
+			const dialogTitle = await screen.findByText('Photo quality');
+			expect(overlay.contains(dialogTitle)).toBe(true);
+
+			await chooseCompressed();
+			expect(component.hasPendingAttachments()).toBe(true);
+			pending.resolve(image('done-photo', 'done-hash'));
+			await component.waitForPendingAttachments();
+			expect(component.hasPendingAttachments()).toBe(false);
+		} finally {
+			overlay.remove();
+		}
+	});
+
+	it('does not recreate the preview panel ResizeObserver when panelHeight changes (F17)', async () => {
+		let observerCreations = 0;
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor() {
+					observerCreations += 1;
+				}
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			}
+		);
+		const dialogHost = document.createElement('div');
+		dialogHost.setAttribute('role', 'dialog');
+		Object.defineProperty(dialogHost, 'clientHeight', { value: 600, configurable: true });
+		document.body.append(dialogHost);
+		try {
+			render(NoteEditorFooter, {
+				target: dialogHost,
+				props: { body: 'https://example.com', images: [] }
+			});
+			await fireEvent.click(screen.getByRole('button', { name: 'Show previews' }));
+			const slider = await screen.findByRole('slider', { name: 'Resize preview panel' });
+			const before = observerCreations;
+			expect(before).toBe(1);
+
+			await fireEvent.keyDown(slider, { key: 'ArrowUp' });
+			await fireEvent.keyDown(slider, { key: 'ArrowUp' });
+			await fireEvent.keyDown(slider, { key: 'ArrowDown' });
+			expect(observerCreations).toBe(before);
+		} finally {
+			vi.unstubAllGlobals();
+			dialogHost.remove();
+		}
+	});
 });

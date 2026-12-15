@@ -39,10 +39,33 @@ export interface SavingHost {
 	/** A save went wrong, said where the person sees it; and one went through. */
 	failed(context: string, err: unknown): void;
 	saved(): void;
+	noteSaved?(id: string, ok: boolean): void;
 }
 
 export class NoteSaving {
 	constructor(private readonly host: SavingHost) {}
+
+	// A later write supersedes an earlier failure only for the same note.
+	private writes = new Map<string, Promise<unknown>>();
+
+	private save(pid: string, note: Note) {
+		const write = saveNote(pid, note, noteRecordKeys(note));
+		this.writes.set(note.id, write);
+		const settled = (ok: boolean) => {
+			if (this.writes.get(note.id) !== write) return;
+			this.writes.delete(note.id);
+			if (this.host.pid() === pid) this.host.noteSaved?.(note.id, ok);
+		};
+		void write.then(
+			() => settled(true),
+			() => settled(false)
+		);
+		return write;
+	}
+
+	async waitForNote(id: string): Promise<void> {
+		await this.writes.get(id)?.catch(() => undefined);
+	}
 
 	/**
 	 * Save a note and wait until it is in the database. Fails when it could not be
@@ -54,7 +77,7 @@ export class NoteSaving {
 		this.journal([note]);
 		this.scheduleMirror();
 		try {
-			await saveNote(pid, note, noteRecordKeys(note));
+			await this.save(pid, note);
 			settlePendingNotes({ [note.id]: noteForLocalStorage(note) }, pid);
 			bytesLanded();
 			// The window may show another workspace by now: this one is what was saved.
@@ -69,6 +92,7 @@ export class NoteSaving {
 
 	/** No note save waits to be tried again, and what those waits held is let go. */
 	forgetNotes(): void {
+		this.writes.clear();
 		this.noteRetries.clear();
 		for (const held of this.noteRetryHolds.values()) held.forEach((landed) => landed());
 		this.noteRetryHolds.clear();
@@ -82,14 +106,18 @@ export class NoteSaving {
 	 * where they were, for the person to see, and must not delete them later.
 	 */
 	async saveNoteDeletes(pid: string, deletes: Record<string, number>) {
+		const expected = new Map(
+			this.host
+				.notes()
+				.filter((n) => Object.hasOwn(deletes, n.id))
+				.map((n) => [n.id, n])
+		);
 		if (!isProfileReleased(pid) && !pendingNoteDeletes.add(pid, deletes))
 			console.error('[notes] could not journal unsaved deletes: localStorage write failed');
 		try {
-			return await addTombstones(
-				pid,
-				deletes,
-				Object.keys(deletes).map((id) => recordKey('note-tombstone', id))
-			);
+			// A move to Trash in this window may still be queued for the device.
+			await Promise.all([...expected.keys()].map((id) => this.waitForNote(id)));
+			return await addTombstones(pid, deletes, { expected });
 		} finally {
 			pendingNoteDeletes.settle(pid, deletes);
 		}
@@ -239,7 +267,7 @@ export class NoteSaving {
 				return allLanded();
 			}
 			const pid = this.host.pid();
-			saveNote(pid, note, noteRecordKeys(note))
+			this.save(pid, note)
 				.then(() => {
 					settlePendingNotes({ [id]: noteForLocalStorage(note) }, pid);
 					// A write that failed while this one was under way keeps its own wait.
@@ -312,7 +340,7 @@ export class NoteSaving {
 		const written = new Set(
 			(note.images ?? []).filter((image) => image.dataUrl).map((image) => image.id)
 		);
-		return saveNote(pid, note, noteRecordKeys(note)).then(
+		return this.save(pid, note).then(
 			async () => {
 				// The bytes are in the database, so whoever waits to read them goes on,
 				// whatever has become of the note in this window meanwhile.

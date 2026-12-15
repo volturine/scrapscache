@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { rangePieces, type DrawnBlock } from './rangePieces.js';
+import { mapRowSpan, rangePieces, type DrawnBlock } from './rangePieces.js';
+
+describe('selection after a synced edit', () => {
+	it('keeps both ends on unchanged rows following an insertion', () => {
+		const range = { start: { line: 1, offset: 0 }, end: { line: 2, offset: 3 } };
+		const rows = ['Shopping', 'Milk', 'Tea'];
+		expect(mapRowSpan(range, rows, ['Shopping', 'Monday', 'Milk', 'Tea'])).toEqual({
+			start: { line: 2, offset: 0 },
+			end: { line: 3, offset: 3 }
+		});
+	});
+
+	it('excludes inserted text at both edges of a selection and follows an insertion at a caret', () => {
+		const start = { line: 0, offset: 0 };
+		const end = { line: 0, offset: 4 };
+		expect(mapRowSpan({ start, end }, ['Milk'], ['Oat Milk today'])).toEqual({
+			start: { line: 0, offset: 4 },
+			end: { line: 0, offset: 8 }
+		});
+		const caret = { line: 0, offset: 4 };
+		expect(mapRowSpan({ start, end: start }, ['Milk'], ['Oat Milk'])).toEqual({
+			start: caret,
+			end: caret
+		});
+	});
+
+	it('lands at the new end if the final paragraph disappears', () => {
+		const point = { line: 1, offset: 3 };
+		const end = { line: 0, offset: 4 };
+		expect(mapRowSpan({ start: point, end: point }, ['Milk', 'Tea'], ['Milk'])).toEqual({
+			start: end,
+			end
+		});
+	});
+});
 
 type Point = [line: number, offset: number];
 
@@ -57,6 +91,22 @@ describe('rangePieces around a code block', () => {
 		];
 		expect(pieces(two, both, [1, 1], [5, 1])).toEqual(['1:1-1:2', '3:0-3:0', '5:0-5:1']);
 	});
+
+	it('returns a selection wholly inside one fence row as itself', () => {
+		expect(split([1, 0], [1, 5])).toEqual(['1:0-1:5']);
+		expect(split([1, 3], [1, 5])).toEqual(['1:3-1:5']);
+		expect(split([4, 0], [4, 3])).toEqual(['4:0-4:3']);
+	});
+
+	it('treats a bodyless fence pair as whole only when both fences are covered', () => {
+		const bare = ['above', '```', '```', 'below'];
+		const block: DrawnBlock[] = [{ type: 'code', lineIndex: 1, end: 3 }];
+		expect(pieces(bare, block, [1, 0], [1, 3])).toEqual(['1:0-1:3']);
+		expect(pieces(bare, block, [2, 0], [2, 3])).toEqual(['2:0-2:3']);
+		expect(pieces(bare, block, [0, 2], [1, 2])).toEqual(['0:2-0:5']);
+		expect(pieces(bare, block, [1, 0], [2, 3])).toEqual(['1:0-2:3']);
+		expect(pieces(bare, block, [0, 2], [3, 2])).toEqual(['0:2-3:2']);
+	});
 });
 
 describe('rangePieces around a table', () => {
@@ -66,6 +116,16 @@ describe('rangePieces around a table', () => {
 
 	it('returns a range inside one cell as itself', () => {
 		expect(split([1, 2], [1, 3])).toEqual(['1:2-1:3']);
+	});
+
+	it('preserves empty columns between selected cell values', () => {
+		const rows = ['|a|b|c|d|', '|-|-|-|-|', '|x|||y|'];
+		expect(pieces(rows, [{ type: 'table', lineIndex: 0, end: 3 }], [2, 1], [2, 6])).toEqual([
+			'2:1-2:2',
+			'2:3-2:3',
+			'2:4-2:4',
+			'2:5-2:6'
+		]);
 	});
 
 	it('gives one piece per cell, never the pipes or the delimiter row', () => {

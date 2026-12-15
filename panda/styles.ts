@@ -1,5 +1,5 @@
 /** Central visual contracts. Keep component styling in Panda and compose these classes in Svelte. */
-import { css, cva } from 'styled-system/css';
+import { css, cva, cx } from 'styled-system/css';
 import { center, flex, hstack, vstack } from 'styled-system/patterns';
 
 const truncateText = {
@@ -59,7 +59,7 @@ const fullscreenShell = { inset: 0, zIndex: 80, ...column } as const;
 const flexTruncate = { ...flexFill, ...truncateText } as const;
 const flexTruncateClass = css(flexTruncate);
 /**
- * A menu of choices rendered into the overlay host: the search chips' and the selection
+ * A menu of choices rendered into the overlay host: the search filters' and the selection
  * bar's. A label's name can be longer than a narrow frame is wide, so the menu stops at
  * the frame and the name is cut short.
  */
@@ -129,10 +129,145 @@ export const visuallyHidden = css({ srOnly: true });
 /** One width for the mobile drawer and the safe-area strip that continues it. */
 const DRAWER_WIDTH = '18rem';
 
-/** The closed "Take a note…" bar's height, which is all the room it takes in the feed. */
+/** The closed "Take a note…" bar's height in the top bar: compact on a phone, standard on tablet and desktop. */
+const COMPOSER_BAR_HEIGHT_PHONE = '2.75rem';
 const COMPOSER_BAR_HEIGHT = '3rem';
-/** The feed's first row, which the closed bar takes on a tablet or wider. */
-const COMPOSER_ROW_MD = `calc(${COMPOSER_BAR_HEIGHT} + token(spacing.lg) + token(spacing.sm))`;
+/** The frame the note bar and the search field share in the top row: one turns into the other in place. */
+const TOP_ROW_FIELD = {
+	h: { base: COMPOSER_BAR_HEIGHT_PHONE, md: COMPOSER_BAR_HEIGHT },
+	rounded: 'card',
+	borderWidth: 'hairline',
+	borderColor: 'scrapscache.borderFaint',
+	bg: 'scrapscache.bg'
+} as const;
+/** The closed bar's top edge in the row, where the open sheet starts: the bar is centred in the row. */
+const COMPOSER_TOP_PHONE = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT_PHONE}) / 2)`;
+const COMPOSER_TOP = `calc((var(--app-topbar-height) - ${COMPOSER_BAR_HEIGHT}) / 2)`;
+
+/**
+ * Shared popover panel pieces reused across Settings, card actions, Text settings, and
+ * search Filters so every control row, swatch row, switch and link keeps one look.
+ */
+const ACTION_MENU_BOX = {
+	minW: '13rem',
+	maxW: 'calc(var(--app-frame-width) - 1rem)',
+	maxH: 'var(--available-height)',
+	overflowY: 'auto',
+	overscrollBehavior: 'contain',
+	py: '2xs'
+} as const;
+const MENU_SEPARATOR = {
+	borderTopWidth: 'hairline',
+	borderColor: 'scrapscache.border',
+	my: '2xs'
+} as const;
+const MENU_SECTION_LABEL = {
+	px: 'md',
+	pt: 'sm',
+	pb: '2xs',
+	textStyle: 'overline',
+	...mutedText
+} as const;
+// Touch sizes follow the pointer, not the width: a phone in landscape and a tablet
+// are coarse pointers wider than the sm breakpoint. A touch segment fills a 48 px
+// row by itself, so the rows keep a gap or stacked segments butt into each other.
+const MENU_CONTROL_ROW = {
+	minH: { base: '2.5rem', _touch: '3rem' },
+	gap: 'sm',
+	px: 'md',
+	py: '2xs'
+} as const;
+const MENU_CONTROL_LABEL = { ...flexFill, textStyle: 'body' } as const;
+const MENU_SEGMENT = {
+	gap: '3xs',
+	p: '3xs',
+	rounded: 'control',
+	bg: 'scrapscache.surfaceSubtle',
+	flexShrink: 0
+} as const;
+const MENU_SEGMENT_ITEM = {
+	...clickable,
+	rounded: 'compact',
+	...gridCenter,
+	px: 'sm',
+	py: '2xs',
+	minW: { base: 'auto', _touch: '4rem' },
+	// 44 px targets for touch; a fine pointer hits what it sees.
+	minH: { base: 'auto', _touch: '2.75rem' },
+	textAlign: 'center',
+	textStyle: 'label',
+	...mutedText,
+	outline: 'none',
+	transitionProperty: 'background-color, color, box-shadow',
+	transitionDuration: '120ms',
+	transitionTimingFunction: 'ease',
+	_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
+	_active: { bg: 'scrapscache.interactiveActive' },
+	'&[data-state=checked]': {
+		bg: 'scrapscache.surface',
+		color: 'scrapscache.text',
+		fontWeight: 'strong',
+		boxShadow: 'sm'
+	},
+	// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
+	// segment as well, whose shadow is its own. A radio's focus is always on the
+	// chosen one.
+	'&[data-highlighted], &[data-focus-visible]': {
+		color: 'scrapscache.text',
+		outline: '2px solid token(colors.scrapscache.focus)',
+		outlineOffset: '-2px'
+	},
+	// Settings > App icon greys out the notes while the icon is Automatic.
+	'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
+} as const;
+const MENU_LINK = {
+	textStyle: 'label',
+	color: 'scrapscache.accent',
+	outline: 'none',
+	rounded: 'compact',
+	_hoverable: { textDecoration: 'underline' },
+	'&[data-highlighted]': { textDecoration: 'underline' }
+} as const;
+const COLOR_SWATCH_GROUP = { px: 'md', pt: 'xs', pb: 'xs' } as const;
+const COLOR_SWATCHES = { display: 'flex', flexWrap: 'wrap', gap: 'xs' } as const;
+const COLOR_SWATCH = {
+	...gridCenter,
+	w: '1.5rem',
+	h: '1.5rem',
+	rounded: 'full',
+	borderWidth: 'strong',
+	borderColor: 'scrapscache.borderSubtle',
+	cursor: 'pointer',
+	outline: 'none',
+	'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
+	'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
+} as const;
+const COLOR_SWATCH_CHECK = { ...gridCenter, color: 'scrapscache.text' } as const;
+const SWITCH_CONTROL = {
+	display: 'inline-flex',
+	alignItems: 'center',
+	flexShrink: 0,
+	w: '2.5rem',
+	h: '1.5rem',
+	p: '3xs',
+	rounded: 'pill',
+	bg: 'scrapscache.checklistBorder',
+	transitionProperty: 'background-color',
+	transitionDuration: '150ms',
+	'&[data-state=checked], [data-state=checked] > &': { bg: 'scrapscache.accent' },
+	// app.css takes outlines away, so keyboard focus is a ring drawn as a shadow.
+	'&[data-focus-visible]': { boxShadow: '0 0 0 3px token(colors.scrapscache.focus)' }
+} as const;
+const SWITCH_THUMB = {
+	...square('1.25rem'),
+	rounded: 'pill',
+	bg: 'scrapscache.knob',
+	boxShadow: 'sm',
+	transitionProperty: 'transform',
+	transitionDuration: '150ms',
+	'&[data-state=checked], [data-state=checked] > * > &': { transform: 'translateX(1rem)' },
+	_motionReduce: { transition: 'none' }
+} as const;
 
 export const appLayout = {
 	shell: css({
@@ -204,8 +339,8 @@ export const appLayout = {
 		minH: 0,
 		overflowY: 'auto',
 		overflowX: 'hidden',
-		// The feed's own layers (the pinned composer over the cards) stay inside it, so
-		// nothing in it can paint over the bar's menus or the note editor above.
+		// The feed's own layers stay inside it, so nothing in it can paint over the
+		// top bar's open composer, menus or the note editor above.
 		isolation: 'isolate',
 		px: 'lg',
 		// An overlaid software keyboard (.app-float ends at --app-keyboard-bottom) must not
@@ -217,28 +352,7 @@ export const appLayout = {
 		// Reminders on an open iPhone Duo or a small tablet size their calendar by the
 		// feed. Only then is the feed a size container: that also makes it the
 		// containing block of anything fixed inside it.
-		'&:has(> :not([hidden]) > [data-reminders-view])': { mdToLg: { containerType: 'size' } },
-		// With the composer, the view starts under the closed bar's row and the dock
-		// spans that row and the view's. An open sheet then lies over the view without
-		// moving it, yet still counts toward the feed's height: a sheet that runs past
-		// the last card can be scrolled clear of an overlaid keyboard, and the dock
-		// pinned on a phone is carried above the keyboard at the end of the scroll.
-		'&:has(> [data-composer-dock])': {
-			display: 'grid',
-			gridTemplateColumns: 'minmax(0, 1fr)',
-			gridTemplateRows: {
-				base: `calc(${COMPOSER_BAR_HEIGHT} + token(spacing.sm) * 2) auto`,
-				md: `${COMPOSER_ROW_MD} auto`
-			},
-			// For a view that fits itself to the feed under that row (the Reminders calendar).
-			md: { '--composer-row': COMPOSER_ROW_MD },
-			alignContent: 'start',
-			// A sheet that outgrows a short feed brings the scrollbar with it; its room is
-			// kept from the start, so the cards do not narrow and reflow when it appears.
-			scrollbarGutter: 'stable',
-			'& > *': { gridColumn: 1, gridRow: 2 },
-			'& > [data-composer-dock]': { gridRow: '1 / 3' }
-		}
+		'&:has(> :not([hidden]) > [data-reminders-view])': { mdToLg: { containerType: 'size' } }
 	})
 };
 
@@ -854,54 +968,68 @@ export const tooltip = css({
 	transition: 'opacity 150ms ease'
 });
 
-/** The chips under the search field, the count beside them, and the mark on matched text. */
+/** The filter buttons in the search field, their menus, and the mark on matched text. */
 export const searchStyles = {
-	bar: css({ display: 'flex', alignItems: 'center', gap: 'md', mb: 'lg', px: 'sm', minW: 0 }),
-	// On a phone the chips scroll sideways rather than wrap under the count.
-	chips: css({
-		display: 'flex',
-		alignItems: 'center',
-		gap: 'xs',
-		flex: '1',
-		minW: 0,
-		overflowX: 'auto',
-		py: '2xs'
-	}),
-	chip: css({
-		...rowCenter,
-		gap: '2xs',
+	triggers: hstack({ gap: '3xs', flexShrink: 0 }),
+	trigger: css({
 		flexShrink: 0,
-		h: '2rem',
-		px: 'md',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.text',
-		textStyle: 'label',
-		whiteSpace: 'nowrap',
-		cursor: 'pointer',
-		transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
-		_hoverable: { bg: 'scrapscache.interactiveHover' },
-		_touch: { h: '2.75rem' },
 		'&[data-set]': {
-			bg: 'scrapscache.accentSubtle',
-			borderColor: 'scrapscache.accent',
-			color: 'scrapscache.accent'
+			color: 'scrapscache.accent',
+			_hoverable: { color: 'scrapscache.accent' }
 		}
 	}),
-	chipGlyph: css({ ...iconXs, color: 'inherit' }),
-	count: css({ textStyle: 'caption', ...mutedText, whiteSpace: 'nowrap', flexShrink: 0 }),
+	separator: css(MENU_SEPARATOR),
 	menu: choiceMenu,
-	item: css({ gap: 'sm' }),
-	swatch: css({
-		w: '1rem',
-		h: '1rem',
-		rounded: 'full',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.borderSubtle',
-		flexShrink: 0
+	panel: css(ACTION_MENU_BOX),
+	item: css({
+		gap: 'sm',
+		'&[data-highlighted]': {
+			bg: 'scrapscache.interactiveHover'
+		}
 	}),
+	heading: css({
+		display: 'flex',
+		alignItems: 'baseline',
+		justifyContent: 'space-between',
+		pr: 'md'
+	}),
+	sectionLabel: css(MENU_SECTION_LABEL),
+	clear: css({ ...MENU_LINK, ...clickable }),
+	colorGroup: css({ ...COLOR_SWATCH_GROUP, pt: '3xs' }),
+	/** Below md the twelve colours stand as two even rows of six across the panel, not eleven and one. */
+	swatches: css({
+		...COLOR_SWATCHES,
+		display: { base: 'grid', md: 'flex' },
+		gridTemplateColumns: 'repeat(6, 1.5rem)',
+		justifyContent: { base: 'space-between', md: 'flex-start' }
+	}),
+	swatch: css(COLOR_SWATCH),
+	swatchCheck: css(COLOR_SWATCH_CHECK),
+	/**
+	 * A row whose choices do not fit beside its name (folded iPhone Duo, large text) puts
+	 * them on a line of their own, across the panel. On a shared line the name takes the
+	 * free space (its grow factor dwarfs the choices'), so the choices keep their own width.
+	 */
+	controlRow: hstack({ ...MENU_CONTROL_ROW, flexWrap: 'wrap' }),
+	controlLabel: css({ flex: '999 0 auto', textStyle: 'body' }),
+	segment: hstack({ ...MENU_SEGMENT, flex: '1 0 auto', flexWrap: 'wrap', maxW: 'full' }),
+	segmentItem: css({ ...MENU_SEGMENT_ITEM, flex: '1 0 auto' }),
+	switchRow: hstack({
+		...MENU_CONTROL_ROW,
+		w: 'full',
+		textAlign: 'left',
+		...clickable,
+		outline: 'none',
+		transitionProperty: 'background-color',
+		transitionDuration: '120ms',
+		transitionTimingFunction: 'ease',
+		_hoverable: { bg: 'scrapscache.interactiveHover' },
+		// Where the arrow keys are, as on any menu row; the switch keeps its ring for a real switch.
+		'&[data-highlighted]': { bg: 'scrapscache.interactiveHover' },
+		_active: { bg: 'scrapscache.interactiveActive' }
+	}),
+	switchControl: css(SWITCH_CONTROL),
+	switchThumb: css(SWITCH_THUMB),
 	/** Why a card matched: the query's text, in the find bar's match colour. */
 	mark: css({ bg: 'scrapscache.warningSubtle', color: 'inherit', rounded: 'compact' })
 };
@@ -2190,64 +2318,16 @@ export const settingsMenuStyles = {
 		pt: '2xs',
 		pb: 'xs'
 	}),
-	sectionLabel: css({ px: 'md', pt: 'sm', pb: '2xs', textStyle: 'overline', ...mutedText }),
+	sectionLabel: css(MENU_SECTION_LABEL),
 	section: css({
 		'& + &': { borderTopWidth: 'hairline', borderColor: 'scrapscache.border', mt: 'xs' }
 	}),
-	// Touch sizes follow the pointer, not the width: a phone in landscape and a tablet
-	// are coarse pointers wider than the sm breakpoint. A touch segment fills a 48 px
-	// row by itself, so the rows keep a gap or stacked segments butt into each other.
-	controlRow: hstack({
-		minH: { base: '2.5rem', _touch: '3rem' },
-		gap: 'sm',
-		px: 'md',
-		py: '2xs'
-	}),
+	controlRow: hstack(MENU_CONTROL_ROW),
 	/** A one-line action row: the menu item's height for a mouse, a 48 px row for touch. */
 	row: css({ minH: { base: '2rem', _touch: '3rem' } }),
-	controlLabel: css({ ...flexFill, textStyle: 'body' }),
-	segment: hstack({
-		gap: '3xs',
-		p: '3xs',
-		rounded: 'control',
-		bg: 'scrapscache.surfaceSubtle',
-		flexShrink: 0
-	}),
-	segmentItem: css({
-		...clickable,
-		rounded: 'compact',
-		...gridCenter,
-		px: 'sm',
-		py: '2xs',
-		minW: { base: 'auto', _touch: '4rem' },
-		// 44 px targets for touch; a fine pointer hits what it sees.
-		minH: { base: 'auto', _touch: '2.75rem' },
-		textAlign: 'center',
-		textStyle: 'label',
-		...mutedText,
-		outline: 'none',
-		transitionProperty: 'background-color, color, box-shadow',
-		transitionDuration: '120ms',
-		transitionTimingFunction: 'ease',
-		_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
-		_active: { bg: 'scrapscache.interactiveActive' },
-		'&[data-state=checked]': {
-			bg: 'scrapscache.surface',
-			color: 'scrapscache.text',
-			fontWeight: 'strong',
-			boxShadow: 'sm'
-		},
-		// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
-		// segment as well, whose shadow is its own. A radio's focus is always on the
-		// chosen one.
-		'&[data-highlighted], &[data-focus-visible]': {
-			color: 'scrapscache.text',
-			outline: '2px solid token(colors.scrapscache.focus)',
-			outlineOffset: '-2px'
-		},
-		// Settings > App icon greys out the notes while the icon is Automatic.
-		'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
-	}),
+	controlLabel: css(MENU_CONTROL_LABEL),
+	segment: hstack(MENU_SEGMENT),
+	segmentItem: css(MENU_SEGMENT_ITEM),
 	/** A row with a sentence under its label; the menu item recipe's fixed height gives way. */
 	deviceRow: css({
 		h: 'auto',
@@ -2269,14 +2349,7 @@ export const settingsMenuStyles = {
 	status: css({ textStyle: 'caption', ...mutedText }),
 	statusWarning: css({ textStyle: 'caption', color: 'scrapscache.warning' }),
 	links: hstack({ px: 'md', py: { base: 'sm', _touch: 'md' }, gap: 'md', flexWrap: 'wrap' }),
-	link: css({
-		textStyle: 'label',
-		color: 'scrapscache.accent',
-		outline: 'none',
-		rounded: 'compact',
-		_hoverable: { textDecoration: 'underline' },
-		'&[data-highlighted]': { textDecoration: 'underline' }
-	}),
+	link: css(MENU_LINK),
 	alert: css({ px: 'md', pb: 'sm', textStyle: 'label', color: 'scrapscache.danger' }),
 	/** The iPhone app's server field under its row, indented to the row's text. */
 	serverForm: hstack({ pl: 'calc(token(spacing.md) + 1.5rem)', pr: 'md', pb: 'sm', gap: 'sm' }),
@@ -2361,6 +2434,59 @@ export const textSettingsStyles = {
 	caption: css({ mt: 'sm', textStyle: 'caption' }),
 	/** The code sample's block keeps the markdown styles' own margins out of the card. */
 	sampleCode: css({ '& .markdown-code-block': { m: 0 } }),
+	sampleMarkdown: css({ ...column, gap: '2xs', textStyle: 'body' }),
+	swatchRow: css({ flexWrap: 'nowrap', py: '2xs' }),
+	swatches: hstack({ gap: { base: '3xs', sm: '2xs' }, flexShrink: 0 }),
+	swatchItem: css({
+		w: { base: '2rem', sm: '2.25rem' },
+		h: '2.75rem',
+		...gridCenter,
+		...clickable,
+		rounded: 'pill',
+		outline: 'none',
+		transition: 'background-color 120ms ease',
+		_motionReduce: { transition: 'none' },
+		_hoverable: {
+			bg: 'scrapscache.interactiveHover',
+			'& > [data-swatch]': { transform: 'scale(1.08)' }
+		},
+		_active: {
+			bg: 'scrapscache.interactiveActive',
+			'& > [data-swatch]': { transform: 'scale(0.92)' }
+		}
+	}),
+	swatch: css({
+		...square('1.375rem'),
+		rounded: 'pill',
+		position: 'relative',
+		overflow: 'hidden',
+		transition: 'transform 120ms ease, box-shadow 120ms ease',
+		_motionReduce: { transition: 'none' },
+		'[data-state=checked] > &': {
+			boxShadow:
+				'0 0 0 2px token(colors.scrapscache.surface), 0 0 0 4px token(colors.scrapscache.text)'
+		}
+	}),
+	swatchColor: {
+		none: css({
+			borderWidth: 'control',
+			borderColor: 'scrapscache.textMuted',
+			_after: {
+				content: '""',
+				position: 'absolute',
+				top: '50%',
+				left: '50%',
+				w: '100%',
+				h: '1.5px',
+				bg: 'scrapscache.textMuted',
+				transform: 'translate(-50%, -50%) rotate(-45deg)'
+			}
+		}),
+		amber: css({ bg: 'scrapscache.warning' }),
+		blue: css({ bg: 'scrapscache.accent' }),
+		green: css({ bg: 'scrapscache.success' }),
+		rose: css({ bg: 'scrapscache.overdue' })
+	},
 	rowIcon: css({ ...iconSm, flexShrink: 0 }),
 	value: css({ flexShrink: 0, textStyle: 'caption', fontVariantNumeric: 'tabular-nums' }),
 	slider: hstack({ gap: 'sm', px: 'md', pb: 'md' }),
@@ -2399,30 +2525,8 @@ export const textSettingsStyles = {
 		}
 	}),
 	switchRoot: css({ w: 'full', ...clickable }),
-	switchControl: css({
-		display: 'inline-flex',
-		alignItems: 'center',
-		w: '2.5rem',
-		h: '1.5rem',
-		p: '3xs',
-		rounded: 'pill',
-		bg: 'scrapscache.checklistBorder',
-		transitionProperty: 'background-color',
-		transitionDuration: '150ms',
-		'&[data-state=checked]': { bg: 'scrapscache.accent' },
-		// app.css takes outlines away, so keyboard focus is a ring drawn as a shadow.
-		'&[data-focus-visible]': { boxShadow: '0 0 0 3px token(colors.scrapscache.focus)' }
-	}),
-	switchThumb: css({
-		...square('1.25rem'),
-		rounded: 'pill',
-		bg: 'scrapscache.knob',
-		boxShadow: 'sm',
-		transitionProperty: 'transform',
-		transitionDuration: '150ms',
-		'&[data-state=checked]': { transform: 'translateX(1rem)' },
-		_motionReduce: { transition: 'none' }
-	})
+	switchControl: css(SWITCH_CONTROL),
+	switchThumb: css(SWITCH_THUMB)
 };
 
 /**
@@ -2482,9 +2586,10 @@ export const colorPaletteStyles = {
 		borderWidth: 'strong',
 		borderColor: 'scrapscache.borderSubtle',
 		transition: 'transform 150ms ease',
-		...clickable,
+		...interactive,
 		_motionReduce: { transition: 'none' },
-		sm: { _hoverable: { transform: 'scale(1.1)' } }
+		sm: { _hoverable: { transform: 'scale(1.1)' } },
+		_active: { transform: 'scale(0.95)' }
 	}),
 	checkmark: center({ h: 'full', w: 'full', fontSize: 'body', ...mutedText })
 };
@@ -2883,6 +2988,18 @@ export const noteActionsStyles = {
 	}),
 	/** The trigger's box and its inset, so a title or reminder in the top row never runs under it. */
 	topRoom: css({ pr: 'calc(2rem + 2 * token(spacing.xs))' }),
+	/** Float the button's corner box out of a top-row paragraph so only the line beside "…" yields. */
+	topRoomParagraph: css({
+		display: 'flow-root',
+		_before: {
+			content: '""',
+			float: 'right',
+			w: '2rem',
+			h: '1.5em'
+		}
+	}),
+	/** Same clearance for a top-row surface block (code or table) whose own border would sit under "…". */
+	topRoomBlock: css({ mr: 'calc(2rem + 2 * token(spacing.xs))' }),
 	/** The positioner's frame: the app, with hits passing through to it (see the markup). */
 	portal: css({ position: 'absolute', inset: 0, zIndex: 30 }),
 	positioner: css({ zIndex: 30, pointerEvents: 'auto' }),
@@ -2890,33 +3007,15 @@ export const noteActionsStyles = {
 	// long board's Move to list must scroll within it rather than run off the screen.
 	// Its row of swatches is wider than a narrow frame (a small phone, iPhone Duo
 	// folded beside its column): the menu stops at the frame and the row wraps.
-	menu: css({
-		minW: '13rem',
-		maxW: 'calc(var(--app-frame-width) - 1rem)',
-		maxH: 'var(--available-height)',
-		overflowY: 'auto',
-		overscrollBehavior: 'contain',
-		py: '2xs'
-	}),
+	menu: css(ACTION_MENU_BOX),
 	item: css({ gap: 'sm' }),
 	danger: css({ color: 'scrapscache.danger', _hoverable: { bg: 'scrapscache.dangerSubtle' } }),
-	separator: css({ borderTopWidth: 'hairline', borderColor: 'scrapscache.border', my: '2xs' }),
-	colorGroup: css({ px: 'md', py: 'xs' }),
+	separator: css(MENU_SEPARATOR),
+	colorGroup: css(COLOR_SWATCH_GROUP),
 	colorLabel: css({ textStyle: 'overline', ...mutedText, mb: '2xs' }),
-	swatches: css({ display: 'flex', flexWrap: 'wrap', gap: 'xs' }),
-	swatch: css({
-		...gridCenter,
-		w: '1.5rem',
-		h: '1.5rem',
-		rounded: 'full',
-		borderWidth: 'strong',
-		borderColor: 'scrapscache.borderSubtle',
-		cursor: 'pointer',
-		outline: 'none',
-		'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
-		'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
-	}),
-	swatchCheck: css({ ...gridCenter, color: 'scrapscache.text' })
+	swatches: css(COLOR_SWATCHES),
+	swatch: css(COLOR_SWATCH),
+	swatchCheck: css(COLOR_SWATCH_CHECK)
 };
 
 /**
@@ -2961,12 +3060,17 @@ export const noteSelectStyles = {
 		cursor: 'pointer',
 		outline: 'none',
 		opacity: 0,
+		pointerEvents: 'none',
 		transition: 'opacity 120ms ease, background-color 120ms ease, border-color 120ms ease',
 		// Hidden at rest, hover included: a selection starts from the card's "…" menu,
 		// and the check then shows on every card until the selection is let go.
-		_focusVisible: { opacity: 1, boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' },
+		_focusVisible: {
+			opacity: 1,
+			pointerEvents: 'auto',
+			boxShadow: '0 0 0 2px token(colors.scrapscache.focus)'
+		},
 		_touch: { w: '1.75rem', h: '1.75rem', top: '-0.75rem', left: '-0.75rem' },
-		'&[aria-checked="true"], &[data-selecting]': { opacity: 1 },
+		'&[aria-checked="true"], &[data-selecting]': { opacity: 1, pointerEvents: 'auto' },
 		'&[aria-checked="true"]': { bg: 'scrapscache.accent', borderColor: 'scrapscache.accent' }
 	}),
 	selected: css({
@@ -3006,7 +3110,7 @@ export const cardOpenControl = css({
 });
 
 const attachmentPreviewPanel = {
-	zIndex: 10,
+	zIndex: 12,
 	...column,
 	minH: '6rem',
 	maxH: '20rem',
@@ -3018,10 +3122,27 @@ const attachmentPreviewPanel = {
 	boxShadow: 'previewCard'
 } as const;
 
+const editorFrameNarrow = '@container editor-frame (max-width: 767px)';
+const editorFrameShort = '@container editor-frame (max-height: 360px)';
+const editorFrameShortWide = '@container editor-frame (min-width: 768px) and (max-height: 360px)';
+const compactTouchKeyboard = <T extends Record<string, unknown>>(styles: T) => ({
+	[editorFrameNarrow]: { 'html.keyboard-open &': styles },
+	[editorFrameShort]: { 'html.keyboard-open &': styles }
+});
+
 export const noteEditorStyles = {
 	// Covers the whole app frame, top bar and sidebar included (see .app-canvas in
 	// app.css), and dims it, since nothing behind an open note responds.
-	overlay: css({ position: 'fixed', inset: 0, zIndex: 50, bg: 'scrapscache.backdropSoft' }),
+	overlay: css({
+		position: 'fixed',
+		inset: 0,
+		zIndex: 50,
+		bg: 'scrapscache.backdropSoft',
+		containerType: 'size',
+		containerName: 'editor-frame',
+		animation: 'fadeIn 180ms ease-out',
+		_motionReduce: { animation: 'none' }
+	}),
 	// The header's last place: the done check while the keyboard is up, the expand toggle otherwise.
 	whileTyping: css({ display: 'none', 'html.keyboard-open &': { display: 'inline-flex' } }),
 	unlessTyping: css({ 'html.keyboard-open &': { display: 'none' } }),
@@ -3048,7 +3169,17 @@ export const noteEditorStyles = {
 					// bottom, --app-sheet-pad-bottom), and the search bar can't be used anyway.
 					'html.keyboard-open &': { pt: 'sm' },
 					pb: 'var(--app-sheet-pad-bottom)',
-					'@media (min-width: 768px) and (max-height: 45rem)': { pb: 'sm' }
+					'@media (min-width: 768px) and (max-height: 45rem)': { pb: 'sm' },
+					// Narrow touch frames (≤767 px) fill the frame while typing; wider
+					// short frames (tablets in landscape) stay centred and card-wide.
+					_touch: {
+						[editorFrameNarrow]: {
+							'html.keyboard-open &': { px: 0, pt: 0, pb: 0 }
+						},
+						[editorFrameShortWide]: {
+							'html.keyboard-open &': { pt: '2xs', pb: 0, alignItems: 'flex-start' }
+						}
+					}
 				}
 			}
 		},
@@ -3066,7 +3197,20 @@ export const noteEditorStyles = {
 					'@media (min-width: 768px) and (min-height: 45.0625rem)': { h: 'max(72%, 32rem)' },
 					maxW: '2xl',
 					rounded: 'sheet',
-					boxShadow: 'noteSheet'
+					boxShadow: 'noteSheet',
+					_touch: {
+						[editorFrameNarrow]: {
+							'html.keyboard-open &': {
+								h: 'full',
+								maxW: 'none',
+								rounded: 0,
+								boxShadow: 'none'
+							}
+						},
+						[editorFrameShortWide]: {
+							'html.keyboard-open &': { h: 'full', roundedBottom: 0 }
+						}
+					}
 				}
 			}
 		},
@@ -3079,15 +3223,30 @@ export const noteEditorStyles = {
 		overflow: 'visible',
 		rounded: 'inherit',
 		// The sheet receives initial focus without outlining the entire surface.
-		outline: 'none'
+		outline: 'none',
+		animation: 'swapIn 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+		_motionReduce: { animation: 'none' }
 	}),
 	header: hstack({
+		position: 'relative',
+		zIndex: 13,
 		flexShrink: 0,
 		gap: 'sm',
 		borderBottomWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
 		px: 'sm',
-		py: 'sm'
+		py: 'sm',
+		_touch: {
+			// Cap horizontal touchHit expansion to half the 4px gap between sibling buttons
+			// so neighbouring controls never overlap; vertical hit area stays 44px.
+			'& .scrapscache-icon-btn::before': {
+				insetInline: 'max(-2px, min(0px, calc((100% - 44px) / 2)))'
+			},
+			...compactTouchKeyboard({
+				py: '3xs',
+				'& .scrapscache-icon-btn': { h: '1.75rem' }
+			})
+		}
 	}),
 	/** Base of every editor footer variant; justify/gap stay with the hstack call. */
 	footer: css({
@@ -3095,7 +3254,35 @@ export const noteEditorStyles = {
 		px: { base: 'xs', sm: 'md' },
 		py: 'sm',
 		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.borderFaint'
+		borderColor: 'scrapscache.borderFaint',
+		_touch: {
+			// Cap horizontal touchHit expansion to half the 6px gap so adjacent actions
+			// (such as Archive and Delete) never overlap; vertical hit area stays 44px.
+			'& .scrapscache-icon-btn::before': {
+				insetInline: 'max(-3px, min(0px, calc((100% - 44px) / 2)))'
+			},
+			...compactTouchKeyboard({
+				py: '3xs',
+				'& .scrapscache-icon-btn': { h: '1.75rem' }
+			}),
+			// When the visible frame above the keyboard is very short (e.g. phone landscape),
+			// hide the footer while typing so the text gets the room; header ✓ stays visible.
+			'@container editor-frame (max-height: 260px)': {
+				'html.keyboard-open &': { display: 'none' }
+			}
+		}
+	}),
+	attachError: css({
+		...rowCenter,
+		justifyContent: 'space-between',
+		gap: 'xs',
+		px: 'md',
+		pb: '2xs',
+		color: 'scrapscache.overdue'
+	}),
+	attachErrorText: css({
+		...flexFill,
+		textStyle: 'label'
 	}),
 	// Holds the preview card and its toggle. Collapsed it has no height, so the
 	// toggle sits on the footer hairline; expanded it sits at height 0 so the
@@ -3104,7 +3291,16 @@ export const noteEditorStyles = {
 	shareMenuPositioner: css({ zIndex: 30 }),
 	// The panel takes focus on open without outlining the entire surface.
 	shareMenu: css({ minW: '11rem', overflow: 'hidden', py: '2xs', outline: 'none' }),
-	previewDock: css({ position: 'relative', flexShrink: 0, h: 0 }),
+	previewDock: css({
+		position: 'relative',
+		flexShrink: 0,
+		h: 0,
+		_touch: {
+			'@container editor-frame (max-height: 260px)': {
+				'html.keyboard-open &': { display: 'none' }
+			}
+		}
+	}),
 	previewDockFill: css({ position: 'relative', ...column, ...flexPane }),
 	// A card rising out of the footer: open at the bottom so it reads as one
 	// piece with the footer line, with room at the top for the toggle.
@@ -3112,10 +3308,18 @@ export const noteEditorStyles = {
 	// reflowing the note editor.
 	previewPanel: css({
 		...attachmentPreviewPanel,
+		minH: 0,
+		maxH: 'min(20rem, calc(100cqh - 8rem))',
 		position: 'absolute',
 		bottom: 0,
 		left: 'sm',
 		right: 'sm'
+	}),
+	previewPanelBody: css({
+		...column,
+		...flexPane,
+		overflowY: 'auto',
+		overscrollBehavior: 'contain'
 	}),
 	// The composer grows around previews; an overlay would cover its title and body.
 	previewDockInline: css({ position: 'relative', flexShrink: 0, mt: 'sm' }),
@@ -3144,6 +3348,7 @@ export const noteEditorStyles = {
 	// Straddles the footer hairline so it reads as part of the line. The note
 	// surface color comes from noteSurface() on the element; keep bg unset here.
 	previewToggle: css({
+		position: 'relative',
 		...flexCenter,
 		gap: '3xs',
 		h: '1.5rem',
@@ -3154,6 +3359,18 @@ export const noteEditorStyles = {
 		color: 'scrapscache.textMuted',
 		userSelect: 'none',
 		...interactive,
+		// Expand upward more than downward on touch to reach a 44px target without
+		// encroaching on the footer buttons below the hairline.
+		_touch: {
+			_before: {
+				content: '""',
+				position: 'absolute',
+				top: '-14px',
+				bottom: '-6px',
+				left: 'min(0px, calc((100% - 44px) / 2))',
+				right: 'min(0px, calc((100% - 44px) / 2))'
+			}
+		},
 		// Tint via background-image so the opaque noteSurface background-color
 		// stays underneath; a bg on hover would swap it for translucent white
 		// and let the footer hairline show through the pill.
@@ -3183,12 +3400,35 @@ export const noteEditorStyles = {
 		overscrollBehavior: 'contain',
 		px: '2xl',
 		pt: 'lg',
-		pb: 'md'
+		pb: 'md',
+		// Expanded full-page notes centre a comfortable reading column on wide viewports
+		// while header and footer stay full width; phones stay unchanged at 2xl padding.
+		'html.editor-expanded &': {
+			px: 'max(token(spacing.2xl), calc((100% - 46rem) / 2))'
+		},
+		_touch: {
+			...compactTouchKeyboard({ pt: 'sm' }),
+			// Keep the text's left edge steady when the 8px side gutters drop on narrow phones.
+			'@container editor-frame (max-width: 639px)': {
+				'html.keyboard-open:not(.editor-expanded) &': { px: '3xl' }
+			}
+		}
 	}),
 	scrollerPreview: css({ pb: '5rem' }),
-	// Text rows end clear of the history rail, so a tap near a line's end reaches the text
-	// rather than the rail (touch browsers snap taps to nearby buttons).
-	scrollerWithHistory: css({ pr: '2.25rem', _touch: { pr: '3.75rem' } }),
+	// Reserve room for the history rail only when the rail is actually rendered.
+	scrollerWithHistory: css({
+		'[role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			pr: '2.25rem',
+			_touch: { pr: '2.75rem' }
+		},
+		'html.keyboard-open [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			_touch: { pr: '2.75rem' }
+		},
+		'html.editor-expanded [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+			pr: 'max(2.25rem, calc((100% - 46rem) / 2))',
+			_touch: { pr: 'max(2.75rem, calc((100% - 46rem) / 2))' }
+		}
+	}),
 	historyPreviewTitle: css({
 		mb: 'md',
 		w: 'full',
@@ -3207,11 +3447,16 @@ export const noteEditorStyles = {
 	scrollerFill: css({ flex: 'initial' }),
 	title: css({
 		...growingTitleField,
-		mb: 'md',
+		px: 0,
+		py: 0,
+		mb: 'sm',
 		textStyle: 'editorTitle',
 		fontSize: openNoteTitleSize,
 		_placeholder: mutedText,
-		transition: 'none'
+		transition: 'none',
+		_touch: {
+			...compactTouchKeyboard({ mb: 'xs' })
+		}
 	}),
 	subDialogBackdrop: css({ bg: 'scrapscache.backdropSoft', backdropFilter: 'none', zIndex: 60 }),
 	/**
@@ -3240,7 +3485,10 @@ export const noteEditorStyles = {
 		mb: 'sm',
 		textStyle: 'caption',
 		...mutedText,
-		...truncateText
+		...truncateText,
+		_touch: {
+			...compactTouchKeyboard({ display: 'none' })
+		}
 	})
 };
 
@@ -3419,7 +3667,7 @@ export const historyStyles = {
 		bottom: '4.5rem',
 		right: '2xs',
 		_touch: { right: 0 },
-		zIndex: 5,
+		zIndex: 11,
 		display: 'flex',
 		alignItems: 'center',
 		pointerEvents: 'none'
@@ -3692,7 +3940,7 @@ export const historyStyles = {
 export const topbarStyles = {
 	/** The phone bar's view name; the buttons after it keep to the right. */
 	phoneTitle: css({ ...flexFill, px: 'xs', textStyle: 'heading', ...truncateText }),
-	/** iPhone Duo's phone bar: the view name sits between the controls and the search field. */
+	/** Beside iPhone Duo's column: the view name heads the bar, ahead of the search field when one is shown. */
 	columnTitle: css({ flexShrink: 0, maxW: '40%', px: 'xs', textStyle: 'heading', ...truncateText }),
 	/** Sync and settings beside iPhone Duo's column: each a glass circle in the column's stack. */
 	/**
@@ -3700,50 +3948,41 @@ export const topbarStyles = {
 	 * stack (portalToColumnActions) and the holder stays, empty, where it was rendered.
 	 */
 	columnActions: css({ display: 'contents' }),
-	/** The search field on iPhone Duo's phone bar: it opens the palette, where a phone searches. */
-	columnSearch: css({
-		display: 'flex',
-		alignItems: 'center',
-		gap: 'xs',
-		h: '2.5rem',
+	/** The search field wears the note bar's frame and its order: words from the left edge, icon at the end. */
+	searchBox: hstack({
 		minW: 0,
 		flex: '1',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		px: 'sm',
-		textStyle: 'body',
-		...mutedText,
-		...clickable,
-		textAlign: 'left',
-		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
+		pl: { base: 'md', sm: 'lg' },
+		pr: 'xs',
+		gap: '3xs',
+		...TOP_ROW_FIELD
 	}),
-	searchInput: css({ h: 'full', flex: '1', appearance: 'none', _placeholder: mutedText }),
-	searchIcon: css(mutedText),
-	syncIcon: css({ display: 'block' }),
-	/** The palette's shortcut at the end of the empty search field. */
-	paletteHint: css({
+	searchInput: css({
+		h: 'full',
+		flex: '1',
+		minW: 0,
+		px: '0',
+		appearance: 'none',
+		textStyle: 'subtitle',
+		_placeholder: mutedText
+	}),
+	/** The magnifier's box: the size of the note bar's buttons, so it stands where the last one does. */
+	searchMark: center({
 		flexShrink: 0,
-		display: 'inline-flex',
-		alignItems: 'center',
-		rounded: 'compact',
-		cursor: 'pointer',
-		outline: 'none',
-		_focusVisible: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
+		w: { base: '2rem', md: '2.5rem' },
+		h: { base: '2rem', md: '2.5rem' },
+		...mutedText
 	}),
-	paletteKbd: css({
-		px: 'xs',
-		py: '3xs',
-		rounded: 'compact',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surfaceSubtle',
-		fontFamily: 'inherit',
-		textStyle: 'micro',
-		color: 'scrapscache.textMuted',
-		whiteSpace: 'nowrap'
-	})
+	/** Clear search replaces the magnifier in the plain field without shifting neighbours. */
+	searchClear: css({ flexShrink: 0 }),
+	/** Search box in search mode: takes the note bar's box in the top row. */
+	searchBoxCompact: css({ maxW: '40rem', ml: 'auto' }),
+	/**
+	 * Search and its close button stand right after the bar, within reach of it: the bar
+	 * and the button are centred as one group, the button taking the free space on its far side.
+	 */
+	searchToggle: css({ mr: 'auto' }),
+	syncIcon: css({ display: 'block' })
 };
 
 /** The phone's bottom tab bar: four places, the current one lit. */
@@ -3892,388 +4131,474 @@ export const topbarSyncTone = {
 	danger: css({ color: 'scrapscache.danger' })
 } as const;
 
-export const markdownStyles = css({
-	w: 'full',
-	maxW: 'full',
-	overflowWrap: 'break-word',
-	wordBreak: 'break-word',
-	color: 'scrapscache.text',
-	// A checked task line dims its text and every token in it by pointing the colours
-	// they use at the muted one. Opacity would also wash out a selection across it.
-	'&[data-checked], & [data-checked]': {
-		color: 'scrapscache.textMuted',
-		'--colors-scrapscache-text': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-accent': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-danger': 'token(colors.scrapscache.textMuted)',
-		'--colors-scrapscache-success': 'token(colors.scrapscache.textMuted)'
-	},
-	// The warning colour also paints the find bar's current match on that line, so the
-	// tokens drawn with it are dimmed one by one rather than through the token.
-	'& [data-checked] :is(.markdown-token-code, .markdown-token-marker-code, .markdown-token-marker-heading), &.markdown-raw [data-checked] :is(.markdown-token-code, .markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-		{ color: 'scrapscache.textMuted' },
-	'& h1, & h2, & h3, & h4, & h5, & h6': {
-		fontWeight: 'strong',
-		lineHeight: 'tight',
-		color: 'scrapscache.text'
-	},
-	'& h1': { fontSize: '1.35em', mt: 'md', mb: 'xs' },
-	'& h2': { fontSize: '1.2em', mt: 'md', mb: 'xs' },
-	'& h3': { fontSize: '1.05em', mt: 'sm', mb: '2xs' },
-	'& h4, & h5, & h6': { fontSize: '1em', mt: 'xs', mb: '2xs' },
-	'& blockquote': {
-		borderLeftWidth: '3px',
-		borderColor: 'scrapscache.accent',
-		pl: 'md',
-		my: 'sm',
-		color: 'scrapscache.textMuted',
-		fontStyle: 'italic'
-	},
-	'& ul': {
-		listStyleType: 'disc',
-		pl: 'lg',
-		my: 'xs'
-	},
-	'& ol': {
-		listStyleType: 'decimal',
-		pl: 'lg',
-		my: 'xs'
-	},
-	'& li': {
-		my: '2xs'
-	},
-	'& li.task-list-item, & li:has(> input[type="checkbox"])': {
-		listStyleType: 'none',
-		pl: 0
-	},
-	// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
-	'& input[type="checkbox"]:not([data-checklist-toggle])': {
-		accentColor: 'token(colors.scrapscache.accent)',
-		mr: 'xs',
-		verticalAlign: 'middle'
-	},
-	'& hr': {
-		border: 0,
-		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		my: 'md'
-	},
-	'& a, & .markdown-link': {
-		color: 'scrapscache.accent',
-		textDecoration: 'underline',
-		textUnderlineOffset: '2px',
-		_hoverable: { opacity: 0.8 }
-	},
-	'& img': {
-		maxW: 'full',
-		h: 'auto',
-		rounded: 'control',
-		my: 'xs'
-	},
-	'& strong': {
-		fontWeight: 'strong'
-	},
-	'& em': {
-		fontStyle: 'italic'
-	},
-	'& del': {
-		textDecoration: 'line-through'
-	},
-	// Width 0 with min-width 100% keeps the scrollport as wide as the note.
-	// A max-content table otherwise stretches the contenteditable, and the editor clips it.
-	'& .markdown-block-scroll': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		touchAction: 'pan-x pan-y',
-		borderRadius: 'inherit'
-	},
-	'& .markdown-raw-table': {
-		fontFamily: 'sans',
-		whiteSpace: 'pre',
-		overflowWrap: 'normal',
-		wordBreak: 'normal'
-	},
-	'&.markdown-content .markdown-raw-table': {
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		px: 'md',
-		py: 'sm'
-	},
-	'& .markdown-table-scroll, & .markdown-code-block': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto',
-		overscrollBehaviorX: 'contain',
-		my: 'sm'
-	},
-	// The bar is inserted after the scrollport. The frame keeps that bar inside the table.
-	'& .markdown-table-frame': {
-		display: 'flex',
-		flexDirection: 'column',
-		w: 'full',
-		minW: 0,
-		maxW: 'full',
-		my: 'sm'
-	},
-	'& .markdown-table-frame > .markdown-table-scroll': { my: 0 },
+// A checked task line dims its text and every token in it by pointing the colours
+// they use at the muted one. Opacity would also wash out a selection across it.
+// The warning colour also paints the find bar's current match on that line, so
+// Markdown tokens dim through their own variables rather than through the token.
+const markdownCheckedDim = {
+	color: 'scrapscache.textMuted',
+	'--colors-scrapscache-text': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-accent': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-danger': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-success': 'token(colors.scrapscache.textMuted)',
+	'--markdown-heading-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-heading-marker': 'token(colors.scrapscache.textMuted)',
+	'--markdown-emphasis-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-emphasis-marker': 'token(colors.scrapscache.textMuted)',
+	'--markdown-code-color': 'token(colors.scrapscache.textMuted)',
+	'--markdown-code-marker': 'token(colors.scrapscache.textMuted)'
+} as const;
 
-	'& .markdown-block-shell, & .markdown-block-surface': {
-		rounded: 'control',
-		bg: 'scrapscache.surfaceSubtle'
+const markdownSyntaxColorStyles = css({
+	// Settings > Text and code > Markdown: each syntax kind takes its colour from the
+	// document attribute (defaulting to amber headings/code and blue emphasis). Declared
+	// here, inside any coloured noteSurface, so semantic tokens resolve against onNote.*.
+	'--markdown-heading-color': 'token(colors.scrapscache.warning)',
+	'--markdown-heading-marker': 'token(colors.scrapscache.warning)',
+	'--markdown-heading-weight': 'inherit',
+	'--markdown-emphasis-color': 'token(colors.scrapscache.accent)',
+	'--markdown-emphasis-marker': 'token(colors.scrapscache.accent)',
+	'--markdown-strong-weight': 'inherit',
+	'--markdown-emphasis-style': 'normal',
+	'--markdown-strike-decoration': 'none',
+	'--markdown-code-color': 'token(colors.scrapscache.warning)',
+	'--markdown-code-marker': 'token(colors.scrapscache.warning)',
+	'[data-markdown-heading="none"] &': {
+		'--markdown-heading-color': 'inherit',
+		'--markdown-heading-marker': 'token(colors.scrapscache.textMuted)',
+		'--markdown-heading-weight': 'token(fontWeights.strong)'
 	},
-	'& .markdown-block-shell': {
-		display: 'flex',
-		flexDirection: 'column',
-		position: 'relative',
+	'[data-markdown-heading="blue"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.accent)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.accent)'
+	},
+	'[data-markdown-heading="green"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.success)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-heading="rose"] &': {
+		'--markdown-heading-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-heading-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'[data-markdown-emphasis="none"] &': {
+		'--markdown-emphasis-color': 'inherit',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.textMuted)',
+		'--markdown-strong-weight': 'token(fontWeights.strong)',
+		'--markdown-emphasis-style': 'italic',
+		'--markdown-strike-decoration': 'line-through'
+	},
+	'[data-markdown-emphasis="amber"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.warning)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.warning)'
+	},
+	'[data-markdown-emphasis="green"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.success)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-emphasis="rose"] &': {
+		'--markdown-emphasis-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-emphasis-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'[data-markdown-code="none"] &': {
+		'--markdown-code-color': 'inherit',
+		'--markdown-code-marker': 'token(colors.scrapscache.textMuted)'
+	},
+	'[data-markdown-code="blue"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.accent)',
+		'--markdown-code-marker': 'token(colors.scrapscache.accent)'
+	},
+	'[data-markdown-code="green"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.success)',
+		'--markdown-code-marker': 'token(colors.scrapscache.success)'
+	},
+	'[data-markdown-code="rose"] &': {
+		'--markdown-code-color': 'token(colors.scrapscache.overdue)',
+		'--markdown-code-marker': 'token(colors.scrapscache.overdue)'
+	},
+	'html &': {
+		'&[data-checked], & [data-checked]': markdownCheckedDim
+	}
+});
+
+export const markdownStyles = cx(
+	markdownSyntaxColorStyles,
+	css({
 		w: 'full',
-		minW: 0,
 		maxW: 'full',
-		my: 'sm'
-	},
-	'& .markdown-block-copy': {
-		position: 'absolute',
-		top: '2xs',
-		right: '2xs',
-		zIndex: 2,
-		...gridCenter,
-		...square('1.75rem'),
-		border: 0,
-		rounded: 'compact',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.textMuted',
-		opacity: 0.58,
-		boxShadow: 'sm',
-		transition: 'colors 120ms ease',
-		...clickable,
-		_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text', opacity: 1 }
-	},
-	'& .markdown-table': {
-		w: 'max-content',
-		minW: 'full',
-		borderCollapse: 'collapse',
-		textAlign: 'left'
-	},
-	'& .markdown-table th, & .markdown-table td': {
-		borderBottomWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		py: 'xs',
-		px: 'list',
-		verticalAlign: 'top',
-		whiteSpace: 'nowrap'
-	},
-	'& .markdown-table th': { fontWeight: 'strong' },
-	'& .markdown-table tr:last-child td': { borderBottom: 0 },
-	'& .markdown-code-block, & .markdown-code-block code, & .markdown-editor-code-block': {
+		overflowWrap: 'break-word',
+		wordBreak: 'break-word',
 		color: 'scrapscache.text',
-		fontFamily: 'sans',
-		// Settings > Text and code may give code its own size; otherwise it follows the text.
-		fontSize: 'var(--code-font-size, token(fontSizes.compact))',
-		lineHeight: 'body'
-	},
-	'& .markdown-block-scroll.markdown-editor-code-block': { py: 'sm' },
-	'& .markdown-code-block code': {
-		display: 'block',
-		minW: 'max-content',
-		py: 'md',
-		_codeWrap: { minW: 0 }
-	},
-	'& .markdown-code-language-row': { px: '0.75rem', pt: 'xs' },
-	'& .markdown-code-language': {
-		display: 'block',
-		w: '8rem',
-		maxW: 'full',
-		border: 'none',
-		bg: 'transparent',
-		color: 'scrapscache.textMuted',
-		fontFamily: 'sans',
-		fontSize: 'compact',
-		lineHeight: 'body',
-		p: '0',
-		outline: 'none',
-		'&::placeholder': { color: 'scrapscache.textMuted' }
-	},
-	'& .markdown-editor-code-block [data-markdown-code-fence]': { display: 'none' },
-	'& .markdown-editor-code-block [data-markdown-code-line]': {
-		w: 'max-content',
-		minW: 'full',
-		flexWrap: 'nowrap',
-		padding: '0 2.75rem 0 0.75rem'
-	},
-	'& .markdown-block-copy svg': square('0.875rem'),
-	// max-content on an empty line is 0 wide, so the caret has no box to land in.
-	// Grow to the row, which is already at least as wide as the code block.
-	// In the editor, `&.markdown-raw [data-line-text]` below outranks this white-space,
-	// so code lines being edited wrap; Settings > Text and code says so.
-	'& .markdown-editor-code-line': {
-		display: 'block',
-		position: 'relative',
-		minH: '1lh',
-		outline: 'none',
-		w: 'auto',
-		minW: 'auto',
-		maxW: 'none',
-		flex: '1 0 auto',
-		whiteSpace: 'pre',
-		overflowWrap: 'normal',
-		wordBreak: 'normal'
-	},
-	'& .markdown-raw-code-block [data-editor-line]': { padding: '0 2.75rem 0 0.75rem' },
-	'& .markdown-code-line': {
-		display: 'block',
-		minW: 'max-content',
-		px: 'md',
-		whiteSpace: 'pre',
-		_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-	},
-	'& .markdown-code-token-comment': { color: 'scrapscache.success', fontStyle: 'italic' },
-	'& .markdown-code-token-string': { color: 'scrapscache.danger' },
-	'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
-	'& .markdown-editor-table-scroll': {
-		w: '0',
-		minW: 'full',
-		maxW: 'full',
-		overflowX: 'auto'
-	},
-	'& .markdown-editor-table': {
-		display: 'table',
-		w: 'max-content',
-		minW: 'full',
-		borderCollapse: 'collapse'
-	},
-	'& .markdown-editor-table [data-markdown-table-row]': { display: 'table-row' },
-	'& .markdown-editor-table-line': { display: 'contents' },
-	'& .markdown-raw-table-marker': { color: 'scrapscache.textMuted' },
-	'& .markdown-editor-table-cell': {
-		display: 'table-cell',
-		minW: '4ch',
-		minH: '1lh',
-		py: 'xs',
-		px: 'list',
-		borderBottomWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		verticalAlign: 'top',
-		whiteSpace: 'nowrap'
-	},
-	'& .markdown-editor-table-header-cell': { fontWeight: 'strong' },
-	'& .markdown-editor-table [data-markdown-table-row]:last-child .markdown-editor-table-cell': {
-		borderBottom: 0
-	},
-	'& .markdown-editor-table [data-markdown-table-row][data-markdown-table-separator]': {
-		display: 'none'
-	},
-	'& [data-markdown-editor-table] .markdown-editor-table [data-markdown-table-row]:first-child .markdown-editor-table-cell.markdown-table-last-cell':
-		{ paddingRight: '2.75rem' },
-	'& .markdown-token-marker-hidden': { display: 'none' },
-	// A photo's place in the text: a chip with the photo's name that opens it.
-	'& .markdown-token-photo': {
-		display: 'inline-flex',
-		alignItems: 'center',
-		gap: '2xs',
-		maxW: 'full',
-		paddingInline: 'sm',
-		paddingBlock: '1px',
-		rounded: 'full',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.accentSubtle',
-		color: 'scrapscache.accent',
-		fontSize: '0.92em',
-		whiteSpace: 'nowrap',
-		overflow: 'hidden',
-		verticalAlign: 'baseline',
-		cursor: 'pointer',
-		transitionProperty: 'border-color',
-		transitionDuration: 'fast',
-		_before: {
-			content: '""',
-			flex: 'none',
-			w: '0.9em',
-			h: '0.9em',
-			bg: 'currentColor',
-			maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E")`,
-			maskRepeat: 'no-repeat',
-			maskSize: 'contain'
+		'& h1, & h2, & h3, & h4, & h5, & h6': {
+			fontWeight: 'strong',
+			lineHeight: 'tight',
+			color: 'scrapscache.text'
 		},
-		_hoverable: { borderColor: 'scrapscache.accent' }
-	},
-	// Shown read-only, on a card, the chip is text: only the editor opens a photo from
-	// it, so a pointer there would promise what the card's own tap delivers instead.
-	'&[data-note-body-display] .markdown-token-photo': {
-		cursor: 'inherit',
-		_hoverable: { borderColor: 'scrapscache.border' }
-	},
-	// The photo is gone (removed on another device): the chip stays readable but does nothing.
-	'& .markdown-token-photo-missing': {
-		color: 'scrapscache.textMuted',
-		bg: 'transparent',
-		textDecoration: 'line-through',
-		cursor: 'default',
-		_hoverable: { borderColor: 'scrapscache.border' }
-	},
-	'& .markdown-token-strong': { fontWeight: 'strong' },
-	'& .markdown-token-emphasis': { fontStyle: 'italic' },
-	'& .markdown-token-strikethrough': {
-		textDecoration: 'line-through',
-		textDecorationThickness: '1.5px'
-	},
-	'& .markdown-token-code': { color: 'scrapscache.warning' },
-	'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-		{ fontWeight: 'strong' },
-	'& .markdown-token-heading-1': { fontSize: '1.35em' },
-	'& .markdown-token-heading-2': { fontSize: '1.2em' },
-	'& .markdown-token-heading-3': { fontSize: '1.05em' },
-	'& .markdown-token-marker': { color: 'scrapscache.accent' },
-	'& .markdown-token-marker-code': { color: 'scrapscache.warning' },
-	'& .markdown-token-marker-heading': { color: 'scrapscache.warning' },
-	'&.markdown-raw': {
-		fontFamily: 'sans',
-		'& [data-line-text]:empty': { flex: '1 1 0%' },
-		'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
-		'& .markdown-token-code': { color: 'scrapscache.warning' },
-		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
-			{
-				color: 'scrapscache.warning',
-				fontSize: 'inherit',
-				fontWeight: 'inherit'
-			},
-		'& .markdown-token-strong, & .markdown-token-emphasis, & .markdown-token-strikethrough': {
+		'& h1': { fontSize: '1.35em', mt: 'md', mb: 'xs' },
+		'& h2': { fontSize: '1.2em', mt: 'md', mb: 'xs' },
+		'& h3': { fontSize: '1.05em', mt: 'sm', mb: '2xs' },
+		'& h4, & h5, & h6': { fontSize: '1em', mt: 'xs', mb: '2xs' },
+		'& blockquote': {
+			borderLeftWidth: '3px',
+			borderColor: 'scrapscache.accent',
+			pl: 'md',
+			my: 'sm',
+			color: 'scrapscache.textMuted',
+			fontStyle: 'italic'
+		},
+		'& ul': {
+			listStyleType: 'disc',
+			pl: 'lg',
+			my: 'xs'
+		},
+		'& ol': {
+			listStyleType: 'decimal',
+			pl: 'lg',
+			my: 'xs'
+		},
+		'& li': {
+			my: '2xs'
+		},
+		'& li.task-list-item, & li:has(> input[type="checkbox"])': {
+			listStyleType: 'none',
+			pl: 0
+		},
+		// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
+		'& input[type="checkbox"]:not([data-checklist-toggle])': {
+			accentColor: 'token(colors.scrapscache.accent)',
+			mr: 'xs',
+			verticalAlign: 'middle'
+		},
+		'& hr': {
+			border: 0,
+			borderTopWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			my: 'md'
+		},
+		'& a, & .markdown-link': {
 			color: 'scrapscache.accent',
-			fontWeight: 'inherit',
-			fontStyle: 'normal',
-			textDecoration: 'none'
+			textDecoration: 'underline',
+			textUnderlineOffset: '2px',
+			_hoverable: { opacity: 0.8 }
 		},
-		'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
-		'& [data-line-text]': {
-			w: 'auto',
-			minW: 0,
+		'& img': {
 			maxW: 'full',
-			flex: '1 1 0%',
-			whiteSpace: 'pre-wrap',
-			overflowWrap: 'anywhere',
-			wordBreak: 'normal'
+			h: 'auto',
+			rounded: 'control',
+			my: 'xs'
 		},
-		'& .markdown-raw-table [data-editor-line], & .markdown-raw-code-block [data-editor-line]': {
-			w: 'max-content',
+		'& strong': {
+			fontWeight: 'strong'
+		},
+		'& em': {
+			fontStyle: 'italic'
+		},
+		'& del': {
+			textDecoration: 'line-through'
+		},
+		// Width 0 with min-width 100% keeps the scrollport as wide as the note.
+		// A max-content table otherwise stretches the contenteditable, and the editor clips it.
+		'& .markdown-block-scroll': {
+			w: '0',
 			minW: 'full',
-			flexWrap: 'nowrap',
-			px: 'md'
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			touchAction: 'pan-x pan-y',
+			borderRadius: 'inherit'
 		},
-		'& .markdown-raw-table [data-line-text], & .markdown-raw-code-block [data-line-text]': {
-			display: 'block',
-			w: 'max-content',
-			minW: 'max-content',
-			maxW: 'none',
-			flex: '0 0 auto',
+		'& .markdown-raw-table': {
+			fontFamily: 'sans',
 			whiteSpace: 'pre',
 			overflowWrap: 'normal',
 			wordBreak: 'normal'
+		},
+		'&.markdown-content .markdown-raw-table': {
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			px: 'md',
+			py: 'sm'
+		},
+		'& .markdown-table-scroll, & .markdown-code-block': {
+			w: '0',
+			minW: 'full',
+			maxW: 'full',
+			overflowX: 'auto',
+			overscrollBehaviorX: 'contain',
+			my: 'sm'
+		},
+		// The bar is inserted after the scrollport. The frame keeps that bar inside the table.
+		'& .markdown-table-frame': {
+			display: 'flex',
+			flexDirection: 'column',
+			w: 'full',
+			minW: 0,
+			maxW: 'full',
+			my: 'sm'
+		},
+		'& .markdown-table-frame > .markdown-table-scroll': { my: 0 },
+
+		'& .markdown-block-shell, & .markdown-block-surface': {
+			rounded: 'control',
+			bg: 'scrapscache.surfaceSubtle'
+		},
+		'& .markdown-block-shell': {
+			display: 'flex',
+			flexDirection: 'column',
+			position: 'relative',
+			w: 'full',
+			minW: 0,
+			maxW: 'full',
+			my: 'sm'
+		},
+		'& .markdown-block-copy': {
+			position: 'absolute',
+			top: '2xs',
+			right: '2xs',
+			zIndex: 2,
+			...gridCenter,
+			...square('1.75rem'),
+			border: 0,
+			rounded: 'compact',
+			bg: 'scrapscache.surface',
+			color: 'scrapscache.textMuted',
+			opacity: 0.58,
+			boxShadow: 'sm',
+			transition: 'colors 120ms ease',
+			...clickable,
+			_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text', opacity: 1 }
+		},
+		'& .markdown-table': {
+			w: 'max-content',
+			minW: 'full',
+			borderCollapse: 'collapse',
+			textAlign: 'left'
+		},
+		'& .markdown-table th, & .markdown-table td': {
+			borderBottomWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			py: 'xs',
+			px: 'list',
+			verticalAlign: 'top',
+			whiteSpace: 'nowrap'
+		},
+		// Columns are parted by the same hairline as rows.
+		'& .markdown-table th + th, & .markdown-table td + td': { borderLeftWidth: 'hairline' },
+		'& .markdown-table th': { fontWeight: 'strong' },
+		'& .markdown-table tr:last-child td': { borderBottom: 0 },
+		'& .markdown-code-block, & .markdown-code-block code, & .markdown-editor-code-block': {
+			color: 'scrapscache.text',
+			fontFamily: 'sans',
+			// Settings > Text and code may give code its own size; otherwise it follows the text.
+			fontSize: 'var(--code-font-size, token(fontSizes.compact))',
+			lineHeight: 'body'
+		},
+		'& .markdown-block-scroll.markdown-editor-code-block': { py: 'sm' },
+		// Backticks are drawn at the top of their line, so a closing fence carries its own
+		// space beneath: with the full padding as well it would sit far from the frame's edge.
+		// What is left keeps the caret on that row off the edge.
+		'& .markdown-block-scroll.markdown-editor-code-block:has(> [data-markdown-code-fence]:last-child)':
+			{ pb: '3xs' },
+		'& .markdown-code-block code': {
+			display: 'block',
+			minW: 'max-content',
+			py: 'md',
+			_codeWrap: { minW: 0 }
+		},
+		'& .markdown-editor-code-block [data-markdown-code-line], & .markdown-editor-code-block [data-markdown-code-fence]':
+			{
+				w: 'max-content',
+				minW: 'full',
+				flexWrap: 'nowrap',
+				padding: '0 2.75rem 0 0.75rem'
+			},
+		'& .markdown-code-fence-info': { color: 'scrapscache.textMuted' },
+		'& .markdown-block-copy svg': square('0.875rem'),
+		// max-content on an empty line is 0 wide, so the caret has no box to land in.
+		// Grow to the row, which is already at least as wide as the code block.
+		// In the editor, `&.markdown-raw [data-line-text]` below outranks this white-space,
+		// so code lines being edited wrap; Settings > Text and code says so.
+		'& .markdown-editor-code-line': {
+			display: 'block',
+			position: 'relative',
+			minH: '1lh',
+			outline: 'none',
+			w: 'auto',
+			minW: 'auto',
+			maxW: 'none',
+			flex: '1 0 auto',
+			whiteSpace: 'pre',
+			overflowWrap: 'normal',
+			wordBreak: 'normal'
+		},
+		'& .markdown-raw-code-block [data-editor-line]': { padding: '0 2.75rem 0 0.75rem' },
+		'& .markdown-code-line': {
+			display: 'block',
+			minW: 'max-content',
+			px: 'md',
+			whiteSpace: 'pre',
+			_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
+		},
+		'& .markdown-code-token-keyword': { color: 'scrapscache.accent' },
+		'& .markdown-code-token-string': { color: 'scrapscache.danger' },
+		'& .markdown-code-token-number': { color: 'scrapscache.warning' },
+		'& .markdown-code-token-title': { color: 'scrapscache.success' },
+		'& .markdown-code-token-type': { color: 'scrapscache.overdue' },
+		'& .markdown-code-token-comment': { color: 'scrapscache.textMuted', fontStyle: 'italic' },
+		'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
+		'& .markdown-editor-table-scroll': {
+			w: '0',
+			minW: 'full',
+			maxW: 'full',
+			overflowX: 'auto'
+		},
+		'& .markdown-editor-table': {
+			display: 'table',
+			w: 'max-content',
+			minW: 'full',
+			borderCollapse: 'collapse'
+		},
+		'& .markdown-editor-table [data-markdown-table-row]': { display: 'table-row' },
+		'& .markdown-editor-table-line': { display: 'contents' },
+		'& .markdown-raw-table-marker': { color: 'scrapscache.textMuted' },
+		'& .markdown-editor-table-cell': {
+			display: 'table-cell',
+			minW: '4ch',
+			minH: '1lh',
+			py: 'xs',
+			px: 'list',
+			borderBottomWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			verticalAlign: 'top',
+			whiteSpace: 'nowrap'
+		},
+		// The hidden pipe sits between two cells, so the next cell is a later sibling.
+		'& .markdown-editor-table-cell ~ .markdown-editor-table-cell': { borderLeftWidth: 'hairline' },
+		'& .markdown-editor-table-header-cell': { fontWeight: 'strong' },
+		'& .markdown-editor-table [data-markdown-table-row]:last-child .markdown-editor-table-cell': {
+			borderBottom: 0
+		},
+		'& .markdown-editor-table [data-markdown-table-row][data-markdown-table-separator]': {
+			display: 'none'
+		},
+		'& [data-markdown-editor-table] .markdown-editor-table [data-markdown-table-row]:first-child .markdown-editor-table-cell.markdown-table-last-cell':
+			{ paddingRight: '2.75rem' },
+		'& .markdown-token-marker-hidden': { display: 'none' },
+		// A photo's place in the text: a chip with the photo's name that opens it.
+		'& .markdown-token-photo': {
+			display: 'inline-flex',
+			alignItems: 'center',
+			gap: '2xs',
+			maxW: 'full',
+			paddingInline: 'sm',
+			paddingBlock: '1px',
+			rounded: 'full',
+			borderWidth: 'hairline',
+			borderColor: 'scrapscache.border',
+			bg: 'scrapscache.accentSubtle',
+			color: 'scrapscache.accent',
+			fontSize: '0.92em',
+			whiteSpace: 'nowrap',
+			overflow: 'hidden',
+			verticalAlign: 'baseline',
+			cursor: 'pointer',
+			transitionProperty: 'border-color',
+			transitionDuration: 'fast',
+			_before: {
+				content: '""',
+				flex: 'none',
+				w: '0.9em',
+				h: '0.9em',
+				bg: 'currentColor',
+				maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/%3E%3C/svg%3E")`,
+				maskRepeat: 'no-repeat',
+				maskSize: 'contain'
+			},
+			_hoverable: { borderColor: 'scrapscache.accent' }
+		},
+		// Shown read-only, on a card, the chip is text: only the editor opens a photo from
+		// it, so a pointer there would promise what the card's own tap delivers instead.
+		'&[data-note-body-display] .markdown-token-photo': {
+			cursor: 'inherit',
+			_hoverable: { borderColor: 'scrapscache.border' }
+		},
+		// The photo is gone (removed on another device): the chip stays readable but does nothing.
+		'& .markdown-token-photo-missing': {
+			color: 'scrapscache.textMuted',
+			bg: 'transparent',
+			textDecoration: 'line-through',
+			cursor: 'default',
+			_hoverable: { borderColor: 'scrapscache.border' }
+		},
+		'& .markdown-token-strong': { fontWeight: 'strong' },
+		'& .markdown-token-emphasis': { fontStyle: 'italic' },
+		'& .markdown-token-strikethrough': {
+			textDecorationLine: 'line-through',
+			textDecorationThickness: '1.5px'
+		},
+		'& .markdown-token-code': { color: 'var(--markdown-code-color)' },
+		'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
+			{ fontWeight: 'strong' },
+		'& .markdown-token-heading-1': { fontSize: '1.35em' },
+		'& .markdown-token-heading-2': { fontSize: '1.2em' },
+		'& .markdown-token-heading-3': { fontSize: '1.05em' },
+		'& .markdown-token-marker': { color: 'var(--markdown-emphasis-marker)' },
+		'& .markdown-token-marker.markdown-token-marker-code': { color: 'var(--markdown-code-marker)' },
+		'& .markdown-token-marker.markdown-token-marker-heading': {
+			color: 'var(--markdown-heading-marker)'
+		},
+		'&.markdown-raw': {
+			fontFamily: 'sans',
+			'& [data-line-text]:empty': { flex: '1 1 0%' },
+			'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
+			'& .markdown-token-code': { color: 'var(--markdown-code-color)' },
+			'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
+				{
+					color: 'var(--markdown-heading-color)',
+					fontSize: 'inherit',
+					fontWeight: 'var(--markdown-heading-weight)'
+				},
+			'& .markdown-token-strong': {
+				color: 'var(--markdown-emphasis-color)',
+				fontWeight: 'var(--markdown-strong-weight)'
+			},
+			'& .markdown-token-emphasis': {
+				color: 'var(--markdown-emphasis-color)',
+				fontStyle: 'var(--markdown-emphasis-style)'
+			},
+			'& .markdown-token-strikethrough': {
+				color: 'var(--markdown-emphasis-color)',
+				textDecorationLine: 'var(--markdown-strike-decoration)'
+			},
+			'& [data-editor-line]': { w: 'full', minW: 0, flexWrap: 'wrap' },
+			'& [data-line-text]': {
+				w: 'auto',
+				minW: 0,
+				maxW: 'full',
+				flex: '1 1 0%',
+				whiteSpace: 'pre-wrap',
+				overflowWrap: 'anywhere',
+				wordBreak: 'normal'
+			},
+			'& .markdown-raw-table [data-editor-line], & .markdown-raw-code-block [data-editor-line]': {
+				w: 'max-content',
+				minW: 'full',
+				flexWrap: 'nowrap',
+				px: 'md'
+			},
+			'& .markdown-raw-table [data-line-text], & .markdown-raw-code-block [data-line-text]': {
+				display: 'block',
+				w: 'max-content',
+				minW: 'max-content',
+				maxW: 'none',
+				flex: '0 0 auto',
+				whiteSpace: 'pre',
+				overflowWrap: 'normal',
+				wordBreak: 'normal'
+			}
 		}
-	}
-});
+	})
+);
 
 export const undoBarStyles = {
 	// In the overlay host, whose box is the app frame: the bar keeps to the frame's
@@ -4282,7 +4607,23 @@ export const undoBarStyles = {
 		position: 'absolute',
 		zIndex: 70,
 		left: 'lg',
-		bottom: '2xl',
+		bottom: 'max(token(spacing.2xl), calc(var(--app-tabbar-height) + token(spacing.md)))',
+		// With the keyboard up on a phone the tab bar is hidden and .app-overlay ends at the keys.
+		'html.keyboard-open &': { bottom: 'md' },
+		// With the keyboard up, an open composer's footer sits right above the keys;
+		// float the undo bar above it so it never covers Attach/Canvas/Labels.
+		'html.keyboard-open:has([data-note-composer][data-open]) &': { bottom: '4.75rem' },
+		// Over an open note, float above its footer (never over footer controls).
+		'html.editor-open &': { bottom: 'calc(var(--app-sheet-pad-bottom) + 4rem)' },
+		'html.editor-open.editor-expanded &': { bottom: '4.5rem' },
+		'html.editor-open.keyboard-open &': { bottom: '4.75rem' },
+		'@media (min-width: 768px) and (max-height: 45rem)': {
+			'html.editor-open &': { bottom: '4.75rem' },
+			'html.editor-open.editor-expanded &': { bottom: '4.5rem' }
+		},
+		'@media (min-width: 768px) and (min-height: 45.0625rem)': {
+			'html.editor-open:not(.editor-expanded):not(.keyboard-open) &': { bottom: '2xl' }
+		},
 		...rowCenter,
 		gap: 'sm',
 		maxW: 'calc(var(--app-frame-width) - 2rem)',
@@ -4374,14 +4715,14 @@ export const reminderAgendaStyles = {
 		// An open iPhone Duo or a small tablet: the calendar fills the left half, never
 		// narrower than on a wide window (its day buttons would overlap beside a sidebar),
 		// and stands still while the list beside it scrolls on its own (agenda). The split
-		// is as tall as the feed (its size container, cqh) under the composer's row, less
-		// the page's top padding, so the feed itself has nothing to scroll. The feed's
-		// bottom padding (3xl, plus an overlaid keyboard) is outside 100cqh.
+		// is as tall as the feed (its size container, cqh), less the page's top padding,
+		// so the feed itself has nothing to scroll. The feed's bottom padding (3xl, plus
+		// an overlaid keyboard) is outside 100cqh.
 		mdToLg: {
 			display: 'grid',
 			gridTemplateColumns: 'minmax(18rem, 1fr) minmax(0, 1fr)',
 			gap: 'xl',
-			h: 'calc(100cqh - token(spacing.lg) - var(--composer-row, 0px))',
+			h: 'calc(100cqh - token(spacing.lg))',
 			// The row never outgrows the split, so the list ends at the feed's foot even
 			// where the calendar is taller (a short screen, or a keyboard up); the
 			// calendar then scrolls its own overflow (calendar).
@@ -4534,40 +4875,66 @@ export const fileDropHintStyles = {
 	})
 };
 
-// The composer: a bar at the top of the feed that opens over it, so the cards under
-// it stay where they are (the feed gives the bar a row of its own height and lets
-// the dock run on over the view). On a phone it stays under the top bar while the
-// feed scrolls; a wide window keeps it at the head of the feed, no wider than a
-// comfortable line.
+// The composer: a bar in the top bar that opens downward over the sync banner and
+// feed without moving anything in the row or below it. Desktop and tablet centre it
+// at a comfortable line width and align the open sheet to the closed bar; phone and
+// overlay cases (iPhone Duo or a view without a composer while writing) span the
+// whole row from its left padding to its right padding.
+const COMPOSER_SHEET_AVAILABLE =
+	'100dvh - var(--app-frame-top) - var(--app-inset-bottom) - var(--app-keyboard-top) - var(--app-keyboard-bottom) - var(--composer-top, 0.5rem)';
+
 export const noteComposerStyles = {
 	dock: css({
-		position: { base: 'sticky', md: 'static' },
-		top: 0,
-		// Its own height, not the height of the rows it spans.
-		alignSelf: 'start',
-		// Over the cards, and over what hangs off their corners (the select check, 22).
-		zIndex: 23,
-		bg: 'scrapscache.bg',
-		w: 'full',
-		maxW: { md: '40rem' },
-		mx: 'auto',
-		pt: { base: 'sm', md: 'lg' },
-		// The gap under the closed bar. The open sheet ends at its own edge, with no
-		// band of the page's colour under it.
-		pb: 'sm',
-		'&:has([data-open])': { pb: 0 }
+		flex: '1',
+		minW: 0,
+		h: COMPOSER_BAR_HEIGHT_PHONE,
+		position: 'static',
+		// On a phone the bar starts where the cards do (the feed's padding, lg), past the row's own.
+		// From md up the search button follows the bar and takes the free space after it (topbarStyles.searchToggle).
+		ml: { base: 'sm', sm: '2xs', md: 'auto' },
+		'--composer-top': COMPOSER_TOP_PHONE,
+		md: {
+			position: 'relative',
+			maxW: '40rem',
+			h: COMPOSER_BAR_HEIGHT,
+			'--composer-top': COMPOSER_TOP,
+			'& > [data-note-composer][data-open]': {
+				top: 0,
+				left: 0,
+				right: 0
+			}
+		}
 	}),
-	root: css({ position: 'relative', w: 'full', rounded: 'card' }),
+	/** Overlay host for iPhone Duo and views without a composer while an open draft finishes. */
+	dockOverlay: css({
+		position: 'absolute',
+		inset: 0,
+		zIndex: 23,
+		pointerEvents: 'none',
+		'--composer-top': COMPOSER_TOP_PHONE,
+		md: { '--composer-top': COMPOSER_TOP },
+		'& > [data-note-composer]:not([data-open])': { display: 'none' }
+	}),
+	root: css({
+		position: 'relative',
+		w: 'full',
+		rounded: 'card',
+		'&[data-open]': {
+			position: 'absolute',
+			zIndex: 23,
+			top: 'var(--composer-top, 0.5rem)',
+			// The cards' edges: the sheet opens from the bar's own left edge.
+			left: 'lg',
+			right: 'lg',
+			w: 'auto',
+			pointerEvents: 'auto'
+		}
+	}),
 	bar: hstack({
 		gap: '3xs',
-		h: COMPOSER_BAR_HEIGHT,
-		pl: 'lg',
+		pl: { base: 'md', sm: 'lg' },
 		pr: 'xs',
-		rounded: 'card',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.borderFaint',
-		bg: 'scrapscache.bg',
-		boxShadow: 'sm'
+		...TOP_ROW_FIELD
 	}),
 	prompt: css({
 		flex: '1',
@@ -4588,10 +4955,30 @@ export const noteComposerStyles = {
 		borderWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
 		boxShadow: 'noteSheet',
-		overflow: 'hidden'
+		overflow: 'hidden',
+		maxH: `calc(${COMPOSER_SHEET_AVAILABLE} - var(--app-tabbar-height) - token(spacing.sm))`,
+		'html.keyboard-open &': {
+			maxH: `calc(${COMPOSER_SHEET_AVAILABLE} - token(spacing.sm))`,
+			'& [data-preview-panel]': {
+				minH: 0,
+				maxH: `min(20rem, 35dvh, max(0px, calc((${COMPOSER_SHEET_AVAILABLE}) * 0.35)), max(0px, calc(${COMPOSER_SHEET_AVAILABLE} - 4.5rem)))`
+			}
+		},
+		'& > footer': { flexShrink: 0 },
+		'& > [data-preview-dock]': { flexShrink: 0 }
+	}),
+	scroller: css({
+		display: 'flex',
+		flexDirection: 'column',
+		flex: '1 1 auto',
+		minH: 0,
+		overflowY: 'auto',
+		maxH: { base: 'none', md: 'calc(50vh + 3.5rem)' },
+		'html.keyboard-open &': { maxH: 'none' }
 	}),
 	title: css({
 		...growingTitleField,
+		flexShrink: 0,
 		px: 'lg',
 		pt: 'md',
 		// Sets the title off from the first line by about the step between two lines.
@@ -4602,7 +4989,18 @@ export const noteComposerStyles = {
 		color: 'scrapscache.text',
 		_placeholder: mutedText
 	}),
-	body: css({ px: 'lg', pb: 'sm', maxH: '50vh', overflowY: 'auto' }),
-	chip: css({ alignSelf: 'flex-start', mx: 'lg', mb: 'xs', rounded: 'pill', outline: 'none' }),
+	body: css({
+		px: 'lg',
+		pb: 'sm',
+		'html.keyboard-open &': { pb: '2xs' }
+	}),
+	chip: css({
+		flexShrink: 0,
+		alignSelf: 'flex-start',
+		mx: 'lg',
+		mb: 'xs',
+		rounded: 'pill',
+		outline: 'none'
+	}),
 	done: css({ ml: 'xs' })
 };

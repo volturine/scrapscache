@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { uiStore } from '#lib/stores/ui.svelte.js';
 import MasonryGrid from './MasonryGrid.svelte';
 
 function note(id: string, updatedAt = 1): Note {
@@ -121,18 +122,27 @@ describe('MasonryGrid offscreen cards', () => {
 		}
 	});
 
-	it('renders every card again when the grid width changes, then skips them at the new heights', async () => {
+	it('un-skips and re-measures every card synchronously in the same ResizeObserver turn on width change (F12)', async () => {
 		render(MasonryGrid, { props: { notes, onOpen: () => {} } });
 		await nextFrame();
 		expect(wrappers()[0].style.containIntrinsicSize).toBe('auto 101px');
 
+		const observedVisibilityDuringMeasure: string[] = [];
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: HTMLElement
+		) {
+			const id = this.dataset.noteHeight;
+			if (id) observedVisibilityDuringMeasure.push(this.style.contentVisibility);
+			const height = id ? cardHeight(id) : 0;
+			return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: height, width: 0, height } as DOMRect;
+		});
+
 		gridWidth = 700;
 		resize();
 		await tick();
-		// Skipped cards keep their old height, so they must lay out before being measured.
-		expect(wrappers().map((el) => el.style.contentVisibility)).toEqual(['', '', '']);
-
-		await nextFrame();
+		// Cards were unskipped during measurement and immediately settled at the new heights with no overlap frame.
+		expect(observedVisibilityDuringMeasure.slice(0, 3)).toEqual(['', '', '']);
+		expect(wrappers().map((el) => el.style.contentVisibility)).toEqual(['auto', 'auto', 'auto']);
 		expect(wrappers().map((el) => el.style.containIntrinsicSize)).toEqual([
 			'auto 181px',
 			'auto 182px',
@@ -194,5 +204,107 @@ describe('MasonryGrid offscreen cards', () => {
 		await tick();
 		expect(spy).not.toHaveBeenCalled();
 		expect(wrappers().every((el) => el.style.contentVisibility === 'auto')).toBe(true);
+	});
+
+	it('keeps the same DOM node for existing cards when new notes are prepended (C9)', async () => {
+		const { rerender } = render(MasonryGrid, { props: { notes: [note('a')], onOpen: () => {} } });
+		await nextFrame();
+		const firstArticle = document.querySelector('article');
+		expect(firstArticle).toBeTruthy();
+
+		await rerender({ notes: [note('b'), note('a')], onOpen: () => {} });
+		await nextFrame();
+		await rerender({ notes: [note('c'), note('b'), note('a')], onOpen: () => {} });
+		await nextFrame();
+
+		const aWrapper = wrappers().find((el) => el.dataset.noteHeight === 'a')!;
+		expect(aWrapper.querySelector('article')).toBe(firstArticle);
+	});
+
+	it('does not overwrite measured heights with 0 or -12px while hidden (C10)', async () => {
+		const computed = window.getComputedStyle;
+		vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+			const style = computed(element, pseudo);
+			if (!(element instanceof HTMLElement) || !element.dataset.noteHeight) return style;
+			return new Proxy(style, {
+				get: (target, key) => (key === 'paddingTop' ? '12px' : Reflect.get(target, key))
+			});
+		});
+		render(MasonryGrid, { props: { notes, onOpen: () => {} } });
+		await nextFrame();
+		const before = wrappers().map((el) => el.style.containIntrinsicSize);
+		expect(before).toEqual(['auto 89px', 'auto 90px', 'auto 91px']);
+
+		// Simulate view hidden (display: none -> clientWidth 0 and bounding rect height 0).
+		gridWidth = 0;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+			x: 0,
+			y: 0,
+			top: 0,
+			left: 0,
+			right: 0,
+			bottom: 0,
+			width: 0,
+			height: 0
+		} as DOMRect);
+		resize();
+		await nextFrame();
+
+		expect(wrappers().map((el) => el.style.containIntrinsicSize)).toEqual(before);
+
+		// Restoring visibility keeps the heights intact.
+		rectSpy.mockRestore();
+		gridWidth = 1200;
+		resize();
+		await tick();
+		expect(wrappers().map((el) => el.style.containIntrinsicSize)).toEqual(before);
+	});
+
+	it('re-measures a card when its photo hydrates even if updatedAt did not change (C11)', async () => {
+		const initial: Note = {
+			...note('a', 1),
+			images: [{ id: 'p1', mime: 'image/png', dataUrl: '', name: 'pic.png', createdAt: 1 }]
+		};
+		const { rerender } = render(MasonryGrid, {
+			props: { notes: [initial, note('b'), note('c')], onOpen: () => {} }
+		});
+		await nextFrame();
+		const byId = (id: string) => wrappers().find((el) => el.dataset.noteHeight === id)!;
+		expect(byId('a').style.contentVisibility).toBe('auto');
+
+		const hydrated: Note = {
+			...initial,
+			images: [
+				{
+					id: 'p1',
+					mime: 'image/png',
+					dataUrl: 'data:image/png;base64,AAAA',
+					name: 'pic.png',
+					createdAt: 1
+				}
+			]
+		};
+		await rerender({ notes: [hydrated, note('b'), note('c')], onOpen: () => {} });
+		// Unskipped immediately until re-measured, then automatically re-measured on next frame.
+		expect(byId('a').style.contentVisibility).toBe('');
+		await nextFrame();
+		expect(byId('a').style.contentVisibility).toBe('auto');
+	});
+
+	it('accounts for the open desktop sidebar on initial render before clientWidth arrives (C22)', () => {
+		gridWidth = 0;
+		uiStore.sidebarOpen = true;
+		const originalInnerWidth = window.innerWidth;
+		Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+		try {
+			render(MasonryGrid, { props: { notes, onOpen: () => {} } });
+			// 1280 - 256 (sidebar) - 32 (feed padding) = 992 -> 4 columns (not 5).
+			expect(wrappers()[0].style.width).toContain('/ 4');
+		} finally {
+			Object.defineProperty(window, 'innerWidth', {
+				value: originalInnerWidth,
+				configurable: true
+			});
+		}
 	});
 });

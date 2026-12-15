@@ -43,6 +43,14 @@ function headings(): string[] {
 	return screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent?.trim());
 }
 
+// The views show their empty copy only once the notes have been read.
+beforeEach(() => {
+	notesStore.loaded = true;
+});
+afterEach(() => {
+	notesStore.loaded = false;
+});
+
 describe('RemindersView', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();

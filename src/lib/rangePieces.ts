@@ -1,3 +1,4 @@
+import diff from 'fast-diff';
 import { isClosingCodeFence, markdownTableCellRanges, matchOpeningCodeFence } from './markdown.js';
 
 export type RowPoint = { line: number; offset: number };
@@ -12,7 +13,51 @@ function compare(a: RowPoint, b: RowPoint): number {
 	return a.line - b.line || a.offset - b.offset;
 }
 
-/** The code rows of a block. The fence rows around them are in the note and never drawn. */
+/** Follow the selected text through an external edit, excluding insertions at its edges. */
+export function mapRowSpan(
+	range: RowSpan,
+	before: readonly string[],
+	after: readonly string[]
+): RowSpan {
+	let prefix = 0;
+	while (prefix < before.length && before[prefix] === after[prefix]) prefix++;
+	let oldEnd = before.length;
+	let newEnd = after.length;
+	while (oldEnd > prefix && newEnd > prefix && before[oldEnd - 1] === after[newEnd - 1]) {
+		oldEnd--;
+		newEnd--;
+	}
+	const changes = diff(
+		before.slice(prefix, oldEnd).join('\n'),
+		after.slice(prefix, newEnd).join('\n')
+	);
+	function map(point: RowPoint, right: boolean): RowPoint {
+		if (point.line < prefix) return point;
+		if (point.line >= oldEnd) return { ...point, line: point.line + newEnd - oldEnd };
+		let remaining = point.offset;
+		for (let i = prefix; i < point.line; i++) remaining += before[i].length + 1;
+		let offset = 0;
+		for (const [kind, text] of changes) {
+			if (!remaining && !right) break;
+			if (kind === diff.INSERT) offset += text.length;
+			else {
+				if (kind === diff.EQUAL) offset += Math.min(remaining, text.length);
+				if (remaining < text.length) break;
+				remaining -= text.length;
+			}
+		}
+		if (prefix >= after.length) return { line: after.length - 1, offset: after.at(-1)!.length };
+		let line = prefix;
+		while (line + 1 < after.length && offset > after[line].length)
+			offset -= after[line++].length + 1;
+		return { line, offset };
+	}
+	const start = map(range.start, true);
+	const end = compare(range.start, range.end) ? map(range.end, false) : start;
+	return { start, end: compare(start, end) > 0 ? start : end };
+}
+
+/** The code rows of a block. Empty when a fence pair has no code rows yet. */
 function codeBody(block: DrawnBlock, rows: readonly string[]): { first: number; last: number } {
 	const opening = matchOpeningCodeFence(rows[block.lineIndex] ?? '');
 	const closed =
@@ -64,12 +109,21 @@ export function rangePieces(
 		if (block.end <= range.start.line || block.lineIndex > range.end.line) continue;
 		let whole: boolean;
 		if (block.type === 'code') {
+			// A selection wholly inside one fence or code row is an ordinary edit of that row.
+			if (range.start.line === range.end.line) continue;
 			const body = codeBody(block, rows);
-			// All its code, and a row beyond it: the block goes with the selection.
+			// All its code, and a row beyond it (or the whole frame when it has no code):
+			// the block goes with the selection.
 			whole =
-				compare(range.start, { line: body.first, offset: 0 }) <= 0 &&
-				compare(range.end, { line: body.last, offset: (rows[body.last] ?? '').length }) >= 0 &&
-				(range.start.line < body.first || range.end.line > body.last);
+				body.first <= body.last
+					? compare(range.start, { line: body.first, offset: 0 }) <= 0 &&
+						compare(range.end, { line: body.last, offset: (rows[body.last] ?? '').length }) >= 0 &&
+						(range.start.line < body.first || range.end.line > body.last)
+					: compare(range.start, { line: block.lineIndex, offset: 0 }) <= 0 &&
+						compare(range.end, {
+							line: block.end - 1,
+							offset: (rows[block.end - 1] ?? '').length
+						}) >= 0;
 			if (!whole) {
 				for (let line = block.lineIndex; line < block.end; line++) {
 					roles.set(line, line >= body.first && line <= body.last ? { code: block } : 'hidden');
@@ -118,7 +172,8 @@ export function rangePieces(
 			for (const cell of role.cells) {
 				const cellStart = Math.max(cell.start, from);
 				const cellEnd = Math.min(cell.end, to);
-				if (cellStart < cellEnd) {
+				// Even an empty cell contributes a column to a copied selection.
+				if (cellStart < cellEnd || (cell.start === cell.end && cellStart === cellEnd)) {
 					pieces.push({ start: { line, offset: cellStart }, end: { line, offset: cellEnd } });
 				}
 			}

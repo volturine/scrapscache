@@ -61,6 +61,8 @@ function noteForegrounds(color: keyof typeof noteColors, mode: Mode) {
 		badgeText: coloured ? own('badgeText') : app('badgeText'),
 		overdue: coloured ? own('overdue') : app('overdue'),
 		accent: coloured ? own('accent') : app('accent'),
+		warning: coloured ? own('warning') : app('warning'),
+		success: coloured ? own('success') : app('success'),
 		focus: coloured ? own('focus') : app('focus')
 	};
 }
@@ -79,6 +81,8 @@ describe('note surface contrast', () => {
 					muted: contrast(fg.muted, background),
 					overdue: contrast(fg.overdue, background),
 					accent: contrast(fg.accent, background),
+					warning: contrast(fg.warning, background),
+					success: contrast(fg.success, background),
 					badgeText: contrast(fg.badgeText, `rgb(${badge.join(',')})`),
 					focus: contrast(fg.focus, background)
 				};
@@ -89,6 +93,21 @@ describe('note surface contrast', () => {
 		}
 	}
 
+	it('keeps the four Markdown syntax colours WCAG AA on app surfaces', () => {
+		for (const mode of MODES) {
+			for (const surface of ['bg', 'surface'] as const) {
+				const background = resolve(scrapscacheColors[surface].value, mode);
+				for (const token of ['warning', 'accent', 'success', 'overdue'] as const) {
+					const fg = resolve(scrapscacheColors[token].value, mode);
+					expect(
+						contrast(fg, background),
+						`${token} on ${surface} (${mode})`
+					).toBeGreaterThanOrEqual(4.5);
+				}
+			}
+		}
+	});
+
 	it('re-points the app foregrounds on every coloured note', () => {
 		const variants = recipes.noteSurface.variants!.color as Record<string, Record<string, string>>;
 		for (const color of notes.filter((name) => name !== 'default')) {
@@ -97,6 +116,8 @@ describe('note surface contrast', () => {
 				'--colors-scrapscache-badge-text': 'token(colors.onNote.badgeText)',
 				'--colors-scrapscache-overdue': 'token(colors.onNote.overdue)',
 				'--colors-scrapscache-accent': 'token(colors.onNote.accent)',
+				'--colors-scrapscache-warning': 'token(colors.onNote.warning)',
+				'--colors-scrapscache-success': 'token(colors.onNote.success)',
 				'--colors-scrapscache-focus': 'token(colors.onNote.focus)'
 			});
 		}

@@ -179,7 +179,7 @@ test('on an open iPhone Duo or a small tablet, the calendar fills the left half 
 	await page.setViewportSize({ width: 900, height: 700 });
 	await openEmptyApp(page);
 	// More reminders than the column holds, so the list has to scroll.
-	const titles = Array.from({ length: 9 }, (_, i) => `Errand ${i + 1}`);
+	const titles = Array.from({ length: 12 }, (_, i) => `Errand ${i + 1}`);
 	for (const title of titles) {
 		await createNote(page, title);
 		await noteCard(page, title).click();

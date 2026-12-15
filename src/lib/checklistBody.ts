@@ -129,7 +129,7 @@ export function parseBody(body: string): BodySegment[] {
  * sub-task of a parent completes the parent.
  */
 export function toggleCheckEntries(
-	entries: { indent: number; checked: boolean }[],
+	entries: ({ indent: number; checked: boolean } | null)[],
 	index: number
 ): void {
 	const entry = entries[index];
@@ -137,38 +137,27 @@ export function toggleCheckEntries(
 	entry.checked = !entry.checked;
 	if (entry.checked && entry.indent === 0) {
 		for (let cursor = index + 1; cursor < entries.length; cursor++) {
-			if (entries[cursor].indent === 0) break;
-			entries[cursor].checked = true;
+			const child = entries[cursor];
+			if (!child || child.indent === 0) break;
+			child.checked = true;
 		}
 		return;
 	}
-	if (!entry.checked && entry.indent > 0) {
-		for (let cursor = index - 1; cursor >= 0; cursor--) {
-			if (entries[cursor].indent < entry.indent) {
-				entries[cursor].checked = false;
-				break;
+	if (!entry.indent) return;
+	// A non-task row ends the group, even when the next section starts indented.
+	for (let cursor = index - 1; cursor >= 0; cursor--) {
+		const parent = entries[cursor];
+		if (!parent) return;
+		if (parent.indent >= entry.indent) continue;
+		if (entry.checked) {
+			for (let sibling = cursor + 1; sibling < entries.length; sibling++) {
+				const child = entries[sibling];
+				if (!child || child.indent <= parent.indent) break;
+				if (!child.checked) return;
 			}
 		}
+		parent.checked = entry.checked;
 		return;
-	}
-	if (entry.checked && entry.indent > 0) {
-		let parent = -1;
-		for (let cursor = index - 1; cursor >= 0; cursor--) {
-			if (entries[cursor].indent < entry.indent) {
-				parent = cursor;
-				break;
-			}
-		}
-		if (parent < 0 || entries[parent].checked) return;
-		let allChecked = true;
-		for (let cursor = parent + 1; cursor < entries.length; cursor++) {
-			if (entries[cursor].indent <= entries[parent].indent) break;
-			if (!entries[cursor].checked) {
-				allChecked = false;
-				break;
-			}
-		}
-		if (allChecked) entries[parent].checked = true;
 	}
 }
 
@@ -180,11 +169,7 @@ export function toggleLineAt(body: string, lineIndex: number): string {
 	const entries = parsed.map((check) =>
 		check ? { indent: check.indent, checked: check.checked } : null
 	);
-	const positions = entries.flatMap((entry, i) => (entry ? [i] : []));
-	toggleCheckEntries(
-		positions.map((i) => entries[i]!),
-		positions.indexOf(lineIndex)
-	);
+	toggleCheckEntries(entries, lineIndex);
 	return rawLines
 		.map((raw, i) => {
 			const check = parsed[i];

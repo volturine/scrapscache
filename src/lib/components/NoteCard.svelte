@@ -72,10 +72,53 @@
 		onOpen(note.id);
 	}
 
-	// The card shield owns every press, including one that starts on a table.
-	// A sideways drag there moves the table; a tap still opens the note.
+	// The card shield owns every press, including one over a wide table, its
+	// scrollbar, a wide code block, or an overflowing photo/canvas strip.
+	// A sideways drag there pans that surface; a tap still opens the note.
+	type HorizontalSurface =
+		{ kind: 'scrollbar'; el: HTMLElement; bar: HTMLElement } | { kind: 'pan'; el: HTMLElement };
+
+	function findHorizontalSurface(
+		root: HTMLElement,
+		x: number,
+		y: number
+	): HorizontalSurface | null {
+		const table = overflowingTable(root, x, y);
+		if (table) return { kind: 'pan', el: table };
+		if (typeof document.elementsFromPoint !== 'function') return null;
+		const stack = document.elementsFromPoint(x, y);
+		for (const el of stack) {
+			if (!root.contains(el)) continue;
+			const bar = el.closest('.markdown-table-hscroll');
+			if (bar instanceof HTMLElement && root.contains(bar)) {
+				const sibling = bar.previousElementSibling;
+				const target =
+					sibling instanceof HTMLElement && sibling.matches('[data-markdown-table-container]')
+						? sibling
+						: bar.parentElement?.querySelector('[data-markdown-table-container]');
+				if (target instanceof HTMLElement && target.scrollWidth > target.clientWidth + 1) {
+					return { kind: 'scrollbar', el: target, bar };
+				}
+			}
+			const scroller = el.closest('[data-markdown-code-block], [data-card-hscroll]');
+			if (
+				scroller instanceof HTMLElement &&
+				root.contains(scroller) &&
+				scroller.scrollWidth > scroller.clientWidth + 1
+			) {
+				return { kind: 'pan', el: scroller };
+			}
+		}
+		return null;
+	}
+
 	let tableGesture: {
+		kind: 'pan' | 'scrollbar';
 		el: HTMLElement;
+		bar?: HTMLElement;
+		barOrigin?: number;
+		barTrack?: number;
+		barOffset?: number;
 		startX: number;
 		startY: number;
 		startScroll: number;
@@ -87,16 +130,50 @@
 	let suppressTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function onCardPointerDown(event: PointerEvent) {
-		const table = cardEl ? overflowingTable(cardEl, event.clientX, event.clientY) : null;
-		if (!table || (event.pointerType === 'mouse' && event.button !== 0)) {
+		const surface = cardEl ? findHorizontalSurface(cardEl, event.clientX, event.clientY) : null;
+		if (!surface || (event.pointerType === 'mouse' && event.button !== 0)) {
 			swipe.onPointerDown(event);
 			return;
 		}
+		if (surface.kind === 'scrollbar') {
+			const { el, bar } = surface;
+			const thumb = bar.firstElementChild as HTMLElement | null;
+			const overflow = el.scrollWidth - el.clientWidth;
+			const thumbWidth = thumb?.offsetWidth || 28;
+			const track = Math.max(1, bar.clientWidth - thumbWidth);
+			const origin = bar.getBoundingClientRect().left;
+			const thumbRect = thumb?.getBoundingClientRect();
+			const grabbed =
+				thumbRect !== undefined &&
+				event.clientX >= thumbRect.left &&
+				event.clientX <= thumbRect.right;
+			const offset = grabbed && thumbRect ? event.clientX - thumbRect.left : thumbWidth / 2;
+			const ratio = Math.min(1, Math.max(0, (event.clientX - origin - offset) / track));
+			el.scrollLeft = ratio * overflow;
+			tableGesture = {
+				kind: 'scrollbar',
+				el,
+				bar,
+				barOrigin: origin,
+				barTrack: track,
+				barOffset: offset,
+				startX: event.clientX,
+				startY: event.clientY,
+				startScroll: el.scrollLeft,
+				horizontal: true,
+				moved: true,
+				pointerId: event.pointerId
+			};
+			event.preventDefault();
+			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+			return;
+		}
 		tableGesture = {
-			el: table,
+			kind: 'pan',
+			el: surface.el,
 			startX: event.clientX,
 			startY: event.clientY,
-			startScroll: table.scrollLeft,
+			startScroll: surface.el.scrollLeft,
 			horizontal: null,
 			moved: false,
 			pointerId: event.pointerId
@@ -107,6 +184,16 @@
 	function onCardPointerMove(event: PointerEvent) {
 		if (!tableGesture || event.pointerId !== tableGesture.pointerId) {
 			swipe.onPointerMove(event);
+			return;
+		}
+		if (tableGesture.kind === 'scrollbar') {
+			event.preventDefault();
+			const overflow = tableGesture.el.scrollWidth - tableGesture.el.clientWidth;
+			const track = tableGesture.barTrack ?? 1;
+			const origin = tableGesture.barOrigin ?? 0;
+			const offset = tableGesture.barOffset ?? 0;
+			const ratio = Math.min(1, Math.max(0, (event.clientX - origin - offset) / track));
+			tableGesture.el.scrollLeft = ratio * overflow;
 			return;
 		}
 		const dx = event.clientX - tableGesture.startX;
@@ -235,6 +322,7 @@
 
 	let offsetX = $state(0);
 	let dragging = $state(false);
+	let entering = $state(true);
 
 	const swipe = createCardSwipe({
 		onSwipeLeft: () => {
@@ -242,9 +330,11 @@
 			else notesStore.toggleArchive(note.id);
 		},
 		onSwipeRight: () => {
-			if (note.trashed) void notesStore.deleteNoteForever(note.id);
-			else notesStore.trashNote(note.id);
+			if (note.trashed) return;
+			notesStore.trashNote(note.id);
 		},
+		canSwipeLeft: () => !selectionStore.active,
+		canSwipeRight: () => !selectionStore.active && !note.trashed,
 		setVisual: (s) => {
 			offsetX = s.offsetX;
 			dragging = s.dragging;
@@ -257,7 +347,38 @@
 	});
 
 	const card = $derived(noteCard({ pinned: note.pinned }));
-	const titleOnly = $derived(note.title.trim().length > 0 && !(note.body ?? '').trim());
+	const hasBodyContent = $derived(
+		Boolean((note.body ?? '').trim()) || (note.images?.length ?? 0) > 0
+	);
+	const titleOnly = $derived(note.title.trim().length > 0 && !hasBodyContent);
+	let bodyClipEl = $state<HTMLDivElement | null>(null);
+	let bodyInnerEl = $state<HTMLDivElement | null>(null);
+	let clipped = $state(false);
+
+	function checkClipped() {
+		if (!bodyClipEl || note.secret) {
+			clipped = false;
+			return;
+		}
+		clipped =
+			bodyClipEl.scrollHeight > bodyClipEl.clientHeight + 1 ||
+			bodyClipEl.querySelector('[data-body-truncated]') !== null;
+	}
+
+	$effect(() => {
+		void note.title;
+		void note.body;
+		void note.images;
+		void note.secret;
+		const clip = bodyClipEl;
+		const inner = bodyInnerEl;
+		checkClipped();
+		if (!clip || note.secret || typeof ResizeObserver === 'undefined') return;
+		const ro = new ResizeObserver(checkClipped);
+		ro.observe(clip);
+		if (inner) ro.observe(inner);
+		return () => ro.disconnect();
+	});
 </script>
 
 <!-- The committed search, marked where the card matched it. -->
@@ -272,7 +393,10 @@
 <!-- The select check sits astride the card's corner, outside the frame that clips the
      card, so it overlays nothing on the card and moves nothing in it. -->
 <div class={noteSelectStyles.cardWrap}>
-	<div class={cx(card.cardOuter, css({ _motionSafe: { animation: 'cardIn' } }))}>
+	<div
+		class={cx(card.cardOuter, entering && css({ _motionSafe: { animation: 'cardIn' } }))}
+		onanimationend={() => (entering = false)}
+	>
 		{#if offsetX < 0}
 			<div class={card.swipeRestore}>
 				{#if note.trashed}
@@ -283,7 +407,7 @@
 					<Archive size={24} aria-hidden="true" />
 				{/if}
 			</div>
-		{:else if offsetX > 0}
+		{:else if offsetX > 0 && !note.trashed}
 			<div class={card.swipeTrash}>
 				<Trash2 size={24} aria-hidden="true" />
 			</div>
@@ -323,24 +447,32 @@
 			{/if}
 
 			<div class={card.bodyFrame}>
-				<!-- A long preview scrolls inside its card, then hands the swipe to the
-			     gallery. Overscroll containment here stopped Android from ever scrolling
-			     the gallery from a card. -->
+				<!-- A clipped preview fades quietly at its bottom edge; it never traps vertical
+			     pan or wheel scrolling meant for the feed. -->
 				<div
+					bind:this={bodyClipEl}
 					class={cx(
-						'note-scrollbar-hidden',
 						css({
 							minH: 0,
 							flex: '1',
 							overflowX: 'hidden',
-							overflowY: note.secret ? 'hidden' : 'auto',
+							overflowY: 'hidden',
 							touchAction: 'pan-y'
 						}),
+						clipped &&
+							css({
+								maskImage: 'linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)',
+								WebkitMaskImage:
+									'linear-gradient(to bottom, black calc(100% - 2.25rem), transparent)'
+							}),
 						note.secret && css({ display: 'flex', flexDirection: 'column' })
 					)}
+					data-card-body-clip
+					data-card-clipped={clipped ? '' : undefined}
 					data-secret-body={note.secret ? '' : undefined}
 				>
 					<div
+						bind:this={bodyInnerEl}
 						class={cx(
 							css({ position: 'relative' }),
 							note.secret && css({ flex: '1', minH: 0, display: 'flex', flexDirection: 'column' })
@@ -350,7 +482,12 @@
 							class={cx(
 								note.secret
 									? css({ flex: '1', minH: 0, display: 'flex', flexDirection: 'column' })
-									: card.contentPad
+									: card.contentPad,
+								titleOnly &&
+									!note.secret &&
+									!labelsForNote.length &&
+									!countdown &&
+									css({ pb: 'md' })
 							)}
 						>
 							{#if note.title}
@@ -359,52 +496,60 @@
 										card.title,
 										noteActionsStyles.topRoom,
 										css({ flexShrink: 0 }),
+										titleOnly && !note.secret && css({ mb: 0 }),
 										note.secret && css({ px: 'md', pt: 'md', pb: 'sm' })
 									)}
 								>
 									{@render marked(note.title)}
 								</h3>
 							{/if}
-							<div
-								class={cx(
-									css({ position: 'relative', minH: titleOnly ? 'calc(3rem + 2px)' : '3rem' }),
-									note.secret && css({ flex: '1', minH: 0, overflow: 'hidden' })
-								)}
-							>
+							{#if !titleOnly || note.secret}
 								<div
-									class={note.secret
-										? css({
-												filter: 'blur(4px)',
-												userSelect: 'none',
-												h: 'full',
-												overflow: 'hidden',
-												px: 'md',
-												pb: 'md',
-												pt: !note.title ? 'sm' : 0
+									class={cx(
+										css({ position: 'relative' }),
+										note.secret &&
+											css({
+												minH: titleOnly ? 'calc(3rem + 2px)' : '3rem',
+												flex: '1',
+												overflow: 'hidden'
 											})
-										: undefined}
-									data-secret-content={note.secret ? '' : undefined}
+									)}
 								>
-									<NoteBodyDisplay {note} />
-								</div>
-								{#if note.secret}
 									<div
-										class={cx(card.hazeOverlay, css({ pointerEvents: 'none', zIndex: 10 }))}
-										data-secret-overlay
-										aria-hidden="true"
+										class={note.secret
+											? css({
+													filter: 'blur(4px)',
+													userSelect: 'none',
+													h: 'full',
+													overflow: 'hidden',
+													px: 'md',
+													pb: 'md',
+													pt: !note.title ? 'sm' : 0
+												})
+											: undefined}
+										data-secret-content={note.secret ? '' : undefined}
 									>
-										<EyeOff
-											class={css({
-												w: '1.5rem',
-												h: '1.5rem',
-												color: 'scrapscache.textMuted',
-												filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))'
-											})}
-										/>
-										<span class={secretPreviewCaption}>Preview hidden</span>
+										<NoteBodyDisplay {note} topRoom={!note.title && note.reminder == null} />
 									</div>
-								{/if}
-							</div>
+									{#if note.secret}
+										<div
+											class={cx(card.hazeOverlay, css({ pointerEvents: 'none', zIndex: 10 }))}
+											data-secret-overlay
+											aria-hidden="true"
+										>
+											<EyeOff
+												class={css({
+													w: '1.5rem',
+													h: '1.5rem',
+													color: 'scrapscache.textMuted',
+													filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))'
+												})}
+											/>
+											<span class={secretPreviewCaption}>Preview hidden</span>
+										</div>
+									{/if}
+								</div>
+							{/if}
 						</div>
 						<!-- Every press lands here, so links, photos, canvases and files can
 					     never swallow a swipe or start a drag of their own. -->

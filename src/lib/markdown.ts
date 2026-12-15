@@ -41,7 +41,7 @@ export type MarkdownTableSourceToken =
 type MarkdownTableBlock = Extract<MarkdownBlock, { type: 'table' }>;
 
 export type CodeToken = {
-	kind: 'plain' | 'comment' | 'string' | 'flag';
+	kind: 'plain' | 'comment' | 'string' | 'flag' | 'keyword' | 'number' | 'title' | 'type';
 	text: string;
 };
 
@@ -422,6 +422,13 @@ export function tokenizeMarkdownTableRow(source: string): MarkdownTableSourceTok
 	const trailing = source.slice(start);
 	appendSegment(trailing, trailing.trim() === '');
 	return tokens;
+}
+
+/** A cell occupies one source line. Keep pasted pipes literal, including existing escapes. */
+export function tableCellText(text: string): string {
+	return text
+		.replace(/\|/g, (pipe, index: number) => (isEscaped(text, index) ? pipe : '\\|'))
+		.replace(/\r\n?|\n/g, ' ');
 }
 
 /** Source text of each cell in a table row, with Markdown escapes intact. */

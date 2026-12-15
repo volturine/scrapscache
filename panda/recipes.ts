@@ -337,6 +337,8 @@ const onNoteForegrounds = {
 	'--colors-scrapscache-badge-text': 'token(colors.onNote.badgeText)',
 	'--colors-scrapscache-overdue': 'token(colors.onNote.overdue)',
 	'--colors-scrapscache-accent': 'token(colors.onNote.accent)',
+	'--colors-scrapscache-warning': 'token(colors.onNote.warning)',
+	'--colors-scrapscache-success': 'token(colors.onNote.success)',
 	'--colors-scrapscache-focus': 'token(colors.onNote.focus)'
 } as const;
 
@@ -616,7 +618,10 @@ const noteBodyRecipe = defineSlotRecipe({
 					// The empty alt text keeps the hint out of the accessibility tree; the
 					// editor names it with aria-placeholder instead.
 					'&[data-placeholder]::after': {
-						content: 'attr(data-placeholder) / ""',
+						content: 'attr(data-placeholder)',
+						'@supports (content: attr(data-placeholder) / "")': {
+							content: 'attr(data-placeholder) / ""'
+						},
 						color: 'scrapscache.textMuted',
 						pointerEvents: 'none'
 					},

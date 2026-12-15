@@ -6,6 +6,7 @@ import {
 	editor,
 	noteCard,
 	openEmptyApp,
+	openTopbarSearch,
 	quickAction
 } from './app';
 
@@ -95,13 +96,18 @@ test('controls keep keyboard focus without drawing highlights', async ({ page })
 	for (const control of [
 		page.getByRole('button', { name: 'Settings', exact: true }),
 		page.getByRole('button', { name: 'Notes', exact: true }),
-		page.getByRole('search').getByRole('searchbox', { name: 'Search notes', exact: true })
+		page.getByRole('button', { name: 'Search notes', exact: true })
 	]) {
 		await control.focus();
 		await expect(control).toBeFocused();
 		await expect(control).toHaveCSS('outline-style', 'none');
 		await expect(control).toHaveCSS('-webkit-tap-highlight-color', 'rgba(0, 0, 0, 0)');
 	}
+
+	const searchField = await openTopbarSearch(page);
+	await expect(searchField).toHaveCSS('outline-style', 'none');
+	await expect(searchField).toHaveCSS('-webkit-tap-highlight-color', 'rgba(0, 0, 0, 0)');
+	await page.keyboard.press('Escape');
 
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	// An unchosen theme: the chosen one paints its own segment.
@@ -477,7 +483,7 @@ test('search narrows the feed to matching notes', async ({ page }) => {
 	await createNote(page, 'Apples', 'Fruit for the week');
 	await createNote(page, 'Bolts', 'Hardware for the shelf');
 
-	const search = page.getByPlaceholder('Search', { exact: true });
+	const search = await openTopbarSearch(page);
 	await search.fill('shelf');
 	await expect(noteCard(page, 'Bolts')).toBeVisible();
 	await expect(noteCard(page, 'Apples')).toBeHidden();
@@ -485,11 +491,11 @@ test('search narrows the feed to matching notes', async ({ page }) => {
 	await search.fill('nothing like this');
 	await expect(page.getByText('No notes match “nothing like this”', { exact: true })).toBeVisible();
 
-	await page.getByRole('button', { name: 'Clear search' }).click();
+	await page.getByRole('button', { name: 'Close search' }).click();
 	await expect(noteCard(page, 'Apples')).toBeVisible();
 	await expect(noteCard(page, 'Bolts')).toBeVisible();
-	// Ready for the next query: the pressed button is gone, so focus goes to the field.
-	await expect(search).toBeFocused();
+	// Leaving search mode brings the note bar back and moves focus to the Search button.
+	await expect(page.getByRole('button', { name: 'Search notes', exact: true })).toBeFocused();
 });
 
 test('extra cursors look like the native caret and selection', async ({ page }) => {
@@ -544,12 +550,12 @@ async function composeCodeNote(page: Page): Promise<Locator> {
 	return body;
 }
 
-test('a selection across a hidden code fence leaves the block whole', async ({ page }) => {
+test('a selection across a code fence boundary leaves the block whole', async ({ page }) => {
 	const body = await composeCodeNote(page);
 	const block = body.locator('[data-markdown-editor-code-block]');
 	const code = body.locator('[data-markdown-code-line]');
 
-	// One step right from the end of the paragraph selects nothing but the opening fence.
+	// One step right from the end of the paragraph selects only the line break before the opening fence.
 	await body.getByText('above', { exact: true }).click();
 	await page.keyboard.press('End');
 	await page.keyboard.press('Shift+ArrowRight');
@@ -557,7 +563,7 @@ test('a selection across a hidden code fence leaves the block whole', async ({ p
 	await expect(block).toHaveCount(1);
 	await expect(code).toHaveText(['const a = 1;']);
 
-	// And one step right from the end of the code selects nothing but the closing fence.
+	// And one step right from the end of the code selects only the line break before the closing fence.
 	await code.click();
 	await page.keyboard.press('End');
 	await page.keyboard.press('Shift+ArrowRight');
@@ -567,18 +573,27 @@ test('a selection across a hidden code fence leaves the block whole', async ({ p
 	await expect(code).toHaveText(['const a = 1;']);
 });
 
-test('deleting the line above a code block leaves the caret in the code', async ({ page }) => {
+test('deleting the line above a code block leaves the caret on the opening fence', async ({
+	page
+}) => {
 	const body = await composeCodeNote(page);
 
 	await body.getByText('above', { exact: true }).click({ clickCount: 3 });
 	await page.keyboard.press('Backspace');
-	await page.keyboard.type('X');
 
-	await expect(body.locator('[data-markdown-code-line]')).toHaveText(['Xconst a = 1;']);
+	await expect(body.locator('[data-line-text]')).toHaveText([
+		'```js',
+		'const a = 1;',
+		'```',
+		'below'
+	]);
 	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(1);
 	await expect(body.locator('[data-editor-line]:visible').filter({ hasText: '```' })).toHaveCount(
-		0
+		2
 	);
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.type('X');
+	await expect(body.locator('[data-markdown-code-line]')).toHaveText(['Xconst a = 1;']);
 });
 
 test('text pasted into a composer row lands once, even when it redraws the row', async ({
@@ -602,26 +617,33 @@ test('text pasted into a composer row lands once, even when it redraws the row',
 	await expect(body.locator('[data-line-text]')).toHaveText(['abc`x`']);
 });
 
-test('search chips narrow the feed, matches are marked, and a miss offers a new note', async ({
+test('search filters narrow the feed, matches are marked, and a miss offers a new note', async ({
 	page
 }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Lisbon trip', 'Tram 28 early, before the crowds');
 	await createNote(page, 'Porto', 'Port wine by the river');
 
-	const search = page.getByPlaceholder('Search', { exact: true });
+	const search = await openTopbarSearch(page);
 	await search.fill('tram');
 	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
-	await expect(page.locator('[data-search-count]')).toHaveText('1 note');
+	await expect(page.getByRole('article')).toHaveCount(1);
 	// Why it matched: the query's text is marked in the card.
 	await expect(noteCard(page, 'Lisbon trip').locator('mark')).toHaveText('Tram');
 
-	// A chip that leaves nothing says so; clearing the chips brings the match back.
-	await page.getByRole('button', { name: 'Colour' }).click();
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Colour: Blue' })).toBeVisible();
+	// A filter that leaves nothing says so; clearing the filters brings the match back.
+	const searchBox = page.locator('header').first().getByRole('search');
+	await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+	const filtersPanel = page.getByRole('menu', { name: 'Filters' });
+	await filtersPanel.getByRole('menuitemcheckbox', { name: 'Blue', exact: true }).click();
+	await expect(filtersPanel).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(filtersPanel).toHaveCount(0);
+	const activeFilters = searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true });
+	await expect(activeFilters).toBeVisible();
+	await expect(activeFilters).toHaveAttribute('data-set', '');
 	await expect(page.getByText('No notes match “tram” with these filters')).toBeVisible();
-	await page.getByRole('button', { name: 'Clear filters' }).first().click();
+	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
 
 	// A miss offers the query as a new note's title, written in the composer.
@@ -629,7 +651,7 @@ test('search chips narrow the feed, matches are marked, and a miss offers a new 
 	await page.getByRole('button', { name: 'Create a note titled “retro”' }).click();
 	await expect(composer(page).getByPlaceholder('Title', { exact: true })).toHaveValue('retro');
 	await expect(composer(page).getByRole('textbox', { name: 'Note body' })).toBeFocused();
-	await expect(search).toHaveValue('');
+	await expect(search).toBeHidden();
 });
 
 test('a card shows its … on hover and no edited time', async ({ page }) => {
@@ -821,13 +843,13 @@ test('a search that finds nothing in Notes looks in Archive with the same query'
 	await quickAction(noteCard(page, 'Retro board'), 'Archive');
 	await expect(noteCard(page, 'Retro board')).toBeHidden();
 
-	const search = page.getByPlaceholder('Search', { exact: true });
+	const search = await openTopbarSearch(page);
 	await search.fill('retro');
 	await expect(page.getByText('No notes match “retro”', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: /^Show [0-9]+ in Archive$/ }).click();
 
 	await expect(page).toHaveURL(/\/archive$/);
-	await expect(search).toHaveValue('retro');
+	await expect(page.getByPlaceholder('Search', { exact: true })).toHaveValue('retro');
 	await expect(noteCard(page, 'Retro board')).toBeVisible();
 });
 
@@ -836,7 +858,8 @@ test('a query typed on a wide window goes when the window narrows to a phone', a
 	await openEmptyApp(page);
 	await createNote(page, 'Groceries');
 	await createNote(page, 'Reading list');
-	await page.getByPlaceholder('Search', { exact: true }).fill('Groceries');
+	const search = await openTopbarSearch(page);
+	await search.fill('Groceries');
 	await expect(noteCard(page, 'Reading list')).toBeHidden();
 
 	// A phone searches in the palette: its bar has no field to show the query or clear it.
@@ -877,16 +900,17 @@ test('the palette finds notes in every place, labels and actions from the keyboa
 	await expect(editor(page)).toBeHidden();
 
 	// The note opened last leads the list when nothing is typed; an action goes places.
-	await page
-		.getByRole('search')
-		.getByRole('button', { name: 'Search notes, labels and actions' })
-		.click();
+	await page.keyboard.press('ControlOrMeta+k');
 	await expect(
 		palette.getByRole('group', { name: 'Recent' }).getByRole('option').first()
 	).toContainText('Old tram tickets');
 	await field.fill('trash');
 	await palette.getByRole('option', { name: /Go to Trash/ }).click();
 	await expect(page).toHaveURL(/\/trash$/);
+	// Views without a composer keep the plain search field without a palette button; the keyboard shortcut opens the palette.
+	await expect(
+		page.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
+	).toHaveCount(0);
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -921,9 +945,7 @@ test.describe('on a phone', () => {
 		);
 	});
 
-	test('a composer taller than the room above the keyboard scrolls clear of it', async ({
-		page
-	}) => {
+	test('a composer taller than the room above the keyboard stays clear of it', async ({ page }) => {
 		await openEmptyApp(page);
 		await composerPrompt(page).click();
 		const bar = composer(page);
@@ -933,23 +955,15 @@ test.describe('on a phone', () => {
 			Array.from({ length: 14 }, (_, line) => `Line ${line + 1}`).join('\n')
 		);
 		// The keyboard, as the viewport code reports it: measured up from the feed's foot.
-		await page.evaluate(() =>
-			document.documentElement.style.setProperty('--app-keyboard-bottom', '420px')
-		);
-		const feed = page.getByRole('main');
-		const feedBox = (await feed.boundingBox())!;
+		await page.evaluate(() => {
+			document.documentElement.classList.add('keyboard-open');
+			document.documentElement.style.setProperty('--app-keyboard-bottom', '420px');
+		});
+		const feedBox = (await page.getByRole('main').boundingBox())!;
 		const keyboardTop = feedBox.y + feedBox.height - 420;
-		const done = bar.getByRole('button', { name: 'Done', exact: true });
-		const doneBottom = async () => {
-			const box = (await done.boundingBox())!;
-			return box.y + box.height;
-		};
-		// The check means nothing unless the keys cover the sheet's foot to begin with.
-		expect(await doneBottom()).toBeGreaterThan(keyboardTop);
-		await feed.evaluate((element) =>
-			element.scrollTo({ top: element.scrollHeight, behavior: 'instant' })
-		);
-		expect(await doneBottom()).toBeLessThanOrEqual(keyboardTop);
+		// The sheet ends above the keys and its text scrolls inside it: nothing to scroll clear.
+		const done = (await bar.getByRole('button', { name: 'Done', exact: true }).boundingBox())!;
+		expect(done.y + done.height).toBeLessThanOrEqual(keyboardTop);
 	});
 
 	test('the notes keep their scroll place across a visit to Labels', async ({ page }) => {
@@ -968,7 +982,8 @@ test.describe('on a phone', () => {
 		await tabs.getByRole('button', { name: 'Labels' }).click();
 		await expect(page.locator('[data-view-title]')).toHaveText('Labels');
 		await tabs.getByRole('button', { name: 'Notes' }).click();
-		await expect(page.locator('[data-view-title]')).toHaveText('Notes');
+		await expect(page.locator('[data-view-title]')).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
 		await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBe(200);
 	});
 
@@ -1005,12 +1020,14 @@ test.describe('on a phone', () => {
 			'aria-current',
 			'page'
 		);
-		// The hamburger and the field are gone from the top bar; the view's name is there.
+		// The hamburger and the field are gone from the top bar; Notes puts the composer there instead of a title.
 		await expect(page.getByRole('button', { name: 'Toggle sidebar' })).toHaveCount(0);
 		await expect(page.getByRole('searchbox')).toHaveCount(0);
-		await expect(page.locator('[data-view-title]')).toHaveText('Notes');
+		await expect(page.locator('[data-view-title]')).toHaveCount(0);
 
-		// The composer sits under the top bar; there is no floating new-note button.
+		// The composer lives in the top bar; there is no composer in main and no floating new-note button.
+		await expect(page.locator('header [data-note-composer]')).toBeVisible();
+		await expect(page.locator('main [data-note-composer]')).toHaveCount(0);
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(page.getByRole('button', { name: 'New note' })).toHaveCount(0);
 
@@ -1028,7 +1045,8 @@ test.describe('on a phone', () => {
 			'aria-current',
 			'page'
 		);
-		await expect(page.locator('[data-view-title]')).toHaveText('Reminders');
+		await expect(page.locator('[data-view-title]')).toHaveCount(0);
+		await expect(composerPrompt(page)).toHaveText('Take a note for today…');
 
 		await tabs.getByRole('button', { name: 'Notes' }).click();
 		// With a phone keyboard up (the viewport code marks the page), the tab bar goes,
@@ -1087,8 +1105,7 @@ test.describe('on a phone', () => {
 		// The bar is a compact 3.5 rem.
 		expect((await tabs.boundingBox())!.height).toBeLessThanOrEqual(57);
 
-		// The title only names the view; More keeps the settings.
-		await expect(page.locator('[data-view-title]')).not.toHaveAttribute('aria-haspopup');
+		// More keeps the settings in the top bar.
 		await page.getByRole('button', { name: 'More', exact: true }).click();
 		await expect(page.getByRole('menuitem').first()).toContainText('Text and code');
 		await expect(page.getByRole('menuitem', { name: 'Back up notes…' })).toBeVisible();
@@ -1098,6 +1115,7 @@ test.describe('on a phone', () => {
 		// and Trash under the labels, and the tab bar stays.
 		await tabs.getByRole('button', { name: 'Labels' }).click();
 		await expect(page.locator('[data-view-title]')).toHaveText('Labels');
+		await expect(page.locator('[data-view-title]')).not.toHaveAttribute('aria-haspopup');
 		await expect(page).toHaveTitle('Labels · Scraps Cache');
 		await expect(tabs.getByRole('button', { name: 'Labels' })).toHaveAttribute(
 			'aria-current',
@@ -1122,9 +1140,10 @@ test.describe('on a phone', () => {
 		await labelsList.getByRole('button', { name: 'New label' }).click();
 		await page.keyboard.type('Errands');
 		await page.keyboard.press('Enter');
-		// A new label opens its notes and puts the screen away.
+		// A new label opens its notes and puts the screen away; the bar names the label.
 		await expect(labelsList).toBeHidden();
-		await expect(page.locator('[data-view-title]')).toHaveText('Errands');
+		await expect(page.locator('[data-view-title]')).toHaveCount(0);
+		await expect(composerPrompt(page)).toHaveText('Take a note in Errands…');
 
 		// Another tab leaves the Labels screen for its own place.
 		await tabs.getByRole('button', { name: 'Labels' }).click();
@@ -1248,8 +1267,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			await openWithColumn(page);
 			await expectRailInColumn(page, viewport);
 			await expect(page.locator('[data-tabbar-safe-area]')).toHaveCSS('display', 'none');
-			// The bar: the view name, then a search field that opens the palette; sync and
-			// More have gone into the column, More under sync.
+			// The bar: the view name, then the search field; sync and More have gone into
+			// the column, More under sync.
 			const header = page.locator('header').first();
 			await expect(header.getByRole('button', { name: /^Sync settings/ })).toHaveCount(0);
 			const stack = page.locator('[data-column-stack]');
@@ -1257,22 +1276,70 @@ test.describe('in iPhone Duo’s side column', () => {
 			const sync = (await stack.getByRole('button', { name: /^Sync settings/ }).boundingBox())!;
 			expect(sync.y).toBeLessThan(more.y);
 			const title = header.locator('[data-view-title]');
-			const search = header.getByRole('button', { name: 'Search notes, labels and actions' });
+			const search = header.getByRole('search');
+			const searchInput = search.getByRole('searchbox', { name: 'Search notes' });
+			await expect(
+				header.getByRole('button', { name: 'Search notes, labels and actions' })
+			).toHaveCount(0);
 			const left = async (locator: Locator) => (await locator.boundingBox())!.x;
 			expect(await left(title)).toBeLessThan(await left(search));
 			const searchBox = (await search.boundingBox())!;
 			expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(viewport.width - column.right);
-			await search.click();
-			await expect(
-				page.getByRole('dialog', { name: 'Search notes, labels and actions' })
-			).toBeVisible();
+			await expect(search.getByRole('button', { name: 'Label', exact: true })).toBeVisible();
+			await expect(search.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+
+			// The Filters panel keeps to the frame, and a row whose choices do not fit beside
+			// its name puts them on a line of their own: no name runs into its choices.
+			await search.getByRole('button', { name: 'Filters', exact: true }).click();
+			const panel = page.getByRole('menu', { name: 'Filters' });
+			await expect(panel).toBeVisible();
+			await expect
+				.poll(() =>
+					panel.evaluate((menu, frameEnd) => {
+						const box = menu.getBoundingClientRect();
+						const faults = box.left < 0 || box.right > frameEnd ? ['panel'] : [];
+						for (const choices of menu.querySelectorAll('[role=group][aria-labelledby]')) {
+							const name = document.getElementById(choices.getAttribute('aria-labelledby')!)!;
+							const words = document.createRange();
+							words.selectNodeContents(name);
+							const label = words.getBoundingClientRect();
+							const group = choices.getBoundingClientRect();
+							const apart = label.right <= group.left + 0.5 || label.bottom <= group.top + 0.5;
+							const inside = group.left >= box.left && group.right <= box.right + 0.5;
+							if (!apart || !inside) faults.push(name.textContent!.trim());
+						}
+						return faults;
+					}, viewport.width - column.right)
+				)
+				.toEqual([]);
 			await page.keyboard.press('Escape');
+			await expect(panel).toHaveCount(0);
+
+			for (const noteTitle of ['Orchard list', 'Train tickets']) {
+				await stack.getByRole('button', { name: 'New note' }).click();
+				await expect(editor(page).getByRole('textbox', { name: 'Note body' })).toBeFocused();
+				await editor(page).getByPlaceholder('Title', { exact: true }).fill(noteTitle);
+				await page.keyboard.press('Escape');
+				await expect(editor(page)).toHaveCount(0);
+			}
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeVisible();
+			await searchInput.click();
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+			await searchInput.fill('Orchard');
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeHidden();
+			await search.getByRole('button', { name: 'Clear search', exact: true }).click();
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeVisible();
+
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
 			await rail.getByRole('button', { name: 'Labels' }).click();
-			await expect(page.locator('[data-view-title]')).toHaveText('Labels');
+			await expect(header.locator('[data-view-title]')).toHaveText('Labels');
+			await expect(header.getByRole('searchbox')).toHaveCount(0);
 
-			// The palette, up from the bar's field, has nothing in the pill, so the place
-			// stays lit under it. "Go to…" from the Labels screen leaves it for the new view.
+			// The palette has nothing in the pill, so the place stays lit under it.
+			// "Go to…" from the Labels screen leaves it for the new view.
 			// By selector: the open palette hides the rest of the page from role queries.
 			const tab = (name: string) =>
 				page.locator('[data-column-stack] nav button', { hasText: name });
@@ -1294,7 +1361,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			};
 			const lit = await settled(labels);
 			expect(await clear(labels)).toBe(false);
-			await search.click();
+			await page.keyboard.press('ControlOrMeta+k');
 			await expect(
 				page.getByRole('dialog', { name: 'Search notes, labels and actions' })
 			).toBeVisible();
@@ -1640,16 +1707,18 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(page.locator('html')).not.toHaveAttribute('data-side-column', /./);
 			await expect(page.locator('[data-column-stack]')).toHaveCount(0);
 			const header = page.locator('header').first();
-			await expect(header.locator('[data-view-title]')).toHaveText('Notes');
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
+			await expect(header.locator('[data-note-composer]')).toBeVisible();
 			await expect(header.getByRole('button', { name: /^Sync settings/ })).toBeVisible();
 			await expect(header.getByRole('button', { name: 'More' })).toBeVisible();
 			await expect(page.locator('[data-phone-tabs]')).toBeVisible();
-			// Without the column, the feed has its composer again.
+			// Without the column, the top bar has its composer again.
 			await expect(composerPrompt(page)).toBeVisible();
 
 			// The board on this wide phone: lanes at a lane's width, not one huge column,
 			// and the add button ahead of the chips rather than over them.
 			await page.locator('[data-phone-tabs]').getByRole('button', { name: 'Kanban' }).click();
+			await expect(header.locator('[data-view-title]')).toHaveText('Kanban');
 			const lane = page.locator('section[data-kanban-column]').first();
 			await expect(lane).toBeVisible();
 			expect((await lane.boundingBox())!.width).toBeLessThanOrEqual(26 * 16);
@@ -1686,9 +1755,10 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(bar.getByPlaceholder('Title', { exact: true })).toHaveValue(
 				'Written before the fold'
 			);
-			// Put away by a press elsewhere, the bar goes, as the column has none, and the
-			// note is a card.
-			await page.locator('[data-view-title]').click();
+			// Put away by a tap on the feed below the sheet, the bar goes, as the column
+			// has none, and the note is a card.
+			const feedBox = (await page.getByRole('main').boundingBox())!;
+			await page.mouse.click(feedBox.x + feedBox.width / 2, feedBox.y + feedBox.height - 40);
 			await expect(composer(page)).toHaveCount(0);
 			const card = noteCard(page, 'Written before the fold');
 			await expect(card).toBeVisible();
@@ -1724,7 +1794,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			).setFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }]);
 			await fold(page, session);
 			await expect(bar.getByRole('button', { name: 'Open notes.txt' })).toBeVisible();
-			await page.locator('[data-view-title]').click();
+			const feedBox = (await page.getByRole('main').boundingBox())!;
+			await page.mouse.click(feedBox.x + feedBox.width / 2, feedBox.y + feedBox.height - 40);
 			await expect(composer(page)).toHaveCount(0);
 			await expect(noteCard(page, 'With a file')).toContainText('notes.txt');
 		});
@@ -1745,6 +1816,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(page.getByRole('button', { name: 'Toggle sidebar' })).toHaveCount(0);
 			const header = page.locator('header').first();
 			await expect(header.getByRole('searchbox')).toBeVisible();
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
 			await expect(header.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
 			const stack = page.locator('[data-column-stack]');
 			await expect(stack.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
@@ -1755,6 +1827,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
 			const labels = rail.getByRole('button', { name: 'Labels' });
 			await labels.click();
+			await expect(header.getByRole('searchbox')).toHaveCount(0);
+			await expect(header.locator('[data-view-title]')).toHaveText('Labels');
 			await expect(
 				page.getByText('Swipe a label to the left to rename or delete it.')
 			).toBeVisible();
@@ -1763,6 +1837,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(page.getByText('Swipe a label to the left to rename or delete it.')).toHaveCount(
 				0
 			);
+			await expect(header.getByRole('searchbox')).toBeVisible();
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
 		});
 	});
 });

@@ -1,7 +1,7 @@
 // Rune-based UI store: sidebar open, dark mode, density, Markdown mode, active view, search.
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
-import { NO_FILTERS, type SearchFilters } from '#lib/search.js';
+import { activeFilterCount, NO_FILTERS, type SearchFilters } from '#lib/search.js';
 import {
 	defaultReminderLanguages,
 	isReminderLanguage,
@@ -26,6 +26,32 @@ interface UIState {
 	titleSize: number;
 	codeSize: number;
 	codeWrap: boolean;
+	markdownColor: boolean;
+	markdownColors: MarkdownColors;
+}
+
+export const MARKDOWN_COLORS = ['none', 'amber', 'blue', 'green', 'rose'] as const;
+export type MarkdownColor = (typeof MARKDOWN_COLORS)[number];
+export const MARKDOWN_KINDS = ['heading', 'emphasis', 'code'] as const;
+export type MarkdownKind = (typeof MARKDOWN_KINDS)[number];
+export type MarkdownColors = Record<MarkdownKind, MarkdownColor>;
+export const MARKDOWN_COLOR_DEFAULTS: Readonly<MarkdownColors> = {
+	heading: 'amber',
+	emphasis: 'blue',
+	code: 'amber'
+};
+
+function isMarkdownColor(value: unknown): value is MarkdownColor {
+	return typeof value === 'string' && (MARKDOWN_COLORS as readonly string[]).includes(value);
+}
+
+function readMarkdownColors(value: unknown): MarkdownColors {
+	const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+	return {
+		heading: isMarkdownColor(raw?.heading) ? raw.heading : MARKDOWN_COLOR_DEFAULTS.heading,
+		emphasis: isMarkdownColor(raw?.emphasis) ? raw.emphasis : MARKDOWN_COLOR_DEFAULTS.emphasis,
+		code: isMarkdownColor(raw?.code) ? raw.code : MARKDOWN_COLOR_DEFAULTS.code
+	};
 }
 
 /** Body text in px; the rest of the app is in rem and scales with it. */
@@ -49,7 +75,9 @@ function applyDocumentText(
 	textSize: number,
 	titleSize: number,
 	codeSize: number,
-	codeWrap: boolean
+	codeWrap: boolean,
+	markdownColor: boolean,
+	markdownColors: MarkdownColors
 ) {
 	if (typeof document === 'undefined') return;
 	const root = document.documentElement;
@@ -58,6 +86,9 @@ function applyDocumentText(
 	root.style.setProperty('--title-font-size', `${titleSize}px`);
 	root.style.setProperty('--code-font-size', `${codeSize}px`);
 	root.toggleAttribute('data-code-wrap', codeWrap);
+	for (const kind of MARKDOWN_KINDS) {
+		root.setAttribute(`data-markdown-${kind}`, markdownColor ? markdownColors[kind] : 'none');
+	}
 }
 
 function prefersDark(): boolean {
@@ -136,6 +167,8 @@ export class UIStore {
 	#titleSize = $state<number>(TITLE_SIZE.default);
 	#codeSize = $state<number>(CODE_SIZE.default);
 	#codeWrap = $state(false);
+	#markdownColor = $state(true);
+	#markdownColors = $state<MarkdownColors>({ ...MARKDOWN_COLOR_DEFAULTS });
 	#reminderLanguages = $state<ReminderLanguage[]>(
 		defaultReminderLanguages(typeof navigator === 'undefined' ? [] : navigator.languages)
 	);
@@ -146,12 +179,10 @@ export class UIStore {
 	searchInput = $state('');
 	/** Committed search value; lags the input by a short debounce. */
 	search = $state('');
-	/** The chips under the field: label, colour and type narrow a committed search. */
+	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
-	/** The In chip in Notes: whether archived matches are listed under the active ones. */
-	searchArchiveToo = $state(false);
 	settingsOpen = $state(false);
-	/** The command palette: Mod+K, the search field's shortcut, or the phone's Search tab. */
+	/** The command palette: Mod+K or the phone's Search tab. */
 	paletteOpen = $state(false);
 	/** The phone's Labels screen, opened from the Labels tab. */
 	labelsOpen = $state(false);
@@ -238,9 +269,33 @@ export class UIStore {
 		this.#applyText();
 	}
 
+	get markdownColor(): boolean {
+		return this.#markdownColor;
+	}
+	set markdownColor(value: boolean) {
+		this.#markdownColor = value;
+		this.#applyText();
+	}
+
+	get markdownColors(): Readonly<MarkdownColors> {
+		return this.#markdownColors;
+	}
+	setMarkdownColor(kind: MarkdownKind, color: MarkdownColor) {
+		if (!isMarkdownColor(color)) return;
+		this.#markdownColors = { ...this.#markdownColors, [kind]: color };
+		this.#applyText();
+	}
+
 	#applyText() {
 		this.#persist();
-		applyDocumentText(this.#textSize, this.#titleSize, this.#codeSize, this.#codeWrap);
+		applyDocumentText(
+			this.#textSize,
+			this.#titleSize,
+			this.#codeSize,
+			this.#codeWrap,
+			this.#markdownColor,
+			this.#markdownColors
+		);
 	}
 
 	get rawMarkdown() {
@@ -268,10 +323,7 @@ export class UIStore {
 		}
 		this.searchInput = value;
 		if (!value.trim()) {
-			// The chips go with the query: hidden chips would narrow the next one unseen.
 			this.search = '';
-			this.searchFilters = NO_FILTERS;
-			this.searchArchiveToo = false;
 			return;
 		}
 		this.#searchTimer = setTimeout(() => {
@@ -283,7 +335,6 @@ export class UIStore {
 	clearSearch() {
 		this.setSearchInput('');
 		this.searchFilters = NO_FILTERS;
-		this.searchArchiveToo = false;
 	}
 
 	setSearchFilter<K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) {
@@ -294,7 +345,16 @@ export class UIStore {
 		this.searchFilters = NO_FILTERS;
 	}
 
-	/** The phone's Search tab turned off: the field goes, and its query with it. */
+	/** Whether any search filter is currently active. */
+	get searchFiltering(): boolean {
+		return activeFilterCount(this.searchFilters) > 0;
+	}
+
+	/** Whether `view` is currently narrowed by a committed query or active search filters. */
+	searchingIn(view: View): boolean {
+		return this.view === view && (this.search.trim() !== '' || this.searchFiltering);
+	}
+
 	/** The committed search for `view`: a hidden view keeps its whole list and skips the work. */
 	searchFor(view: View): string {
 		return this.view === view ? this.search : '';
@@ -319,6 +379,8 @@ export class UIStore {
 					this.#titleSize = sizeIn(parsed.titleSize, TITLE_SIZE) ?? TITLE_SIZE.default;
 					this.#codeSize = sizeIn(parsed.codeSize, CODE_SIZE) ?? CODE_SIZE.default;
 					if (typeof parsed.codeWrap === 'boolean') this.#codeWrap = parsed.codeWrap;
+					if (typeof parsed.markdownColor === 'boolean') this.#markdownColor = parsed.markdownColor;
+					this.#markdownColors = readMarkdownColors(parsed.markdownColors);
 				}
 			} catch {
 				/* ignore */
@@ -327,7 +389,14 @@ export class UIStore {
 		this.#open(this.#view);
 		this.#persistable = true;
 		applyDocumentTheme(this.effectiveDark);
-		applyDocumentText(this.#textSize, this.#titleSize, this.#codeSize, this.#codeWrap);
+		applyDocumentText(
+			this.#textSize,
+			this.#titleSize,
+			this.#codeSize,
+			this.#codeWrap,
+			this.#markdownColor,
+			this.#markdownColors
+		);
 
 		// Watch system theme changes when following system.
 		if (typeof matchMedia !== 'undefined') {
@@ -356,7 +425,9 @@ export class UIStore {
 			textSize: this.#textSize,
 			titleSize: this.#titleSize,
 			codeSize: this.#codeSize,
-			codeWrap: this.#codeWrap
+			codeWrap: this.#codeWrap,
+			markdownColor: this.#markdownColor,
+			markdownColors: this.#markdownColors
 		};
 		// Preferences only: a full localStorage must not abort the sync or import
 		// that is restoring them.
@@ -384,7 +455,7 @@ export class UIStore {
 		this.rawMarkdown = !this.rawMarkdown;
 	}
 
-	/** Show a view with a fresh search, or with `search` (and its chips) carried into it. */
+	/** Show a view with a fresh search, or with `search` (and its filters) carried into it. */
 	setView(view: View, labelId: string | null = null, search = '', filters = NO_FILTERS) {
 		this.view = view;
 		this.activeLabelId = labelId;

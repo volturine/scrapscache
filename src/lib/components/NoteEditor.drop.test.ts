@@ -164,7 +164,7 @@ describe('NoteEditor file drop', () => {
 		overlay.dispatchEvent(fileDragEvent('drop', [file]));
 		await tick();
 
-		expect(container.querySelector('#photo-quality-title')?.textContent).toBe('Photo quality');
+		expect(document.querySelector('#photo-quality-title')?.textContent).toBe('Photo quality');
 	});
 
 	it('attaches a dropped excalidraw file as a canvas without prompting for photo quality', async () => {
@@ -198,7 +198,7 @@ describe('NoteEditor file drop', () => {
 		await tick();
 
 		// Should NOT open photo quality modal
-		expect(container.querySelector('#photo-quality-title')).toBeNull();
+		expect(document.querySelector('#photo-quality-title')).toBeNull();
 
 		// Should appear under Canvases as an editable canvas
 		await vi.waitFor(() => {
@@ -239,7 +239,7 @@ describe('NoteEditor file drop', () => {
 		await tick();
 
 		// Should NOT prompt for photo quality even though mime is image/png
-		expect(container.querySelector('#photo-quality-title')).toBeNull();
+		expect(document.querySelector('#photo-quality-title')).toBeNull();
 	});
 
 	it('does not close the note after dropping onto the backdrop', async () => {

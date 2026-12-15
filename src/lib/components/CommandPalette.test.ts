@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { rememberRecentNote } from '#lib/recentNotes.js';
+import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -249,5 +250,46 @@ describe('CommandPalette keyboard and choices', () => {
 		await fireEvent.input(field, { target: { value: 'new note' } });
 		await fireEvent.keyDown(field, { key: 'Enter' });
 		await waitFor(() => expect(editor.startNewNote).toHaveBeenCalled());
+	});
+
+	it('awaits closeNote before navigating views or opening Sync settings (C19/L8/S4)', async () => {
+		let releaseClose!: () => void;
+		editor.closeNote.mockImplementationOnce(
+			() => new Promise<void>((resolve) => (releaseClose = resolve))
+		);
+		const field = open();
+		await fireEvent.input(field, { target: { value: 'trash' } });
+		await fireEvent.keyDown(field, { key: 'Enter' });
+		await waitFor(() => expect(editor.closeNote).toHaveBeenCalledTimes(1));
+		// Navigation must wait until closeNote settles.
+		expect(navigation.goto).not.toHaveBeenCalled();
+		releaseClose();
+		await waitFor(() => expect(navigation.goto).toHaveBeenCalledWith('/trash'));
+
+		let releaseSyncClose!: () => void;
+		editor.closeNote.mockImplementationOnce(
+			() => new Promise<void>((resolve) => (releaseSyncClose = resolve))
+		);
+		uiStore.syncOpen = false;
+		await fireEvent.input(field, { target: { value: 'sync settings' } });
+		await fireEvent.keyDown(field, { key: 'Enter' });
+		await waitFor(() => expect(editor.closeNote).toHaveBeenCalledTimes(2));
+		expect(uiStore.syncOpen).toBe(false);
+		releaseSyncClose();
+		await waitFor(() => expect(uiStore.syncOpen).toBe(true));
+		uiStore.syncOpen = false;
+	});
+
+	it('hides the active composer draft from palette search while writing (L3)', async () => {
+		composerStore.draftId = 'Weekly plan';
+		composerStore.writing = true;
+		try {
+			const field = open();
+			await fireEvent.input(field, { target: { value: 'Weekly' } });
+			expect(screen.queryByRole('option', { name: /Weekly plan/ })).toBeNull();
+		} finally {
+			composerStore.writing = false;
+			composerStore.draftId = null;
+		}
 	});
 });

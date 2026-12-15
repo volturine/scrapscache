@@ -8,7 +8,6 @@
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
 	import { activeFilterCount, noteCount } from '#lib/search.js';
-	import SearchFilterBar from '#lib/components/SearchFilterBar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { StickyNote } from '@lucide/svelte';
 	import { css } from 'styled-system/css';
@@ -19,32 +18,26 @@
 	const pinned = $derived(notesStore.pinnedNotes);
 	const others = $derived(notesStore.unpinnedNotes);
 	const search = $derived(uiStore.searchFor('notes'));
+	const searching = $derived(uiStore.searchingIn('notes'));
 	const filters = $derived(uiStore.searchFilters);
-	const filteredPinned = $derived(search ? notesStore.search(search, pinned, filters) : pinned);
-	const filteredOthers = $derived(search ? notesStore.search(search, others, filters) : others);
-	/** Archived matches, listed under the active ones when the In chip says "Notes and Archive". */
-	const archivedMatches = $derived(
-		search && uiStore.searchArchiveToo
-			? notesStore.search(search, notesStore.archivedNotes, filters)
-			: []
-	);
-	const found = $derived(filteredPinned.length + filteredOthers.length + archivedMatches.length);
-	const noMatches = $derived(Boolean(search) && found === 0);
+	const filteredPinned = $derived(searching ? notesStore.search(search, pinned, filters) : pinned);
+	const filteredOthers = $derived(searching ? notesStore.search(search, others, filters) : others);
+	const found = $derived(filteredPinned.length + filteredOthers.length);
+	const noMatches = $derived(searching && found === 0);
 	const elsewhere = $derived(noMatches ? matchesElsewhere('notes', search, filters) : []);
 	const announcement = $derived(
-		!search
+		!searching
 			? ''
 			: noMatches
 				? noMatchCopy('notes', search, elsewhere, activeFilterCount(filters)).announcement
-				: `${noteCount(found)} match “${search.trim()}”.`
+				: search.trim()
+					? `${noteCount(found)} match “${search.trim()}”.`
+					: `${noteCount(found)} shown.`
 	);
 </script>
 
 <div class={viewPage}>
 	<h1 class={viewHeading}>Notes</h1>
-	{#if search}
-		<SearchFilterBar here="notes" count={found} />
-	{/if}
 	{#if noMatches}
 		<SearchNoMatches here="notes" query={search} {elsewhere} />
 	{:else if found === 0}
@@ -70,15 +63,6 @@
 				<SectionHeader label="Others" count={filteredOthers.length} class={css({ mt: '2xl' })} />
 			{/if}
 			<NotesFeed notes={filteredOthers} onOpen={openEditor} />
-		{/if}
-
-		{#if archivedMatches.length > 0}
-			<SectionHeader
-				label="In Archive"
-				count={archivedMatches.length}
-				class={filteredPinned.length + filteredOthers.length > 0 ? css({ mt: '2xl' }) : ''}
-			/>
-			<NotesFeed notes={archivedMatches} onOpen={openEditor} />
 		{/if}
 	{/if}
 	<SearchAnnouncer message={announcement} />

@@ -126,4 +126,45 @@ describe('growWithText', () => {
 		growWithText(node);
 		expect(node.style.height).toBe('auto');
 	});
+
+	it('re-measures when the field width changes without a window resize (expand/shrink)', () => {
+		let onResize: ((entries: Array<{ contentRect: { width: number } }>) => void) | null = null;
+		const disconnect = vi.fn();
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				constructor(callback: (entries: Array<{ contentRect: { width: number } }>) => void) {
+					onResize = callback;
+				}
+				observe() {}
+				disconnect = disconnect;
+			}
+		);
+		const node = field(72);
+		const action = growWithText(node);
+		expect(node.style.height).toBe('72px');
+
+		// Initial observer report at expanded width.
+		onResize!([{ contentRect: { width: 736 } }]);
+		expect(node.style.height).toBe('72px');
+
+		// Shrinking the sheet wraps the title onto more lines without firing window.resize.
+		lines(node, 120);
+		onResize!([{ contentRect: { width: 624 } }]);
+		expect(node.style.height).toBe('120px');
+
+		// Same-width height change does not trigger a redundant re-measure.
+		lines(node, 144);
+		onResize!([{ contentRect: { width: 624 } }]);
+		expect(node.style.height).toBe('120px');
+
+		// Expanding again collapses the height back down.
+		lines(node, 72);
+		onResize!([{ contentRect: { width: 736 } }]);
+		expect(node.style.height).toBe('72px');
+
+		action.destroy();
+		expect(disconnect).toHaveBeenCalledTimes(1);
+		vi.unstubAllGlobals();
+	});
 });

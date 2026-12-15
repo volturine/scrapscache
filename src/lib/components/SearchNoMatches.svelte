@@ -32,9 +32,9 @@
 	const copy = $derived(noMatchCopy(here, query, elsewhere, filterCount));
 	const found = $derived(elsewhere.filter((entry) => entry.count > 0));
 	/** A query that found nothing is a fair title for the note that should exist. */
-	const canCreate = $derived(here === 'notes' || here === 'label');
+	const canCreate = $derived(query.trim() !== '' && (here === 'notes' || here === 'label'));
 
-	/** Each place searches its own notes, so the query and its chips go along. */
+	/** Each place searches its own notes, so the query and its filters go along. */
 	function lookIn(place: SearchPlace) {
 		const path = pathForView(place);
 		if (!path) return;

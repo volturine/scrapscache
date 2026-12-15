@@ -19,8 +19,8 @@
 	class={`${popover} ${grid({ columns: 4, gap: 'md', p: 'lg' })}`}
 	value={[color]}
 	onValueChange={(details) => {
-		const next = details.value[0];
-		if (next) onSelect(next as NoteColor);
+		const next = (details.value[0] as NoteColor | undefined) ?? color;
+		onSelect(next);
 	}}
 >
 	{#each NOTE_COLOR_ORDER as c (c)}

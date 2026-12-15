@@ -59,6 +59,32 @@ describe('nextOccurrence', () => {
 });
 
 describe('applyCursorEdit', () => {
+	it('stops at compact table boundaries and escapes only the cursors in cells', () => {
+		const table = new Set([0]);
+		const rows = ['|cat|cat|', 'cat'];
+		const removed = applyCursorEdit(
+			rows,
+			allOccurrences(rows, 'cat', true),
+			{ kind: 'deleteBackward' },
+			table
+		);
+		expect(removed.changed.get(0)).toBe('|||');
+		const empty = ['|||', ''];
+		for (const kind of ['deleteBackward', 'deleteForward'] as const) {
+			expect(applyCursorEdit(empty, removed.cursors, { kind }, table).changed.size).toBe(0);
+		}
+		const inserted = applyCursorEdit(empty, removed.cursors, { kind: 'insert', text: '|' }, table);
+		expect(inserted.changed.get(0)).toBe('|\\||\\||');
+		expect(inserted.changed.get(1)).toBe('|');
+		const restored = applyCursorEdit(
+			['|\\||\\||', '|'],
+			inserted.cursors,
+			{ kind: 'deleteBackward' },
+			table
+		);
+		expect(restored.changed.get(0)).toBe('|||');
+	});
+
 	it('replaces every selection with typed text and collapses after it', () => {
 		const rows = ['cat and cat', 'cat'];
 		const cursors = allOccurrences(rows, 'cat', true);

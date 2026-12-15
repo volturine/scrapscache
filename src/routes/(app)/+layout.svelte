@@ -8,10 +8,12 @@
 	import Topbar from '#lib/components/Topbar.svelte';
 	import NoteEditor from '#lib/components/NoteEditor.svelte';
 	import ReminderAlert from '#lib/components/ReminderAlert.svelte';
-	import NoteComposer from '#lib/components/NoteComposer.svelte';
-	import { composerStore } from '#lib/stores/composer.svelte.js';
+	import { focusBodyEditorSync } from '#lib/bodyCaret.js';
+	import { composerStore, type HandOffCaret } from '#lib/stores/composer.svelte.js';
+	import { readCopiedNotePaste } from '#lib/noteClipboard.js';
 	import { getClipboardFiles } from '#lib/noteImages.js';
-	import { iconSizeMd, noteComposerStyles, phoneTabsStyles } from '$panda/styles';
+	import type { NoteImage } from '#lib/types.js';
+	import { iconSizeMd, phoneTabsStyles } from '$panda/styles';
 	import { Plus } from '@lucide/svelte';
 	import PhoneTabBar from '#lib/components/PhoneTabBar.svelte';
 	import AppViews from '#lib/components/AppViews.svelte';
@@ -27,7 +29,7 @@
 	import { rememberRecentNote } from '#lib/recentNotes.js';
 	import { splitPastedHeading } from '#lib/checklistBody.js';
 	import { Drawer } from '@ark-ui/svelte/drawer';
-	import { onMount, tick, untrack } from 'svelte';
+	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { attachSyncCloudIndicator } from '#lib/syncCloudIndicator.js';
 	import { attachAppViewport, PHONE_MEDIA } from '#lib/appViewport.js';
@@ -37,7 +39,7 @@
 	import { appClock } from '#lib/appClock.svelte.js';
 	import { noteAddressHistory } from '#lib/noteAddressHistory.js';
 	import { profileForWorkspaceTag, readNoteLink, withNoteLink } from '#lib/noteLinks.js';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { profileCoordinator } from '#lib/stores/profiles.svelte.js';
 	import type { StoredProfile } from '#lib/profiles.js';
@@ -58,25 +60,73 @@
 	let serverAsked = $state(false);
 	let editingId = $state<string | null>(null);
 	let autoFocusBody = $state(false);
+	let editingNewDraft = $state(false);
 	let closeOpenNote: (() => Promise<void>) | null = null;
+	let dismissEditorLayer: (() => boolean) | undefined;
 
 	function applyEditorOpen(open: boolean) {
 		document.documentElement.classList.toggle('editor-open', open);
 	}
 
-	function openEditor(id: string) {
+	function applyHandOffCaret(caret: HandOffCaret) {
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Note editor"]');
+		if (!dialog) return;
+		if (caret.field === 'title') {
+			const titleEl = dialog.querySelector<HTMLTextAreaElement>('textarea[placeholder="Title"]');
+			if (!titleEl) return;
+			titleEl.focus({ preventScroll: true });
+			const len = titleEl.value.length;
+			titleEl.setSelectionRange(Math.min(caret.start, len), Math.min(caret.end, len));
+			return;
+		}
+		const bodyEl = dialog.querySelector<HTMLElement>('[data-body-editor]');
+		focusBodyEditorSync(bodyEl, caret.line, caret.offset);
+	}
+
+	function openEditorNow(id: string, handOff: HandOffCaret | null = null) {
+		if (handOff) {
+			flushSync(() => {
+				rememberRecentNote(syncStore.activePid, id);
+				// Body hand-offs already place focus synchronously below (so BodyEditor.focusDefault
+				// is a no-op); every composer hand-off is still a fresh draft until first close.
+				autoFocusBody = handOff.field === 'body';
+				editingNewDraft = true;
+				editingId = id;
+				applyEditorOpen(true);
+			});
+			applyHandOffCaret(handOff);
+			return;
+		}
 		rememberRecentNote(syncStore.activePid, id);
 		autoFocusBody = false;
+		editingNewDraft = false;
 		editingId = id;
 		applyEditorOpen(true);
 	}
 
+	function openEditor(id: string) {
+		const handOff = composerStore.takeHandOffCaret();
+		if (handOff) {
+			openEditorNow(id, handOff);
+			return;
+		}
+		if (editingId === id) return;
+		if (editingId !== null || composerStore.writing) {
+			void closeEditingNote().then(() => openEditorNow(id));
+			return;
+		}
+		openEditorNow(id);
+	}
+
 	/**
-	 * Save and close the open note, so what it holds is not lost with it. Done once
-	 * the note's history entry has gone too: a view or note opened before then would
-	 * be the one that Back takes away.
+	 * Save and close the open note or composer, so what it holds is not lost with it.
+	 * Done once the note's history entry has gone too: a view or note opened before
+	 * then would be the one that Back takes away.
 	 */
 	async function closeEditingNote() {
+		if (composerStore.writing) {
+			await composerStore.finish();
+		}
 		if (editingId !== null) {
 			await closeOpenNote?.();
 			// The address follows the closed note in an effect.
@@ -163,9 +213,17 @@
 		// shallow routing: it restores the address and state without navigating.
 		if (update.push) void goto(update.push, { shallow: true, state: page.state });
 		if (update.back) {
-			noteEntryLeaving = new Promise((resolve) =>
-				window.addEventListener('popstate', () => resolve(), { once: true })
+			const leaving = new Promise<void>((resolve) =>
+				window.addEventListener(
+					'popstate',
+					() => {
+						if (noteEntryLeaving === leaving) noteEntryLeaving = null;
+						resolve();
+					},
+					{ once: true }
+				)
 			);
+			noteEntryLeaving = leaving;
 			history.back();
 		}
 	}
@@ -252,13 +310,21 @@
 		};
 		window.addEventListener('hashchange', onHashChange);
 		const onPopState = () => {
+			if (noteEntryLeaving !== null) return;
 			const here = addressOf(new URL(window.location.href));
 			if (editingId !== null && noteEntry !== null && here !== noteEntry) {
 				noteEntry = null;
+				if (dismissEditorLayer?.()) {
+					showNoteInAddress(editingId, syncStore.activeProfile);
+					return;
+				}
 				notePopped = true;
 				if (closeOpenNote) void closeOpenNote();
 				else closeEditor();
 				return;
+			}
+			if (editingId === null && composerStore.writing) {
+				void composerStore.finish();
 			}
 			if (editingId === null && readNoteLink(new URL(window.location.href))) noteFromHistory = true;
 		};
@@ -317,30 +383,62 @@
 		};
 	});
 
-	function startNewNote(seed?: { title?: string; body?: string }) {
+	beforeNavigate(() => {
+		if (composerStore.writing) void composerStore.finish();
+	});
+
+	function openComposer(seed?: {
+		title?: string;
+		body?: string;
+		images?: NoteImage[];
+		files?: File[];
+	}): boolean {
+		// On a view whose top bar swaps the composer for search mode, mount the
+		// composer synchronously before asking it to open.
+		if (composer && !composer.overlay) {
+			if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
+			flushSync();
+		}
+		return composerStore.open(seed);
+	}
+
+	function startNewNote(seed?: { title?: string; body?: string; images?: NoteImage[] }) {
+		if (editingId !== null) {
+			void closeEditingNote().then(() => {
+				if (openComposer(seed)) return;
+				startNoteInEditor(seed);
+			});
+			return;
+		}
 		// A view with the composer writes the note there; the others open the editor.
-		if (composerStore.open(seed)) return;
+		if (openComposer(seed)) return;
 		startNoteInEditor(seed);
 	}
 
-	function startNoteInEditor(seed?: { title?: string; body?: string }) {
+	function startNoteInEditor(seed?: { title?: string; body?: string; images?: NoteImage[] }) {
 		const labels =
 			uiStore.view === 'label' &&
 			uiStore.activeLabelId &&
 			notesStore.labels.some((label) => label.id === uiStore.activeLabelId)
 				? [uiStore.activeLabelId]
 				: [];
+		const seededReminder =
+			uiStore.view === 'reminders'
+				? reminderTimeForDay(uiStore.reminderFilter?.from ?? dayKey(Date.now()))
+				: null;
 		const n = notesStore.createNote({
 			title: seed?.title ?? '',
 			body: seed?.body ?? '',
+			images: seed?.images,
 			labels,
-			reminder:
-				uiStore.view === 'reminders'
-					? reminderTimeForDay(uiStore.reminderFilter?.from ?? dayKey(Date.now()))
-					: null
+			reminder: seededReminder
 		});
+		if (seededReminder != null && !seed?.title && !seed?.body && !seed?.images?.length) {
+			composerStore.markSeededReminder(n.id, seededReminder);
+		}
 		storagePersistenceStore.requestOnce();
 		autoFocusBody = true;
+		editingNewDraft = true;
 		editingId = n.id;
 		applyEditorOpen(true);
 	}
@@ -348,19 +446,38 @@
 	/**
 	 * Where the composer is and what a note from it starts with: Notes, a label's view,
 	 * Reminders. Beside iPhone Duo's column there is none: the column's New note
-	 * starts notes there, in the editor. A bar already open when the phone folds stays
-	 * until it is put away, with the note and any file it is still bringing in.
+	 * starts notes there, in the editor. A bar already open stays mounted (as an
+	 * overlay in the top bar) until it has finished saving and importing any pending
+	 * attachments.
 	 */
 	const composer = $derived.by(() => {
-		if (uiStore.labelsOpen) return null;
-		if (sideColumn.side && !composerStore.writing) return null;
+		if (uiStore.labelsOpen) {
+			return composerStore.writing
+				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+				: null;
+		}
+		if (sideColumn.side) {
+			return composerStore.writing
+				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+				: null;
+		}
 		switch (uiStore.view) {
 			case 'notes':
-				return { labels: [], reminderDay: null, placeholder: 'Take a note…' };
+				return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 			case 'label': {
 				const id = uiStore.activeLabelId;
-				if (!id || !notesStore.labels.some((label) => label.id === id)) return null;
-				return { labels: [id], reminderDay: null, placeholder: 'Take a note…' };
+				const label = id ? notesStore.labels.find((entry) => entry.id === id) : undefined;
+				if (!label) {
+					return composerStore.writing
+						? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+						: null;
+				}
+				return {
+					labels: [label.id],
+					reminderDay: null,
+					placeholder: `Take a note in ${label.name}…`,
+					overlay: false
+				};
 			}
 			case 'reminders': {
 				const today = dayKey(appClock.now);
@@ -374,15 +491,22 @@
 								month: 'short',
 								day: 'numeric'
 							});
-				return { labels: [], reminderDay: day, placeholder: `Take a note for ${words}…` };
+				return {
+					labels: [],
+					reminderDay: day,
+					placeholder: `Take a note for ${words}…`,
+					overlay: false
+				};
 			}
 			default:
-				return null;
+				return composerStore.writing
+					? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+					: null;
 		}
 	});
 
 	// Paste on the note gallery (no editor open, no editable field focused)
-	// starts a new note seeded with the pasted text and opens it for editing.
+	// starts a new note seeded with the pasted text (or copied note with photos) and opens it.
 	function handleGalleryPaste(event: ClipboardEvent) {
 		if (editingId !== null) return;
 		// An editor that took the paste may have redrawn the row it landed in, which
@@ -390,10 +514,20 @@
 		if (event.defaultPrevented) return;
 		if (!(event.target instanceof Element)) return;
 		if (event.target.closest('input, textarea, [contenteditable], .canvas-editor-shell')) return;
+		const copied = readCopiedNotePaste(event.clipboardData);
+		if (copied) {
+			event.preventDefault();
+			startNewNote({
+				title: copied.title,
+				body: copied.body,
+				images: copied.images
+			});
+			return;
+		}
 		// Files go to the composer's note; a view without one has nothing to take them.
 		const files = getClipboardFiles(event.clipboardData);
 		if (files.length > 0) {
-			if (composerStore.open({ files })) event.preventDefault();
+			if (openComposer({ files })) event.preventDefault();
 			return;
 		}
 		const text = event.clipboardData?.getData('text/plain');
@@ -460,9 +594,15 @@
 	});
 
 	function closeEditor() {
+		const closingId = editingId;
 		editingId = null;
 		autoFocusBody = false;
+		editingNewDraft = false;
+		dismissEditorLayer = undefined;
 		applyEditorOpen(false);
+		if (closingId !== null && composerStore.draftId === closingId) {
+			composerStore.draftId = null;
+		}
 	}
 
 	function closeMobileSidebar() {
@@ -541,7 +681,7 @@
 		{/if}
 
 		<div class={styles.column}>
-			<Topbar />
+			<Topbar {composer} />
 			<SyncAttentionBanner />
 			<div class={cx('app-canvas', styles.canvas)}>
 				<main
@@ -549,15 +689,6 @@
 					class={cx('app-feed scrollable', styles.feed)}
 					onscroll={rememberFeedScroll}
 				>
-					{#if composer}
-						<div class={noteComposerStyles.dock} data-composer-dock>
-							<NoteComposer
-								labels={composer.labels}
-								reminderDay={composer.reminderDay}
-								placeholder={composer.placeholder}
-							/>
-						</div>
-					{/if}
 					<AppViews />
 				</main>
 				<div class="app-float" data-app-float>
@@ -566,9 +697,11 @@
 						<NoteEditor
 							noteId={editingId}
 							autofocusBody={autoFocusBody}
+							newDraft={editingNewDraft}
 							onClose={closeEditor}
-							registerClose={(fn: () => Promise<void>) => {
+							registerClose={(fn: () => Promise<void>, dismiss?: () => boolean) => {
 								closeOpenNote = fn;
+								dismissEditorLayer = dismiss;
 							}}
 						/>
 					{/key}

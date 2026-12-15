@@ -1,9 +1,10 @@
 import { render } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import NoteBodyDisplay from './NoteBodyDisplay.svelte';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
+import { noteActionsStyles } from '$panda/styles';
 
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -41,6 +42,7 @@ function note(partial: Partial<Note> = {}): Note {
 afterEach(() => {
 	notesStore.notes = [];
 	uiStore.rawMarkdown = false;
+	uiStore.search = '';
 });
 
 describe('NoteBodyDisplay photo chips', () => {
@@ -72,6 +74,33 @@ describe('NoteBodyDisplay photo chips', () => {
 		expect(chips.map((chip) => chip.textContent)).toEqual(['who-wins.png', 'plan.pdf']);
 		expect(chips[0].className).not.toContain('markdown-token-photo-missing');
 		expect(chips[1].className).toContain('markdown-token-photo-missing');
+	});
+
+	it('gives the first body paragraph float clearance and keeps row padding on checklist/bullet rows (F14)', () => {
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({ title: '', body: 'First line\nSecond line', images: [] }),
+				topRoom: true
+			}
+		});
+
+		const paragraphs = [...container.querySelectorAll('p')];
+		const floatClasses = noteActionsStyles.topRoomParagraph.split(/\s+/);
+		for (const cls of floatClasses) {
+			expect(paragraphs[0].classList.contains(cls)).toBe(true);
+			expect(paragraphs[1].classList.contains(cls)).toBe(false);
+		}
+		expect(paragraphs[0].classList.contains(noteActionsStyles.topRoom)).toBe(false);
+
+		const listRender = render(NoteBodyDisplay, {
+			props: {
+				note: note({ title: '', body: '- [ ] First task\n- [ ] Second task', images: [] }),
+				topRoom: true
+			}
+		});
+		const rows = [...listRender.container.querySelectorAll('[data-check-line]')];
+		expect(rows[0].classList.contains(noteActionsStyles.topRoom)).toBe(true);
+		expect(rows[1].classList.contains(noteActionsStyles.topRoom)).toBe(false);
 	});
 });
 
@@ -255,5 +284,64 @@ describe('NoteBodyDisplay Markdown blocks', () => {
 			'Leave headroom rather than tightening the rule.'
 		);
 		expect(container.querySelector('.markdown-content')?.classList).toContain('markdown-raw');
+	});
+
+	it('highlights python code blocks once the grammar loads and leaves unlabelled blocks on fallback', async () => {
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({
+					body: [
+						'```python',
+						'"""first',
+						'second"""',
+						'def pls():',
+						'    return 1',
+						'```',
+						'',
+						'```',
+						'def plain():',
+						'    return 1',
+						'```'
+					].join('\n')
+				})
+			}
+		});
+
+		const blocks = container.querySelectorAll('pre[data-markdown-code-block]');
+		expect(blocks).toHaveLength(2);
+		const [pyBlock, plainBlock] = blocks;
+
+		await vi.waitFor(() => {
+			expect(
+				[...pyBlock.querySelectorAll('.markdown-code-token-keyword')].map((el) => el.textContent)
+			).toEqual(['def', 'return']);
+		});
+
+		expect(pyBlock.querySelector('.markdown-code-token-title')?.textContent).toBe('pls');
+		expect(pyBlock.querySelector('.markdown-code-token-number')?.textContent).toBe('1');
+		const strings = [...pyBlock.querySelectorAll('.markdown-code-token-string')].map(
+			(el) => el.textContent
+		);
+		expect(strings).toEqual(['"""first', 'second"""']);
+
+		expect(plainBlock.querySelector('.markdown-code-token-keyword')).toBeNull();
+		expect(plainBlock.querySelector('.markdown-code-token-number')).toBeNull();
+		expect(plainBlock.textContent).toContain('def plain():');
+	});
+
+	it('marks search matches inside syntax-highlighted keywords', async () => {
+		uiStore.search = 'return';
+		const { container } = render(NoteBodyDisplay, {
+			props: {
+				note: note({
+					body: '```python\ndef pls():\n    return 1\n```'
+				})
+			}
+		});
+
+		const code = container.querySelector('pre[data-markdown-code-block]')!;
+		await vi.waitFor(() => {
+			expect(code.querySelector('.markdown-code-token-keyword mark')?.textContent).toBe('return');
+		});
 	});
 });

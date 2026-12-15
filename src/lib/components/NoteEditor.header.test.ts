@@ -553,50 +553,68 @@ describe('NoteEditor task focus', () => {
 	});
 
 	it('shows restore, archive, and permanently delete for a trashed note', async () => {
-		notesStore.notes = [note({ trashed: true, trashedAt: 1 })];
 		const restore = vi.spyOn(notesStore, 'restoreNote').mockImplementation(() => {});
 		const restoreToArchive = vi.spyOn(notesStore, 'restoreToArchive').mockImplementation(() => {});
 		const deleteForever = vi
 			.spyOn(notesStore, 'deleteNoteForever')
 			.mockImplementation(async () => {});
-		const { getByRole, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const openTrashed = () => {
+			notesStore.notes = [note({ trashed: true, trashedAt: 1 })];
+			const onClose = vi.fn();
+			return { ...render(NoteEditor, { props: { noteId: 'note-1', onClose } }), onClose };
+		};
 
-		expect(getByRole('button', { name: 'Restore' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Archive' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Delete forever' })).toBeTruthy();
-		expect(queryByRole('button', { name: 'Pin' })).toBeNull();
-		expect(queryByRole('button', { name: 'Reminder' })).toBeNull();
-		expect(queryByRole('button', { name: 'Hide preview' })).toBeNull();
+		const first = openTrashed();
+		expect(first.getByRole('button', { name: 'Restore' })).toBeTruthy();
+		expect(first.getByRole('button', { name: 'Archive' })).toBeTruthy();
+		expect(first.getByRole('button', { name: 'Delete forever' })).toBeTruthy();
+		expect(first.queryByRole('button', { name: 'Pin' })).toBeNull();
+		expect(first.queryByRole('button', { name: 'Reminder' })).toBeNull();
+		expect(first.queryByRole('button', { name: 'Hide preview' })).toBeNull();
 
-		await fireEvent.click(getByRole('button', { name: 'Restore' }));
+		await fireEvent.click(first.getByRole('button', { name: 'Restore' }));
 		expect(restore).toHaveBeenCalledWith('note-1');
-		await fireEvent.click(getByRole('button', { name: 'Archive' }));
+		expect(first.onClose).toHaveBeenCalledOnce();
+		first.unmount();
+
+		const second = openTrashed();
+		await fireEvent.click(second.getByRole('button', { name: 'Archive' }));
 		expect(restoreToArchive).toHaveBeenCalledWith('note-1');
-		await fireEvent.click(getByRole('button', { name: 'Delete forever' }));
+		expect(second.onClose).toHaveBeenCalledOnce();
+		second.unmount();
+
+		const third = openTrashed();
+		await fireEvent.click(third.getByRole('button', { name: 'Delete forever' }));
 		expect(deleteForever).toHaveBeenCalledWith('note-1');
+		expect(third.onClose).toHaveBeenCalledOnce();
 	});
 
 	it('shows only restore and delete for an archived note', async () => {
-		notesStore.notes = [note({ archived: true })];
 		const toggleArchive = vi.spyOn(notesStore, 'toggleArchive').mockImplementation(() => {});
 		const trashNote = vi.spyOn(notesStore, 'trashNote').mockImplementation(() => {});
-		const { getByRole, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const openArchived = () => {
+			notesStore.notes = [note({ archived: true })];
+			const onClose = vi.fn();
+			return { ...render(NoteEditor, { props: { noteId: 'note-1', onClose } }), onClose };
+		};
 
-		expect(getByRole('button', { name: 'Restore' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Delete note' })).toBeTruthy();
-		expect(queryByRole('button', { name: 'Archive' })).toBeNull();
-		expect(queryByRole('button', { name: 'Pin' })).toBeNull();
-		expect(queryByRole('button', { name: 'Reminder' })).toBeNull();
-		expect(queryByRole('button', { name: 'Hide preview' })).toBeNull();
+		const first = openArchived();
+		expect(first.getByRole('button', { name: 'Restore' })).toBeTruthy();
+		expect(first.getByRole('button', { name: 'Delete note' })).toBeTruthy();
+		expect(first.queryByRole('button', { name: 'Archive' })).toBeNull();
+		expect(first.queryByRole('button', { name: 'Pin' })).toBeNull();
+		expect(first.queryByRole('button', { name: 'Reminder' })).toBeNull();
+		expect(first.queryByRole('button', { name: 'Hide preview' })).toBeNull();
 
-		await fireEvent.click(getByRole('button', { name: 'Restore' }));
+		await fireEvent.click(first.getByRole('button', { name: 'Restore' }));
 		expect(toggleArchive).toHaveBeenCalledWith('note-1');
-		await fireEvent.click(getByRole('button', { name: 'Delete note' }));
+		expect(first.onClose).toHaveBeenCalledOnce();
+		first.unmount();
+
+		const second = openArchived();
+		await fireEvent.click(second.getByRole('button', { name: 'Delete note' }));
 		expect(trashNote).toHaveBeenCalledWith('note-1');
+		expect(second.onClose).toHaveBeenCalledOnce();
 	});
 
 	it('Restore on an archived note can be undone after the note closes', async () => {

@@ -3,6 +3,13 @@ import { publishSideColumn, sideColumnOf } from './sideColumn.svelte.js';
 /** Visual viewport must shrink by more than this before the keyboard is treated as open. */
 export const KEYBOARD_HEIGHT_THRESHOLD_PX = 120;
 
+/** Above this visualViewport scale the viewport is pinch-zoomed, not keyboard-occluded. */
+const PINCH_ZOOM_SCALE_THRESHOLD = 1.01;
+
+function isPinchZoomed(visualScale?: number): boolean {
+	return (visualScale ?? 1) > PINCH_ZOOM_SCALE_THRESHOLD;
+}
+
 export const APP_FLOAT_SELECTOR = '[data-app-float]';
 export const APP_OVERLAY_SELECTOR = '[data-app-overlay]';
 export const PHONE_MEDIA = '(max-width: 767px)';
@@ -33,9 +40,11 @@ export function isKeyboardOccluding(options: {
 	fieldFocused: boolean;
 	visualHeight: number;
 	layoutHeight: number;
+	visualScale?: number;
 }): boolean {
 	return (
 		options.fieldFocused &&
+		!isPinchZoomed(options.visualScale) &&
 		options.visualHeight > 0 &&
 		options.visualHeight < options.layoutHeight - KEYBOARD_HEIGHT_THRESHOLD_PX
 	);
@@ -47,8 +56,9 @@ export function isSoftwareKeyboardVisible(options: {
 	visualHeight: number;
 	layoutHeight: number;
 	restingLayoutHeight: number;
+	visualScale?: number;
 }): boolean {
-	if (!options.fieldFocused) return false;
+	if (!options.fieldFocused || isPinchZoomed(options.visualScale)) return false;
 	return (
 		isKeyboardOccluding(options) ||
 		Math.min(options.visualHeight, options.layoutHeight) <
@@ -63,9 +73,10 @@ export function keyboardOcclusion(options: {
 	visualHeight: number;
 	layoutHeight: number;
 	restingLayoutHeight?: number;
+	visualScale?: number;
 	safe: Insets;
 }): { top: number; bottom: number } {
-	if (!options.fieldFocused || options.visualHeight <= 0) {
+	if (!options.fieldFocused || options.visualHeight <= 0 || isPinchZoomed(options.visualScale)) {
 		return { top: 0, bottom: 0 };
 	}
 	// The window already shrank with the keyboard. Another inset would
@@ -197,9 +208,17 @@ export function holdKeyboardFrame(): () => void {
 export function attachAppViewport(_node: HTMLElement) {
 	let cachedSafe: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 	let fieldFocused = isKeyboardField(document.activeElement);
-	let restingLayoutHeight = window.innerHeight;
+	let restingLayoutHeight: number | null = window.innerHeight;
+	let keyboardShrunkenHeight: number | null = null;
+	let lastLayoutWidth = window.innerWidth;
 	let editorOpen = document.documentElement.classList.contains('editor-open');
 	let keyboardVisible = false;
+	let lastOcclusion = { top: 0, bottom: 0 };
+	let lastKeyboardFrame: AppKeyboardFrame = {
+		viewportOffsetTop: 0,
+		keyboardTop: 0,
+		keyboardBottom: 0
+	};
 	// Any touch screen can raise a software keyboard: a phone, and an iPad or
 	// Android tablet at any width. Without touch a short visual viewport is a
 	// pinch zoom, not a keyboard.
@@ -210,20 +229,70 @@ export function attachAppViewport(_node: HTMLElement) {
 		const viewport = window.visualViewport;
 		const visualHeight = viewport?.height ?? window.innerHeight;
 		const visualTop = viewport?.offsetTop ?? 0;
+		const visualScale = viewport?.scale ?? 1;
 		const layoutHeight = window.innerHeight;
-		if (!fieldFocused) {
-			restingLayoutHeight = Math.max(layoutHeight, visualHeight);
-		}
-
-		const nextKeyboardVisible =
+		const layoutWidth = window.innerWidth;
+		const widthChanged = layoutWidth !== lastLayoutWidth;
+		lastLayoutWidth = layoutWidth;
+		const zoomed = isPinchZoomed(visualScale);
+		const currentHeight = Math.max(layoutHeight, visualHeight);
+		const occludingNow =
 			touchScreen &&
-			isSoftwareKeyboardVisible({
+			isKeyboardOccluding({
 				fieldFocused,
 				visualHeight,
 				layoutHeight,
-				restingLayoutHeight
+				visualScale
 			});
-		if (keyboardVisible && !nextKeyboardVisible && fieldFocused) {
+		// Track the current orientation's resting height across rotation, resize-mode
+		// keyboard dismissal, and focus transfers between fields.
+		if (!zoomed) {
+			if (widthChanged) {
+				// A keyboard is at least the threshold tall, so a viewport within that of the
+				// screen's height holds none: the keyboard closed with the rotation.
+				const screenHeight = window.screen?.height ?? 0;
+				const fillsScreen =
+					screenHeight > 0 && currentHeight >= screenHeight - KEYBOARD_HEIGHT_THRESHOLD_PX;
+				if (keyboardVisible && fieldFocused && !occludingNow && !fillsScreen) {
+					// Rotated with a resize-mode keyboard up: the new orientation's resting
+					// height is unknown until the viewport grows back past this shrunken height.
+					restingLayoutHeight = null;
+					keyboardShrunkenHeight = currentHeight;
+				} else {
+					restingLayoutHeight = currentHeight;
+					keyboardShrunkenHeight = null;
+				}
+			} else if (
+				keyboardShrunkenHeight !== null &&
+				currentHeight > keyboardShrunkenHeight + KEYBOARD_HEIGHT_THRESHOLD_PX
+			) {
+				// Resize-mode keyboard dismissed: adopt the restored height for this orientation.
+				restingLayoutHeight =
+					restingLayoutHeight === null
+						? currentHeight
+						: Math.max(restingLayoutHeight, currentHeight);
+				keyboardShrunkenHeight = null;
+			} else if (restingLayoutHeight !== null && currentHeight > restingLayoutHeight) {
+				restingLayoutHeight = currentHeight;
+			} else if (!fieldFocused && keyboardShrunkenHeight === null) {
+				restingLayoutHeight = currentHeight;
+			}
+		}
+
+		const nextKeyboardVisible =
+			zoomed && fieldFocused
+				? keyboardVisible
+				: touchScreen &&
+					fieldFocused &&
+					(restingLayoutHeight === null ||
+						isSoftwareKeyboardVisible({
+							fieldFocused,
+							visualHeight,
+							layoutHeight,
+							restingLayoutHeight,
+							visualScale
+						}));
+		if (keyboardVisible && !nextKeyboardVisible && fieldFocused && !widthChanged && !zoomed) {
 			// Android's native keyboard dismiss keeps contenteditable focused. Once
 			// the viewport has returned to its resting height, release that stale
 			// focus so editor state follows the keyboard that is actually visible.
@@ -232,32 +301,47 @@ export function attachAppViewport(_node: HTMLElement) {
 			if (active instanceof HTMLElement && isKeyboardField(active)) active.blur();
 		}
 		keyboardVisible = nextKeyboardVisible;
+		if (
+			keyboardVisible &&
+			!occludingNow &&
+			(restingLayoutHeight === null ||
+				currentHeight < restingLayoutHeight - KEYBOARD_HEIGHT_THRESHOLD_PX)
+		) {
+			keyboardShrunkenHeight =
+				keyboardShrunkenHeight === null
+					? currentHeight
+					: Math.min(keyboardShrunkenHeight, currentHeight);
+		}
 
 		const occluding =
-			touchScreen &&
-			isKeyboardOccluding({
-				fieldFocused,
-				visualHeight,
-				layoutHeight
-			});
+			zoomed && fieldFocused ? lastOcclusion.top > 0 || lastOcclusion.bottom > 0 : occludingNow;
 		cachedSafe = rememberSafeArea(cachedSafe, readSafeAreaInsets(), occluding);
-		const occlusion = touchScreen
-			? keyboardOcclusion({
-					fieldFocused,
-					visualTop,
-					visualHeight,
-					layoutHeight,
-					restingLayoutHeight,
-					safe: cachedSafe
-				})
-			: { top: 0, bottom: 0 };
-		const keyboardFrame = appKeyboardFrame({
-			editorOpen: touchScreen && editorOpen,
-			visualTop,
-			visualHeight,
-			layoutHeight,
-			occlusion
-		});
+		const occlusion =
+			zoomed && fieldFocused
+				? lastOcclusion
+				: touchScreen
+					? keyboardOcclusion({
+							fieldFocused,
+							visualTop,
+							visualHeight,
+							layoutHeight,
+							restingLayoutHeight: restingLayoutHeight ?? 0,
+							visualScale,
+							safe: cachedSafe
+						})
+					: { top: 0, bottom: 0 };
+		const keyboardFrame =
+			zoomed && fieldFocused
+				? lastKeyboardFrame
+				: appKeyboardFrame({
+						editorOpen: touchScreen && editorOpen,
+						visualTop,
+						visualHeight,
+						layoutHeight,
+						occlusion
+					});
+		lastOcclusion = occlusion;
+		lastKeyboardFrame = keyboardFrame;
 
 		document.documentElement.classList.toggle('keyboard-open', keyboardVisible);
 		setInsetVar('--app-inset-top', cachedSafe.top);
@@ -276,7 +360,11 @@ export function attachAppViewport(_node: HTMLElement) {
 		fieldFocused = isKeyboardField(event.target);
 		apply();
 	};
-	const onFocusOut = () => {
+	const onFocusOut = (event: FocusEvent) => {
+		if (isKeyboardField(event.relatedTarget)) {
+			fieldFocused = true;
+			return;
+		}
 		queueMicrotask(() => {
 			fieldFocused = isKeyboardField(document.activeElement);
 			apply();
@@ -309,6 +397,7 @@ export function attachAppViewport(_node: HTMLElement) {
 	viewport?.addEventListener('resize', apply);
 	viewport?.addEventListener('scroll', apply);
 	window.addEventListener('resize', apply);
+	window.addEventListener('orientationchange', apply);
 	document.addEventListener('focusin', onFocusIn);
 	document.addEventListener('focusout', onFocusOut);
 	editorClassObserver.observe(document.documentElement, {
@@ -321,6 +410,7 @@ export function attachAppViewport(_node: HTMLElement) {
 		viewport?.removeEventListener('resize', apply);
 		viewport?.removeEventListener('scroll', apply);
 		window.removeEventListener('resize', apply);
+		window.removeEventListener('orientationchange', apply);
 		document.removeEventListener('focusin', onFocusIn);
 		document.removeEventListener('focusout', onFocusOut);
 		editorClassObserver.disconnect();

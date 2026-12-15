@@ -84,10 +84,12 @@ function convertedFile(file: File): NoteImage {
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
+	let reject!: (reason?: unknown) => void;
+	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
 		resolve = resolvePromise;
+		reject = rejectPromise;
 	});
-	return { promise, resolve };
+	return { promise, resolve, reject };
 }
 
 function photo(): NoteImage {
@@ -225,14 +227,18 @@ describe('NoteComposer', () => {
 		expect(box.selectionStart).toBe(4);
 	});
 
-	it('hands the note to the editor with what was typed', async () => {
+	it('hands the note to the editor with what was typed and keeps it out of the feed until closed', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
 		await typeTitle('Plan');
+		const box = titleBox();
+		box.focus();
+		box.setSelectionRange(2, 2);
 		await fireEvent.click(screen.getByRole('button', { name: 'Open in the editor' }));
 		expect(openNote).toHaveBeenCalledWith(notesStore.notes[0].id);
-		expect(composerStore.draftId).toBeNull();
-		expect(notesStore.activeNotes).toHaveLength(1);
+		expect(composerStore.draftId).toBe(notesStore.notes[0].id);
+		expect(notesStore.activeNotes).toHaveLength(0);
+		expect(composerStore.takeHandOffCaret()).toEqual({ field: 'title', start: 2, end: 2 });
 	});
 
 	it('takes pasted text as a note at once, with the view’s label and reminder', async () => {
@@ -324,12 +330,14 @@ describe('NoteComposer', () => {
 		titleBox().dispatchEvent(
 			clipboardEvent([new File(['todo'], 'tasks.txt', { type: 'text/plain' })])
 		);
-		await waitFor(() => expect(notesStore.notes).toHaveLength(1));
-		expect(notesStore.notes[0].images?.map((file) => file.name)).toEqual(['tasks.txt']);
+		await waitFor(() =>
+			expect(notesStore.notes[0]?.images?.map((file) => file.name)).toEqual(['tasks.txt'])
+		);
+		expect(notesStore.notes).toHaveLength(1);
 		expect(composerStore.draftId).toBe(notesStore.notes[0].id);
 	});
 
-	it('finishes an accepted photo import before Done closes the composer', async () => {
+	it('closes immediately on Done without waiting on a slow photo import, then appends the photo in the background (F8)', async () => {
 		const pending = deferred<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		render(NoteComposer);
@@ -338,9 +346,9 @@ describe('NoteComposer', () => {
 		titleBox().dispatchEvent(clipboardEvent([shot]));
 		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
 
+		// Done closes the composer right away (nothing blocks on slow photo conversion).
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-		expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
-		expect(notesStore.notes).toHaveLength(0);
+		expect(prompt()).toBeTruthy();
 
 		pending.resolve({
 			id: 'slow-photo',
@@ -352,10 +360,32 @@ describe('NoteComposer', () => {
 			contentHash: 'slow-photo-hash',
 			byteSize: 3
 		});
-		await waitFor(() => expect(prompt()).toBeTruthy());
-		expect(notesStore.notes).toHaveLength(1);
-		expect(notesStore.notes[0].images?.map((attachment) => attachment.id)).toEqual(['slow-photo']);
-		expect(composerStore.draftId).toBeNull();
+		await waitFor(() => {
+			expect(notesStore.notes).toHaveLength(1);
+			expect(notesStore.notes[0].images?.map((attachment) => attachment.id)).toEqual([
+				'slow-photo'
+			]);
+			expect(composerStore.draftId).toBeNull();
+		});
+	});
+
+	it('discards a blank draft in the background if its only pending import fails after Done (F8)', async () => {
+		const pending = deferred<NoteImage>();
+		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		const shot = new File(['png'], 'broken.png', { type: 'image/png' });
+		titleBox().dispatchEvent(clipboardEvent([shot]));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		expect(prompt()).toBeTruthy();
+
+		pending.reject(new Error('decode failed'));
+		await waitFor(() => {
+			expect(notesStore.notes).toHaveLength(0);
+			expect(composerStore.draftId).toBeNull();
+		});
 	});
 
 	it('opens with a file handed over from a paste on the feed', async () => {
@@ -363,8 +393,10 @@ describe('NoteComposer', () => {
 		expect(
 			composerStore.open({ files: [new File(['todo'], 'tasks.txt', { type: 'text/plain' })] })
 		).toBe(true);
-		await waitFor(() => expect(notesStore.notes).toHaveLength(1));
-		expect(notesStore.notes[0].images?.map((file) => file.name)).toEqual(['tasks.txt']);
+		await waitFor(() =>
+			expect(notesStore.notes[0]?.images?.map((file) => file.name)).toEqual(['tasks.txt'])
+		);
+		expect(notesStore.notes).toHaveLength(1);
 	});
 
 	it('attaches files dropped on the closed bar, with the drop hint while dragging', async () => {
@@ -472,5 +504,302 @@ describe('NoteComposer', () => {
 		box.dispatchEvent(copiedNotePaste({ title: 'Packing', body: 'socks\n\nmaps' }));
 		await waitFor(() => expect(box.value).toBe('Trip: # Packing socks maps'));
 		expect(box.selectionStart).toBe(box.value.length);
+	});
+
+	it('commits continuous typing within 2.5 s and flushes synchronously on pagehide (L1/C1)', async () => {
+		vi.useFakeTimers();
+		try {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			const box = titleBox();
+			for (let i = 1; i <= 5; i += 1) {
+				box.value = `Step ${i}`;
+				await fireEvent.input(box);
+				vi.advanceTimersByTime(600);
+			}
+			// 3000 ms elapsed without an 800 ms pause: max-wait must have committed.
+			expect(notesStore.notes).toHaveLength(1);
+			expect(notesStore.notes[0].title).toBe('Step 5');
+
+			// Immediate edit followed by pagehide flushes synchronously before mirror.
+			box.value = 'Before hide';
+			await fireEvent.input(box);
+			window.dispatchEvent(new Event('pagehide'));
+			expect(notesStore.notes[0].title).toBe('Before hide');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('adopts an untouched remote title rename and does not overwrite it on Done (L3)', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeTitle('Original');
+		const id = notesStore.notes[0].id;
+
+		// Simulate another device renaming the note while the composer stays open.
+		notesStore.updateNote(id, { title: 'Renamed elsewhere' });
+		await tick();
+		expect(titleBox().value).toBe('Renamed elsewhere');
+
+		// Closing without touching the title keeps the remote rename.
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		await waitFor(() => expect(composerStore.draftId).toBeNull());
+		expect(notesStore.notes.find((n) => n.id === id)?.title).toBe('Renamed elsewhere');
+	});
+
+	it('closes on a feed tap and swallows the click, while ignoring inside drags, keyboard clicks, reminder alerts, and navigation chrome (C8/F3)', async () => {
+		const main = document.createElement('main');
+		const feedCard = document.createElement('button');
+		const feedCardClick = vi.fn();
+		feedCard.addEventListener('click', feedCardClick);
+		const navBtn = document.createElement('button');
+		const navClick = vi.fn();
+		navBtn.addEventListener('click', navClick);
+		const header = document.createElement('header');
+		header.append(navBtn);
+		const alertHost = document.createElement('div');
+		alertHost.setAttribute('data-app-float', '');
+		const alertBtn = document.createElement('button');
+		alertBtn.setAttribute('role', 'alert');
+		const alertClick = vi.fn();
+		alertBtn.addEventListener('click', alertClick);
+		alertHost.append(alertBtn);
+		main.append(feedCard);
+		document.body.append(header, main, alertHost);
+		try {
+			render(NoteComposer, { target: header });
+			await fireEvent.click(prompt());
+			await typeTitle('Draft');
+
+			// Text-selection drag starting inside composer and ending outside keeps it open.
+			titleBox().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+			feedCard.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+			document.body.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+			);
+			await tick();
+			await Promise.resolve();
+			expect(titleBox()).toBeTruthy();
+
+			// Keyboard activation (detail === 0) on a focused control is never swallowed.
+			feedCard.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })
+			);
+			await tick();
+			expect(feedCardClick).toHaveBeenCalledTimes(1);
+			expect(titleBox()).toBeTruthy();
+
+			// Tapping a ReminderAlert neither closes the composer nor is swallowed.
+			alertBtn.dispatchEvent(
+				new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, clientX: 5, clientY: 5 })
+			);
+			alertBtn.dispatchEvent(
+				new MouseEvent('click', {
+					bubbles: true,
+					cancelable: true,
+					detail: 1,
+					clientX: 5,
+					clientY: 5
+				})
+			);
+			await tick();
+			expect(alertClick).toHaveBeenCalledTimes(1);
+			expect(titleBox()).toBeTruthy();
+
+			// Tapping navigation chrome acts on the first tap and is not swallowed.
+			navBtn.dispatchEvent(
+				new PointerEvent('pointerdown', { bubbles: true, pointerId: 3, clientX: 5, clientY: 5 })
+			);
+			navBtn.dispatchEvent(
+				new MouseEvent('click', {
+					bubbles: true,
+					cancelable: true,
+					detail: 1,
+					clientX: 5,
+					clientY: 5
+				})
+			);
+			await tick();
+			expect(navClick).toHaveBeenCalledTimes(1);
+			expect(titleBox()).toBeTruthy();
+
+			// Feed tap closes composer and swallows the click on the card underneath.
+			feedCard.dispatchEvent(
+				new PointerEvent('pointerdown', { bubbles: true, pointerId: 4, clientX: 10, clientY: 10 })
+			);
+			feedCard.dispatchEvent(
+				new PointerEvent('pointerup', { bubbles: true, pointerId: 4, clientX: 10, clientY: 10 })
+			);
+			feedCard.dispatchEvent(
+				new MouseEvent('click', {
+					bubbles: true,
+					cancelable: true,
+					detail: 1,
+					clientX: 10,
+					clientY: 10
+				})
+			);
+			await waitFor(() => expect(prompt()).toBeTruthy());
+			expect(feedCardClick).toHaveBeenCalledTimes(1);
+		} finally {
+			header.remove();
+			main.remove();
+			alertHost.remove();
+		}
+	});
+
+	it('discards an untouched Reminders-view draft even after picking a colour (C15)', async () => {
+		render(NoteComposer, { props: { reminderDay: '2030-01-07' } });
+		await fireEvent.click(prompt());
+		await fireEvent.click(screen.getByRole('button', { name: 'Color' }));
+		const blue = await screen.findByRole('radio', { name: 'Set color blue' });
+		await fireEvent.click(blue);
+		expect(notesStore.notes).toHaveLength(1);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		await waitFor(() => {
+			expect(prompt()).toBeTruthy();
+			expect(notesStore.notes).toHaveLength(0);
+			expect(composerStore.draftId).toBeNull();
+		});
+	});
+
+	it('syncs debounced body text before ensureNote creates the note on Labels tap (F5)', async () => {
+		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		const { container } = render(NoteComposer);
+		await fireEvent.click(prompt());
+		const body = screen.getByRole('textbox', { name: 'Note body' });
+		const lineText = container.querySelector('[data-body-editor] [data-line-text]') as HTMLElement;
+		lineText.textContent = 'Typed quickly';
+		await fireEvent.input(body);
+
+		// Tap Labels immediately (well inside BodyEditor's 300ms debounce window).
+		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
+		expect(notesStore.notes).toHaveLength(1);
+		expect(notesStore.notes[0].body).toBe('Typed quickly');
+
+		// Close the Labels dialog, then finish the composer.
+		const dialog = await screen.findByRole('dialog');
+		const dialogDone = Array.from(dialog.querySelectorAll('button')).find(
+			(btn) => btn.textContent?.trim() === 'Done'
+		)!;
+		await fireEvent.click(dialogDone);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		await waitFor(() => expect(prompt()).toBeTruthy());
+		expect(notesStore.notes).toHaveLength(1);
+		expect(notesStore.notes[0].body).toBe('Typed quickly');
+	});
+
+	it('undoes a pasted markdown heading in the composer body, clearing both title and body (F16)', async () => {
+		const { container } = render(NoteComposer);
+		await fireEvent.click(prompt());
+		const body = screen.getByRole('textbox', { name: 'Note body' });
+		body.focus();
+		body.dispatchEvent(clipboardEvent([], '# Trip\nPacking list'));
+		await waitFor(() => expect(titleBox().value).toBe('Trip'));
+		await waitFor(() =>
+			expect(
+				[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((el) =>
+					(el.textContent ?? '').replaceAll('\u200b', '')
+				)
+			).toEqual(['Packing list'])
+		);
+
+		await fireEvent.keyDown(body, { key: 'z', ctrlKey: true });
+		await waitFor(() => expect(titleBox().value).toBe(''));
+		expect(
+			[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((el) =>
+				(el.textContent ?? '').replaceAll('\u200b', '')
+			)
+		).toEqual(['']);
+	});
+
+	it('does not leave a commit timer armed after unmounting mid-edit (F17)', async () => {
+		vi.useFakeTimers();
+		try {
+			const { container, unmount } = render(NoteComposer);
+			await fireEvent.click(prompt());
+			const body = screen.getByRole('textbox', { name: 'Note body' });
+			const lineText = container.querySelector(
+				'[data-body-editor] [data-line-text]'
+			) as HTMLElement;
+			lineText.textContent = 'Saved on unmount';
+			await fireEvent.input(body);
+
+			const updateSpy = vi.spyOn(notesStore, 'updateNote');
+			unmount();
+			const callsAtUnmount = updateSpy.mock.calls.length;
+			vi.advanceTimersByTime(3000);
+			expect(updateSpy.mock.calls.length).toBe(callsAtUnmount);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('remembers the body caret across selectionchange/blur and falls back to unknown (end-of-body) when never recorded (F19)', async () => {
+		const { container } = render(NoteComposer);
+		expect(composerStore.open({ body: 'First line\nSecond line' })).toBe(true);
+		await tick();
+
+		// Remembered case: place selection on line 1 offset 6, fire selectionchange, then blur before clicking Open in the editor.
+		const secondText = container.querySelectorAll('[data-body-editor] [data-line-text]')[1]
+			?.firstChild as Text;
+		const selection = window.getSelection()!;
+		selection.collapse(secondText, 6);
+		document.dispatchEvent(new Event('selectionchange'));
+		selection.removeAllRanges();
+		(document.activeElement as HTMLElement | null)?.blur?.();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open in the editor' }));
+		expect(composerStore.takeHandOffCaret()).toEqual({ field: 'body', line: 1, offset: 6 });
+
+		// Unknown case: open with photo note (nothing focused, no selectionchange), then Open in the editor.
+		await fireEvent.click(screen.getByRole('button', { name: 'New photo note' }));
+		await tick();
+		selection.removeAllRanges();
+		(document.activeElement as HTMLElement | null)?.blur?.();
+		await fireEvent.click(screen.getByRole('button', { name: 'Open in the editor' }));
+		expect(composerStore.takeHandOffCaret()).toEqual({ field: 'body', line: null, offset: null });
+	});
+
+	it('focuses New checklist synchronously and anchors New photo note to its button rect (C23)', async () => {
+		render(NoteComposer);
+		const checklistBtn = screen.getByRole('button', { name: 'New checklist' });
+		checklistBtn.click();
+		// Synchronous focus inside the same gesture (no tick or rAF wait).
+		const body = screen.getByRole('textbox', { name: 'Note body' });
+		expect(body.contains(document.activeElement)).toBe(true);
+		await fireEvent.keyDown(bar(), { key: 'Escape' });
+		await waitFor(() => expect(prompt()).toBeTruthy());
+
+		const photoBtn = screen.getByRole('button', { name: 'New photo note' });
+		photoBtn.getBoundingClientRect = () =>
+			({
+				left: 280,
+				top: 64,
+				width: 36,
+				height: 36,
+				right: 316,
+				bottom: 100,
+				x: 280,
+				y: 64,
+				toJSON: () => ({})
+			}) as DOMRect;
+		photoBtn.click();
+		const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+		expect(input?.style.left).toBe('280px');
+		expect(input?.style.top).toBe('64px');
+	});
+
+	it('keeps copied note photos when opened with seed.images (L19)', async () => {
+		render(NoteComposer);
+		expect(
+			composerStore.open({ title: 'Album', body: '![shot.png](photo:shot)', images: [photo()] })
+		).toBe(true);
+		expect(notesStore.notes).toHaveLength(1);
+		expect(notesStore.notes[0].images?.map((img) => img.id)).toEqual(['shot']);
 	});
 });

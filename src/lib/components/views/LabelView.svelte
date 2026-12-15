@@ -5,7 +5,6 @@
 	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
 	import { activeFilterCount, noteCount } from '#lib/search.js';
-	import SearchFilterBar from '#lib/components/SearchFilterBar.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { useEditorActions } from '#lib/editorContext.js';
@@ -24,16 +23,19 @@
 		label ? notesStore.activeNotes.filter((n) => n.labels.includes(label.id)) : []
 	);
 	const search = $derived(uiStore.searchFor('label'));
+	const searching = $derived(uiStore.searchingIn('label'));
 	const filters = $derived(uiStore.searchFilters);
-	const visible = $derived(search ? notesStore.search(search, notes, filters) : notes);
+	const visible = $derived(searching ? notesStore.search(search, notes, filters) : notes);
 	const noMatches = $derived(notes.length > 0 && visible.length === 0);
 	const elsewhere = $derived(noMatches ? matchesElsewhere('label', search, filters) : []);
 	const announcement = $derived(
-		!search
+		!searching
 			? ''
 			: noMatches
 				? noMatchCopy('label', search, elsewhere, activeFilterCount(filters)).announcement
-				: `${noteCount(visible.length)} match “${search.trim()}”.`
+				: search.trim()
+					? `${noteCount(visible.length)} match “${search.trim()}”.`
+					: `${noteCount(visible.length)} shown.`
 	);
 	const pinned = $derived(visible.filter((n) => n.pinned));
 	const others = $derived(visible.filter((n) => !n.pinned));
@@ -49,11 +51,6 @@
 			href={resolve('')}
 		/>
 	{:else if notes.length === 0}
-		{#if search}
-			<div class={shell}>
-				<SearchFilterBar here="label" count={0} />
-			</div>
-		{/if}
 		<EmptyState
 			icon={Tag}
 			description="Create a note to start collecting ideas under this label."
@@ -61,9 +58,6 @@
 	{:else}
 		<div class={shell}>
 			<h1 class={[hstack({ mb: 'lg', px: 'sm' }), text({ style: 'heading' })]}>{label.name}</h1>
-			{#if search}
-				<SearchFilterBar here="label" count={visible.length} />
-			{/if}
 		</div>
 
 		{#if visible.length === 0}

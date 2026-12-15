@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -36,6 +36,14 @@ vi.mock('#lib/editorContext.js', () => ({
 		closeNote: vi.fn()
 	})
 }));
+
+// The views show their empty copy only once the notes have been read.
+beforeEach(() => {
+	notesStore.loaded = true;
+});
+afterEach(() => {
+	notesStore.loaded = false;
+});
 
 describe('NotesHomeView', () => {
 	afterEach(() => {

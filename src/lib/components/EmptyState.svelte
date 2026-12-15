@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { emptyStateStyles, notesShell } from '$panda/styles';
 	import type { ResolvedPathname } from '$app/types';
+	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import type { LucideIcon } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import { cx } from 'styled-system/css';
@@ -22,25 +23,28 @@
 	let { icon: Icon, tagline, description, actionLabel, onAction, href, actions }: Props = $props();
 </script>
 
-<div class={cx(notesShell(), emptyStateStyles.root)}>
-	<Icon size={24} strokeWidth={1.5} aria-hidden="true" />
-	{#if tagline}
-		<p class={emptyStateStyles.tagline}>{tagline}</p>
-	{/if}
-	<p class={emptyStateStyles.description}>{description}</p>
-	{#if actions}
-		<div class={emptyStateStyles.actions}>{@render actions()}</div>
-	{:else if actionLabel && href}
-		<a {href} class={cx(button({ variant: 'secondary', size: 'sm' }), emptyStateStyles.action)}>
-			{actionLabel}
-		</a>
-	{:else if actionLabel && onAction}
-		<button
-			type="button"
-			onclick={onAction}
-			class={cx(button({ variant: 'secondary', size: 'sm' }), emptyStateStyles.action)}
-		>
-			{actionLabel}
-		</button>
-	{/if}
-</div>
+<!-- Nothing until the notes have been read: empty copy would flash before the cards. -->
+{#if notesStore.loaded}
+	<div class={cx(notesShell(), emptyStateStyles.root)}>
+		<Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+		{#if tagline}
+			<p class={emptyStateStyles.tagline}>{tagline}</p>
+		{/if}
+		<p class={emptyStateStyles.description}>{description}</p>
+		{#if actions}
+			<div class={emptyStateStyles.actions}>{@render actions()}</div>
+		{:else if actionLabel && href}
+			<a {href} class={cx(button({ variant: 'secondary', size: 'sm' }), emptyStateStyles.action)}>
+				{actionLabel}
+			</a>
+		{:else if actionLabel && onAction}
+			<button
+				type="button"
+				onclick={onAction}
+				class={cx(button({ variant: 'secondary', size: 'sm' }), emptyStateStyles.action)}
+			>
+				{actionLabel}
+			</button>
+		{/if}
+	</div>
+{/if}

@@ -116,19 +116,34 @@ export async function deleteLabelRecordingIt(
 export async function mergeWorkspaceState<T extends Record<string, unknown>>(
 	pid: string,
 	keys: readonly string[],
-	merge: (current: Record<string, unknown>) => { value: T; outboxKeys?: Iterable<string> }
+	merge: (
+		current: Record<string, unknown>,
+		notes: ReadonlyMap<string, Note>
+	) => { value: T; outboxKeys?: Iterable<string> },
+	noteIds: readonly string[] = []
 ): Promise<T> {
 	const dbName = resolveDbName(pid);
 	return enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);
 		const previousGeneration = outboxGenerations.get(dbName) ?? null;
-		const tx = db.transaction([SYNC_STATE_STORE, SYNC_OUTBOX_STORE], 'readwrite');
+		const stores = [SYNC_STATE_STORE, SYNC_OUTBOX_STORE];
+		if (noteIds.length) stores.push(NOTES_STORE);
+		const tx = db.transaction(stores, 'readwrite');
 		try {
 			const state = tx.objectStore(SYNC_STATE_STORE);
 			const current = Object.fromEntries(
 				await Promise.all(keys.map(async (key) => [key, await state.get(key)]))
 			);
-			const { value, outboxKeys = [] } = merge(current);
+			// A conditional delete must read the note under the same write
+			// transaction as its tombstone and upload marker.
+			const notes = new Map<string, Note>();
+			await Promise.all(
+				noteIds.map(async (id) => {
+					const note = (await tx.objectStore(NOTES_STORE).get(id)) as Note | undefined;
+					if (note) notes.set(id, note);
+				})
+			);
+			const { value, outboxKeys = [] } = merge(current, notes);
 			for (const [key, item] of Object.entries(value)) await state.put(item, key);
 			const dirtyKeys = uniqueOutboxKeys(outboxKeys);
 			if (dirtyKeys.length) {

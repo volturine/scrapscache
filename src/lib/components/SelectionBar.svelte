@@ -2,9 +2,7 @@
 	// The top bar while cards are picked: how many, and one action for all of them.
 	// It offers the actions every picked note has in its own menu: active notes can be
 	// pinned, reminded, labelled, coloured, archived and trashed; archived ones restored
-	// or trashed; trashed ones restored or deleted for good. A mix of active and
-	// archived notes (a search in Notes that reaches into the archive) shares only
-	// Move to trash.
+	// or trashed; trashed ones restored or deleted for good.
 	import { Menu } from '@ark-ui/svelte/menu';
 	import {
 		Archive,
@@ -37,27 +35,30 @@
 	import Tooltip from './Tooltip.svelte';
 
 	const view = $derived(uiStore.view);
-	/** Notes lists archived matches too while its search reaches into the archive (the In chip). */
-	const archiveInNotes = $derived(
-		view === 'notes' && uiStore.searchArchiveToo && uiStore.search.trim() !== ''
-	);
+	const activeLabelId = $derived(uiStore.activeLabelId);
 	/** Whether a note is still where it was picked: a card's own action may have moved it on. */
-	function inPlace(note: { trashed: boolean; archived: boolean }): boolean {
+	function inPlace(note: {
+		trashed: boolean;
+		archived: boolean;
+		labels: readonly string[];
+		reminder: number | null;
+	}): boolean {
 		if (view === 'trash') return note.trashed;
 		if (note.trashed) return false;
 		if (view === 'archive') return note.archived;
-		return !note.archived || archiveInNotes;
+		if (view === 'label') {
+			return !note.archived && activeLabelId !== null && note.labels.includes(activeLabelId);
+		}
+		if (view === 'reminders') return !note.archived && note.reminder != null;
+		return !note.archived;
 	}
 	const notes = $derived(
 		notesStore.notes.filter((note) => selectionStore.has(note.id) && inPlace(note))
 	);
 	/** Which actions every picked note shares; see the note at the top. */
-	const place = $derived.by((): 'active' | 'archive' | 'trash' | 'mixed' => {
-		if (view === 'trash') return 'trash';
-		const archived = notes.filter((note) => note.archived).length;
-		if (archived === 0) return view === 'archive' ? 'archive' : 'active';
-		return archived === notes.length ? 'archive' : 'mixed';
-	});
+	const place = $derived<'active' | 'archive' | 'trash'>(
+		view === 'trash' ? 'trash' : view === 'archive' ? 'archive' : 'active'
+	);
 	const ids = $derived(notes.map((note) => note.id));
 	const count = $derived(ids.length);
 	// A note that left the feed leaves the selection, so no action reaches it later.
@@ -234,18 +235,6 @@
 					<Archive class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
-			<Tooltip content="Move to trash">
-				<button
-					type="button"
-					class={action}
-					title="Move to trash"
-					aria-label="Move to trash"
-					onclick={trash}
-				>
-					<Trash2 class={iconMd} aria-hidden="true" />
-				</button>
-			</Tooltip>
-		{:else if place === 'mixed'}
 			<Tooltip content="Move to trash">
 				<button
 					type="button"

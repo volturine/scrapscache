@@ -181,8 +181,6 @@ export class UIStore {
 	search = $state('');
 	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
-	/** Whether archived matches are listed under the active ones in Notes. */
-	searchArchiveToo = $state(false);
 	settingsOpen = $state(false);
 	/** The command palette: Mod+K, the search field's shortcut, or the phone's Search tab. */
 	paletteOpen = $state(false);
@@ -337,7 +335,6 @@ export class UIStore {
 	clearSearch() {
 		this.setSearchInput('');
 		this.searchFilters = NO_FILTERS;
-		this.searchArchiveToo = false;
 	}
 
 	setSearchFilter<K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) {
@@ -348,9 +345,9 @@ export class UIStore {
 		this.searchFilters = NO_FILTERS;
 	}
 
-	/** Whether any search filter or archive scope is currently active. */
+	/** Whether any search filter is currently active. */
 	get searchFiltering(): boolean {
-		return activeFilterCount(this.searchFilters) > 0 || this.searchArchiveToo;
+		return activeFilterCount(this.searchFilters) > 0;
 	}
 
 	/** Whether `view` is currently narrowed by a committed query or active search filters. */

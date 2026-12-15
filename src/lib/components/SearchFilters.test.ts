@@ -98,8 +98,9 @@ describe('the filter buttons in the search field', () => {
 		expect(labelBtn.hasAttribute('data-set')).toBe(true);
 		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid']);
 
-		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder, Search in, Include archived.
+		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder, Search in (no Include archived).
 		const panel = await openFiltersPanel();
+		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
 		const colorGroup = within(panel).getByRole('group', { name: 'Colour' });
 		expect(within(colorGroup).getAllByRole('menuitemcheckbox')).toHaveLength(
 			NOTE_COLOR_ORDER.length
@@ -214,54 +215,57 @@ describe('the filter buttons in the search field', () => {
 		expect(cardTitles()).toEqual(['Lisbon']);
 	});
 
-	it('lists archived matches under active ones for Include archived while keeping the panel open', async () => {
-		notesStore.notes = [note('Lisbon'), note('Old trip', { archived: true })];
+	it('keeps the panel open when choosing the current place in Search in and when toggling or clearing Has a reminder', async () => {
+		notesStore.notes = [
+			note('Lisbon', { reminder: Date.now() + 86_400_000 }),
+			note('Porto'),
+			note('Old trip', { archived: true, reminder: Date.now() + 86_400_000 })
+		];
 		render(SearchFilters, { props: { here: 'notes' } });
 		render(NotesHomeView);
-		expect(cardTitles()).toEqual(['Lisbon']);
+		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
 
 		const panel = await openFiltersPanel();
-		const includeArchived = within(panel).getByRole('menuitemcheckbox', {
-			name: 'Include archived'
-		});
-		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
-		await pressItem(includeArchived);
+		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
+
+		const hasReminder = within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' });
+		expect(hasReminder.getAttribute('aria-checked')).toBe('false');
+		await pressItem(hasReminder);
 
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
-		expect(includeArchived.getAttribute('aria-checked')).toBe('true');
-		expect(includeArchived.getAttribute('data-state')).toBe('checked');
+		expect(hasReminder.getAttribute('aria-checked')).toBe('true');
+		expect(hasReminder.getAttribute('data-state')).toBe('checked');
 		const filtersBtn = screen.getByRole('button', { name: 'Filters: 1 on' });
 		expect(filtersBtn.hasAttribute('data-set')).toBe(true);
-		expect(screen.getByRole('heading', { name: 'In Archive' })).toBeTruthy();
-		expect(cardTitles()).toEqual(['Lisbon', 'Old trip']);
+		expect(cardTitles()).toEqual(['Lisbon']);
 
-		// Choosing the current place ("Notes") leaves the panel open and keeps Include archived on.
+		// Choosing the current place ("Notes") leaves the panel open and keeps filters on.
 		const notesRadio = within(panel).getByRole('menuitemradio', { name: 'Notes' });
 		expect(notesRadio.getAttribute('aria-checked')).toBe('true');
 		await pressItem(notesRadio);
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
-		expect(uiStore.searchArchiveToo).toBe(true);
+		expect(uiStore.searchFilters.reminder).toBe(true);
 
-		// Turning Include archived back off restores Notes only and keeps the panel open.
-		await pressItem(includeArchived);
-		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
+		// Turning Has a reminder back off restores all Notes and keeps the panel open.
+		await pressItem(hasReminder);
+		expect(hasReminder.getAttribute('aria-checked')).toBe('false');
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
-		expect(cardTitles()).toEqual(['Lisbon']);
+		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
 
-		// Include archived alone offers Clear, and Clear turns it off: the button reads plain again.
+		// Has a reminder alone offers Clear, and Clear turns it off: the button reads plain again.
 		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
-		await pressItem(includeArchived);
+		await pressItem(hasReminder);
 		expect(screen.getByRole('button', { name: 'Filters: 1 on' })).toBeTruthy();
 		await pressItem(within(panel).getByRole('menuitem', { name: 'Clear filters' }));
-		expect(uiStore.searchArchiveToo).toBe(false);
-		expect(includeArchived.getAttribute('aria-checked')).toBe('false');
+		expect(uiStore.searchFilters.reminder).toBe(false);
+		expect(hasReminder.getAttribute('aria-checked')).toBe('false');
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
 		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
-		expect(cardTitles()).toEqual(['Lisbon']);
+		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
 	});
 
-	it('carries the query and filters to another place via Search in, closes the panel, and omits Include archived in Archive', async () => {
+	it('carries the query and filters to another place via Search in, closes the panel, and marks Archive chosen in Archive', async () => {
 		notesStore.notes = [note('Lisbon', { color: 'blue' })];
 		uiStore.setView('notes', null, 'tram');
 		const mounted = render(SearchFilters, { props: { here: 'notes' } });
@@ -280,16 +284,13 @@ describe('the filter buttons in the search field', () => {
 
 		mounted.unmount();
 
-		// In Archive: Search in shows Archive chosen and no Include archived row.
+		// In Archive: Search in shows Archive chosen.
 		render(SearchFilters, { props: { here: 'archive' } });
 		const archivePanel = await openFiltersPanel();
 		const scopeGroup = within(archivePanel).getByRole('group', { name: 'Search in' });
 		const archiveRadio = within(scopeGroup).getByRole('menuitemradio', { name: 'Archive' });
 		expect(archiveRadio.getAttribute('aria-checked')).toBe('true');
 		expect(archiveRadio.getAttribute('data-state')).toBe('checked');
-		expect(
-			within(archivePanel).queryByRole('menuitemcheckbox', { name: 'Include archived' })
-		).toBeNull();
 	});
 
 	it('keeps filters when text is cleared, and drops everything on clearSearch', async () => {
@@ -380,7 +381,7 @@ describe('the filter buttons in the search field', () => {
 
 		mounted.unmount();
 
-		// Label view: two buttons; Filters panel has no separator, no Search in, and no Include archived.
+		// Label view: two buttons; Filters panel has no separator and no Search in.
 		render(SearchFilters, { props: { here: 'label' } });
 		const labelTriggers = within(document.querySelector('[data-search-filters]') as HTMLElement)
 			.getAllByRole('button')
@@ -396,12 +397,9 @@ describe('the filter buttons in the search field', () => {
 		expect(within(labelPanel).queryByRole('separator')).toBeNull();
 		expect(within(labelPanel).queryByRole('group', { name: 'Search in' })).toBeNull();
 		expect(within(labelPanel).queryByRole('menuitemradio', { name: 'Archive' })).toBeNull();
-		expect(
-			within(labelPanel).queryByRole('menuitemcheckbox', { name: 'Include archived' })
-		).toBeNull();
 	});
 
-	it('opens Filters with Enter/Space/ArrowDown and lets arrow keys reach Clear, every swatch, every segment, and both switches', async () => {
+	it('opens Filters with Enter/Space/ArrowDown and lets arrow keys reach Clear, every swatch, every segment, and the reminder switch', async () => {
 		uiStore.setSearchFilter('color', 'green');
 		render(SearchFilters, { props: { here: 'notes' } });
 		const filtersBtn = screen.getByRole('button', { name: 'Filters: 1 on' });
@@ -422,6 +420,7 @@ describe('the filter buttons in the search field', () => {
 		// ArrowDown opens Filters with Clear highlighted, then steps through every single item in order.
 		await fireEvent.keyDown(filtersBtn, { key: 'ArrowDown' });
 		const panel = await screen.findByRole('menu', { name: 'Filters' });
+		const reminderItem = within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' });
 		const expectedItems: HTMLElement[] = [
 			within(panel).getByRole('menuitem', { name: 'Clear filters' }),
 			...NOTE_COLOR_ORDER.map((color) =>
@@ -433,24 +432,29 @@ describe('the filter buttons in the search field', () => {
 			...SEARCH_EDITED.map((edited) =>
 				within(panel).getByRole('menuitemcheckbox', { name: EDITED_NAMES[edited] })
 			),
-			within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' }),
+			reminderItem,
 			within(panel).getByRole('menuitemradio', { name: 'Notes' }),
 			within(panel).getByRole('menuitemradio', { name: 'Archive' }),
-			within(panel).getByRole('menuitemradio', { name: 'Trash' }),
-			within(panel).getByRole('menuitemcheckbox', { name: 'Include archived' })
+			within(panel).getByRole('menuitemradio', { name: 'Trash' })
 		];
 
 		for (let i = 0; i < expectedItems.length; i++) {
 			await waitFor(() => expect(expectedItems[i].hasAttribute('data-highlighted')).toBe(true));
+			if (expectedItems[i] === reminderItem) {
+				// Space toggles the highlighted switch (Has a reminder) without closing the panel.
+				await fireEvent.keyDown(panel, { key: ' ' });
+				expect(uiStore.searchFilters.reminder).toBe(true);
+				expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+			}
 			if (i < expectedItems.length - 1) {
 				await fireEvent.keyDown(panel, { key: 'ArrowDown' });
 			}
 		}
 
-		// Space toggles the highlighted switch (Include archived) without closing the panel.
-		await fireEvent.keyDown(panel, { key: ' ' });
-		expect(uiStore.searchArchiveToo).toBe(true);
-		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
+		// Keyboard order ends at Trash (the last control in Search in).
+		expect(
+			within(panel).getByRole('menuitemradio', { name: 'Trash' }).hasAttribute('data-highlighted')
+		).toBe(true);
 	});
 });
 

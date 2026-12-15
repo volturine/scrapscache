@@ -323,10 +323,10 @@ describe('Topbar search', () => {
 		const reminderRow = within(filtersPanel).getByRole('menuitemcheckbox', {
 			name: 'Has a reminder'
 		});
-		const archiveToggle = within(filtersPanel).getByRole('menuitemcheckbox', {
-			name: 'Include archived'
+		const archivePlace = within(filtersPanel).getByRole('menuitemradio', {
+			name: 'Archive'
 		});
-		for (const target of [filtersPanel, greenSwatch, checklistSeg, reminderRow, archiveToggle]) {
+		for (const target of [filtersPanel, greenSwatch, checklistSeg, reminderRow, archivePlace]) {
 			const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
 			target.dispatchEvent(down);
 			expect(down.defaultPrevented).toBe(true);

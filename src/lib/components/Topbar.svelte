@@ -576,7 +576,10 @@
 			<button
 				bind:this={closeSearchButton}
 				type="button"
-				class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } }),
+					styles.searchToggle
+				)}
 				onmousedown={(event) => event.preventDefault()}
 				onclick={() => void closeSearch()}
 				aria-label="Close search"
@@ -587,7 +590,10 @@
 			<button
 				bind:this={searchButton}
 				type="button"
-				class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } }),
+					styles.searchToggle
+				)}
 				title="Search notes"
 				onclick={() => void openSearch()}
 				aria-label="Search notes"

@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The two filter buttons inside the search field: Label, and Filters (one panel with
-	// heading + Clear, colour swatches, Type, Edited, Has a reminder, and Search in /
-	// Include archived). Filters work with or without typed text.
+	// heading + Clear, colour swatches, Type, Edited, Has a reminder, and Search in).
+	// Filters work with or without typed text.
 	import { goto } from '$app/navigation';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { Check, ListFilter, Tag } from '@lucide/svelte';
@@ -61,8 +61,7 @@
 		(filters.color !== null ? 1 : 0) +
 			(filters.type !== null ? 1 : 0) +
 			(filters.edited !== null ? 1 : 0) +
-			(filters.reminder ? 1 : 0) +
-			(uiStore.searchArchiveToo ? 1 : 0)
+			(filters.reminder ? 1 : 0)
 	);
 
 	const labelTitle = $derived(labelName === null ? 'Label' : `Label: ${labelName}`);
@@ -103,7 +102,6 @@
 	/** Clear resets the whole panel (and the label): after it the Filters button reads plain again. */
 	function clearFilters() {
 		uiStore.clearSearchFilters();
-		uiStore.searchArchiveToo = false;
 		// Clear leaves the DOM once no filter is active; drop its highlight so keyboard navigation restarts cleanly.
 		if (filtersHighlighted === 'clear') {
 			filtersHighlighted = null;
@@ -302,20 +300,6 @@
 								{/each}
 							</Menu.RadioItemGroup>
 						</div>
-						{#if here === 'notes'}
-							<Menu.CheckboxItem
-								value="include-archived"
-								checked={uiStore.searchArchiveToo}
-								closeOnSelect={false}
-								onCheckedChange={(checked) => (uiStore.searchArchiveToo = checked)}
-								class={styles.switchRow}
-							>
-								<Menu.ItemText class={styles.controlLabel}>Include archived</Menu.ItemText>
-								<span class={styles.switchControl} aria-hidden="true">
-									<span class={styles.switchThumb}></span>
-								</span>
-							</Menu.CheckboxItem>
-						{/if}
 					{/if}
 				</Menu.Content>
 			</Menu.Positioner>

@@ -22,17 +22,8 @@
 	const filters = $derived(uiStore.searchFilters);
 	const filteredPinned = $derived(searching ? notesStore.search(search, pinned, filters) : pinned);
 	const filteredOthers = $derived(searching ? notesStore.search(search, others, filters) : others);
-	/** Archived matches, listed under the active ones when Search in includes Archive. */
-	const archivedMatches = $derived(
-		searching && uiStore.searchArchiveToo
-			? notesStore.search(search, notesStore.archivedNotes, filters)
-			: []
-	);
-	const found = $derived(filteredPinned.length + filteredOthers.length + archivedMatches.length);
-	const narrowed = $derived(
-		Boolean(search.trim()) || (searching && activeFilterCount(filters) > 0)
-	);
-	const noMatches = $derived(narrowed && found === 0);
+	const found = $derived(filteredPinned.length + filteredOthers.length);
+	const noMatches = $derived(searching && found === 0);
 	const elsewhere = $derived(noMatches ? matchesElsewhere('notes', search, filters) : []);
 	const announcement = $derived(
 		!searching
@@ -72,15 +63,6 @@
 				<SectionHeader label="Others" count={filteredOthers.length} class={css({ mt: '2xl' })} />
 			{/if}
 			<NotesFeed notes={filteredOthers} onOpen={openEditor} />
-		{/if}
-
-		{#if archivedMatches.length > 0}
-			<SectionHeader
-				label="In Archive"
-				count={archivedMatches.length}
-				class={filteredPinned.length + filteredOthers.length > 0 ? css({ mt: '2xl' }) : ''}
-			/>
-			<NotesFeed notes={archivedMatches} onOpen={openEditor} />
 		{/if}
 	{/if}
 	<SearchAnnouncer message={announcement} />

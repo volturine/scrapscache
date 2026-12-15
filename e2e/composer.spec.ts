@@ -604,20 +604,20 @@ test.describe('composer in the top bar', () => {
 		// Heading height stays identical with Clear shown: Type row has not moved.
 		expect(await typeGroup.boundingBox()).toEqual(typeBoxBefore);
 
-		// Left edges (heading, first swatch, row names) and right edges (Clear, last swatch, segments, switches) align.
+		// Left edges (heading, first swatch, row names) and right edges (Clear, last swatch, segments, switch) align.
 		const edges = await panel.evaluate((el) => {
 			const rect = (node: Element | null) => node!.getBoundingClientRect();
 			const firstSwatch = el.querySelector('[aria-label="Default"]');
 			const lastSwatch = el.querySelector('[aria-label="Grey"]');
 			const clear = el.querySelector('[aria-label="Clear filters"]');
 			const typeSeg = el.querySelector('[role="group"][aria-labelledby]');
-			const switches = [...el.querySelectorAll('[role="menuitemcheckbox"]')].filter((n) =>
-				/Has a reminder|Include archived/.test(n.textContent ?? '')
+			const reminderSwitch = [...el.querySelectorAll('[role="menuitemcheckbox"]')].find((n) =>
+				/Has a reminder/.test(n.textContent ?? '')
 			);
-			const reminderTrack = switches[0]?.lastElementChild ?? null;
+			const reminderTrack = reminderSwitch?.lastElementChild ?? null;
 			return {
 				firstSwatchLeft: rect(firstSwatch).left,
-				reminderLeft: rect(switches[0]?.firstElementChild ?? null).left,
+				reminderLeft: rect(reminderSwitch?.firstElementChild ?? null).left,
 				lastSwatchRight: rect(lastSwatch).right,
 				clearRight: rect(clear).right,
 				typeRight: rect(typeSeg).right,
@@ -757,22 +757,14 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(searchBtn).toBeFocused();
 
-		// Edge case 3: Include archived on (lists archived under active, panel open), then Search in -> Archive
-		// (navigates, closes panel, carries filter, Archive's last slot is Clear search, no Include archived row).
+		// Edge case 3: No Include archived item in Notes; Search in -> Archive navigates,
+		// closes panel, carries filter, and Archive's last slot is Clear search.
 		await openTopbarSearch(page);
 		await filtersBtn.click();
+		await expect(
+			panel.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true })
+		).toHaveCount(0);
 		await greenSwatch.click();
-		const includeArchived = panel.getByRole('menuitemcheckbox', {
-			name: 'Include archived',
-			exact: true
-		});
-		await includeArchived.click();
-		await expect(panel).toBeVisible();
-		await expect(includeArchived).toHaveAttribute('aria-checked', 'true');
-		await expect(includeArchived).toHaveAttribute('data-state', 'checked');
-		await expect(page.getByRole('heading', { name: 'In Archive' })).toBeVisible();
-		await expect(noteCard(page, 'Green note')).toBeVisible();
-		await expect(noteCard(page, 'Archived green')).toBeVisible();
 
 		await panel.getByRole('menuitemradio', { name: 'Archive', exact: true }).click();
 		await expect(page).toHaveURL(/\/archive$/);
@@ -786,15 +778,12 @@ test.describe('composer in the top bar', () => {
 		const clearSearch = searchBox.getByRole('button', { name: 'Clear search', exact: true });
 		await expect(clearSearch).toBeVisible();
 
-		// In Archive the panel shows Search in with Archive chosen and no Include archived row.
+		// In Archive the panel shows Search in with Archive chosen.
 		await archiveActiveFilters.click();
 		await expect(panel).toBeVisible();
 		const archiveRadio = panel.getByRole('menuitemradio', { name: 'Archive', exact: true });
 		await expect(archiveRadio).toHaveAttribute('aria-checked', 'true');
 		await expect(archiveRadio).toHaveAttribute('data-state', 'checked');
-		await expect(
-			panel.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true })
-		).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 
@@ -825,7 +814,7 @@ test.describe('composer in the top bar', () => {
 		await expect(archiveField).toBeFocused();
 		expect(await archiveMark.boundingBox()).toEqual(markBoxBefore);
 
-		// Edge case 5: Label view — no hairline, no Search in, no Include archived.
+		// Edge case 5: Label view — no hairline and no Search in.
 		await page
 			.getByRole('region', { name: 'Labels' })
 			.getByRole('button', { name: 'Tea', exact: true })
@@ -836,9 +825,6 @@ test.describe('composer in the top bar', () => {
 		await expect(panel.getByRole('group', { name: 'Colour' })).toBeVisible();
 		await expect(panel.getByRole('separator')).toHaveCount(0);
 		await expect(panel.getByRole('group', { name: 'Search in' })).toHaveCount(0);
-		await expect(
-			panel.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true })
-		).toHaveCount(0);
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 
@@ -879,6 +865,8 @@ test.describe('composer in the top bar', () => {
 		await page.keyboard.press('Escape');
 
 		// Short window (1085x500): panel stays inside the window and last row is reachable.
+		// The last row is Search in; pressing the place already chosen keeps the panel open.
+		const lastRow = panel.getByRole('menuitemradio', { name: 'Notes', exact: true });
 		await page.setViewportSize({ width: 1085, height: 500 });
 		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
 		await waitForPopover();
@@ -887,10 +875,10 @@ test.describe('composer in the top bar', () => {
 		expect(panelBox500.y).toBeGreaterThanOrEqual(0);
 		expect(panelBox500.x + panelBox500.width).toBeLessThanOrEqual(1085);
 		expect(panelBox500.y + panelBox500.height).toBeLessThanOrEqual(500);
-		await includeArchived.scrollIntoViewIfNeeded();
-		await includeArchived.click();
-		await expect(includeArchived).toHaveAttribute('aria-checked', 'true');
-		await includeArchived.click();
+		await lastRow.scrollIntoViewIfNeeded();
+		await lastRow.click();
+		await expect(lastRow).toHaveAttribute('aria-checked', 'true');
+		await expect(panel).toBeVisible();
 		await page.keyboard.press('Escape');
 
 		// Very short window (1085x260): panel caps to available height, scrolls inside itself, and reaches the last row.
@@ -906,10 +894,10 @@ test.describe('composer in the top bar', () => {
 		}));
 		expect(scrollStats.overflowY).toBe('auto');
 		expect(scrollStats.scrollHeight).toBeGreaterThan(scrollStats.clientHeight);
-		await includeArchived.scrollIntoViewIfNeeded();
-		await includeArchived.click();
-		await expect(includeArchived).toHaveAttribute('aria-checked', 'true');
-		await includeArchived.click();
+		await lastRow.scrollIntoViewIfNeeded();
+		await lastRow.click();
+		await expect(lastRow).toHaveAttribute('aria-checked', 'true');
+		await expect(panel).toBeVisible();
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 

@@ -140,6 +140,24 @@ describe('the top bar while notes are selected', () => {
 		expect(byId('back')).toMatchObject({ trashed: false });
 	});
 
+	it('drops notes from selection when their active label is removed in label view (C20)', async () => {
+		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		notesStore.notes = [note('Task A', { labels: ['work'] }), note('Task B', { labels: ['work'] })];
+		uiStore.setView('label', 'work');
+		render(Topbar);
+
+		selectionStore.toggle('Task A');
+		selectionStore.toggle('Task B');
+		const bar = await screen.findByRole('toolbar', { name: 'Selected notes' });
+		expect(bar.textContent).toContain('2 selected');
+
+		notesStore.setLabelMany(['Task A', 'Task B'], 'work', false);
+		await waitFor(() =>
+			expect(screen.queryByRole('toolbar', { name: 'Selected notes' })).toBeNull()
+		);
+		expect(selectionStore.ids).toEqual([]);
+	});
+
 	it('lets the selection go on Escape and on the close control', async () => {
 		notesStore.notes = [note('a')];
 		render(Topbar);

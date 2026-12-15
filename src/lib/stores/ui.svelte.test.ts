@@ -143,12 +143,11 @@ describe('search state and filters', () => {
 		uiStore.setView('notes');
 	});
 
-	it('keeps filters and searchArchiveToo when typed text is cleared, and resets all on clearSearch', () => {
+	it('keeps filters when typed text is cleared, and resets all on clearSearch', () => {
 		uiStore.setSearchInput('tram');
 		uiStore.setSearchFilter('color', 'green');
 		uiStore.setSearchFilter('edited', 'week');
 		uiStore.setSearchFilter('reminder', true);
-		uiStore.searchArchiveToo = true;
 
 		uiStore.setSearchInput('');
 		expect(uiStore.searchInput).toBe('');
@@ -159,19 +158,17 @@ describe('search state and filters', () => {
 			edited: 'week',
 			reminder: true
 		});
-		expect(uiStore.searchArchiveToo).toBe(true);
 		expect(uiStore.searchFiltering).toBe(true);
 		expect(uiStore.searchingIn('notes')).toBe(true);
 		expect(uiStore.searchingIn('archive')).toBe(false);
 
 		uiStore.clearSearch();
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
-		expect(uiStore.searchArchiveToo).toBe(false);
 		expect(uiStore.searchFiltering).toBe(false);
 		expect(uiStore.searchingIn('notes')).toBe(false);
 	});
 
-	it('reports searchFiltering and searchingIn for text, filters, and archive scope', () => {
+	it('reports searchFiltering and searchingIn for text and filters', () => {
 		expect(uiStore.searchFiltering).toBe(false);
 		expect(uiStore.searchingIn('notes')).toBe(false);
 
@@ -181,11 +178,9 @@ describe('search state and filters', () => {
 		expect(uiStore.searchingIn('trash')).toBe(false);
 
 		uiStore.search = '';
-		uiStore.searchArchiveToo = true;
-		expect(uiStore.searchFiltering).toBe(true);
-		expect(uiStore.searchingIn('notes')).toBe(true);
+		expect(uiStore.searchFiltering).toBe(false);
+		expect(uiStore.searchingIn('notes')).toBe(false);
 
-		uiStore.searchArchiveToo = false;
 		uiStore.setSearchFilter('reminder', true);
 		expect(uiStore.searchFiltering).toBe(true);
 		expect(uiStore.searchingIn('notes')).toBe(true);

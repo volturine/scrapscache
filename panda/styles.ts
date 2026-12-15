@@ -3984,7 +3984,12 @@ export const topbarStyles = {
 	/** Clear search replaces the magnifier in the plain field without shifting neighbours. */
 	searchClear: css({ flexShrink: 0 }),
 	/** Search box in search mode: takes the note bar's box in the top row. */
-	searchBoxCompact: css({ maxW: '40rem', mx: 'auto' }),
+	searchBoxCompact: css({ maxW: '40rem', ml: 'auto' }),
+	/**
+	 * Search and its close button stand right after the bar, within reach of it: the bar
+	 * and the button are centred as one group, the button taking the free space on its far side.
+	 */
+	searchToggle: css({ mr: 'auto' }),
 	searchIcon: css(mutedText),
 	syncIcon: css({ display: 'block' }),
 	/** The palette's shortcut at the end of the empty search field. */
@@ -4916,8 +4921,8 @@ export const noteComposerStyles = {
 		h: COMPOSER_BAR_HEIGHT_PHONE,
 		position: 'static',
 		// On a phone the bar starts where the cards do (the feed's padding, lg), past the row's own.
+		// From md up the search button follows the bar and takes the free space after it (topbarStyles.searchToggle).
 		ml: { base: 'sm', sm: '2xs', md: 'auto' },
-		mr: { md: 'auto' },
 		'--composer-top': COMPOSER_TOP_PHONE,
 		md: {
 			position: 'relative',

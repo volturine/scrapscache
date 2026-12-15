@@ -213,14 +213,14 @@ Regulations".
 The project builds two apps that install side by side, each with its own
 storage:
 
-|                | Production                                | Development                                                 |
-| -------------- | ----------------------------------------- | ----------------------------------------------------------- |
-| Name           | Scraps Cache                              | Scraps Cache Dev                                            |
-| Bundle ID      | `com.scrapscache.app`                     | `com.scrapscache.app.dev`                                   |
-| Default server | `https://scrapscache.com`                 | `https://dev.scrapscache.com`                               |
-| Opens links to | `scrapscache.com`                         | `dev.scrapscache.com`                                       |
-| Icon           | `AppIcon`                                 | `AppIcon-Dev` (the same icon with a teal DEV band)          |
-| Built from     | `master`, after the production deployment | PRs labelled `deploy-dev`, after the development deployment |
+|                | Production                          | Development                                             |
+| -------------- | ----------------------------------- | ------------------------------------------------------- |
+| Name           | Scraps Cache                        | Scraps Cache Dev                                        |
+| Bundle ID      | `com.scrapscache.app`               | `com.scrapscache.app.dev`                               |
+| Default server | `https://scrapscache.com`           | `https://dev.scrapscache.com`                           |
+| Opens links to | `scrapscache.com`                   | `dev.scrapscache.com`                                   |
+| Icon           | `AppIcon`                           | `AppIcon-Dev` (the same icon with a teal DEV band)      |
+| Built from     | `master`, released with the Workers | PRs labelled `deploy-dev`, with the development Workers |
 
 `IOS_VARIANT=dev|prod` picks one; unset means production, so plain Xcode builds
 and `npm run ios` are the production app. It acts in two places: `vite.config.ts`
@@ -274,9 +274,11 @@ record for the app's bundle ID (below), and:
 - the signing material from `npm run ios:signing` (below):
   `IOS_DIST_CERT_P12` (the `.p12`, base64), `IOS_DIST_CERT_PASSWORD`, and
   `IOS_PROFILE`, the app's App Store profile (base64);
-- either Xcode signed in to the Apple ID of that team, or an App Store Connect
-  API key in `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH` (the `.p8` file),
-  for the upload.
+- an App Store Connect API key in `ASC_KEY_ID`, `ASC_ISSUER_ID` and
+  `ASC_KEY_PATH` (the `.p8` file), for the check and the upload.
+
+`npm run ios:testflight -- archive` stops after App Store Connect has checked the
+app, and `-- upload` sends it; CI has a deployment between the two.
 
 Signing is manual. The archive is signed with the team's CI Apple Distribution
 certificate and the app's App Store profile, so its entitlements (push
@@ -293,23 +295,24 @@ Each upload takes the UTC minute as its build number unless
 Xcode project. The build appears under TestFlight once Apple has processed it;
 internal testers (the team) need no review, external groups do.
 
-CI uploads both apps through the reusable `.github/workflows/testflight.yaml`,
-on GitHub's `xcode-27` runner, each in its own concurrency group:
+CI does the two steps in the reusable workflows `ios-archive.yaml` and
+`ios-upload.yaml`, on GitHub's `xcode-27` runner:
 
-- `testflight-dev` uploads **Scraps Cache Dev** after every development
-  deployment (`deploy-cloudflare-dev`, PRs labelled `deploy-dev`), from the same
-  commit the dev Workers run;
-- `testflight-prod` uploads **Scraps Cache** after every production deployment
-  (`deploy-cloudflare-production`, pushes to `master`), so it waits on that
-  deployment's approval in the `production` environment.
+- **Scraps Cache Dev** with every development deployment (`ci-cd.yaml`, PRs
+  labelled `deploy-dev`), from the same commit the dev Workers run;
+- **Scraps Cache** with every production release (see
+  [Releasing and rolling back](#releasing-and-rolling-back)).
+
+Between the steps the app is an artifact of the run, encrypted with
+`IOS_DIST_CERT_PASSWORD`, because the artifacts of a public repository are public.
 
 Both need eight repository secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`,
 `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` (the whole `.p8` file), made under App
 Store Connect › Users and Access › Integrations › App Store Connect API; and
 `IOS_DIST_CERT_P12`, `IOS_DIST_CERT_PASSWORD`, `IOS_PROFILE_PROD` and
 `IOS_PROFILE_DEV`, which `npm run ios:signing` sets. Without them, or on a
-runner whose Xcode 27 lacks the iOS 27.1 SDK the shell needs, the job writes a
-notice and steps aside rather than failing the run.
+runner whose Xcode 27 lacks the iOS 27.1 SDK the shell needs, the dev app steps
+aside with a notice, and a production release stops before its approval.
 
 #### Signing material
 
@@ -551,7 +554,7 @@ Durable Object and D1 migrations from another PR cannot block it. R2 object
 bytes are left in place. Deleting the Workers also drops their secrets, so CI
 puts `SCRAPSCACHE_TICK_SECRET`, `TURNSTILE_SECRET` and `SCRAPSCACHE_ADMIN_TOKEN`
 back after deploy (`npm run cf:deploy:dev` restores the first two).
-Pushes to `master` deploy the production Workers to `scrapscache.com`. Both use
+A release from `master` deploys the production Workers to `scrapscache.com`. Both use
 Worker routes on the existing proxied DNS records, so the records must remain
 in place during the cutover. The development deploy ends by running the browser
 smoke tests against `dev.scrapscache.com`, so a labeled pull request is a full
@@ -559,9 +562,28 @@ release rehearsal: a red run there means the change is not ready for `master`.
 
 ## Releasing and rolling back
 
+`.github/workflows/release.yaml` runs when CI/CD passes on `master` and releases
+the Workers and the iPhone app from one commit, behind one approval:
+
+1. The app is built, signed and checked by App Store Connect. If that fails the
+   release stops, and production stays as it is.
+2. The run waits for the approval of the `production` environment.
+3. The Workers are deployed, and then the app is uploaded to TestFlight.
+
+A newer commit replaces a release that has not been approved yet, and never stops
+one that has. If the upload fails after the Workers are out, re-run the failed
+job, unless a newer release has gone out since: the app is kept for 30 days.
+
+The two cannot switch at the same instant. Apple processes a build after the
+upload, and a phone keeps its app until it updates, so a change to the sync API
+still has to work with the app that is already installed.
+
+Step by step:
+
 1. Label the release candidate's pull request `deploy-dev` and wait for the
    development deploy, smoke tests included, to pass.
-2. Merge to `master`. The production deploy verifies `/health/ready`; the commit it
+2. Merge to `master`, and approve the Release run once its app is built. The
+   deploy verifies `/health/ready`; the commit it
    runs is served at `https://scrapscache.com/_app/version.json`.
 3. Tag the merge commit `vX.Y.Z` so the container images carry a version tag and
    self-hosters can pin it.
@@ -628,10 +650,10 @@ GitHub Actions workflow: `.github/workflows/ci-cd.yaml`.
 - **validate** job: typecheck + Prettier + Vitest + Node and Cloudflare builds,
   including dry-run validation of all four Worker configs (app, reminders, cron
   and the MCP recipe) in both prod and dev variants (required PR check)
-- **deploy-cloudflare-dev** / **deploy-cloudflare-production** jobs: the
-  development Workers for the PR labelled `deploy-dev`, production for `master`
-- **testflight-dev** / **testflight-prod** jobs: the dev and production iPhone
-  apps to TestFlight after those deployments (see [TestFlight](#testflight))
+- **deploy-cloudflare-dev**, **ios-dev** and **testflight-dev** jobs: the
+  development Workers and the dev iPhone app for the PR labelled `deploy-dev`;
+  production has its own workflow (see
+  [Releasing and rolling back](#releasing-and-rolling-back))
 - **image** job: Docker build; PRs publish `dev-<n>` / `dev-sha-*` only, `master`
   publishes `latest` / `master` / `sha-*`
 - **image-mcp** job: MCP recipe image (`ghcr.io/…-mcp`); same tag scheme

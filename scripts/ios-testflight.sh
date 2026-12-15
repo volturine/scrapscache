@@ -2,6 +2,13 @@
 # Archive the iPhone app in Release and upload it to App Store Connect, where
 # it appears under TestFlight once Apple has processed it.
 #
+#   ios-testflight.sh archive   build, sign and export $IOS_OUT_DIR/App.ipa, and
+#                               have App Store Connect check it; nothing ships
+#   ios-testflight.sh upload    send that app
+#   ios-testflight.sh           both
+#
+# A release has its approval and the server's deployment between the two.
+#
 #   IOS_VARIANT       prod (default): "Scraps Cache", com.scrapscache.app,
 #                     syncing with https://scrapscache.com
 #                     dev: "Scraps Cache Dev", com.scrapscache.app.dev,
@@ -17,10 +24,9 @@
 #   IOS_BUILD_NUMBER  CFBundleVersion; defaults to the UTC minute, so each
 #                     upload is newer than the last
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH
-#                     an App Store Connect API key (.p8) for the upload;
-#                     without them Xcode's own account (Settings › Accounts)
-#                     is used
-#   IOS_OUT_DIR       where the archive and export land (default
+#                     an App Store Connect API key (.p8) for the check and the
+#                     upload (required)
+#   IOS_OUT_DIR       where the archive and the app land (default
 #                     /tmp/scraps-ios-release)
 #
 # Signing is manual and needs nothing from Apple at build time. The archive is
@@ -31,16 +37,47 @@
 # drops entitlements. The certificate goes into a keychain of its own for the
 # run, and the profile is installed only for it.
 #
-# No -u: `auth` may stay empty, which bash 3.2 cannot expand safely under it.
+# The upload needs only the API key and IOS_OUT_DIR.
+#
+# No -u: `variant` may stay empty, which bash 3.2 cannot expand safely under it.
 set -eo pipefail
 cd "$(dirname "$0")/.."
+
+phase="${1:-all}"
+case "$phase" in
+	archive | upload | all) ;;
+	*)
+		echo "Usage: $0 [archive|upload]" >&2
+		exit 1
+		;;
+esac
+
+: "${ASC_KEY_ID:?Set ASC_KEY_ID to the ID of an App Store Connect API key}"
+: "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID to the issuer of the API key}"
+: "${ASC_KEY_PATH:?Set ASC_KEY_PATH to the .p8 file of the API key}"
+out="${IOS_OUT_DIR:-/tmp/scraps-ios-release}"
+
+# App Store Connect, with the app: --validate-app or --upload-package.
+altool() {
+	xcrun altool "$1" "$out/App.ipa" \
+		--api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID" --p8-file-path "$ASC_KEY_PATH"
+}
+
+upload() {
+	altool --upload-package
+	echo "Uploaded; the build shows under TestFlight once processed."
+}
+
+if [ "$phase" = upload ]; then
+	upload
+	exit
+fi
 
 : "${IOS_TEAM_ID:?Set IOS_TEAM_ID to your Apple Developer team ID}"
 : "${IOS_DIST_CERT_P12:?Set IOS_DIST_CERT_P12 to the distribution certificate (.p12, base64); see scripts/ios-signing.mjs}"
 : "${IOS_DIST_CERT_PASSWORD:?Set IOS_DIST_CERT_PASSWORD to the .p12 password}"
 : "${IOS_PROFILE:?Set IOS_PROFILE to the App Store provisioning profile of IOS_VARIANT (base64)}"
 build_number="${IOS_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
-out="${IOS_OUT_DIR:-/tmp/scraps-ios-release}"
 
 export IOS_VARIANT="${IOS_VARIANT:-prod}"
 case "$IOS_VARIANT" in
@@ -51,17 +88,6 @@ case "$IOS_VARIANT" in
 		exit 1
 		;;
 esac
-
-auth=()
-if [ -n "${ASC_KEY_ID:-}" ]; then
-	: "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID alongside ASC_KEY_ID}"
-	: "${ASC_KEY_PATH:?Set ASC_KEY_PATH to the .p8 file of the API key}"
-	auth=(
-		-authenticationKeyID "$ASC_KEY_ID"
-		-authenticationKeyIssuerID "$ASC_ISSUER_ID"
-		-authenticationKeyPath "$ASC_KEY_PATH"
-	)
-fi
 
 rm -rf "$out"
 mkdir -p "$out"
@@ -130,15 +156,17 @@ echo "Archived $bundle_id build $build_number, signed with the profile \"$profil
 sed -e "s/TEAM_ID/$IOS_TEAM_ID/" -e "s/BUNDLE_ID/$bundle_id/" -e "s/PROFILE_NAME/$profile_name/" \
 	ios/App/ExportOptions.plist >"$out/ExportOptions.plist"
 
-if ! xcodebuild \
+xcodebuild \
 	-exportArchive \
 	-archivePath "$out/App.xcarchive" \
 	-exportOptionsPlist "$out/ExportOptions.plist" \
-	-exportPath "$out/export" \
-	"${auth[@]}"; then
-	hint="The upload of $bundle_id failed. If it is the first one, check that App Store Connect has an app record with this bundle ID (docs/development.md › TestFlight)."
-	if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=TestFlight upload failed::$hint"; else echo "$hint" >&2; fi
+	-exportPath "$out/export"
+mv "$out"/export/*.ipa "$out/App.ipa"
+
+if ! altool --validate-app; then
+	hint="App Store Connect does not accept $bundle_id. If it is the first build, check that App Store Connect has an app record with this bundle ID (docs/development.md › TestFlight)."
+	if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=The app cannot be released::$hint"; else echo "$hint" >&2; fi
 	exit 1
 fi
 
-echo "Uploaded $bundle_id build $build_number; it shows under TestFlight once processed."
+if [ "$phase" = all ]; then upload; fi

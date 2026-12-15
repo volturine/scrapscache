@@ -23,17 +23,25 @@ jobs:
   replace-waiting:
     name: Replace a release still waiting for approval
     # `branches` matches the branch's name, which a fork's pull request can share.
-    # github.sha is the newest commit on master: an older one, whose CI was run
-    # again, is not released.
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
+      # A re-run, of this workflow or of an older commit's CI, brings the old commit back.
+      - name: Check that this is the newest commit
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          newest="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/master | cut -f1)"
+          if [ "$newest" != "$COMMIT" ]; then
+            echo "::error title=Not released::master has moved on to $newest. Only the newest commit is released." >&2
+            exit 1
+          fi
+
       # A release under way is in progress, not waiting, and is left to finish.
       - name: Cancel waiting releases of older commits
         env:

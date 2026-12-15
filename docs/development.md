@@ -570,8 +570,8 @@ the Workers and the iPhone app from one commit, behind one approval:
 2. The run waits for the approval of the `production` environment.
 3. The Workers are deployed, and then the app is uploaded to TestFlight.
 
-A newer commit replaces a release that is still waiting, and one already under way
-finishes first. If the upload fails after the Workers are out, re-run the failed
+A newer commit replaces a release that is still waiting, and never stops one
+already under way. If the upload fails after the Workers are out, re-run the failed
 job, unless a newer release has gone out since: the app is kept for 30 days.
 
 The two cannot switch at the same instant. Apple processes a build after the

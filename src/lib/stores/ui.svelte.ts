@@ -182,7 +182,7 @@ export class UIStore {
 	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
 	settingsOpen = $state(false);
-	/** The command palette: Mod+K, the phone's Search tab, or folded iPhone Duo's Search button. */
+	/** The command palette: Mod+K or the phone's Search tab. */
 	paletteOpen = $state(false);
 	/** The phone's Labels screen, opened from the Labels tab. */
 	labelsOpen = $state(false);

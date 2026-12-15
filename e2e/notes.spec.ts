@@ -1267,8 +1267,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			await openWithColumn(page);
 			await expectRailInColumn(page, viewport);
 			await expect(page.locator('[data-tabbar-safe-area]')).toHaveCSS('display', 'none');
-			// The bar: the view name, then a search field that opens the palette; sync and
-			// More have gone into the column, More under sync.
+			// The bar: the view name, then the search field; sync and More have gone into
+			// the column, More under sync.
 			const header = page.locator('header').first();
 			await expect(header.getByRole('button', { name: /^Sync settings/ })).toHaveCount(0);
 			const stack = page.locator('[data-column-stack]');
@@ -1276,22 +1276,70 @@ test.describe('in iPhone Duo’s side column', () => {
 			const sync = (await stack.getByRole('button', { name: /^Sync settings/ }).boundingBox())!;
 			expect(sync.y).toBeLessThan(more.y);
 			const title = header.locator('[data-view-title]');
-			const search = header.getByRole('button', { name: 'Search notes, labels and actions' });
+			const search = header.getByRole('search');
+			const searchInput = search.getByRole('searchbox', { name: 'Search notes' });
+			await expect(
+				header.getByRole('button', { name: 'Search notes, labels and actions' })
+			).toHaveCount(0);
 			const left = async (locator: Locator) => (await locator.boundingBox())!.x;
 			expect(await left(title)).toBeLessThan(await left(search));
 			const searchBox = (await search.boundingBox())!;
 			expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(viewport.width - column.right);
-			await search.click();
-			await expect(
-				page.getByRole('dialog', { name: 'Search notes, labels and actions' })
-			).toBeVisible();
+			await expect(search.getByRole('button', { name: 'Label', exact: true })).toBeVisible();
+			await expect(search.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+
+			// The Filters panel keeps to the frame, and a row whose choices do not fit beside
+			// its name puts them on a line of their own: no name runs into its choices.
+			await search.getByRole('button', { name: 'Filters', exact: true }).click();
+			const panel = page.getByRole('menu', { name: 'Filters' });
+			await expect(panel).toBeVisible();
+			await expect
+				.poll(() =>
+					panel.evaluate((menu, frameEnd) => {
+						const box = menu.getBoundingClientRect();
+						const faults = box.left < 0 || box.right > frameEnd ? ['panel'] : [];
+						for (const choices of menu.querySelectorAll('[role=group][aria-labelledby]')) {
+							const name = document.getElementById(choices.getAttribute('aria-labelledby')!)!;
+							const words = document.createRange();
+							words.selectNodeContents(name);
+							const label = words.getBoundingClientRect();
+							const group = choices.getBoundingClientRect();
+							const apart = label.right <= group.left + 0.5 || label.bottom <= group.top + 0.5;
+							const inside = group.left >= box.left && group.right <= box.right + 0.5;
+							if (!apart || !inside) faults.push(name.textContent!.trim());
+						}
+						return faults;
+					}, viewport.width - column.right)
+				)
+				.toEqual([]);
 			await page.keyboard.press('Escape');
+			await expect(panel).toHaveCount(0);
+
+			for (const noteTitle of ['Orchard list', 'Train tickets']) {
+				await stack.getByRole('button', { name: 'New note' }).click();
+				await expect(editor(page).getByRole('textbox', { name: 'Note body' })).toBeFocused();
+				await editor(page).getByPlaceholder('Title', { exact: true }).fill(noteTitle);
+				await page.keyboard.press('Escape');
+				await expect(editor(page)).toHaveCount(0);
+			}
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeVisible();
+			await searchInput.click();
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+			await searchInput.fill('Orchard');
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeHidden();
+			await search.getByRole('button', { name: 'Clear search', exact: true }).click();
+			await expect(noteCard(page, 'Orchard list')).toBeVisible();
+			await expect(noteCard(page, 'Train tickets')).toBeVisible();
+
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
 			await rail.getByRole('button', { name: 'Labels' }).click();
-			await expect(page.locator('[data-view-title]')).toHaveText('Labels');
+			await expect(header.locator('[data-view-title]')).toHaveText('Labels');
+			await expect(header.getByRole('searchbox')).toHaveCount(0);
 
-			// The palette, up from the bar's field, has nothing in the pill, so the place
-			// stays lit under it. "Go to…" from the Labels screen leaves it for the new view.
+			// The palette has nothing in the pill, so the place stays lit under it.
+			// "Go to…" from the Labels screen leaves it for the new view.
 			// By selector: the open palette hides the rest of the page from role queries.
 			const tab = (name: string) =>
 				page.locator('[data-column-stack] nav button', { hasText: name });
@@ -1313,7 +1361,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			};
 			const lit = await settled(labels);
 			expect(await clear(labels)).toBe(false);
-			await search.click();
+			await page.keyboard.press('ControlOrMeta+k');
 			await expect(
 				page.getByRole('dialog', { name: 'Search notes, labels and actions' })
 			).toBeVisible();
@@ -1768,6 +1816,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(page.getByRole('button', { name: 'Toggle sidebar' })).toHaveCount(0);
 			const header = page.locator('header').first();
 			await expect(header.getByRole('searchbox')).toBeVisible();
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
 			await expect(header.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
 			const stack = page.locator('[data-column-stack]');
 			await expect(stack.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
@@ -1778,6 +1827,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
 			const labels = rail.getByRole('button', { name: 'Labels' });
 			await labels.click();
+			await expect(header.getByRole('searchbox')).toHaveCount(0);
+			await expect(header.locator('[data-view-title]')).toHaveText('Labels');
 			await expect(
 				page.getByText('Swipe a label to the left to rename or delete it.')
 			).toBeVisible();
@@ -1786,6 +1837,8 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(page.getByText('Swipe a label to the left to rename or delete it.')).toHaveCount(
 				0
 			);
+			await expect(header.getByRole('searchbox')).toBeVisible();
+			await expect(header.locator('[data-view-title]')).toHaveCount(0);
 		});
 	});
 });

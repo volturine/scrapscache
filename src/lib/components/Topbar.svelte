@@ -102,8 +102,9 @@
 	);
 	const showSearchBox = $derived(
 		searchMode ||
-			(!mobile.current && !sideColumn.side && (!composer || Boolean(composer.overlay))) ||
-			(Boolean(sideColumn.side) && !mobile.current)
+			(sideColumn.side
+				? !uiStore.labelsOpen
+				: !mobile.current && (!composer || Boolean(composer.overlay)))
 	);
 	const VIEW_TITLES: Record<Exclude<View, 'label'>, string> = {
 		notes: 'Notes',
@@ -121,12 +122,12 @@
 	);
 
 	/**
-	 * A phone searches in the palette, so its bar has no field. A query typed on a wide
-	 * window goes when the window narrows to the phone layout: nothing would show it or
-	 * clear it there, and it would keep filtering the notes.
+	 * A phone without iPhone Duo's column searches in the palette, so its bar has no field.
+	 * A query typed on a wide window goes when the window narrows to that layout: nothing
+	 * would show it or clear it there, and it would keep filtering the notes.
 	 */
 	$effect(() => {
-		if (mobile.current) untrack(() => uiStore.clearSearch());
+		if (mobile.current && !sideColumn.side) untrack(() => uiStore.clearSearch());
 	});
 
 	/**
@@ -515,20 +516,10 @@
 					<MenuIcon class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
-		{:else if sideColumn.side && mobile.current}
-			<!-- Beside iPhone Duo's column, folded: the bar keeps the view name and a search
-			     field that opens the palette, where a phone searches. -->
+		{:else if sideColumn.side && (mobile.current || uiStore.labelsOpen)}
+			<!-- Beside iPhone Duo's column, folded or on the Labels screen: the view name
+			     heads the bar, ahead of the search field where the view is searchable. -->
 			<span class={styles.columnTitle} data-view-title>{viewTitle}</span>
-			<button
-				type="button"
-				class={styles.columnSearch}
-				onclick={() => (uiStore.paletteOpen = true)}
-				aria-label="Search notes, labels and actions"
-				aria-keyshortcuts={apple ? 'Meta+K' : 'Control+K'}
-			>
-				<Search class={[iconMd, styles.searchIcon]} aria-hidden="true" />
-				<span>Search</span>
-			</button>
 		{:else if mobile.current && (!composer || composer.overlay)}
 			<!-- A phone view without a composer names the view; views with a composer put the bar here. -->
 			<span class={styles.phoneTitle} data-view-title>{viewTitle}</span>

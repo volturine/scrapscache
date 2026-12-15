@@ -996,13 +996,24 @@ export const searchStyles = {
 	sectionLabel: css(MENU_SECTION_LABEL),
 	clear: css({ ...MENU_LINK, ...clickable }),
 	colorGroup: css({ ...COLOR_SWATCH_GROUP, pt: '3xs' }),
-	swatches: css(COLOR_SWATCHES),
+	/** Below md the twelve colours stand as two even rows of six across the panel, not eleven and one. */
+	swatches: css({
+		...COLOR_SWATCHES,
+		display: { base: 'grid', md: 'flex' },
+		gridTemplateColumns: 'repeat(6, 1.5rem)',
+		justifyContent: { base: 'space-between', md: 'flex-start' }
+	}),
 	swatch: css(COLOR_SWATCH),
 	swatchCheck: css(COLOR_SWATCH_CHECK),
-	controlRow: hstack(MENU_CONTROL_ROW),
-	controlLabel: css(MENU_CONTROL_LABEL),
-	segment: hstack(MENU_SEGMENT),
-	segmentItem: css(MENU_SEGMENT_ITEM),
+	/**
+	 * A row whose choices do not fit beside its name (folded iPhone Duo, large text) puts
+	 * them on a line of their own, across the panel. On a shared line the name takes the
+	 * free space (its grow factor dwarfs the choices'), so the choices keep their own width.
+	 */
+	controlRow: hstack({ ...MENU_CONTROL_ROW, flexWrap: 'wrap' }),
+	controlLabel: css({ flex: '999 0 auto', textStyle: 'body' }),
+	segment: hstack({ ...MENU_SEGMENT, flex: '1 0 auto', flexWrap: 'wrap', maxW: 'full' }),
+	segmentItem: css({ ...MENU_SEGMENT_ITEM, flex: '1 0 auto' }),
 	switchRow: hstack({
 		...MENU_CONTROL_ROW,
 		w: 'full',
@@ -3929,7 +3940,7 @@ export const historyStyles = {
 export const topbarStyles = {
 	/** The phone bar's view name; the buttons after it keep to the right. */
 	phoneTitle: css({ ...flexFill, px: 'xs', textStyle: 'heading', ...truncateText }),
-	/** iPhone Duo's phone bar: the view name sits between the controls and the search field. */
+	/** Beside iPhone Duo's column: the view name heads the bar, ahead of the search field when one is shown. */
 	columnTitle: css({ flexShrink: 0, maxW: '40%', px: 'xs', textStyle: 'heading', ...truncateText }),
 	/** Sync and settings beside iPhone Duo's column: each a glass circle in the column's stack. */
 	/**
@@ -3937,25 +3948,6 @@ export const topbarStyles = {
 	 * stack (portalToColumnActions) and the holder stays, empty, where it was rendered.
 	 */
 	columnActions: css({ display: 'contents' }),
-	/** The search field on iPhone Duo's phone bar: it opens the palette, where a phone searches. */
-	columnSearch: css({
-		display: 'flex',
-		alignItems: 'center',
-		gap: 'xs',
-		h: '2.5rem',
-		minW: 0,
-		flex: '1',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		px: 'sm',
-		textStyle: 'body',
-		...mutedText,
-		...clickable,
-		textAlign: 'left',
-		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
-	}),
 	/** The search field wears the note bar's frame and its order: words from the left edge, icon at the end. */
 	searchBox: hstack({
 		minW: 0,
@@ -3990,7 +3982,6 @@ export const topbarStyles = {
 	 * and the button are centred as one group, the button taking the free space on its far side.
 	 */
 	searchToggle: css({ mr: 'auto' }),
-	searchIcon: css(mutedText),
 	syncIcon: css({ display: 'block' })
 };
 

@@ -94,8 +94,9 @@ the status bar runs down a side column that iOS reserves, folded or open; the
 phone tab bar stands in that column as a rail (`PhoneTabBar` with `rail`, from
 `sideColumn.svelte.ts`) at every width, so the notes get the cover screen's full
 height and the open phone on its side keeps the same navigation in place of the
-sidebar, which it does not show. Beside the column the top bar keeps the view
-name (folded) and a search field; sync and settings stand in the column as glass
+sidebar, which it does not show. Beside the column the top bar keeps the search
+field (folded, with the view name ahead of it; on the Labels screen, the view
+name alone at either width); sync and settings stand in the column as glass
 circles above the pill of places, which shows icons alone, in the look iOS gives
 its own vertical bars there (`Topbar` portals them with `portalToColumnActions`
 into the stack the app layout renders). The stack keeps
@@ -109,8 +110,8 @@ puts the island at the column's bottom. An iOS before 27.1 says it cannot read
 them, and the stylesheet's own values stay. With the keyboard up the stack hides, as the
 phone's bar does; there is no room for it under the clock. The palette stays inside
 the app frame, so the column keeps its places while it is up: the stack keeps its
-own pointer events under the modal's body lock, a place leaves the palette for its
-view, and Search toggles it. Whatever is rendered into the overlay host (`.app-overlay`,
+own pointer events under the modal's body lock, and a place leaves the palette for its
+view. Whatever is rendered into the overlay host (`.app-overlay`,
 `portalToAppOverlay`) is laid out from that host's box, which is the frame: a dialog's
 layer and positioner are `position: absolute` in it, never `fixed`, which would size
 them from the screen and run the panel under the column, and a menu names the host

@@ -70,16 +70,100 @@ describe('matchesFilters', () => {
 	});
 
 	it('needs every set filter to hold', () => {
-		const n = note({ labels: ['travel'], color: 'blue', body: '[ ] pack' });
-		expect(matchesFilters(n, { label: 'travel', color: 'blue', type: 'checklist' })).toBe(true);
-		expect(matchesFilters(n, { label: 'work', color: null, type: null })).toBe(false);
-		expect(matchesFilters(n, { label: null, color: 'red', type: null })).toBe(false);
-		expect(matchesFilters(n, { label: null, color: null, type: 'link' })).toBe(false);
+		const now = new Date(2026, 5, 15, 14, 30, 0).getTime();
+		const n = note({
+			labels: ['travel'],
+			color: 'blue',
+			body: '[ ] pack',
+			updatedAt: now - 1_000,
+			reminder: now + 60_000
+		});
+		expect(
+			matchesFilters(
+				n,
+				{ label: 'travel', color: 'blue', type: 'checklist', edited: 'today', reminder: true },
+				now
+			)
+		).toBe(true);
+		expect(matchesFilters(n, { ...NO_FILTERS, label: 'work' }, now)).toBe(false);
+		expect(matchesFilters(n, { ...NO_FILTERS, color: 'red' }, now)).toBe(false);
+		expect(matchesFilters(n, { ...NO_FILTERS, type: 'link' }, now)).toBe(false);
+		expect(matchesFilters(note({ reminder: null }), { ...NO_FILTERS, reminder: true }, now)).toBe(
+			false
+		);
 	});
 
-	it('counts the set filters', () => {
+	it('filters by edited range including the local-midnight boundary for today', () => {
+		const DAY = 86_400_000;
+		const now = new Date(2026, 5, 15, 14, 30, 0).getTime();
+		const localMidnight = new Date(2026, 5, 15, 0, 0, 0, 0).getTime();
+
+		// Today: local midnight inclusive, 1 ms before local midnight excluded.
+		expect(
+			matchesFilters(note({ updatedAt: localMidnight }), { ...NO_FILTERS, edited: 'today' }, now)
+		).toBe(true);
+		expect(
+			matchesFilters(
+				note({ updatedAt: localMidnight - 1 }),
+				{ ...NO_FILTERS, edited: 'today' },
+				now
+			)
+		).toBe(false);
+
+		// Past week: 7 days inclusive.
+		expect(
+			matchesFilters(note({ updatedAt: now - 7 * DAY }), { ...NO_FILTERS, edited: 'week' }, now)
+		).toBe(true);
+		expect(
+			matchesFilters(note({ updatedAt: now - 7 * DAY - 1 }), { ...NO_FILTERS, edited: 'week' }, now)
+		).toBe(false);
+
+		// Past month: 30 days inclusive.
+		expect(
+			matchesFilters(note({ updatedAt: now - 30 * DAY }), { ...NO_FILTERS, edited: 'month' }, now)
+		).toBe(true);
+		expect(
+			matchesFilters(
+				note({ updatedAt: now - 30 * DAY - 1 }),
+				{ ...NO_FILTERS, edited: 'month' },
+				now
+			)
+		).toBe(false);
+
+		// Past year: 365 days inclusive.
+		expect(
+			matchesFilters(note({ updatedAt: now - 365 * DAY }), { ...NO_FILTERS, edited: 'year' }, now)
+		).toBe(true);
+		expect(
+			matchesFilters(
+				note({ updatedAt: now - 365 * DAY - 1 }),
+				{ ...NO_FILTERS, edited: 'year' },
+				now
+			)
+		).toBe(false);
+	});
+
+	it('filters by presence of a reminder', () => {
+		expect(
+			matchesFilters(note({ reminder: 1_700_000_000_000 }), { ...NO_FILTERS, reminder: true })
+		).toBe(true);
+		expect(matchesFilters(note({ reminder: null }), { ...NO_FILTERS, reminder: true })).toBe(false);
+		expect(matchesFilters(note({ reminder: null }), { ...NO_FILTERS, reminder: false })).toBe(true);
+	});
+
+	it('counts all set filters including edited and reminder', () => {
 		expect(activeFilterCount(NO_FILTERS)).toBe(0);
-		expect(activeFilterCount({ label: 'a', color: null, type: 'link' })).toBe(2);
+		expect(activeFilterCount({ ...NO_FILTERS, label: 'a', type: 'link' })).toBe(2);
+		expect(activeFilterCount({ ...NO_FILTERS, edited: 'week', reminder: true })).toBe(2);
+		expect(
+			activeFilterCount({
+				label: 'a',
+				color: 'blue',
+				type: 'link',
+				edited: 'today',
+				reminder: true
+			})
+		).toBe(5);
 	});
 });
 

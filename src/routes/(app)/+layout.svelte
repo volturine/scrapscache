@@ -396,7 +396,7 @@
 		// On a view whose top bar swaps the composer for search mode, mount the
 		// composer synchronously before asking it to open.
 		if (composer && !composer.overlay) {
-			if (uiStore.searchInput) uiStore.clearSearch();
+			if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
 			flushSync();
 		}
 		return composerStore.open(seed);

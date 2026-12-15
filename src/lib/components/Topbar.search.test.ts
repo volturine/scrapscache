@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NO_FILTERS } from '#lib/search.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 
@@ -17,23 +18,41 @@ const notesComposer = { labels: [], reminderDay: null, placeholder: 'Take a note
 
 describe('Topbar search', () => {
 	afterEach(() => {
-		uiStore.clearSearch();
+		uiStore.setView('notes');
 		composerStore.writing = false;
 		composerStore.draftId = null;
 		closeNote.mockClear();
 	});
 
-	it('returns focus to the field when the search is cleared on a view without a composer', async () => {
+	it('replaces the magnifier with Clear search when typing on a view without a composer, and restores focus and magnifier on clear', async () => {
 		render(Topbar);
-		const field = screen.getByRole('searchbox', { name: 'Search notes' }) as HTMLInputElement;
-		await fireEvent.input(field, { target: { value: 'milk' } });
-		const clear = screen.getByRole('button', { name: 'Clear search' });
-		clear.focus();
+		const landmark = screen.getByRole('search');
+		const field = within(landmark).getByRole('searchbox', {
+			name: 'Search notes'
+		}) as HTMLInputElement;
+		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
 
+		await fireEvent.input(field, { target: { value: 'milk' } });
+		const clear = within(landmark).getByRole('button', { name: 'Clear search' });
+		expect(clear.hasAttribute('data-search-mark')).toBe(true);
+		expect(landmark.querySelectorAll('[data-search-mark]').length).toBe(1);
+		expect(
+			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeNull();
+
+		const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		clear.dispatchEvent(mouseDown);
+		expect(mouseDown.defaultPrevented).toBe(true);
+
+		clear.focus();
 		await fireEvent.click(clear);
 
 		expect(field.value).toBe('');
 		expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
+		expect(
+			within(landmark).getByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeTruthy();
 		expect(document.activeElement).toBe(field);
 	});
 
@@ -72,7 +91,7 @@ describe('Topbar search', () => {
 		]);
 	});
 
-	it('enters search mode on Search click, hides the note bar and hint, and exits via Close search or Escape with focus restored', async () => {
+	it('enters search mode on Search click, hides the note bar and hint, shows at most three icons, and exits via Close search or Escape with focus restored', async () => {
 		render(Topbar, { props: { composer: notesComposer } });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
@@ -87,8 +106,15 @@ describe('Topbar search', () => {
 		).toBeNull();
 
 		await fireEvent.input(field, { target: { value: 'groceries' } });
-		// The close button stands where the Search button was, not inside the field.
-		expect(within(landmark).queryByRole('button')).toBeNull();
+		// The close button stands where the Search button was; the field holds Label, Filters, and the magnifier.
+		expect(
+			within(landmark)
+				.getAllByRole('button')
+				.map((btn) => btn.getAttribute('aria-label'))
+		).toEqual(['Label', 'Filters']);
+		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
+		expect(landmark.querySelectorAll('svg').length).toBe(3);
+		expect(within(landmark).queryByRole('button', { name: 'Clear search' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
 
 		await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
@@ -124,7 +150,7 @@ describe('Topbar search', () => {
 			await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
 			expect(document.activeElement).toBe(outside);
 
-			// With a query, losing focus keeps search mode so filter chips stay usable.
+			// With a query, losing focus keeps search mode so filters stay usable.
 			await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
 			const activeField = screen.getByRole('searchbox', { name: 'Search notes' });
 			await fireEvent.input(activeField, { target: { value: 'retro' } });
@@ -178,5 +204,145 @@ describe('Topbar search', () => {
 		await waitFor(() => expect(screen.getByRole('search')).toBeTruthy());
 		expect(closeNote).toHaveBeenCalledTimes(1);
 		expect(composerStore.writing).toBe(false);
+	});
+
+	it('shows Label and Filters in search mode and on Archive, but omits them on Kanban and Reminders', () => {
+		uiStore.setView('archive');
+		const archive = render(Topbar);
+		expect(
+			within(screen.getByRole('search'))
+				.getAllByRole('button')
+				.map((btn) => btn.getAttribute('aria-label'))
+		).toEqual(['Search notes, labels and actions', 'Label', 'Filters']);
+		expect(screen.getByRole('search').querySelectorAll('svg').length).toBe(3);
+		archive.unmount();
+
+		uiStore.setView('kanban');
+		const kanban = render(Topbar);
+		expect(
+			within(screen.getByRole('search'))
+				.getAllByRole('button')
+				.map((btn) => btn.getAttribute('aria-label'))
+		).toEqual(['Search notes, labels and actions']);
+		kanban.unmount();
+
+		uiStore.setView('reminders', null, 'call');
+		const reminders = render(Topbar, { props: { composer: notesComposer } });
+		expect(within(screen.getByRole('search')).queryByRole('button', { name: 'Label' })).toBeNull();
+		expect(
+			within(screen.getByRole('search')).queryByRole('button', { name: 'Filters' })
+		).toBeNull();
+		reminders.unmount();
+	});
+
+	it('keeps search mode after blur when a filter is active with no text, and clears filters on Close search and Ctrl+/', async () => {
+		const outside = document.createElement('button');
+		outside.textContent = 'Outside';
+		document.body.append(outside);
+		try {
+			render(Topbar, { props: { composer: notesComposer } });
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
+			const field = screen.getByRole('searchbox', { name: 'Search notes' });
+			uiStore.setSearchFilter('color', 'green');
+
+			// Blurring with no text keeps search mode because a filter is on.
+			outside.focus();
+			await fireEvent.focusOut(field, { relatedTarget: outside });
+			expect(screen.getByRole('search')).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Filters: 1 on' })).toBeTruthy();
+
+			// Close search clears filters, returns note bar, and focuses Search notes.
+			await fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
+			await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
+			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search notes' }));
+
+			// Ctrl+/ clears filters too even when no text was typed.
+			uiStore.setSearchFilter('color', 'blue');
+			await waitFor(() => expect(screen.getByRole('search')).toBeTruthy());
+			await fireEvent.keyDown(window, { key: '/', ctrlKey: true });
+			await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
+			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+		} finally {
+			outside.remove();
+		}
+	});
+
+	it('shows Clear search in the magnifier slot on the plain field when a filter is set with no text, and clears it on click', async () => {
+		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'green' });
+		render(Topbar);
+
+		const landmark = screen.getByRole('search');
+		const field = within(landmark).getByRole('searchbox', { name: 'Search notes' });
+		expect(
+			within(landmark)
+				.getAllByRole('button')
+				.map((btn) => btn.getAttribute('aria-label'))
+		).toEqual(['Label', 'Filters: 1 on', 'Clear search']);
+		expect(landmark.querySelectorAll('svg').length).toBe(3);
+
+		const clear = within(landmark).getByRole('button', { name: 'Clear search' });
+		expect(clear.hasAttribute('data-search-mark')).toBe(true);
+		expect(
+			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeNull();
+
+		await fireEvent.click(clear);
+		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+		expect(within(landmark).queryByRole('button', { name: 'Clear search' })).toBeNull();
+		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
+		expect(
+			within(landmark).getByRole('button', { name: 'Search notes, labels and actions' })
+		).toBeTruthy();
+		expect(document.activeElement).toBe(field);
+	});
+
+	it('keeps empty search open across mousedown/blur in root menus and submenus, and exits on ArrowLeft/Escape', async () => {
+		render(Topbar, { props: { composer: notesComposer } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
+		const field = screen.getByRole('searchbox', { name: 'Search notes' });
+		const labelBtn = screen.getByRole('button', { name: 'Label' });
+		const filtersBtn = screen.getByRole('button', { name: 'Filters' });
+
+		// Pressing Label or Filters prevents mousedown default so Safari does not blur the input first.
+		for (const trigger of [labelBtn, filtersBtn]) {
+			const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+			trigger.dispatchEvent(mouseDown);
+			expect(mouseDown.defaultPrevented).toBe(true);
+		}
+
+		// Opening Filters and its Colour submenu prevents mousedown default and keeps empty search open across focusout.
+		await fireEvent.click(filtersBtn);
+		const filtersMenu = await screen.findByRole('menu', { name: 'Filters' });
+		await fireEvent.focusOut(field, { relatedTarget: filtersMenu });
+		expect(screen.getByRole('search')).toBeTruthy();
+
+		const colourTrigger = within(filtersMenu).getByRole('menuitem', { name: 'Colour' });
+		const subTriggerDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		colourTrigger.dispatchEvent(subTriggerDown);
+		expect(subTriggerDown.defaultPrevented).toBe(true);
+
+		await fireEvent.click(colourTrigger);
+		const colourMenu = await screen.findByRole('menu', { name: 'Colour' });
+		const subContentDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		colourMenu.dispatchEvent(subContentDown);
+		expect(subContentDown.defaultPrevented).toBe(true);
+		await fireEvent.focusOut(field, { relatedTarget: colourMenu });
+		expect(screen.getByRole('search')).toBeTruthy();
+
+		// ArrowLeft closes the submenu back to Filters; Escape closes Filters; Escape on Filters closes search.
+		await fireEvent.keyDown(colourMenu, { key: 'ArrowLeft' });
+		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Colour' })).toBeNull());
+		expect(screen.getByRole('menu', { name: 'Filters' })).toBeTruthy();
+		expect(screen.getByRole('search')).toBeTruthy();
+
+		await fireEvent.keyDown(filtersMenu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu', { name: 'Filters' })).toBeNull());
+		expect(screen.getByRole('search')).toBeTruthy();
+
+		filtersBtn.focus();
+		await fireEvent.keyDown(filtersBtn, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
 	});
 });

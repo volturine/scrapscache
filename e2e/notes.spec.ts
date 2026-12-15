@@ -617,7 +617,7 @@ test('text pasted into a composer row lands once, even when it redraws the row',
 	await expect(body.locator('[data-line-text]')).toHaveText(['abc`x`']);
 });
 
-test('search chips narrow the feed, matches are marked, and a miss offers a new note', async ({
+test('search filters narrow the feed, matches are marked, and a miss offers a new note', async ({
 	page
 }) => {
 	await openEmptyApp(page);
@@ -627,16 +627,26 @@ test('search chips narrow the feed, matches are marked, and a miss offers a new 
 	const search = await openTopbarSearch(page);
 	await search.fill('tram');
 	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
-	await expect(page.locator('[data-search-count]')).toHaveText('1 note');
+	await expect(page.getByRole('article')).toHaveCount(1);
 	// Why it matched: the query's text is marked in the card.
 	await expect(noteCard(page, 'Lisbon trip').locator('mark')).toHaveText('Tram');
 
-	// A chip that leaves nothing says so; clearing the chips brings the match back.
-	await page.getByRole('button', { name: 'Colour' }).click();
-	await page.getByRole('menuitemradio', { name: 'Blue', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Colour: Blue' })).toBeVisible();
+	// A filter that leaves nothing says so; clearing the filters brings the match back.
+	const searchBox = page.locator('header').first().getByRole('search');
+	await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+	await page
+		.getByRole('menu', { name: 'Filters' })
+		.getByRole('menuitem', { name: 'Colour', exact: true })
+		.click();
+	await page
+		.getByRole('menu', { name: 'Colour' })
+		.getByRole('menuitemradio', { name: 'Blue', exact: true })
+		.click();
+	const activeFilters = searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true });
+	await expect(activeFilters).toBeVisible();
+	await expect(activeFilters).toHaveAttribute('data-set', '');
 	await expect(page.getByText('No notes match “tram” with these filters')).toBeVisible();
-	await page.getByRole('button', { name: 'Clear filters' }).first().click();
+	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
 
 	// A miss offers the query as a new note's title, written in the composer.

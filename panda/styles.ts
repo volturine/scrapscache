@@ -59,7 +59,7 @@ const fullscreenShell = { inset: 0, zIndex: 80, ...column } as const;
 const flexTruncate = { ...flexFill, ...truncateText } as const;
 const flexTruncateClass = css(flexTruncate);
 /**
- * A menu of choices rendered into the overlay host: the search chips' and the selection
+ * A menu of choices rendered into the overlay host: the search filters' and the selection
  * bar's. A label's name can be longer than a narrow frame is wide, so the menu stops at
  * the frame and the name is cut short.
  */
@@ -843,46 +843,31 @@ export const tooltip = css({
 	transition: 'opacity 150ms ease'
 });
 
-/** The chips under the search field, the count beside them, and the mark on matched text. */
+/** The filter buttons in the search field, their menus, and the mark on matched text. */
 export const searchStyles = {
-	bar: css({ display: 'flex', alignItems: 'center', gap: 'md', mb: 'lg', px: 'sm', minW: 0 }),
-	// On a phone the chips scroll sideways rather than wrap under the count.
-	chips: css({
-		display: 'flex',
-		alignItems: 'center',
-		gap: 'xs',
-		flex: '1',
-		minW: 0,
-		overflowX: 'auto',
-		py: '2xs'
-	}),
-	chip: css({
-		...rowCenter,
-		gap: '2xs',
+	triggers: hstack({ gap: '3xs', flexShrink: 0 }),
+	trigger: css({
 		flexShrink: 0,
-		h: '2rem',
-		px: 'md',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.text',
-		textStyle: 'label',
-		whiteSpace: 'nowrap',
-		cursor: 'pointer',
-		transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
-		_hoverable: { bg: 'scrapscache.interactiveHover' },
-		_touch: { h: '2.75rem' },
 		'&[data-set]': {
-			bg: 'scrapscache.accentSubtle',
-			borderColor: 'scrapscache.accent',
-			color: 'scrapscache.accent'
+			color: 'scrapscache.accent',
+			_hoverable: { color: 'scrapscache.accent' }
 		}
 	}),
-	chipGlyph: css({ ...iconXs, color: 'inherit' }),
-	count: css({ textStyle: 'caption', ...mutedText, whiteSpace: 'nowrap', flexShrink: 0 }),
+	separator: css({
+		my: '2xs',
+		borderTopWidth: 'hairline',
+		borderColor: 'scrapscache.border'
+	}),
 	menu: choiceMenu,
-	item: css({ gap: 'sm' }),
+	item: css({
+		gap: 'sm',
+		'&[data-highlighted], &[data-part="trigger-item"][data-state="open"]': {
+			bg: 'scrapscache.interactiveHover'
+		}
+	}),
+	submenuLabel: css({ flex: '1', minW: 0, whiteSpace: 'nowrap' }),
+	submenuValue: css({ textStyle: 'caption', ...mutedText, whiteSpace: 'nowrap', flexShrink: 0 }),
+	submenuChevron: css({ flexShrink: 0, ...mutedText }),
 	swatch: css({
 		w: '1rem',
 		h: '1rem',
@@ -3948,6 +3933,8 @@ export const topbarStyles = {
 		h: { base: '2rem', md: '2.5rem' },
 		...mutedText
 	}),
+	/** Clear search replaces the magnifier in the plain field without shifting neighbours. */
+	searchClear: css({ flexShrink: 0 }),
 	/** Search box in search mode: takes the note bar's box in the top row. */
 	searchBoxCompact: css({ maxW: '40rem', mx: 'auto' }),
 	searchIcon: css(mutedText),

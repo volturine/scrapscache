@@ -33,11 +33,11 @@ export function shownQuery(query: string): string {
 		: characters.join('');
 }
 
-/** How many notes `query` (and the chips) find in each other place, for a view that found none. */
+/** How many notes `query` (and the filters) find in each other place, for a view that found none. */
 export type Elsewhere = { place: SearchPlace; count: number };
 
 /**
- * The other places and how many notes `query` finds in each, with the same chips.
+ * The other places and how many notes `query` finds in each, with the same filters.
  * A label view searches only some active notes, so Notes counts as elsewhere.
  */
 export function matchesElsewhere(
@@ -71,8 +71,8 @@ function matchesIn({ place, count }: Elsewhere, first: boolean): string {
 }
 
 /**
- * What a view says when its search finds nothing: the query, where it looked and what
- * the other places hold, and (with chips set) that the chips are part of the reason.
+ * What a view says when its search finds nothing: the query (if any), where it looked and what
+ * the other places hold, and (with filters set) that the filters are part of the reason.
  */
 export function noMatchCopy(
 	here: SearchedView,
@@ -80,9 +80,12 @@ export function noMatchCopy(
 	elsewhere: Elsewhere[],
 	filterCount = 0
 ): { title: string; description: string; announcement: string } {
-	const title = filterCount
-		? `No notes match “${shownQuery(query)}” with these filters`
-		: `No notes match “${shownQuery(query)}”`;
+	const shown = shownQuery(query);
+	const title = !shown
+		? 'No notes match these filters'
+		: filterCount
+			? `No notes match “${shown}” with these filters`
+			: `No notes match “${shown}”`;
 	const found = elsewhere.filter((entry) => entry.count > 0);
 	const ordered = [...found, ...elsewhere.filter((entry) => entry.count === 0)];
 	const verb = found[0]?.count === 1 ? 'is' : 'are';

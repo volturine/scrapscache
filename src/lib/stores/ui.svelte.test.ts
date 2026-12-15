@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NO_FILTERS } from '#lib/search.js';
 import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, uiStore } from './ui.svelte';
 
 describe('ui store persistence', () => {
@@ -134,6 +135,60 @@ describe('view switches', () => {
 		vi.runAllTimers();
 		vi.useRealTimers();
 		expect(uiStore.search).toBe('retro');
+	});
+});
+
+describe('search state and filters', () => {
+	afterEach(() => {
+		uiStore.setView('notes');
+	});
+
+	it('keeps filters and searchArchiveToo when typed text is cleared, and resets all on clearSearch', () => {
+		uiStore.setSearchInput('tram');
+		uiStore.setSearchFilter('color', 'green');
+		uiStore.setSearchFilter('edited', 'week');
+		uiStore.setSearchFilter('reminder', true);
+		uiStore.searchArchiveToo = true;
+
+		uiStore.setSearchInput('');
+		expect(uiStore.searchInput).toBe('');
+		expect(uiStore.search).toBe('');
+		expect(uiStore.searchFilters).toEqual({
+			...NO_FILTERS,
+			color: 'green',
+			edited: 'week',
+			reminder: true
+		});
+		expect(uiStore.searchArchiveToo).toBe(true);
+		expect(uiStore.searchFiltering).toBe(true);
+		expect(uiStore.searchingIn('notes')).toBe(true);
+		expect(uiStore.searchingIn('archive')).toBe(false);
+
+		uiStore.clearSearch();
+		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+		expect(uiStore.searchArchiveToo).toBe(false);
+		expect(uiStore.searchFiltering).toBe(false);
+		expect(uiStore.searchingIn('notes')).toBe(false);
+	});
+
+	it('reports searchFiltering and searchingIn for text, filters, and archive scope', () => {
+		expect(uiStore.searchFiltering).toBe(false);
+		expect(uiStore.searchingIn('notes')).toBe(false);
+
+		uiStore.search = 'milk';
+		expect(uiStore.searchFiltering).toBe(false);
+		expect(uiStore.searchingIn('notes')).toBe(true);
+		expect(uiStore.searchingIn('trash')).toBe(false);
+
+		uiStore.search = '';
+		uiStore.searchArchiveToo = true;
+		expect(uiStore.searchFiltering).toBe(true);
+		expect(uiStore.searchingIn('notes')).toBe(true);
+
+		uiStore.searchArchiveToo = false;
+		uiStore.setSearchFilter('reminder', true);
+		expect(uiStore.searchFiltering).toBe(true);
+		expect(uiStore.searchingIn('notes')).toBe(true);
 	});
 });
 

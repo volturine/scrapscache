@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { NO_FILTERS } from './search.js';
 import { matchesElsewhere, noMatchCopy, shownQuery } from './searchElsewhere';
 
 function note(id: string, partial: Partial<Note> = {}): Note {
@@ -58,13 +59,17 @@ describe('matchesElsewhere', () => {
 		]);
 	});
 
-	it('applies the chips to the other places too', () => {
+	it('applies the filters to the other places too', () => {
 		notesStore.notes = [
 			note('archived', { body: 'retro', archived: true, color: 'blue' }),
 			note('archived-2', { body: 'retro', archived: true, color: 'red' })
 		];
 
-		expect(matchesElsewhere('notes', 'retro', { label: null, color: 'blue', type: null })).toEqual([
+		expect(matchesElsewhere('notes', 'retro', { ...NO_FILTERS, color: 'blue' })).toEqual([
+			{ place: 'archive', count: 1 },
+			{ place: 'trash', count: 0 }
+		]);
+		expect(matchesElsewhere('notes', '', { ...NO_FILTERS, color: 'blue' })).toEqual([
 			{ place: 'archive', count: 1 },
 			{ place: 'trash', count: 0 }
 		]);
@@ -116,11 +121,26 @@ describe('noMatchCopy', () => {
 		);
 	});
 
-	it('blames the chips when some are set', () => {
+	it('blames the filters when some are set, with or without a query', () => {
 		const copy = noMatchCopy('notes', 'retro', [{ place: 'archive', count: 0 }], 2);
 		expect(copy.title).toBe('No notes match “retro” with these filters');
 		expect(copy.announcement).toBe(
 			'No notes match “retro” with these filters. Clear the filters to search everything.'
 		);
+
+		const filterOnly = noMatchCopy(
+			'notes',
+			'',
+			[
+				{ place: 'archive', count: 1 },
+				{ place: 'trash', count: 0 }
+			],
+			1
+		);
+		expect(filterOnly).toEqual({
+			title: 'No notes match these filters',
+			description: 'Searched Notes. There is 1 match in Archive and none in Trash.',
+			announcement: 'No notes match these filters. Look in Archive.'
+		});
 	});
 });

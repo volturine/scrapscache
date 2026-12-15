@@ -5,7 +5,6 @@
 	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
 	import { activeFilterCount, noteCount } from '#lib/search.js';
-	import SearchFilterBar from '#lib/components/SearchFilterBar.svelte';
 	import SectionHeader from '#lib/components/SectionHeader.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -20,16 +19,19 @@
 	const { openNote: openEditor } = useEditorActions();
 	const trashed = $derived(notesStore.trashedNotes);
 	const search = $derived(uiStore.searchFor('trash'));
+	const searching = $derived(uiStore.searchingIn('trash'));
 	const filters = $derived(uiStore.searchFilters);
-	const visible = $derived(search ? notesStore.search(search, trashed, filters) : trashed);
+	const visible = $derived(searching ? notesStore.search(search, trashed, filters) : trashed);
 	const noMatches = $derived(trashed.length > 0 && visible.length === 0);
 	const elsewhere = $derived(noMatches ? matchesElsewhere('trash', search, filters) : []);
 	const announcement = $derived(
-		!search
+		!searching
 			? ''
 			: noMatches
 				? noMatchCopy('trash', search, elsewhere, activeFilterCount(filters)).announcement
-				: `${noteCount(visible.length)} match “${search.trim()}”.`
+				: search.trim()
+					? `${noteCount(visible.length)} match “${search.trim()}”.`
+					: `${noteCount(visible.length)} shown.`
 	);
 
 	let confirmEmpty = $state(false);
@@ -42,9 +44,6 @@
 
 <div class={viewPage}>
 	<h1 class={viewHeading}>Trash</h1>
-	{#if search}
-		<SearchFilterBar here="trash" count={visible.length} />
-	{/if}
 	{#if trashed.length === 0}
 		<EmptyState
 			icon={Trash2}
@@ -63,7 +62,7 @@
 		</div>
 		<SectionHeader label="Trash" count={visible.length}>
 			<!-- Empty deletes every trashed note, including ones the search hides. -->
-			{#if !search}
+			{#if !searching}
 				{#if confirmEmpty}
 					<span class={text({ style: 'caption' })}>Delete all?</span>
 					<button

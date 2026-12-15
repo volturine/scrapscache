@@ -5,7 +5,7 @@ import { isCanvasAttachment } from './canvasAttachment.js';
 import { extractHttpUrls } from './linkPreview.js';
 import { parseMarkdownBlocks } from './markdown.js';
 
-/** What a note holds, as the Type chip narrows a search by it. */
+/** What a note holds, as the Type filter narrows a search by it. */
 export type SearchType = 'checklist' | 'image' | 'drawing' | 'link';
 
 export const SEARCH_TYPES: readonly SearchType[] = ['checklist', 'image', 'drawing', 'link'];
@@ -17,17 +17,42 @@ export const TYPE_NAMES: Record<SearchType, string> = {
 	link: 'Link'
 };
 
-/** The chips under the search field; null is "any". */
+/** How recently a note was edited, as the Edited filter narrows a search by it. */
+export type SearchEdited = 'today' | 'week' | 'month' | 'year';
+
+export const SEARCH_EDITED: readonly SearchEdited[] = ['today', 'week', 'month', 'year'];
+
+export const EDITED_NAMES: Record<SearchEdited, string> = {
+	today: 'Today',
+	week: 'Past week',
+	month: 'Past month',
+	year: 'Past year'
+};
+
+const DAY_MS = 86_400_000;
+
+/** The filters in the search field; null/false is "any". */
 export type SearchFilters = {
 	label: string | null;
 	color: NoteColor | null;
 	type: SearchType | null;
+	edited: SearchEdited | null;
+	reminder: boolean;
 };
 
-export const NO_FILTERS: SearchFilters = { label: null, color: null, type: null };
+export const NO_FILTERS: SearchFilters = {
+	label: null,
+	color: null,
+	type: null,
+	edited: null,
+	reminder: false
+};
 
 export function activeFilterCount(filters: SearchFilters): number {
-	return [filters.label, filters.color, filters.type].filter((value) => value !== null).length;
+	return (
+		[filters.label, filters.color, filters.type, filters.edited].filter((value) => value !== null)
+			.length + (filters.reminder ? 1 : 0)
+	);
 }
 
 export function noteHasType(note: Note, type: SearchType): boolean {
@@ -48,10 +73,28 @@ export function noteHasType(note: Note, type: SearchType): boolean {
 	}
 }
 
-export function matchesFilters(note: Note, filters: SearchFilters): boolean {
+function editedSince(edited: SearchEdited, now: number): number {
+	switch (edited) {
+		case 'today': {
+			const start = new Date(now);
+			start.setHours(0, 0, 0, 0);
+			return start.getTime();
+		}
+		case 'week':
+			return now - 7 * DAY_MS;
+		case 'month':
+			return now - 30 * DAY_MS;
+		case 'year':
+			return now - 365 * DAY_MS;
+	}
+}
+
+export function matchesFilters(note: Note, filters: SearchFilters, now = Date.now()): boolean {
 	if (filters.label !== null && !note.labels.includes(filters.label)) return false;
 	if (filters.color !== null && note.color !== filters.color) return false;
 	if (filters.type !== null && !noteHasType(note, filters.type)) return false;
+	if (filters.edited !== null && note.updatedAt < editedSince(filters.edited, now)) return false;
+	if (filters.reminder && note.reminder === null) return false;
 	return true;
 }
 
@@ -144,7 +187,7 @@ export function markTokens<T extends { text: string }>(
 	});
 }
 
-/** "1 note" / "12 notes", under the chips. */
+/** "1 note" / "12 notes", for search announcements. */
 export function noteCount(count: number): string {
 	return `${count} ${count === 1 ? 'note' : 'notes'}`;
 }

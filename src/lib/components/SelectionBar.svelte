@@ -38,10 +38,8 @@
 
 	const view = $derived(uiStore.view);
 	const activeLabelId = $derived(uiStore.activeLabelId);
-	/** Notes lists archived matches too while its search reaches into the archive (the In chip). */
-	const archiveInNotes = $derived(
-		view === 'notes' && uiStore.searchArchiveToo && uiStore.search.trim() !== ''
-	);
+	/** Notes lists archived matches too while its search reaches into the archive. */
+	const archiveInNotes = $derived(view === 'notes' && uiStore.searchArchiveToo);
 	/** Whether a note is still where it was picked: a card's own action may have moved it on. */
 	function inPlace(note: {
 		trashed: boolean;

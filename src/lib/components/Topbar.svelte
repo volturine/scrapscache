@@ -1,12 +1,11 @@
 <script lang="ts">
 	import {
-		iconSizeSm as iconSm,
 		iconSizeMd as iconMd,
 		noteComposerStyles,
 		topbarStyles as styles,
 		topbarSyncTone as syncTone
 	} from '$panda/styles';
-	import { css, cx } from 'styled-system/css';
+	import { cx } from 'styled-system/css';
 	import { iconButton, input } from 'styled-system/recipes';
 	import { hstack } from 'styled-system/patterns';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -25,6 +24,8 @@
 	import SettingsMenu from './SettingsMenu.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import SelectionBar from './SelectionBar.svelte';
+	import SearchFilters from './SearchFilters.svelte';
+	import type { SearchedView } from '#lib/searchElsewhere.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import BackupPassphraseDialog from './BackupPassphraseDialog.svelte';
 	import BackupImportModeDialog from './BackupImportModeDialog.svelte';
@@ -82,6 +83,7 @@
 	let syncControlLabel = $derived(SYNC_CONTROL_LABEL[syncStatus]);
 
 	let searchOpen = $state(false);
+	let filterMenuOpen = $state(false);
 	let searchButton = $state<HTMLButtonElement | undefined>();
 	let closeSearchButton = $state<HTMLButtonElement | undefined>();
 	let searchField = $state<HTMLInputElement | undefined>();
@@ -90,7 +92,14 @@
 	const hasInlineComposer = $derived(
 		!mobile.current && !sideColumn.side && Boolean(composer && !composer.overlay)
 	);
-	const searchMode = $derived(hasInlineComposer && (searchOpen || uiStore.searchInput !== ''));
+	const searchedView = $derived<SearchedView | null>(
+		uiStore.labelsOpen || uiStore.view === 'kanban' || uiStore.view === 'reminders'
+			? null
+			: uiStore.view
+	);
+	const searchMode = $derived(
+		hasInlineComposer && (searchOpen || uiStore.searchInput !== '' || uiStore.searchFiltering)
+	);
 	const showSearchBox = $derived(
 		searchMode ||
 			(!mobile.current && !sideColumn.side && (!composer || Boolean(composer.overlay))) ||
@@ -144,7 +153,7 @@
 	$effect(() => {
 		void uiStore.view;
 		void uiStore.activeLabelId;
-		if (!untrack(() => uiStore.searchInput)) searchOpen = false;
+		if (!untrack(() => uiStore.searchInput || uiStore.searchFiltering)) searchOpen = false;
 	});
 
 	async function openSearch() {
@@ -162,9 +171,11 @@
 	}
 
 	function onSearchFocusOut(event: FocusEvent) {
+		if (filterMenuOpen) return;
 		const next = event.relatedTarget;
-		// Focus on its way to the close button is still inside search.
+		// Focus on its way to the close button or a portalled filter menu is still inside search.
 		if (next === closeSearchButton) return;
+		if (next instanceof Element && next.closest('[data-search-filter-menu]')) return;
 		if (
 			next instanceof Node &&
 			event.currentTarget instanceof Node &&
@@ -357,7 +368,7 @@
 			e.preventDefault();
 			if (searchMode) {
 				searchOpen = false;
-				if (uiStore.searchInput) uiStore.clearSearch();
+				if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
 				flushSync();
 			}
 			startNewNote();
@@ -367,56 +378,35 @@
 			e.stopImmediatePropagation();
 		}
 	}
-	const clearButton = cx(
-		iconButton({ variant: 'ghost', size: 'xs' }),
-		css({
-			h: '1.5rem',
-			w: '1.5rem',
-			minH: 0,
-			flexShrink: 0,
-			appearance: 'none',
-			color: 'scrapscache.textMuted'
-		})
-	);
 </script>
 
 {#snippet searchBox(compact = false)}
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		role="search"
 		class={cx(styles.searchBox, compact && styles.searchBoxCompact)}
 		onfocusin={compact ? () => (searchOpen = true) : undefined}
 		onfocusout={compact ? onSearchFocusOut : undefined}
+		onkeydown={compact
+			? (event) => {
+					if (event.key === 'Escape' && !event.defaultPrevented && !filterMenuOpen) {
+						event.preventDefault();
+						void closeSearch();
+					}
+				}
+			: undefined}
 	>
 		<input
 			bind:this={searchField}
 			value={uiStore.searchInput}
 			oninput={(event) => uiStore.setSearchInput(event.currentTarget.value)}
-			onkeydown={(event) => {
-				if (compact && event.key === 'Escape') {
-					event.preventDefault();
-					void closeSearch();
-				}
-			}}
 			type="search"
 			placeholder="Search"
 			aria-label="Search notes"
 			class={cx(input({ variant: 'unstyled' }), styles.searchInput)}
 		/>
-		<!-- Search mode has neither: it closes from the button in the Search button's place. -->
-		{#if compact}{:else if uiStore.searchInput}
-			<!-- The button goes with the query, so focus moves back to the field rather than the page. -->
-			<button
-				type="button"
-				class={clearButton}
-				onclick={() => {
-					uiStore.clearSearch();
-					searchField?.focus();
-				}}
-				aria-label="Clear search"
-			>
-				<X class={iconSm} aria-hidden="true" />
-			</button>
-		{:else}
+		<!-- Search mode has no palette hint; the plain field drops it once there is text or a filter. -->
+		{#if !compact && !uiStore.searchInput && !uiStore.searchFiltering}
 			<Tooltip content="Search notes, labels and actions">
 				<button
 					type="button"
@@ -429,17 +419,48 @@
 				</button>
 			</Tooltip>
 		{/if}
-		<!-- A press on the magnifier keeps the cursor in the field: losing it would close an empty search. -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<span
-			class={styles.searchMark}
-			onmousedown={(event) => {
-				event.preventDefault();
-				searchField?.focus();
-			}}
-		>
-			<Search class={iconMd} aria-hidden="true" />
-		</span>
+		{#if searchedView}
+			<!-- Opening a filter is being in search: one cleared after the field lost focus keeps the field. -->
+			<SearchFilters
+				here={searchedView}
+				onOpenChange={(open) => {
+					filterMenuOpen = open;
+					if (open && compact) searchOpen = true;
+				}}
+			/>
+		{/if}
+		{#if !compact && (uiStore.searchInput || uiStore.searchFiltering)}
+			<!-- Plain field with something to clear: replaces the magnifier in the same box so nothing shifts. -->
+			<button
+				type="button"
+				class={cx(
+					iconButton({ variant: 'ghost', size: { base: 'compact', md: 'standard' } }),
+					styles.searchClear
+				)}
+				data-search-mark
+				onmousedown={(event) => event.preventDefault()}
+				onclick={() => {
+					uiStore.clearSearch();
+					searchField?.focus();
+				}}
+				aria-label="Clear search"
+			>
+				<X class={iconMd} aria-hidden="true" />
+			</button>
+		{:else}
+			<!-- A press on the magnifier keeps the cursor in the field: losing it would close an empty search. -->
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<span
+				class={styles.searchMark}
+				data-search-mark
+				onmousedown={(event) => {
+					event.preventDefault();
+					searchField?.focus();
+				}}
+			>
+				<Search class={iconMd} aria-hidden="true" />
+			</span>
+		{/if}
 	</div>
 {/snippet}
 

@@ -120,6 +120,25 @@ describe('picking search results in Notes and Archive', () => {
 		expect(selectionStore.active).toBe(false);
 	});
 
+	it('keeps archived picks and mixed selection working in Notes and Archive with no typed text', async () => {
+		notesStore.notes = [note('Active card'), note('Archived card', { archived: true })];
+		uiStore.setView('notes');
+		uiStore.searchArchiveToo = true;
+		render(Topbar);
+		render(NotesHomeView);
+		await screen.findByRole('heading', { name: 'In Archive' });
+
+		await fireEvent.click(check('Archived card'));
+		await waitFor(() => expect(bar()).not.toBeNull());
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(selectionStore.ids).toEqual(['Archived card']);
+		expect(offered()).toEqual(['Clear selection', 'Restore', 'Move to trash']);
+
+		await fireEvent.click(check('Active card'));
+		await waitFor(() => expect(within(bar()!).getByText('2 selected')).toBeTruthy());
+		expect(offered()).toEqual(['Clear selection', 'Move to trash']);
+	});
+
 	it('drops notes from selection when their active label is removed in label view (C20)', async () => {
 		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
 		notesStore.notes = [note('Task A', { labels: ['work'] }), note('Task B', { labels: ['work'] })];

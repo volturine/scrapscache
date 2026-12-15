@@ -6,7 +6,8 @@ import {
 	editor,
 	noteCard,
 	openEmptyApp,
-	openTopbarSearch
+	openTopbarSearch,
+	quickAction
 } from './app';
 
 /**
@@ -381,7 +382,7 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 	});
 
-	test('desktop: search mode toggle, filter chips, X/Escape/blur rules, and plain field on Archive', async ({
+	test('desktop: search mode toggle, in-row filters, X/Escape/blur rules, and plain field on Archive', async ({
 		page
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 720 });
@@ -408,6 +409,12 @@ test.describe('composer in the top bar', () => {
 		const barBox = (await composer(page).boundingBox())!;
 		const barFrame = await header.locator('[data-note-composer] > div').evaluate(frame);
 		const promptX = (await composer(page).getByRole('button').first().boundingBox())!.x;
+		const firstBtnBox = (await composer(page)
+			.getByRole('button', { name: 'New checklist' })
+			.boundingBox())!;
+		const secondBtnBox = (await composer(page)
+			.getByRole('button', { name: 'New drawing' })
+			.boundingBox())!;
 		const lastIconBox = (await composer(page)
 			.getByRole('button', { name: 'New photo note' })
 			.locator('svg')
@@ -420,10 +427,22 @@ test.describe('composer in the top bar', () => {
 		// close button stands exactly where the Search button was.
 		expect(await header.getByRole('search').boundingBox()).toEqual(barBox);
 		expect(await header.getByRole('search').evaluate(frame)).toEqual(barFrame);
-		// It keeps the bar's order too: the words start where the bar's did, and the
-		// magnifier stands where the bar's last button was.
+		// It keeps the bar's order too: the words start where the bar's did, Label and Filters
+		// stand where the first two buttons were, and the magnifier stands where the last was.
 		expect((await field.boundingBox())!.x).toBe(promptX);
-		const magnifier = header.getByRole('search').locator('svg');
+		expect(
+			await header
+				.getByRole('search')
+				.getByRole('button', { name: 'Label', exact: true })
+				.boundingBox()
+		).toEqual(firstBtnBox);
+		expect(
+			await header
+				.getByRole('search')
+				.getByRole('button', { name: 'Filters', exact: true })
+				.boundingBox()
+		).toEqual(secondBtnBox);
+		const magnifier = header.getByRole('search').locator('[data-search-mark] svg');
 		expect(await magnifier.boundingBox()).toEqual(lastIconBox);
 		// A press on the magnifier leaves the empty search open, with the cursor in the field.
 		await magnifier.click();
@@ -439,13 +458,26 @@ test.describe('composer in the top bar', () => {
 		expect(await syncBtn.boundingBox()).toEqual(beforeSync);
 		expect(await settingsBtn.boundingBox()).toEqual(beforeSettings);
 
-		// Type -> results & filter chips; click a chip -> stays in search mode.
+		// Type -> results & in-row filters; pick a filter via Filters -> Colour -> stays in search mode.
 		await field.fill('Fruit');
 		await expect(noteCard(page, 'Apples')).toBeVisible();
 		await expect(noteCard(page, 'Bolts')).toBeHidden();
-		await page.getByRole('button', { name: 'Colour' }).click();
-		await page.getByRole('menuitemradio', { name: 'Yellow', exact: true }).click();
-		await expect(page.getByRole('button', { name: 'Colour: Yellow' })).toBeVisible();
+		await header.getByRole('search').getByRole('button', { name: 'Filters', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Colour', exact: true })
+			.click();
+		await page
+			.getByRole('menu', { name: 'Colour' })
+			.getByRole('menuitemradio', { name: 'Yellow', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(page.getByRole('menu', { name: 'Colour' })).toHaveCount(0);
+		const activeFilters = header
+			.getByRole('search')
+			.getByRole('button', { name: 'Filters: 1 on', exact: true });
+		await expect(activeFilters).toBeVisible();
+		await expect(activeFilters).toHaveAttribute('data-set', '');
 		await expect(field).toBeVisible();
 
 		// Click X (Close search) -> clears query, returns note bar, focuses Search button.
@@ -493,6 +525,308 @@ test.describe('composer in the top bar', () => {
 		await expect(
 			header.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
 		).toBeVisible();
+	});
+
+	test('desktop & 768px tablet: three-icon search filters, submenus, keyboard/blur/Archive/Label rules, and no overflow', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await openEmptyApp(page);
+		await createNote(page, 'Green note', 'Mint tea');
+		await createNote(page, 'Plain note', 'Water');
+		await createNote(page, 'Archived green', 'Old mint');
+
+		// Colour Green note and Archived green as Green; label Green note as Tea; give Green note a reminder; archive Archived green.
+		for (const title of ['Green note', 'Archived green']) {
+			await noteCard(page, title).getByRole('button', { name: 'Note actions' }).click();
+			await page
+				.getByRole('menu', { name: 'Note actions' })
+				.getByRole('menuitemradio', { name: 'Green', exact: true })
+				.click();
+			await page.keyboard.press('Escape');
+		}
+		await quickAction(noteCard(page, 'Green note'), 'Add label…');
+		const labelsDialog = page.getByRole('dialog').filter({ hasText: 'Labels' });
+		await labelsDialog.getByPlaceholder('Search or create a label…').fill('Tea');
+		await labelsDialog.getByRole('button', { name: 'Create label' }).click();
+		await labelsDialog.getByRole('button', { name: 'Done' }).click();
+		await quickAction(noteCard(page, 'Green note'), 'Remind me…');
+		await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+		await quickAction(noteCard(page, 'Archived green'), 'Archive');
+		await expect(noteCard(page, 'Archived green')).toBeHidden();
+
+		const header = page.locator('header').first();
+		const searchBox = header.getByRole('search');
+		const searchBtn = header.getByRole('button', { name: 'Search notes', exact: true });
+
+		// Edge case 2: Empty search, press Filters -> Colour -> Green: narrows feed, both menus close,
+		// Filters button is accent and named "Filters: 1 on", field stays up and empty.
+		const field = await openTopbarSearch(page);
+		const mutedColor = await searchBox
+			.getByRole('button', { name: 'Filters', exact: true })
+			.evaluate((el) => getComputedStyle(el).color);
+		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Colour', exact: true })
+			.click();
+		await page
+			.getByRole('menu', { name: 'Colour' })
+			.getByRole('menuitemradio', { name: 'Green', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(page.getByRole('menu', { name: 'Colour' })).toHaveCount(0);
+		await expect(noteCard(page, 'Green note')).toBeVisible();
+		await expect(noteCard(page, 'Plain note')).toBeHidden();
+		const activeFilters = searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true });
+		await expect(activeFilters).toHaveAttribute('data-set', '');
+		await expect(activeFilters).not.toHaveCSS('color', mutedColor);
+		await expect(field).toBeVisible();
+		await expect(field).toHaveValue('');
+
+		// Blur with filter on and no text -> search stays; Close search clears filter and restores note bar.
+		await page.locator('main').click({ position: { x: 10, y: 10 } });
+		await expect(searchBox).toBeVisible();
+		await expect(noteCard(page, 'Plain note')).toBeHidden();
+		await header.getByRole('button', { name: 'Close search', exact: true }).click();
+		await expect(searchBox).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
+		await expect(searchBtn).toBeFocused();
+		await expect(noteCard(page, 'Plain note')).toBeVisible();
+
+		// Edge cases 3 & 4: Empty search — pressing Label or Filters (and inside a submenu) must not close search;
+		// keyboard opens Filters (ArrowDown/Enter/Space), ArrowRight opens submenu, ArrowLeft returns to parent,
+		// Escape closes menu, Escape on Filters closes search.
+		await openTopbarSearch(page);
+		await searchBox.getByRole('button', { name: 'Label', exact: true }).click();
+		await expect(page.getByRole('menu', { name: 'Filter by label' })).toBeVisible();
+		await expect(searchBox).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('menu', { name: 'Filter by label' })).toHaveCount(0);
+		await expect(searchBox).toBeVisible();
+
+		const filtersBtn = searchBox.getByRole('button', { name: 'Filters', exact: true });
+		await filtersBtn.click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Colour', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Colour' })).toBeVisible();
+		await expect(searchBox).toBeVisible();
+		await page
+			.getByRole('menu', { name: 'Colour' })
+			.getByRole('menuitemradio', { name: 'Any colour', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(searchBox).toBeVisible();
+
+		await filtersBtn.focus();
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('menu', { name: 'Filters' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await page.keyboard.press('Space');
+		await expect(page.getByRole('menu', { name: 'Filters' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await page.keyboard.press('ArrowDown');
+		const keyboardFiltersMenu = page.getByRole('menu', { name: 'Filters' });
+		await expect(keyboardFiltersMenu).toBeVisible();
+		await expect(keyboardFiltersMenu).toBeFocused();
+		await expect(
+			keyboardFiltersMenu.getByRole('menuitem', { name: 'Colour', exact: true })
+		).toHaveAttribute('data-highlighted', '');
+		await page.keyboard.press('ArrowRight');
+		const keyboardColourMenu = page.getByRole('menu', { name: 'Colour' });
+		await expect(keyboardColourMenu).toBeVisible();
+		await expect(keyboardColourMenu).toBeFocused();
+		await page.keyboard.press('ArrowLeft');
+		await expect(keyboardColourMenu).toHaveCount(0);
+		await expect(keyboardFiltersMenu).toBeVisible();
+		await expect(keyboardFiltersMenu).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(keyboardFiltersMenu).toHaveCount(0);
+		await expect(searchBox).toBeVisible();
+		await expect(filtersBtn).toBeFocused();
+		await page.keyboard.press('Escape');
+		await expect(searchBox).toHaveCount(0);
+		await expect(composerPrompt(page)).toBeVisible();
+		await expect(searchBtn).toBeFocused();
+
+		// Picking Edited -> Past week and Has a reminder each close the menu; Edge case 8: Clear filters also clears Label.
+		await openTopbarSearch(page);
+		await searchBox.getByRole('button', { name: 'Label', exact: true }).click();
+		await page.getByRole('menuitemradio', { name: 'Tea', exact: true }).click();
+		await expect(searchBox.getByRole('button', { name: 'Label: Tea', exact: true })).toBeVisible();
+
+		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Edited', exact: true })
+			.click();
+		await page
+			.getByRole('menu', { name: 'Edited' })
+			.getByRole('menuitemradio', { name: 'Past week', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(
+			searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true })
+		).toBeVisible();
+
+		await searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true }).click();
+		await expect(
+			page
+				.getByRole('menu', { name: 'Filters' })
+				.getByRole('menuitem', { name: 'Edited Past week', exact: true })
+		).toBeVisible();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitemcheckbox', { name: 'Has a reminder', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(
+			searchBox.getByRole('button', { name: 'Filters: 2 on', exact: true })
+		).toBeVisible();
+		await expect(noteCard(page, 'Green note')).toBeVisible();
+		await expect(noteCard(page, 'Plain note')).toBeHidden();
+
+		await searchBox.getByRole('button', { name: 'Filters: 2 on', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Clear filters', exact: true })
+			.click();
+		await expect(page.getByRole('menu', { name: 'Filters' })).toHaveCount(0);
+		await expect(noteCard(page, 'Plain note')).toBeVisible();
+		await expect(searchBox.getByRole('button', { name: 'Label', exact: true })).toBeVisible();
+		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+
+		// Edge case 5: Archive (plain field) — nothing on shows ⌘K, Label, Filters, magnifier;
+		// typing removes ⌘K and turns the last slot into Clear search ✕ with zero layout shift of Label/Filters;
+		// clearing restores magnifier and ⌘K. Also verify carrying a filter from Notes into Archive.
+		await page.getByRole('button', { name: 'Archive', exact: true }).click();
+		await expect(page).toHaveURL(/\/archive$/);
+		const archiveField = searchBox.getByRole('searchbox', { name: 'Search notes', exact: true });
+		const archiveHint = searchBox.getByRole('button', { name: 'Search notes, labels and actions' });
+		const archiveLabel = searchBox.getByRole('button', { name: 'Label', exact: true });
+		const archiveFilters = searchBox.getByRole('button', { name: 'Filters', exact: true });
+		const archiveMark = searchBox.locator('[data-search-mark]');
+		await expect(archiveHint).toBeVisible();
+		await expect(archiveLabel).toBeVisible();
+		await expect(archiveFilters).toBeVisible();
+		await expect(searchBox.getByRole('button', { name: 'Clear search', exact: true })).toHaveCount(
+			0
+		);
+		const labelBoxBefore = (await archiveLabel.boundingBox())!;
+		const filtersBoxBefore = (await archiveFilters.boundingBox())!;
+		const markBoxBefore = (await archiveMark.boundingBox())!;
+
+		await archiveField.fill('mint');
+		await expect(archiveHint).toHaveCount(0);
+		const clearSearch = searchBox.getByRole('button', { name: 'Clear search', exact: true });
+		await expect(clearSearch).toBeVisible();
+		expect(await archiveLabel.boundingBox()).toEqual(labelBoxBefore);
+		expect(await archiveFilters.boundingBox()).toEqual(filtersBoxBefore);
+		expect(await clearSearch.boundingBox()).toEqual(markBoxBefore);
+
+		await clearSearch.click();
+		await expect(clearSearch).toHaveCount(0);
+		await expect(archiveHint).toBeVisible();
+		await expect(archiveField).toHaveValue('');
+		await expect(archiveField).toBeFocused();
+		expect(await archiveMark.boundingBox()).toEqual(markBoxBefore);
+
+		// Carry Colour -> Green from Notes into Archive via Search in -> Archive.
+		await page.getByRole('button', { name: 'Notes', exact: true }).click();
+		await expect(page).toHaveURL(/\/$/);
+		await openTopbarSearch(page);
+		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Colour', exact: true })
+			.click();
+		await page
+			.getByRole('menu', { name: 'Colour' })
+			.getByRole('menuitemradio', { name: 'Green', exact: true })
+			.click();
+		await searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true }).click();
+		await page
+			.getByRole('menu', { name: 'Filters' })
+			.getByRole('menuitem', { name: 'Search in', exact: true })
+			.click();
+		await page
+			.getByRole('menu', { name: 'Search in' })
+			.getByRole('menuitemradio', { name: 'Archive', exact: true })
+			.click();
+		await expect(page).toHaveURL(/\/archive$/);
+		await expect(
+			searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true })
+		).toBeVisible();
+		await expect(noteCard(page, 'Archived green')).toBeVisible();
+		await expect(clearSearch).toBeVisible();
+		await clearSearch.click();
+		await expect(clearSearch).toHaveCount(0);
+		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+
+		// Edge case 6: Label view — Filters menu has no "Search in" row.
+		await page
+			.getByRole('region', { name: 'Labels' })
+			.getByRole('button', { name: 'Tea', exact: true })
+			.click();
+		await expect(page).toHaveURL(/\/label\//);
+		await openTopbarSearch(page);
+		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+		const labelViewFilters = page.getByRole('menu', { name: 'Filters' });
+		await expect(
+			labelViewFilters.getByRole('menuitem', { name: 'Colour', exact: true })
+		).toBeVisible();
+		await expect(labelViewFilters.getByRole('menuitem', { name: /^Search in/ })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('Escape');
+
+		// Edge case 7: 768px (iPad mini portrait, sidebar open) — no overflow, nothing wraps, submenus stay inside the window.
+		await page.getByRole('button', { name: 'Notes', exact: true }).click();
+		await expect(page).toHaveURL(/\/$/);
+		await page.setViewportSize({ width: 768, height: 1024 });
+		const field768 = await openTopbarSearch(page);
+		const rootRem = await page.evaluate(() =>
+			parseFloat(getComputedStyle(document.documentElement).fontSize)
+		);
+		const headerBox = (await header.boundingBox())!;
+		const rowBox = (await searchBox.boundingBox())!;
+		const inputBox = (await field768.boundingBox())!;
+		const overflows = await searchBox.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+		expect(overflows).toBe(false);
+		expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width + 1);
+		expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(768);
+		expect(inputBox.width).toBeGreaterThanOrEqual(6 * rootRem - 4);
+		// Every child stays on a single horizontal row (none wraps below the box).
+		const childRects = await searchBox.evaluate((el) =>
+			[...el.querySelectorAll('input, button, [data-search-mark]')].map((child) => {
+				const r = child.getBoundingClientRect();
+				return { top: r.top, bottom: r.bottom, right: r.right };
+			})
+		);
+		for (const rect of childRects) {
+			expect(rect.top).toBeGreaterThanOrEqual(rowBox.y - 1);
+			expect(rect.bottom).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
+			expect(rect.right).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+		}
+		// Open Filters and Colour submenu at 768px: both stay completely inside the 768x1024 window.
+		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
+		const filtersMenu768 = page.getByRole('menu', { name: 'Filters' });
+		await expect(filtersMenu768).toBeVisible();
+		await filtersMenu768.getByRole('menuitem', { name: 'Colour', exact: true }).click();
+		const colourMenu768 = page.getByRole('menu', { name: 'Colour' });
+		await expect(colourMenu768).toBeVisible();
+		for (const menuBox of [
+			(await filtersMenu768.boundingBox())!,
+			(await colourMenu768.boundingBox())!
+		]) {
+			expect(menuBox.x).toBeGreaterThanOrEqual(0);
+			expect(menuBox.y).toBeGreaterThanOrEqual(0);
+			expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(768);
+			expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(1024);
+		}
 	});
 
 	test('phone: bar beside sync in header, title absent on Notes and present on Archive, card stationary, long note capped, and 320px fits cleanly', async ({

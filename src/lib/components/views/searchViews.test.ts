@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { View } from '#lib/stores/ui.svelte.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
+import { NO_FILTERS } from '#lib/search.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import ArchiveView from './ArchiveView.svelte';
@@ -164,32 +165,65 @@ describe('LabelView search', () => {
 	});
 });
 
-describe('the chips on an empty place', () => {
-	it('stay with a query carried into an archive that holds nothing', () => {
-		notesStore.notes = [note({ id: 'n', title: 'Welcome' })];
-		uiStore.setView('archive', null, 'Welcome', { label: null, color: 'blue', type: null });
-		render(ArchiveView);
+describe('a filter with no text narrows the place', () => {
+	it('narrows Archive by filter alone and shows filter-only no-match copy when none match', () => {
+		notesStore.notes = [
+			note({ id: 'a', title: 'Blue archived', color: 'blue', archived: true }),
+			note({ id: 'b', title: 'Red archived', color: 'red', archived: true })
+		];
+		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'blue' });
+		const view = render(ArchiveView);
 
-		// The In chip is the way back to Notes with the query and chips intact.
-		expect(screen.getByRole('button', { name: 'In: Archive' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Colour: Blue' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
-		expect(document.querySelector('[data-search-count]')?.textContent).toBe('0 notes');
+		expect(screen.queryByRole('button', { name: /^Open Blue archived/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Open Red archived/ })).toBeNull();
+		view.unmount();
+
+		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'green' });
+		render(ArchiveView);
+		expect(screen.getByText('No notes match these filters')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
 	});
 
-	it('stay with a query in a trash that holds nothing, and on a label with no notes', () => {
-		uiStore.setView('trash', null, 'retro');
-		const trash = render(TrashView);
-		expect(screen.getByRole('button', { name: 'In: Trash' })).toBeTruthy();
-		trash.unmount();
+	it('narrows Trash by filter alone and hides Empty trash while filtering', async () => {
+		notesStore.notes = [
+			note({ id: 'a', title: 'Blue trash', color: 'blue', trashed: true, trashedAt: 1 }),
+			note({ id: 'b', title: 'Red trash', color: 'red', trashed: true, trashedAt: 1 })
+		];
+		uiStore.setView('trash', null, '', { ...NO_FILTERS, color: 'blue' });
+		render(TrashView);
 
+		expect(screen.queryByRole('button', { name: /^Open Blue trash/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Open Red trash/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Empty trash' })).toBeNull();
+
+		uiStore.clearSearchFilters();
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('button', { name: /^Open Red trash/ })).toBeTruthy()
+		);
+		expect(screen.getByRole('button', { name: 'Empty trash' })).toBeTruthy();
+	});
+
+	it('narrows Label view by filter alone and keeps the heading', async () => {
 		notesStore.labels = [{ id: 'label-1', name: 'Shopping', createdAt: 1, updatedAt: 1 }];
-		searchIn('label', 'retro', 'label-1');
+		notesStore.notes = [
+			note({ id: 'a', title: 'Blue milk', color: 'blue', labels: ['label-1'] }),
+			note({ id: 'b', title: 'Red bread', color: 'red', labels: ['label-1'] })
+		];
+		uiStore.setView('label', 'label-1', '', { ...NO_FILTERS, color: 'blue' });
 		render(LabelView);
-		expect(screen.getByRole('button', { name: 'Label' })).toBeTruthy();
-		expect(
-			screen.getByText('Create a note to start collecting ideas under this label.')
-		).toBeTruthy();
+
+		expect(screen.getByRole('heading', { level: 1, name: 'Shopping' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Open Blue milk/ })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Open Red bread/ })).toBeNull();
+
+		// When no note in the label matches, filter-only no-match copy appears without a Create button.
+		uiStore.setSearchFilter('color', 'green');
+		await vi.waitFor(() => expect(screen.getByText('No notes match these filters')).toBeTruthy());
+		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('button', { name: /^Open Red bread/ })).toBeTruthy()
+		);
 	});
 });
 

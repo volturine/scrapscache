@@ -1,7 +1,7 @@
 // Rune-based UI store: sidebar open, dark mode, density, Markdown mode, active view, search.
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
-import { NO_FILTERS, type SearchFilters } from '#lib/search.js';
+import { activeFilterCount, NO_FILTERS, type SearchFilters } from '#lib/search.js';
 import {
 	defaultReminderLanguages,
 	isReminderLanguage,
@@ -179,9 +179,9 @@ export class UIStore {
 	searchInput = $state('');
 	/** Committed search value; lags the input by a short debounce. */
 	search = $state('');
-	/** The chips under the field: label, colour and type narrow a committed search. */
+	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
-	/** The In chip in Notes: whether archived matches are listed under the active ones. */
+	/** Whether archived matches are listed under the active ones in Notes. */
 	searchArchiveToo = $state(false);
 	settingsOpen = $state(false);
 	/** The command palette: Mod+K, the search field's shortcut, or the phone's Search tab. */
@@ -325,10 +325,7 @@ export class UIStore {
 		}
 		this.searchInput = value;
 		if (!value.trim()) {
-			// The chips go with the query: hidden chips would narrow the next one unseen.
 			this.search = '';
-			this.searchFilters = NO_FILTERS;
-			this.searchArchiveToo = false;
 			return;
 		}
 		this.#searchTimer = setTimeout(() => {
@@ -351,7 +348,16 @@ export class UIStore {
 		this.searchFilters = NO_FILTERS;
 	}
 
-	/** The phone's Search tab turned off: the field goes, and its query with it. */
+	/** Whether any search filter or archive scope is currently active. */
+	get searchFiltering(): boolean {
+		return activeFilterCount(this.searchFilters) > 0 || this.searchArchiveToo;
+	}
+
+	/** Whether `view` is currently narrowed by a committed query or active search filters. */
+	searchingIn(view: View): boolean {
+		return this.view === view && (this.search.trim() !== '' || this.searchFiltering);
+	}
+
 	/** The committed search for `view`: a hidden view keeps its whole list and skips the work. */
 	searchFor(view: View): string {
 		return this.view === view ? this.search : '';
@@ -452,7 +458,7 @@ export class UIStore {
 		this.rawMarkdown = !this.rawMarkdown;
 	}
 
-	/** Show a view with a fresh search, or with `search` (and its chips) carried into it. */
+	/** Show a view with a fresh search, or with `search` (and its filters) carried into it. */
 	setView(view: View, labelId: string | null = null, search = '', filters = NO_FILTERS) {
 		this.view = view;
 		this.activeLabelId = labelId;

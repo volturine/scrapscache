@@ -7,7 +7,7 @@
 	import {
 		appIconStyles as styles,
 		iconSizeMd as iconMd,
-		settingsMenuStyles,
+		menuControlStyles,
 		settingsPageStyles as page,
 		visuallyHidden
 	} from '$panda/styles';
@@ -64,9 +64,9 @@
 		aria-labelledby={labelId}
 	>
 		<RadioGroup.Label id={labelId} class={page.rowLabel}>{label}</RadioGroup.Label>
-		<div class={settingsMenuStyles.segment}>
+		<div class={styles.segment}>
 			{#each options as option (option.value)}
-				<RadioGroup.Item value={option.value} class={settingsMenuStyles.segmentItem}>
+				<RadioGroup.Item value={option.value} class={menuControlStyles.segmentItem}>
 					<RadioGroup.ItemText>{option.label}</RadioGroup.ItemText>
 					<RadioGroup.ItemHiddenInput />
 				</RadioGroup.Item>

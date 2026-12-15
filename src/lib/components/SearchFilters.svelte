@@ -7,12 +7,16 @@
 	import { Check, ListFilter, Tag } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
 	import { cx } from 'styled-system/css';
-	import { iconButton, menuItem, noteSurface } from 'styled-system/recipes';
-	import { iconSizeMd as iconMd, popover, searchStyles as styles } from '$panda/styles';
+	import { iconButton, menuItem } from 'styled-system/recipes';
+	import {
+		iconSizeMd as iconMd,
+		menuControlStyles as control,
+		popover,
+		searchStyles as styles
+	} from '$panda/styles';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
-	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER } from '#lib/types.js';
 	import {
 		EDITED_NAMES,
 		SEARCH_EDITED,
@@ -22,6 +26,8 @@
 	} from '#lib/search.js';
 	import { PLACE_NAMES, type SearchedView, type SearchPlace } from '#lib/searchElsewhere.js';
 	import { pathForView } from '#lib/viewRoutes.js';
+	import MenuChoiceRow from './MenuChoiceRow.svelte';
+	import MenuColorSwatches from './MenuColorSwatches.svelte';
 
 	let {
 		here,
@@ -31,20 +37,22 @@
 		onOpenChange?: (open: boolean) => void;
 	} = $props();
 
-	const PLACES: readonly SearchPlace[] = ['notes', 'archive', 'trash'];
+	const PLACES = (['notes', 'archive', 'trash'] as const).map((place) => ({
+		value: place,
+		label: PLACE_NAMES[place]
+	}));
+	const TYPES = SEARCH_TYPES.map((type) => ({ value: type, label: TYPE_NAMES[type] }));
 	const EDITED_SHORT_NAMES: Record<SearchEdited, string> = {
 		today: 'Today',
 		week: 'Week',
 		month: 'Month',
 		year: 'Year'
 	};
-
-	const id = $props.id();
-	const ids = {
-		type: `${id}-type`,
-		edited: `${id}-edited`,
-		scope: `${id}-scope`
-	};
+	const EDITED = SEARCH_EDITED.map((edited) => ({
+		value: edited,
+		label: EDITED_SHORT_NAMES[edited],
+		title: EDITED_NAMES[edited]
+	}));
 
 	let filtersHighlighted = $state<string | null>(null);
 
@@ -110,7 +118,6 @@
 
 	/** Move the search (and its filters) to another place. */
 	function setPlace(next: SearchPlace) {
-		if (next === here) return;
 		const path = pathForView(next);
 		if (!path) return;
 		uiStore.setView(next, null, uiStore.search, filters);
@@ -208,63 +215,27 @@
 					</div>
 
 					<div role="group" aria-label="Colour" class={styles.colorGroup}>
-						<div class={styles.swatches}>
-							{#each NOTE_COLOR_ORDER as color (color)}
-								<Menu.CheckboxItem
-									value={color}
-									checked={filters.color === color}
-									closeOnSelect={false}
-									onCheckedChange={(checked) =>
-										uiStore.setSearchFilter('color', checked ? color : null)}
-									class={cx(styles.swatch, noteSurface({ color }))}
-									aria-label={NOTE_COLOR_NAMES[color]}
-									title={NOTE_COLOR_NAMES[color]}
-								>
-									<Menu.ItemIndicator class={styles.swatchCheck}>
-										<Check size={12} aria-hidden="true" />
-									</Menu.ItemIndicator>
-								</Menu.CheckboxItem>
-							{/each}
-						</div>
+						<MenuColorSwatches
+							value={filters.color}
+							onChange={(color) => uiStore.setSearchFilter('color', color)}
+							onClear={() => uiStore.setSearchFilter('color', null)}
+						/>
 					</div>
 
-					<div class={styles.controlRow}>
-						<span id={ids.type} class={styles.controlLabel}>Type</span>
-						<div role="group" aria-labelledby={ids.type} class={styles.segment}>
-							{#each SEARCH_TYPES as type (type)}
-								<Menu.CheckboxItem
-									value={type}
-									checked={filters.type === type}
-									closeOnSelect={false}
-									onCheckedChange={(checked) =>
-										uiStore.setSearchFilter('type', checked ? type : null)}
-									class={styles.segmentItem}
-								>
-									<Menu.ItemText>{TYPE_NAMES[type]}</Menu.ItemText>
-								</Menu.CheckboxItem>
-							{/each}
-						</div>
-					</div>
-
-					<div class={styles.controlRow}>
-						<span id={ids.edited} class={styles.controlLabel}>Edited</span>
-						<div role="group" aria-labelledby={ids.edited} class={styles.segment}>
-							{#each SEARCH_EDITED as edited (edited)}
-								<Menu.CheckboxItem
-									value={edited}
-									checked={filters.edited === edited}
-									closeOnSelect={false}
-									onCheckedChange={(checked) =>
-										uiStore.setSearchFilter('edited', checked ? edited : null)}
-									class={styles.segmentItem}
-									aria-label={EDITED_NAMES[edited]}
-									title={EDITED_NAMES[edited]}
-								>
-									<Menu.ItemText>{EDITED_SHORT_NAMES[edited]}</Menu.ItemText>
-								</Menu.CheckboxItem>
-							{/each}
-						</div>
-					</div>
+					<MenuChoiceRow
+						label="Type"
+						options={TYPES}
+						value={filters.type}
+						onChange={(type) => uiStore.setSearchFilter('type', type)}
+						onClear={() => uiStore.setSearchFilter('type', null)}
+					/>
+					<MenuChoiceRow
+						label="Edited"
+						options={EDITED}
+						value={filters.edited}
+						onChange={(edited) => uiStore.setSearchFilter('edited', edited)}
+						onClear={() => uiStore.setSearchFilter('edited', null)}
+					/>
 
 					<Menu.CheckboxItem
 						value="reminder"
@@ -273,7 +244,7 @@
 						onCheckedChange={(checked) => uiStore.setSearchFilter('reminder', checked)}
 						class={styles.switchRow}
 					>
-						<Menu.ItemText class={styles.controlLabel}>Has a reminder</Menu.ItemText>
+						<Menu.ItemText class={control.label}>Has a reminder</Menu.ItemText>
 						<span class={styles.switchControl} aria-hidden="true">
 							<span class={styles.switchThumb}></span>
 						</span>
@@ -281,25 +252,13 @@
 
 					{#if here !== 'label'}
 						<Menu.Separator class={styles.separator} />
-						<div class={styles.controlRow}>
-							<span id={ids.scope} class={styles.controlLabel}>Search in</span>
-							<Menu.RadioItemGroup
-								value={here}
-								onValueChange={(details) => setPlace(details.value as SearchPlace)}
-								class={styles.segment}
-								aria-labelledby={ids.scope}
-							>
-								{#each PLACES as place (place)}
-									<Menu.RadioItem
-										value={place}
-										closeOnSelect={place !== here}
-										class={styles.segmentItem}
-									>
-										<Menu.ItemText>{PLACE_NAMES[place]}</Menu.ItemText>
-									</Menu.RadioItem>
-								{/each}
-							</Menu.RadioItemGroup>
-						</div>
+						<MenuChoiceRow
+							label="Search in"
+							options={PLACES}
+							value={here}
+							onChange={setPlace}
+							closeOnChange
+						/>
 					{/if}
 				</Menu.Content>
 			</Menu.Positioner>

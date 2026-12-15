@@ -414,15 +414,18 @@ choice there too.
 The app runs in four layouts: `phone`, `wide`, `duoFolded`, and `duoOpen`. Two
 typed tables define them:
 
-- `src/lib/layout.svelte.ts` (`layout`) maps
-  viewport width and side-column presence to the active layout and its
-  navigation (`tabBar`, `rail`, or `sidebar`).
+- `src/lib/layout.svelte.ts` (`layout`) maps viewport width and side-column
+  presence to the active layout and its navigation (`tabBar`, `rail`, or
+  `sidebar`).
 - `src/lib/topbarPlan.ts` (`SCREEN_SEARCH`, `topbarPlan`) decides what the top
   bar shows for each layout, screen, and composer state.
 
 A new screen or layout fails to compile until the tables list it. Add it to
-`e2e/layouts.spec.ts` too, and check any change to a screen's bar, panel, or menu across every
-cell of `e2e/layouts.spec.ts`.
+`e2e/layouts.spec.ts` too, and check any change to a screen's bar, panel, or
+menu in every cell there.
+
+A menu row with a name and its choices is `MenuChoiceRow`; the colour dots in a
+menu are `MenuColorSwatches`. Use them in a new menu rather than their styles.
 
 ## Browser smoke tests
 

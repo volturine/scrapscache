@@ -306,6 +306,13 @@ describe('NoteCard actions menu', () => {
 		expect(update).toHaveBeenCalledWith('note-1', { color: 'green' });
 		expect(menu()).not.toBeNull();
 	});
+	it('leaves the note alone when the colour it has is pressed', async () => {
+		const update = vi.spyOn(notesStore, 'updateNote');
+		render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
+		await openMenu();
+		await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Default' }));
+		expect(update).not.toHaveBeenCalled();
+	});
 
 	it('opens the label dialog from Add label…', async () => {
 		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];

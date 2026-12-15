@@ -234,6 +234,34 @@ async function assertLayoutInvariants(
 }
 
 /**
+ * What is wrong with a menu's controls: a row's name running into its choices, choices
+ * past the menu's edge, or the colour dots in uneven lines.
+ */
+function controlFaults(menu: Element): string[] {
+	const faults: string[] = [];
+	const box = menu.getBoundingClientRect();
+	for (const choices of menu.querySelectorAll('[role=group][aria-labelledby]')) {
+		const name = document.getElementById(choices.getAttribute('aria-labelledby')!);
+		// A section's heading stands inside its group; a row's name stands beside it.
+		if (!name || choices.contains(name)) continue;
+		const words = document.createRange();
+		words.selectNodeContents(name);
+		const label = words.getBoundingClientRect();
+		const group = choices.getBoundingClientRect();
+		const apart = label.right <= group.left + 0.5 || label.bottom <= group.top + 0.5;
+		const inside = group.left >= box.left && group.right <= box.right + 0.5;
+		if (!apart || !inside) faults.push(name.textContent!.trim());
+	}
+	const lines = new Map<number, number>();
+	for (const dot of menu.querySelector('[aria-label="Dark blue"]')?.parentElement?.children ?? []) {
+		const top = Math.round(dot.getBoundingClientRect().top);
+		lines.set(top, (lines.get(top) ?? 0) + 1);
+	}
+	if (new Set(lines.values()).size > 1) faults.push(`colours: ${[...lines.values()].join(' + ')}`);
+	return faults;
+}
+
+/**
  * Open a control's menu, check it stays inside the app frame, and put it away with Escape.
  * A control in iPhone Duo's column opens its menu beside itself: that menu may pass the
  * frame's edge, up to the control.
@@ -260,6 +288,7 @@ async function assertMenuInFrame(page: Page, trigger: Locator, inColumn = false)
 			);
 		})
 		.toBe(true);
+	expect(await menu.evaluate(controlFaults), 'menu controls').toEqual([]);
 	await page.keyboard.press('Escape');
 	await expect(menu).toHaveCount(0);
 }
@@ -333,6 +362,11 @@ async function assertCell(
 		page.getByRole('button', { name: settingsName, exact: true }),
 		plan.actions === 'column'
 	);
+
+	if (screen === 'notes') {
+		const actions = noteCard(page, 'Plain note').getByRole('button', { name: 'Note actions' });
+		await assertMenuInFrame(page, actions);
+	}
 
 	const search = header.getByRole('search');
 	if (plan.search === 'field') {

@@ -1280,33 +1280,6 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect(search.getByRole('button', { name: 'Label', exact: true })).toBeVisible();
 			await expect(search.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
 
-			// The Filters panel keeps to the frame, and a row whose choices do not fit beside
-			// its name puts them on a line of their own: no name runs into its choices.
-			await search.getByRole('button', { name: 'Filters', exact: true }).click();
-			const panel = page.getByRole('menu', { name: 'Filters' });
-			await expect(panel).toBeVisible();
-			await expect
-				.poll(() =>
-					panel.evaluate((menu, frameEnd) => {
-						const box = menu.getBoundingClientRect();
-						const faults = box.left < 0 || box.right > frameEnd ? ['panel'] : [];
-						for (const choices of menu.querySelectorAll('[role=group][aria-labelledby]')) {
-							const name = document.getElementById(choices.getAttribute('aria-labelledby')!)!;
-							const words = document.createRange();
-							words.selectNodeContents(name);
-							const label = words.getBoundingClientRect();
-							const group = choices.getBoundingClientRect();
-							const apart = label.right <= group.left + 0.5 || label.bottom <= group.top + 0.5;
-							const inside = group.left >= box.left && group.right <= box.right + 0.5;
-							if (!apart || !inside) faults.push(name.textContent!.trim());
-						}
-						return faults;
-					}, viewport.width - column.right)
-				)
-				.toEqual([]);
-			await page.keyboard.press('Escape');
-			await expect(panel).toHaveCount(0);
-
 			for (const noteTitle of ['Orchard list', 'Train tickets']) {
 				await stack.getByRole('button', { name: 'New note' }).click();
 				await expect(editor(page).getByRole('textbox', { name: 'Note body' })).toBeFocused();

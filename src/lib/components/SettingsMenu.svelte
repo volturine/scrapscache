@@ -12,6 +12,7 @@
 	import { ChevronRight, Download, EllipsisVertical, Settings, Type, Upload } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { uiStore, type Layout, type Theme } from '#lib/stores/ui.svelte.js';
+	import MenuChoiceRow from './MenuChoiceRow.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import PwaInstallSettings from './PwaInstallSettings.svelte';
 	import ReminderNotificationSettings from './ReminderNotificationSettings.svelte';
@@ -70,12 +71,10 @@
 	const id = $props.id();
 	const ids = {
 		appearance: `${id}-appearance`,
-		theme: `${id}-theme`,
 		text: `${id}-text`,
 		textStatus: `${id}-text-status`,
 		icon: `${id}-icon`,
 		iconStatus: `${id}-icon-status`,
-		layout: `${id}-layout`,
 		data: `${id}-data`,
 		about: `${id}-about`
 	};
@@ -103,44 +102,18 @@
 					<Menu.ItemGroupLabel id={ids.appearance} class={styles.sectionLabel}>
 						Appearance
 					</Menu.ItemGroupLabel>
-					<div class={styles.controlRow}>
-						<span id={ids.theme} class={styles.controlLabel}>Theme</span>
-						<Menu.RadioItemGroup
-							value={uiStore.theme}
-							onValueChange={(details) => uiStore.setTheme(details.value as Theme)}
-							class={styles.segment}
-							aria-labelledby={ids.theme}
-						>
-							{#each themes as theme (theme.value)}
-								<Menu.RadioItem
-									value={theme.value}
-									closeOnSelect={false}
-									class={styles.segmentItem}
-								>
-									<Menu.ItemText>{theme.label}</Menu.ItemText>
-								</Menu.RadioItem>
-							{/each}
-						</Menu.RadioItemGroup>
-					</div>
-					<div class={styles.controlRow}>
-						<span id={ids.layout} class={styles.controlLabel}>Layout</span>
-						<Menu.RadioItemGroup
-							value={uiStore.layout}
-							onValueChange={(details) => (uiStore.layout = details.value as Layout)}
-							class={styles.segment}
-							aria-labelledby={ids.layout}
-						>
-							{#each layouts as layout (layout.value)}
-								<Menu.RadioItem
-									value={layout.value}
-									closeOnSelect={false}
-									class={styles.segmentItem}
-								>
-									<Menu.ItemText>{layout.label}</Menu.ItemText>
-								</Menu.RadioItem>
-							{/each}
-						</Menu.RadioItemGroup>
-					</div>
+					<MenuChoiceRow
+						label="Theme"
+						options={themes}
+						value={uiStore.theme}
+						onChange={(theme) => uiStore.setTheme(theme)}
+					/>
+					<MenuChoiceRow
+						label="Layout"
+						options={layouts}
+						value={uiStore.layout}
+						onChange={(layout) => (uiStore.layout = layout)}
+					/>
 					{#if appIconStore.supported}
 						<Menu.Item
 							value="app-icon"

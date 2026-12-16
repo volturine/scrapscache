@@ -395,7 +395,7 @@
 		// On a view whose top bar swaps the composer for search mode, mount the
 		// composer synchronously before asking it to open.
 		if (composer && !composer.overlay) {
-			if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
+			if (uiStore.searchActive) uiStore.clearSearch();
 			flushSync();
 		}
 		return composerStore.open(seed);
@@ -566,7 +566,8 @@
 	 */
 	function viewKey(): string {
 		if (uiStore.labelsOpen) return 'labels-screen';
-		const { view, activeLabelId: labelId } = uiStore;
+		const { shownView: view, searchPlace } = uiStore;
+		const labelId = searchPlace ? null : uiStore.activeLabelId;
 		return labelId ? `${view}:${labelId}` : view;
 	}
 

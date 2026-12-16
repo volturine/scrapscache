@@ -1,13 +1,11 @@
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { NO_FILTERS, type SearchFilters } from '#lib/search.js';
+import type { View } from '#lib/stores/ui.svelte.js';
 
 /** The views that each search a pool of their own: active, archived and deleted notes. */
 export type SearchPlace = 'notes' | 'archive' | 'trash';
 
-/** The views that say so when a search finds nothing in them. */
-export type SearchedView = SearchPlace | 'label';
-
-const SEARCH_PLACES: readonly SearchPlace[] = ['notes', 'archive', 'trash'];
+export const SEARCH_PLACES: readonly SearchPlace[] = ['notes', 'archive', 'trash'];
 
 export const PLACE_NAMES: Record<SearchPlace, string> = {
 	notes: 'Notes',
@@ -15,9 +13,11 @@ export const PLACE_NAMES: Record<SearchPlace, string> = {
 	trash: 'Trash'
 };
 
-const SCOPE: Record<SearchedView, string> = {
+const SCOPE: Record<View, string> = {
 	notes: 'Searched Notes.',
 	label: 'Searched only notes with this label.',
+	kanban: 'Searched Kanban.',
+	reminders: 'Searched Reminders.',
 	archive: 'Searched Archive.',
 	trash: 'Searched Trash.'
 };
@@ -38,10 +38,10 @@ export type Elsewhere = { place: SearchPlace; count: number };
 
 /**
  * The other places and how many notes `query` finds in each, with the same filters.
- * A label view searches only some active notes, so Notes counts as elsewhere.
+ * A label, Kanban and Reminders search only some active notes, so Notes counts as elsewhere.
  */
 export function matchesElsewhere(
-	here: SearchedView,
+	here: View,
 	query: string,
 	filters: SearchFilters = NO_FILTERS
 ): Elsewhere[] {
@@ -75,7 +75,7 @@ function matchesIn({ place, count }: Elsewhere, first: boolean): string {
  * the other places hold, and (with filters set) that the filters are part of the reason.
  */
 export function noMatchCopy(
-	here: SearchedView,
+	here: View,
 	query: string,
 	elsewhere: Elsewhere[],
 	filterCount = 0

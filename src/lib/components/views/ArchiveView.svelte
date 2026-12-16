@@ -2,8 +2,7 @@
 	import NotesFeed from '#lib/components/NotesFeed.svelte';
 	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
 	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
-	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
-	import { activeFilterCount, noteCount } from '#lib/search.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
 	import SectionHeader from '#lib/components/SectionHeader.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -14,21 +13,7 @@
 
 	const { openNote: openEditor } = useEditorActions();
 	const archived = $derived(notesStore.archivedNotes);
-	const search = $derived(uiStore.searchFor('archive'));
-	const searching = $derived(uiStore.searchingIn('archive'));
-	const filters = $derived(uiStore.searchFilters);
-	const visible = $derived(searching ? notesStore.search(search, archived, filters) : archived);
-	const noMatches = $derived(archived.length > 0 && visible.length === 0);
-	const elsewhere = $derived(noMatches ? matchesElsewhere('archive', search, filters) : []);
-	const announcement = $derived(
-		!searching
-			? ''
-			: noMatches
-				? noMatchCopy('archive', search, elsewhere, activeFilterCount(filters)).announcement
-				: search.trim()
-					? `${noteCount(visible.length)} match “${search.trim()}”.`
-					: `${noteCount(visible.length)} shown.`
-	);
+	const search = viewSearch('archive', () => archived);
 </script>
 
 <div class={viewPage}>
@@ -38,11 +23,11 @@
 			icon={Archive}
 			description="Archive notes you want to keep without showing them in Notes."
 		/>
-	{:else if visible.length === 0}
-		<SearchNoMatches here="archive" query={search} {elsewhere} />
+	{:else if search.notes.length === 0}
+		<SearchNoMatches here="archive" query={search.query} elsewhere={search.elsewhere} />
 	{:else}
-		<SectionHeader label="Archive" count={visible.length} />
-		<NotesFeed notes={visible} onOpen={openEditor} />
+		<SectionHeader label="Archive" count={search.notes.length} />
+		<NotesFeed notes={search.notes} onOpen={openEditor} />
 	{/if}
-	<SearchAnnouncer message={announcement} />
+	<SearchAnnouncer message={search.announcement} />
 </div>

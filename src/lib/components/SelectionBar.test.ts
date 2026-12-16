@@ -96,6 +96,16 @@ describe('the top bar while notes are selected', () => {
 		expect(byId('b').color).toBe('blue');
 	});
 
+	it('acts on archived notes found from Notes as it does in the Archive', async () => {
+		notesStore.notes = [note('a', { archived: true })];
+		uiStore.setSearchPlace('archive');
+		render(Topbar);
+		selectionStore.toggle('a');
+		await screen.findByRole('toolbar', { name: 'Selected notes' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+		expect(byId('a').archived).toBe(false);
+	});
+
 	it('restores from the archive, and deletes from the trash only after a second step', async () => {
 		notesStore.notes = [note('a', { archived: true }), note('t', { trashed: true, trashedAt: 1 })];
 		uiStore.setView('archive');

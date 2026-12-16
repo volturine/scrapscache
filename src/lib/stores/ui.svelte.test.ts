@@ -120,27 +120,51 @@ describe('view switches', () => {
 		expect(uiStore.labelsOpen).toBe(false);
 	});
 
-	it('carry a query into the new view and filter by it at once', () => {
+	it('drop a search still being typed, so it never lands on the new view', () => {
 		vi.useFakeTimers();
 		uiStore.setSearchInput('draft');
 
-		uiStore.setView('trash', null, 'retro');
-
-		// Committed before any timer runs: no debounce stands between the view and its filter.
-		expect(uiStore.view).toBe('trash');
-		expect(uiStore.searchInput).toBe('retro');
-		expect(uiStore.search).toBe('retro');
-
-		// The search typed before the switch never lands on the new view.
+		uiStore.setView('trash');
 		vi.runAllTimers();
 		vi.useRealTimers();
-		expect(uiStore.search).toBe('retro');
+
+		expect(uiStore.search).toBe('');
 	});
 });
 
 describe('search state and filters', () => {
 	afterEach(() => {
 		uiStore.setView('notes');
+	});
+
+	it('searches another place without leaving the view or losing the search', () => {
+		uiStore.setView('kanban');
+		uiStore.setSearchInput('tram');
+		uiStore.search = 'tram';
+		uiStore.setSearchFilter('color', 'green');
+
+		uiStore.setSearchPlace('archive');
+		expect(uiStore.view).toBe('kanban');
+		expect(uiStore.shownView).toBe('archive');
+		expect(uiStore.opened.archive).toBe(true);
+		expect(uiStore.searchInput).toBe('tram');
+		expect(uiStore.searchFilters.color).toBe('green');
+		expect(uiStore.searchingIn('archive')).toBe(true);
+		expect(uiStore.searchingIn('kanban')).toBe(false);
+
+		uiStore.clearSearch();
+		expect(uiStore.shownView).toBe('kanban');
+		expect(uiStore.searchActive).toBe(false);
+	});
+
+	it('takes the view itself as no other place, and forgets the place with the view', () => {
+		uiStore.setView('archive');
+		uiStore.setSearchPlace('archive');
+		expect(uiStore.searchPlace).toBeNull();
+
+		uiStore.setSearchPlace('trash');
+		uiStore.setView('notes');
+		expect(uiStore.shownView).toBe('notes');
 	});
 
 	it('keeps filters when typed text is cleared, and resets all on clearSearch', () => {

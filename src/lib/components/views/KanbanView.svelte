@@ -20,6 +20,7 @@
 	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
 	import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { Menu } from '@ark-ui/svelte/menu';
@@ -54,11 +55,8 @@
 	const { openNote } = useEditorActions();
 	const k = kanbanViewStyles;
 	const board = $derived(kanbanStore.activeBoard);
-	const visibleNotes = $derived(
-		uiStore.search
-			? notesStore.search(uiStore.search, notesStore.activeNotes)
-			: notesStore.activeNotes
-	);
+	const search = viewSearch('kanban', () => notesStore.activeNotes);
+	const visibleNotes = $derived(search.notes);
 	const unusedTags = $derived(
 		notesStore.labels.filter(
 			(label) => !board.columns.some((column) => column.labelId === label.id)

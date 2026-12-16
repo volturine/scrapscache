@@ -7,8 +7,7 @@
 		options,
 		value,
 		onChange,
-		onClear,
-		closeOnChange = false
+		onClear
 	}: {
 		label: string;
 		/** `title` is the full name of a choice whose label is shortened to fit. */
@@ -17,7 +16,6 @@
 		onChange: (value: T) => void;
 		/** Given where no choice at all is allowed: pressing the chosen one lets it go. */
 		onClear?: () => void;
-		closeOnChange?: boolean;
 	} = $props();
 
 	const labelId = $props.id();
@@ -32,7 +30,7 @@
 				<Menu.CheckboxItem
 					value={option.value}
 					checked={option.value === value}
-					closeOnSelect={closeOnChange}
+					closeOnSelect={false}
 					onCheckedChange={(checked) => (checked ? onChange(option.value) : onClear())}
 					class={styles.segmentItem}
 					aria-label={option.title}
@@ -55,7 +53,7 @@
 			{#each options as option (option.value)}
 				<Menu.RadioItem
 					value={option.value}
-					closeOnSelect={closeOnChange && option.value !== value}
+					closeOnSelect={false}
 					class={styles.segmentItem}
 					aria-label={option.title}
 					title={option.title}

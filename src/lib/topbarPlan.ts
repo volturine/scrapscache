@@ -2,28 +2,6 @@ import type { Layout } from './layout.svelte.js';
 import type { View } from './stores/ui.svelte.js';
 
 export type Screen = View | 'labels';
-export type ScreenSearch = 'filtered' | 'plain' | 'none';
-
-/** Adding a view fails to compile until its search is decided here. */
-export const SCREEN_SEARCH = {
-	notes: 'filtered',
-	label: 'filtered',
-	archive: 'filtered',
-	trash: 'filtered',
-	kanban: 'plain',
-	reminders: 'plain',
-	labels: 'none'
-} as const satisfies Record<Screen, ScreenSearch>;
-
-/** The screens whose search has Label and Filters. */
-type FilteredScreen = {
-	[S in Screen]: (typeof SCREEN_SEARCH)[S] extends 'filtered' ? S : never;
-}[Screen];
-
-export function hasFilters(screen: Screen): screen is FilteredScreen {
-	return SCREEN_SEARCH[screen] === 'filtered';
-}
-
 export type ComposerDock = 'none' | 'docked' | 'overlay';
 
 export type TopbarPlan = {
@@ -35,8 +13,9 @@ export type TopbarPlan = {
 
 type LayoutPlanBuilder = (screen: Screen, composer: ComposerDock) => TopbarPlan;
 
+/** Every view has the same search; the Labels screen is a list of places, with nothing to search. */
 const duoSearch = (screen: Screen): TopbarPlan['search'] =>
-	SCREEN_SEARCH[screen] === 'none' ? 'none' : 'field';
+	screen === 'labels' ? 'none' : 'field';
 
 /** What each layout's top bar shows. Adding a layout fails to compile until it is planned here. */
 const PLANS: Record<Layout, LayoutPlanBuilder> = {

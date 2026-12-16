@@ -34,7 +34,7 @@
 	import ReminderPicker from './ReminderPicker.svelte';
 	import Tooltip from './Tooltip.svelte';
 
-	const view = $derived(uiStore.view);
+	const view = $derived(uiStore.shownView);
 	const activeLabelId = $derived(uiStore.activeLabelId);
 	/** Whether a note is still where it was picked: a card's own action may have moved it on. */
 	function inPlace(note: {

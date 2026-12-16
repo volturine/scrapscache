@@ -12,7 +12,7 @@
 	import LabelsScreen from '#lib/components/LabelsScreen.svelte';
 
 	/** The phone's Labels screen covers the view under it, which stays mounted. */
-	const shown = (view: View) => !uiStore.labelsOpen && uiStore.view === view;
+	const shown = (view: View) => !uiStore.labelsOpen && uiStore.shownView === view;
 
 	function applyPath(pathname: string) {
 		const target = viewForPath(pathname);

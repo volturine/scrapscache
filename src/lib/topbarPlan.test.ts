@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Layout } from './layout.svelte.js';
-import {
-	SCREEN_SEARCH,
-	topbarPlan,
-	type ComposerDock,
-	type Screen,
-	type TopbarPlan
-} from './topbarPlan.js';
+import { topbarPlan, type ComposerDock, type Screen, type TopbarPlan } from './topbarPlan.js';
 
 const VIEWS: readonly Screen[] = ['notes', 'label', 'archive', 'trash', 'kanban', 'reminders'];
 const ANY: readonly ComposerDock[] = ['none', 'docked', 'overlay'];
@@ -38,17 +32,5 @@ describe('topbarPlan', () => {
 				});
 			}
 		}
-	});
-
-	it('gives every screen its search', () => {
-		expect(SCREEN_SEARCH).toEqual({
-			notes: 'filtered',
-			label: 'filtered',
-			archive: 'filtered',
-			trash: 'filtered',
-			kanban: 'plain',
-			reminders: 'plain',
-			labels: 'none'
-		});
 	});
 });

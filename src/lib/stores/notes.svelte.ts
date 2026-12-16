@@ -182,8 +182,6 @@ export class NotesStore {
 	activeNotes = $derived(
 		this.notes.filter((n) => !n.archived && !n.trashed && n.id !== composerStore.draftId)
 	);
-	pinnedNotes = $derived(this.activeNotes.filter((n) => n.pinned));
-	unpinnedNotes = $derived(this.activeNotes.filter((n) => !n.pinned));
 	archivedNotes = $derived(this.notes.filter((n) => n.archived && !n.trashed));
 	trashedNotes = $derived(this.notes.filter((n) => n.trashed));
 	/** Soonest first; a repeating reminder by its next time, so the order moves on as times come. */

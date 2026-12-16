@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { Layout, Navigation } from '../src/lib/layout.svelte';
-import { SCREEN_SEARCH, topbarPlan, type ComposerDock, type Screen } from '../src/lib/topbarPlan';
+import { topbarPlan, type ComposerDock, type Screen } from '../src/lib/topbarPlan';
 import {
 	DUO_COLUMN_INSETS,
 	composerPrompt,
@@ -293,13 +293,12 @@ async function assertMenuInFrame(page: Page, trigger: Locator, inColumn = false)
 	await expect(menu).toHaveCount(0);
 }
 
-/** The field has Label and Filters on the screens that can be filtered, and only there. */
-async function assertSearchField(page: Page, search: Locator, screen: Screen): Promise<void> {
+/** One search everywhere: an editable field, then Label, Filters and the magnifier. */
+async function assertSearchField(page: Page, search: Locator): Promise<void> {
 	await expect(search.getByRole('searchbox', { name: 'Search notes' })).toBeEditable();
+	await expect(search.locator('[data-search-mark]')).toBeVisible();
 	for (const name of ['Label', 'Filters']) {
-		const button = search.getByRole('button', { name, exact: true });
-		if (SCREEN_SEARCH[screen] === 'filtered') await assertMenuInFrame(page, button);
-		else await expect(button).toHaveCount(0);
+		await assertMenuInFrame(page, search.getByRole('button', { name, exact: true }));
 	}
 }
 
@@ -308,7 +307,7 @@ async function assertCell(
 	device: DeviceShape,
 	screen: Screen,
 	testInfo: TestInfo
-): Promise<void> {
+): Promise<{ x: number; width: number } | null> {
 	const dock = composerDockFor(device, screen);
 	const plan = topbarPlan(device.layout, screen, dock);
 	const header = page.locator('header').first();
@@ -369,8 +368,10 @@ async function assertCell(
 	}
 
 	const search = header.getByRole('search');
+	let field: { x: number; width: number } | null = null;
 	if (plan.search === 'field') {
-		await assertSearchField(page, search, screen);
+		await assertSearchField(page, search);
+		field = await search.boundingBox();
 	} else {
 		await expect(search).toHaveCount(0);
 	}
@@ -378,11 +379,13 @@ async function assertCell(
 		// The note bar rests here; its Search button brings the field in its place.
 		await openTopbarSearch(page);
 		await expect(noteBar).toHaveCount(0);
-		await assertSearchField(page, search, screen);
+		await assertSearchField(page, search);
+		field = await search.boundingBox();
 		await header.getByRole('button', { name: 'Close search', exact: true }).click();
 		await expect(search).toHaveCount(0);
 		await expect(noteBar).toBeVisible();
 	}
+	return field;
 }
 
 for (const device of DEVICES) {
@@ -391,15 +394,24 @@ for (const device of DEVICES) {
 
 		test('every screen matches topbarPlan and layout invariants', async ({ page }, testInfo) => {
 			await seedWorkspace(page, device);
+			const fields: Record<string, { x: number; width: number }> = {};
 
 			for (const screen of screensFor(device)) {
 				await test.step(screen, async () => {
 					if (screen !== 'notes') {
 						await navigateToScreen(page, device, screen);
 					}
-					await assertCell(page, device, screen, testInfo);
+					const field = await assertCell(page, device, screen, testInfo);
+					if (field) fields[screen] = { x: Math.round(field.x), width: Math.round(field.width) };
 				});
 			}
+
+			// Beside iPhone Duo's column the view's name heads the bar, and takes what it needs.
+			if (device.layout === 'duoFolded') return;
+			expect(
+				new Set(Object.values(fields).map((box) => JSON.stringify(box))).size,
+				JSON.stringify(fields)
+			).toBeLessThanOrEqual(1);
 		});
 	});
 }

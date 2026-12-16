@@ -25,9 +25,6 @@ function note(id: string, partial: Partial<Note> = {}): Note {
 
 const startNewNote = vi.fn();
 const openNote = vi.fn();
-const navigation = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
-
-vi.mock('$app/navigation', () => navigation);
 
 vi.mock('#lib/editorContext.js', () => ({
 	useEditorActions: () => ({
@@ -49,7 +46,6 @@ describe('NotesHomeView', () => {
 	afterEach(() => {
 		uiStore.setView('notes');
 		notesStore.notes = [];
-		navigation.goto.mockClear();
 	});
 
 	it('renders CTA above the fold on empty state and triggers startNewNote', async () => {
@@ -64,7 +60,8 @@ describe('NotesHomeView', () => {
 
 	it('names a query that matched nothing and offers only the places that match', async () => {
 		notesStore.notes = [note('archived', { body: 'retro', archived: true })];
-		uiStore.setView('notes', null, 'retro');
+		uiStore.setView('notes');
+		uiStore.search = 'retro';
 		render(NotesHomeView);
 
 		expect(screen.getByText('No notes match “retro”')).toBeTruthy();
@@ -78,7 +75,8 @@ describe('NotesHomeView', () => {
 	});
 
 	it('says so, with nothing to follow, when no place matches', () => {
-		uiStore.setView('notes', null, 'retro');
+		uiStore.setView('notes');
+		uiStore.search = 'retro';
 		render(NotesHomeView);
 
 		expect(
@@ -87,17 +85,16 @@ describe('NotesHomeView', () => {
 		expect(screen.queryByRole('button', { name: /^Show / })).toBeNull();
 	});
 
-	it('carries the query into Trash at once', async () => {
+	it('looks in Trash with the same query, without leaving Notes', async () => {
 		notesStore.notes = [note('trashed', { body: 'retro', trashed: true, trashedAt: 1 })];
-		uiStore.setView('notes', null, 'retro');
+		uiStore.setView('notes');
+		uiStore.search = 'retro';
 		render(NotesHomeView);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Show 1 in Trash' }));
 
-		expect(navigation.goto).toHaveBeenCalledWith('/trash');
-		expect(uiStore.view).toBe('trash');
-		// Committed straight away, so Trash never shows its unfiltered list first.
-		expect(uiStore.searchInput).toBe('retro');
+		expect(uiStore.view).toBe('notes');
+		expect(uiStore.shownView).toBe('trash');
 		expect(uiStore.search).toBe('retro');
 	});
 });

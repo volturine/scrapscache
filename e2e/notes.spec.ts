@@ -850,9 +850,49 @@ test('a search that finds nothing in Notes looks in Archive with the same query'
 	await expect(page.getByText('No notes match “retro”', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: /^Show [0-9]+ in Archive$/ }).click();
 
-	await expect(page).toHaveURL(/\/archive$/);
-	await expect(page.getByPlaceholder('Search', { exact: true })).toHaveValue('retro');
 	await expect(noteCard(page, 'Retro board')).toBeVisible();
+	await expect(search).toHaveValue('retro');
+	await expect(page).toHaveURL(/\/$/);
+});
+
+test('Search in shows another place where you are, and keeps the search', async ({ page }) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Tram day', 'Lisbon');
+	await createNote(page, 'Old tram tickets', 'Lisbon');
+	await quickAction(noteCard(page, 'Old tram tickets'), 'Archive');
+	await expect(noteCard(page, 'Old tram tickets')).toBeHidden();
+
+	for (const [path, home] of [
+		['/', 'Tram day'],
+		['/trash', null],
+		['/kanban', null]
+	] as const) {
+		await page.goto(path);
+		const header = page.locator('header').first();
+		const bar = header.getByRole('search');
+		if (path === '/') await openTopbarSearch(page);
+		const field = bar.getByRole('searchbox', { name: 'Search notes' });
+		const resting = await bar.boundingBox();
+		await field.fill('tram');
+
+		await bar.getByRole('button', { name: 'Filters', exact: true }).click();
+		const panel = page.getByRole('menu', { name: 'Filters' });
+		await panel.getByRole('menuitemradio', { name: 'Archive' }).click();
+
+		// The panel, the text, the address and the field's place all stay.
+		await expect(noteCard(page, 'Old tram tickets')).toBeVisible();
+		await expect(panel).toBeVisible();
+		await expect(field).toHaveValue('tram');
+		expect(new URL(page.url()).pathname).toBe(path);
+		expect(await bar.boundingBox()).toEqual(resting);
+		await page.keyboard.press('Escape');
+		await expect(panel).toHaveCount(0);
+
+		// Leaving the search brings the view back.
+		await field.press('Escape');
+		await expect(noteCard(page, 'Old tram tickets')).toBeHidden();
+		if (home) await expect(noteCard(page, home)).toBeVisible();
+	}
 });
 
 test('a query typed on a wide window goes when the window narrows to a phone', async ({ page }) => {

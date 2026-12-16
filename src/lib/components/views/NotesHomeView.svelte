@@ -6,8 +6,7 @@
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { useEditorActions } from '#lib/editorContext.js';
-	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
-	import { activeFilterCount, noteCount } from '#lib/search.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { StickyNote } from '@lucide/svelte';
 	import { css } from 'styled-system/css';
@@ -15,32 +14,16 @@
 
 	const { openNote: openEditor, startNewNote } = useEditorActions();
 
-	const pinned = $derived(notesStore.pinnedNotes);
-	const others = $derived(notesStore.unpinnedNotes);
-	const search = $derived(uiStore.searchFor('notes'));
-	const searching = $derived(uiStore.searchingIn('notes'));
-	const filters = $derived(uiStore.searchFilters);
-	const filteredPinned = $derived(searching ? notesStore.search(search, pinned, filters) : pinned);
-	const filteredOthers = $derived(searching ? notesStore.search(search, others, filters) : others);
-	const found = $derived(filteredPinned.length + filteredOthers.length);
-	const noMatches = $derived(searching && found === 0);
-	const elsewhere = $derived(noMatches ? matchesElsewhere('notes', search, filters) : []);
-	const announcement = $derived(
-		!searching
-			? ''
-			: noMatches
-				? noMatchCopy('notes', search, elsewhere, activeFilterCount(filters)).announcement
-				: search.trim()
-					? `${noteCount(found)} match “${search.trim()}”.`
-					: `${noteCount(found)} shown.`
-	);
+	const search = viewSearch('notes', () => notesStore.activeNotes);
+	const pinned = $derived(search.notes.filter((note) => note.pinned));
+	const others = $derived(search.notes.filter((note) => !note.pinned));
 </script>
 
 <div class={viewPage}>
 	<h1 class={viewHeading}>Notes</h1>
-	{#if noMatches}
-		<SearchNoMatches here="notes" query={search} {elsewhere} />
-	{:else if found === 0}
+	{#if search.noMatches}
+		<SearchNoMatches here="notes" query={search.query} elsewhere={search.elsewhere} />
+	{:else if search.notes.length === 0}
 		<EmptyState
 			icon={StickyNote}
 			tagline="Private, offline-first notes with optional end-to-end encrypted sync."
@@ -49,21 +32,21 @@
 			onAction={startNewNote}
 		/>
 	{:else}
-		{#if filteredPinned.length > 0}
-			<SectionHeader label="Pinned" count={filteredPinned.length} />
+		{#if pinned.length > 0}
+			<SectionHeader label="Pinned" count={pinned.length} />
 			<NotesFeed
-				notes={filteredPinned}
+				notes={pinned}
 				onOpen={openEditor}
-				class={filteredOthers.length > 0 ? css({ mb: '3xl' }) : ''}
+				class={others.length > 0 ? css({ mb: '3xl' }) : ''}
 			/>
 		{/if}
 
-		{#if filteredOthers.length > 0}
-			{#if filteredPinned.length > 0}
-				<SectionHeader label="Others" count={filteredOthers.length} class={css({ mt: '2xl' })} />
+		{#if others.length > 0}
+			{#if pinned.length > 0}
+				<SectionHeader label="Others" count={others.length} class={css({ mt: '2xl' })} />
 			{/if}
-			<NotesFeed notes={filteredOthers} onOpen={openEditor} />
+			<NotesFeed notes={others} onOpen={openEditor} />
 		{/if}
 	{/if}
-	<SearchAnnouncer message={announcement} />
+	<SearchAnnouncer message={search.announcement} />
 </div>

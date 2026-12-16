@@ -3,8 +3,7 @@
 	import NotesFeed from '#lib/components/NotesFeed.svelte';
 	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
 	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
-	import { matchesElsewhere, noMatchCopy } from '#lib/searchElsewhere.js';
-	import { activeFilterCount, noteCount } from '#lib/search.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
 	import SectionHeader from '#lib/components/SectionHeader.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -18,21 +17,7 @@
 
 	const { openNote: openEditor } = useEditorActions();
 	const trashed = $derived(notesStore.trashedNotes);
-	const search = $derived(uiStore.searchFor('trash'));
-	const searching = $derived(uiStore.searchingIn('trash'));
-	const filters = $derived(uiStore.searchFilters);
-	const visible = $derived(searching ? notesStore.search(search, trashed, filters) : trashed);
-	const noMatches = $derived(trashed.length > 0 && visible.length === 0);
-	const elsewhere = $derived(noMatches ? matchesElsewhere('trash', search, filters) : []);
-	const announcement = $derived(
-		!searching
-			? ''
-			: noMatches
-				? noMatchCopy('trash', search, elsewhere, activeFilterCount(filters)).announcement
-				: search.trim()
-					? `${noteCount(visible.length)} match “${search.trim()}”.`
-					: `${noteCount(visible.length)} shown.`
-	);
+	const search = viewSearch('trash', () => trashed);
 
 	let confirmEmpty = $state(false);
 
@@ -48,11 +33,11 @@
 		<EmptyState
 			icon={Trash2}
 			description="Deleted notes stay here for {TRASH_PURGE_DAYS} days before they are deleted forever."
-			actionLabel="Back to notes"
+			actionLabel={uiStore.searchPlace ? undefined : 'Back to notes'}
 			href={resolve('')}
 		/>
-	{:else if visible.length === 0}
-		<SearchNoMatches here="trash" query={search} {elsewhere} />
+	{:else if search.notes.length === 0}
+		<SearchNoMatches here="trash" query={search.query} elsewhere={search.elsewhere} />
 	{:else}
 		<div class={notesShell(uiStore.layout)}>
 			<p class={trashViewStyles.banner}>
@@ -60,9 +45,9 @@
 				days.
 			</p>
 		</div>
-		<SectionHeader label="Trash" count={visible.length}>
+		<SectionHeader label="Trash" count={search.notes.length}>
 			<!-- Empty deletes every trashed note, including ones the search hides. -->
-			{#if !searching}
+			{#if !search.active}
 				{#if confirmEmpty}
 					<span class={text({ style: 'caption' })}>Delete all?</span>
 					<button
@@ -90,7 +75,7 @@
 				{/if}
 			{/if}
 		</SectionHeader>
-		<NotesFeed notes={visible} onOpen={openEditor} />
+		<NotesFeed notes={search.notes} onOpen={openEditor} />
 	{/if}
-	<SearchAnnouncer message={announcement} />
+	<SearchAnnouncer message={search.announcement} />
 </div>

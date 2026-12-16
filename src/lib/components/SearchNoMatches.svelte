@@ -26,9 +26,9 @@
 	const canCreate = $derived(query.trim() !== '' && (here === 'notes' || here === 'label'));
 
 	function create() {
-		const title = query.trim();
+		// First the note, which takes after the notes on show, then the search it came from.
+		startNewNote({ title: query.trim() });
 		uiStore.clearSearch();
-		startNewNote({ title });
 	}
 </script>
 

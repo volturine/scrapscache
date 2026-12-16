@@ -895,6 +895,72 @@ test('Search in shows another place where you are, and keeps the search', async 
 	}
 });
 
+test('a note started from another place’s notes takes no label or reminder from the view under them', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Tagged note');
+	await quickAction(noteCard(page, 'Tagged note'), 'Add label…');
+	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
+	await labels.getByPlaceholder('Search or create a label…').fill('Work');
+	await labels.getByRole('button', { name: 'Create label' }).click();
+	await labels.getByRole('button', { name: 'Done' }).click();
+
+	const places = {
+		label: page.getByRole('region', { name: 'Labels' }).getByRole('button', { name: 'Work' }),
+		reminders: page
+			.getByRole('navigation', { name: 'Main navigation' })
+			.getByRole('button', { name: 'Reminders' }),
+		kanban: page
+			.getByRole('navigation', { name: 'Main navigation' })
+			.getByRole('button', { name: 'Kanban' })
+	};
+	const bar = page.locator('header').first().getByRole('search');
+	for (const [view, link] of Object.entries(places)) {
+		await link.first().click();
+		if (view !== 'kanban') await openTopbarSearch(page);
+		await bar.getByRole('searchbox').fill(`from ${view}`);
+		await bar.getByRole('button', { name: 'Filters', exact: true }).click();
+		await page.getByRole('menuitemradio', { name: 'Notes', exact: true }).click();
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: `Create a note titled “from ${view}”` }).click();
+		await expect(page.getByPlaceholder('Title', { exact: true })).toHaveValue(`from ${view}`);
+		await page.keyboard.press('Escape');
+		await expect(page.getByPlaceholder('Title', { exact: true })).toHaveCount(0);
+	}
+
+	await page
+		.getByRole('navigation', { name: 'Main navigation' })
+		.getByRole('button', { name: 'Notes' })
+		.click();
+	for (const view of Object.keys(places)) {
+		const card = noteCard(page, `from ${view}`);
+		await expect(card).toBeVisible();
+		await expect(card).not.toContainText('Work');
+	}
+	// None of them has a reminder.
+	await places.reminders.click();
+	await expect(page.getByText('Create a note, then add a reminder')).toBeVisible();
+});
+
+test('a search that finds nothing on the board says so in its place, and finds it elsewhere', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Tram day');
+	await createNote(page, 'Old tickets');
+	await quickAction(noteCard(page, 'Old tickets'), 'Archive');
+	await page.goto('/kanban');
+	const search = page.locator('header').first().getByRole('searchbox');
+	await search.fill('tickets');
+	await expect(page.getByText('No notes match “tickets”', { exact: true })).toBeVisible();
+	await expect(page.locator('.kanban-columns')).toBeHidden();
+	await page.getByRole('button', { name: 'Show 1 in Archive' }).click();
+	await expect(noteCard(page, 'Old tickets')).toBeVisible();
+	await search.press('Escape');
+	await expect(page.locator('.kanban-columns')).toBeVisible();
+});
+
 test('a query typed on a wide window goes when the window narrows to a phone', async ({ page }) => {
 	await page.setViewportSize({ width: 1024, height: 700 });
 	await openEmptyApp(page);

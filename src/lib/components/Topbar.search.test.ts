@@ -9,8 +9,9 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 const closeNote = vi.fn(async () => {
 	await composerStore.finish();
 });
+const startNewNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
-	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote })
+	useEditorActions: () => ({ startNewNote, openNote: vi.fn(), closeNote })
 }));
 
 import Topbar from './Topbar.svelte';
@@ -247,7 +248,7 @@ describe('Topbar search', () => {
 		expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
 	});
 
-	it('keeps search mode after blur when a filter is active with no text, and clears filters on Close search and Ctrl+/', async () => {
+	it('keeps search mode after blur when a filter is active with no text, clears filters on Close search, and starts a note on Ctrl+/', async () => {
 		const outside = document.createElement('button');
 		outside.textContent = 'Outside';
 		document.body.append(outside);
@@ -270,12 +271,12 @@ describe('Topbar search', () => {
 			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search notes' }));
 
-			// Ctrl+/ clears filters too even when no text was typed.
+			// Ctrl+/ asks for a new note with the search still on: the note takes after the notes on show.
 			uiStore.setSearchFilter('color', 'blue');
 			await waitFor(() => expect(screen.getByRole('search')).toBeTruthy());
 			await fireEvent.keyDown(window, { key: '/', ctrlKey: true });
-			await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
-			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+			expect(startNewNote).toHaveBeenCalledTimes(1);
+			expect(uiStore.searchFilters.color).toBe('blue');
 		} finally {
 			outside.remove();
 		}

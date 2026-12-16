@@ -386,43 +386,51 @@
 		if (composerStore.writing) void composerStore.finish();
 	});
 
-	function openComposer(seed?: {
-		title?: string;
-		body?: string;
-		images?: NoteImage[];
-		files?: File[];
-	}): boolean {
+	type NoteSeed = { title?: string; body?: string; images?: NoteImage[] };
+
+	/**
+	 * Whether a note started now belongs to no view: another place's notes are on show, so
+	 * the label or the day of the view under them is not the note's.
+	 */
+	const startsPlain = () => uiStore.searchPlace !== null;
+	/** On while the composer opens for such a note; it reads its label and day as it opens. */
+	let composerPlain = $state(false);
+
+	function openComposer(seed?: NoteSeed & { files?: File[] }, plain = startsPlain()): boolean {
+		if (!composer || composer.overlay) return composerStore.open(seed);
 		// On a view whose top bar swaps the composer for search mode, mount the
 		// composer synchronously before asking it to open.
-		if (composer && !composer.overlay) {
-			if (uiStore.searchActive) uiStore.clearSearch();
-			flushSync();
-		}
-		return composerStore.open(seed);
+		if (uiStore.searchActive) uiStore.clearSearch();
+		composerPlain = plain;
+		flushSync();
+		const opened = composerStore.open(seed);
+		composerPlain = false;
+		return opened;
 	}
 
-	function startNewNote(seed?: { title?: string; body?: string; images?: NoteImage[] }) {
+	function startNewNote(seed?: NoteSeed, plain = startsPlain()) {
 		if (editingId !== null) {
 			void closeEditingNote().then(() => {
-				if (openComposer(seed)) return;
-				startNoteInEditor(seed);
+				if (openComposer(seed, plain)) return;
+				startNoteInEditor(seed, plain);
 			});
 			return;
 		}
 		// A view with the composer writes the note there; the others open the editor.
-		if (openComposer(seed)) return;
-		startNoteInEditor(seed);
+		if (openComposer(seed, plain)) return;
+		startNoteInEditor(seed, plain);
 	}
 
-	function startNoteInEditor(seed?: { title?: string; body?: string; images?: NoteImage[] }) {
+	function startNoteInEditor(seed?: NoteSeed, plain = startsPlain()) {
 		const labels =
+			!plain &&
 			uiStore.view === 'label' &&
 			uiStore.activeLabelId &&
 			notesStore.labels.some((label) => label.id === uiStore.activeLabelId)
 				? [uiStore.activeLabelId]
 				: [];
 		const seededReminder =
-			uiStore.view === 'reminders'
+			!plain && uiStore.view === 'reminders'
 				? reminderTimeForDay(uiStore.reminderFilter?.from ?? dayKey(Date.now()))
 				: null;
 		const n = notesStore.createNote({
@@ -464,6 +472,8 @@
 			case 'notes':
 				return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 			case 'label': {
+				if (composerPlain)
+					return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 				const id = uiStore.activeLabelId;
 				const label = id ? notesStore.labels.find((entry) => entry.id === id) : undefined;
 				if (!label) {
@@ -479,6 +489,8 @@
 				};
 			}
 			case 'reminders': {
+				if (composerPlain)
+					return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 				const today = dayKey(appClock.now);
 				const day = uiStore.reminderFilter?.from ?? today;
 				const { start } = dayKeySpan(day);

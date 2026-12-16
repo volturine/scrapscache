@@ -366,7 +366,6 @@
 			e.preventDefault();
 			if (searchMode) {
 				searchOpen = false;
-				if (uiStore.searchActive) uiStore.clearSearch();
 				flushSync();
 			}
 			startNewNote();

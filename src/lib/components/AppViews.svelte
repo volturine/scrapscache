@@ -9,10 +9,11 @@
 	import TrashView from '#lib/components/views/TrashView.svelte';
 	import RemindersView from '#lib/components/views/RemindersView.svelte';
 	import KanbanView from '#lib/components/views/KanbanView.svelte';
+	import SearchResults from '#lib/components/SearchResults.svelte';
 	import LabelsScreen from '#lib/components/LabelsScreen.svelte';
 
-	/** The phone's Labels screen covers the view under it, which stays mounted. */
-	const shown = (view: View) => !uiStore.labelsOpen && uiStore.shownView === view;
+	/** The phone's Labels screen and a search's results cover the view, which stays mounted. */
+	const shown = (view: View) => !uiStore.labelsOpen && !uiStore.searching && uiStore.view === view;
 
 	function applyPath(pathname: string) {
 		const target = viewForPath(pathname);
@@ -32,6 +33,9 @@
 {#if uiStore.labelsOpen}
 	<LabelsScreen />
 {/if}
+<div hidden={uiStore.labelsOpen}>
+	<SearchResults />
+</div>
 {#if uiStore.opened.notes}
 	<div hidden={!shown('notes')}>
 		<NotesHomeView />

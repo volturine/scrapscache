@@ -5,8 +5,7 @@ import { EDITED_NAMES, NO_FILTERS, SEARCH_EDITED, SEARCH_TYPES, TYPE_NAMES } fro
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import SearchFilters from './SearchFilters.svelte';
-import NotesHomeView from './views/NotesHomeView.svelte';
-import KanbanCardBody from './KanbanCardBody.svelte';
+import SearchResults from './SearchResults.svelte';
 
 const startNewNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
@@ -60,7 +59,9 @@ async function pressItem(item: HTMLElement) {
 }
 
 function cardTitles(): string[] {
-	return screen.getAllByRole('article').map((card) => card.querySelector('h3')?.textContent ?? '');
+	return screen
+		.queryAllByRole('article')
+		.map((card) => card.querySelector('h3')?.textContent ?? '');
 }
 
 // The views show their empty copy only once the notes have been read.
@@ -80,7 +81,7 @@ describe('the filter buttons in the search field', () => {
 			note('Madrid', { labels: ['travel'] })
 		];
 		render(SearchFilters);
-		render(NotesHomeView);
+		render(SearchResults);
 
 		const triggers = within(document.querySelector('[data-search-filters]') as HTMLElement)
 			.getAllByRole('button')
@@ -94,7 +95,7 @@ describe('the filter buttons in the search field', () => {
 		expect(labelBtn.hasAttribute('data-set')).toBe(true);
 		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid']);
 
-		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder, Search in (no Include archived).
+		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder.
 		const panel = await openFiltersPanel();
 		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
 		const colorGroup = within(panel).getByRole('group', { name: 'Colour' });
@@ -147,7 +148,7 @@ describe('the filter buttons in the search field', () => {
 		await pressItem(clearItem);
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
-		expect(cardTitles().sort()).toEqual(['Lisbon', 'Madrid', 'Porto']);
+		expect(cardTitles()).toEqual([]);
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 		expect(screen.getByRole('button', { name: 'Label' }).hasAttribute('data-set')).toBe(false);
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
@@ -157,7 +158,7 @@ describe('the filter buttons in the search field', () => {
 		notesStore.labels = [{ id: 'travel', name: 'Travel', createdAt: 1, updatedAt: 1 }];
 		notesStore.notes = [note('Lisbon', { labels: ['travel'] }), note('Porto')];
 		render(SearchFilters);
-		render(NotesHomeView);
+		render(SearchResults);
 
 		await pickRootRadio('Label', 'Travel');
 		expect(cardTitles()).toEqual(['Lisbon']);
@@ -178,7 +179,7 @@ describe('the filter buttons in the search field', () => {
 		);
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
-		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
+		expect(cardTitles()).toEqual([]);
 
 		await fireEvent.keyDown(panel, { key: 'ArrowDown' });
 		const firstSwatch = within(panel).getByRole('menuitemcheckbox', {
@@ -190,9 +191,9 @@ describe('the filter buttons in the search field', () => {
 	});
 
 	it('says so when filters leave nothing with text or without text, and offers to clear them', async () => {
-		notesStore.notes = [note('Lisbon', { color: 'red' })];
+		notesStore.notes = [note('Lisbon', { color: 'red', body: 'tram 28' })];
 		render(SearchFilters);
-		render(NotesHomeView);
+		render(SearchResults);
 
 		// Filter with no typed text: "No notes match these filters" and no Create button.
 		const panel = await openFiltersPanel();
@@ -200,7 +201,7 @@ describe('the filter buttons in the search field', () => {
 		expect(screen.getByText('No notes match these filters')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-		expect(cardTitles()).toEqual(['Lisbon']);
+		expect(cardTitles()).toEqual([]);
 
 		// Filter combined with typed text: includes the query and offers Clear filters and Create.
 		uiStore.setView('notes');
@@ -212,15 +213,14 @@ describe('the filter buttons in the search field', () => {
 		expect(cardTitles()).toEqual(['Lisbon']);
 	});
 
-	it('keeps the panel open when choosing the current place in Search in and when toggling or clearing Has a reminder', async () => {
+	it('keeps the panel open when toggling or clearing Has a reminder', async () => {
 		notesStore.notes = [
 			note('Lisbon', { reminder: Date.now() + 86_400_000 }),
 			note('Porto'),
 			note('Old trip', { archived: true, reminder: Date.now() + 86_400_000 })
 		];
 		render(SearchFilters);
-		render(NotesHomeView);
-		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
+		render(SearchResults);
 
 		const panel = await openFiltersPanel();
 		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
@@ -234,20 +234,13 @@ describe('the filter buttons in the search field', () => {
 		expect(hasReminder.getAttribute('data-state')).toBe('checked');
 		const filtersBtn = screen.getByRole('button', { name: 'Filters: 1 on' });
 		expect(filtersBtn.hasAttribute('data-set')).toBe(true);
-		expect(cardTitles()).toEqual(['Lisbon']);
+		expect(cardTitles()).toEqual(['Lisbon', 'Old trip']);
 
-		// Choosing the current place ("Notes") leaves the panel open and keeps filters on.
-		const notesRadio = within(panel).getByRole('menuitemradio', { name: 'Notes' });
-		expect(notesRadio.getAttribute('aria-checked')).toBe('true');
-		await pressItem(notesRadio);
-		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
-		expect(uiStore.searchFilters.reminder).toBe(true);
-
-		// Turning Has a reminder back off restores all Notes and keeps the panel open.
+		// Turning Has a reminder back off ends the search and keeps the panel open.
 		await pressItem(hasReminder);
 		expect(hasReminder.getAttribute('aria-checked')).toBe('false');
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
-		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
+		expect(cardTitles()).toEqual([]);
 
 		// Has a reminder alone offers Clear, and Clear turns it off: the button reads plain again.
 		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
@@ -259,53 +252,8 @@ describe('the filter buttons in the search field', () => {
 		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
 		expect(screen.getByRole('button', { name: 'Filters' }).hasAttribute('data-set')).toBe(false);
 		expect(within(panel).queryByRole('menuitem', { name: 'Clear filters' })).toBeNull();
-		expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto']);
+		expect(cardTitles()).toEqual([]);
 	});
-
-	it('searches another place from here: the view, query, filters and open panel all stay', async () => {
-		notesStore.notes = [note('Lisbon', { color: 'blue' })];
-		uiStore.setView('notes');
-		uiStore.search = 'tram';
-		render(SearchFilters);
-
-		const panel = await openFiltersPanel();
-		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
-		const trash = within(panel).getByRole('menuitemradio', { name: 'Trash' });
-		await pressItem(trash);
-
-		expect(screen.getByRole('menu', { name: 'Filters' })).toBe(panel);
-		expect(trash.getAttribute('aria-checked')).toBe('true');
-		expect(uiStore.view).toBe('notes');
-		expect(uiStore.shownView).toBe('trash');
-		expect(uiStore.search).toBe('tram');
-		expect(uiStore.searchFilters.color).toBe('blue');
-
-		await pressItem(within(panel).getByRole('menuitemradio', { name: 'Notes' }));
-		expect(uiStore.searchPlace).toBeNull();
-	});
-
-	it.each(['label', 'kanban', 'reminders'] as const)(
-		'searches %s as Here, next to the three places',
-		async (view) => {
-			uiStore.setView(view);
-			render(SearchFilters);
-			const panel = await openFiltersPanel();
-			const places = within(within(panel).getByRole('group', { name: 'Search in' }));
-			expect(places.getAllByRole('menuitemradio').map((item) => item.textContent?.trim())).toEqual([
-				'Here',
-				'Notes',
-				'Archive',
-				'Trash'
-			]);
-			const here = places.getByRole('menuitemradio', { name: 'Here' });
-			expect(here.getAttribute('aria-checked')).toBe('true');
-
-			await pressItem(places.getByRole('menuitemradio', { name: 'Notes' }));
-			expect(uiStore.shownView).toBe('notes');
-			await pressItem(here);
-			expect(uiStore.shownView).toBe(view);
-		}
-	);
 
 	it('keeps filters when text is cleared, and drops everything on clearSearch', async () => {
 		notesStore.notes = [
@@ -316,7 +264,7 @@ describe('the filter buttons in the search field', () => {
 		uiStore.setView('notes');
 		uiStore.search = 'tram';
 		render(SearchFilters);
-		render(NotesHomeView);
+		render(SearchResults);
 
 		const panel = await openFiltersPanel();
 		await pressItem(within(panel).getByRole('menuitemcheckbox', { name: 'Blue' }));
@@ -329,7 +277,7 @@ describe('the filter buttons in the search field', () => {
 
 		// clearSearch resets both text and filters.
 		uiStore.clearSearch();
-		await waitFor(() => expect(cardTitles().sort()).toEqual(['Lisbon', 'Porto', 'Red']));
+		await waitFor(() => expect(cardTitles()).toEqual([]));
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 	});
 
@@ -348,7 +296,7 @@ describe('the filter buttons in the search field', () => {
 		];
 		const onOpenChange = vi.fn();
 		render(SearchFilters, { props: { onOpenChange } });
-		render(NotesHomeView);
+		render(SearchResults);
 
 		const panel = await openFiltersPanel();
 		expect(onOpenChange).toHaveBeenCalledTimes(1);
@@ -428,10 +376,7 @@ describe('the filter buttons in the search field', () => {
 			...SEARCH_EDITED.map((edited) =>
 				within(panel).getByRole('menuitemcheckbox', { name: EDITED_NAMES[edited] })
 			),
-			reminderItem,
-			within(panel).getByRole('menuitemradio', { name: 'Notes' }),
-			within(panel).getByRole('menuitemradio', { name: 'Archive' }),
-			within(panel).getByRole('menuitemradio', { name: 'Trash' })
+			reminderItem
 		];
 
 		for (let i = 0; i < expectedItems.length; i++) {
@@ -447,10 +392,8 @@ describe('the filter buttons in the search field', () => {
 			}
 		}
 
-		// Keyboard order ends at Trash (the last control in Search in).
-		expect(
-			within(panel).getByRole('menuitemradio', { name: 'Trash' }).hasAttribute('data-highlighted')
-		).toBe(true);
+		// Keyboard order ends at the reminder switch, the last control in the panel.
+		expect(reminderItem.hasAttribute('data-highlighted')).toBe(true);
 	});
 });
 
@@ -459,7 +402,7 @@ describe('a search that found nothing', () => {
 		notesStore.notes = [note('Quiet', { body: 'nothing' })];
 		uiStore.setView('notes');
 		uiStore.search = 'retro';
-		render(NotesHomeView);
+		render(SearchResults);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Create a note titled “retro”' }));
 
@@ -476,7 +419,7 @@ describe('why a card matched', () => {
 		];
 		uiStore.setView('notes');
 		uiStore.search = 'tram';
-		render(NotesHomeView);
+		render(SearchResults);
 
 		const card = screen.getByRole('article');
 		const marks = [...card.querySelectorAll('mark')].map((mark) => mark.textContent);
@@ -491,7 +434,7 @@ describe('why a card matched', () => {
 		];
 		uiStore.setView('notes');
 		uiStore.search = 'o"Tr';
-		render(NotesHomeView);
+		render(SearchResults);
 		const code = screen
 			.getAllByRole('article')
 			.find((card) => card.querySelector('h3')?.textContent === 'Code')!;
@@ -510,27 +453,5 @@ describe('why a card matched', () => {
 				'**Tram**'
 			);
 		});
-	});
-
-	it('is marked in a Kanban card found by its label alone', async () => {
-		notesStore.labels = [{ id: 'tram', name: 'Trams', createdAt: 1, updatedAt: 1 }];
-		notesStore.notes = [note('Lisbon', { body: 'a day out', labels: ['tram'] })];
-		uiStore.setView('kanban');
-		uiStore.search = 'tram';
-		const { container } = render(KanbanCardBody, { props: { note: notesStore.notes[0] } });
-		expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual([
-			'Tram'
-		]);
-	});
-
-	it('is not marked once the search is cleared', async () => {
-		notesStore.notes = [note('Tram day')];
-		uiStore.setView('notes');
-		uiStore.search = 'tram';
-		render(NotesHomeView);
-		expect(screen.getByRole('article').querySelector('mark')).not.toBeNull();
-
-		uiStore.clearSearch();
-		await waitFor(() => expect(screen.getByRole('article').querySelector('mark')).toBeNull());
 	});
 });

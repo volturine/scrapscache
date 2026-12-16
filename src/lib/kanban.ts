@@ -285,23 +285,12 @@ export function columnNotes(board: KanbanBoard, column: KanbanColumn, notes: Not
 }
 
 /**
- * Place `noteId` at `visibleIndex` of a column's card list.
- *
- * Search hides cards, so the visible list is what the user aims at while the
- * stored order must keep the hidden ones: anchor on the visible card the drop
- * lands above and splice there, or append when it lands past the last one.
+ * Place `noteId` at `index` of a column's card list, counted without the card itself,
+ * or last when the index lies past the end.
  */
-export function insertIntoOrder(
-	orderedIds: string[],
-	visibleIds: string[],
-	noteId: string,
-	visibleIndex: number
-): string[] {
+export function insertIntoOrder(orderedIds: string[], noteId: string, index: number): string[] {
 	const rest = orderedIds.filter((id) => id !== noteId);
-	const anchor = visibleIds.filter((id) => id !== noteId)[visibleIndex];
-	const at = anchor === undefined ? rest.length : rest.indexOf(anchor);
-	const position = at < 0 ? rest.length : at;
-	return [...rest.slice(0, position), noteId, ...rest.slice(position)];
+	return [...rest.slice(0, index), noteId, ...rest.slice(index)];
 }
 
 /**

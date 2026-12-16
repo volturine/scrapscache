@@ -389,10 +389,10 @@
 	type NoteSeed = { title?: string; body?: string; images?: NoteImage[] };
 
 	/**
-	 * Whether a note started now belongs to no view: another place's notes are on show, so
-	 * the label or the day of the view under them is not the note's.
+	 * Whether a note started now belongs to no view: a search shows notes from everywhere,
+	 * so the label or the day of the view under them is not the note's.
 	 */
-	const startsPlain = () => uiStore.searchPlace !== null;
+	const startsPlain = () => uiStore.searching;
 	/** On while the composer opens for such a note; it reads its label and day as it opens. */
 	let composerPlain = $state(false);
 
@@ -572,14 +572,14 @@
 	const scrollTops = new Map<string, number>();
 
 	/**
-	 * The phone's Labels screen takes the feed's place without changing the view, so
-	 * it has a key of its own: the scroll reset it causes must not overwrite the
-	 * offset of the view it covers.
+	 * The phone's Labels screen and a search's results take the feed's place without
+	 * changing the view, so each has a key of its own: the scroll reset it causes must
+	 * not overwrite the offset of the view it covers.
 	 */
 	function viewKey(): string {
 		if (uiStore.labelsOpen) return 'labels-screen';
-		const { shownView: view, searchPlace } = uiStore;
-		const labelId = searchPlace ? null : uiStore.activeLabelId;
+		if (uiStore.searching) return 'search';
+		const { view, activeLabelId: labelId } = uiStore;
 		return labelId ? `${view}:${labelId}` : view;
 	}
 
@@ -602,6 +602,12 @@
 	// Opening or leaving the Labels screen swaps what the feed shows, like a view change.
 	$effect(() => {
 		void uiStore.labelsOpen;
+		untrack(restoreFeedScroll);
+	});
+
+	// So does a search, and each one starts at the top of its results.
+	$effect(() => {
+		if (uiStore.searching) scrollTops.delete('search');
 		untrack(restoreFeedScroll);
 	});
 

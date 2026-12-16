@@ -2,7 +2,6 @@
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
 import { activeFilterCount, NO_FILTERS, type SearchFilters } from '#lib/search.js';
-import type { SearchPlace } from '#lib/searchElsewhere.js';
 import {
 	defaultReminderLanguages,
 	isReminderLanguage,
@@ -182,8 +181,6 @@ export class UIStore {
 	search = $state('');
 	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
-	/** Where "Search in" sent the search; null searches the view itself. */
-	#searchPlace = $state<SearchPlace | null>(null);
 	settingsOpen = $state(false);
 	/** The command palette: Mod+K or the phone's Search tab. */
 	paletteOpen = $state(false);
@@ -338,29 +335,6 @@ export class UIStore {
 	clearSearch() {
 		this.setSearchInput('');
 		this.searchFilters = NO_FILTERS;
-		this.setSearchPlace(null);
-	}
-
-	get searchPlace(): SearchPlace | null {
-		return this.#searchPlace;
-	}
-
-	/**
-	 * Search another place from here: its notes show in this view's place, and the view,
-	 * its address and the search stay, so ending the search brings the view back.
-	 */
-	setSearchPlace(place: SearchPlace | null) {
-		const next = place === this.view ? null : place;
-		if (next === this.#searchPlace) return;
-		this.#searchPlace = next;
-		if (next) this.#open(next);
-		selectionStore.clear();
-		this.viewChangeHandler?.();
-	}
-
-	/** The view whose notes are on show: the place searched, or the view itself. */
-	get shownView(): View {
-		return this.#searchPlace ?? this.view;
 	}
 
 	setSearchFilter<K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) {
@@ -376,14 +350,14 @@ export class UIStore {
 		return activeFilterCount(this.searchFilters) > 0;
 	}
 
-	/** Whether the search holds anything: text, a filter, or another place to look in. */
+	/** Whether the search field holds anything: text or a filter. */
 	get searchActive(): boolean {
-		return this.searchInput !== '' || this.searchFiltering || this.#searchPlace !== null;
+		return this.searchInput !== '' || this.searchFiltering;
 	}
 
-	/** Whether `view` is currently narrowed by a committed query or active search filters. */
-	searchingIn(view: View): boolean {
-		return this.shownView === view && (this.search.trim() !== '' || this.searchFiltering);
+	/** Whether a search is on: its results stand in the view's place until it is cleared. */
+	get searching(): boolean {
+		return this.search.trim() !== '' || this.searchFiltering;
 	}
 
 	constructor() {

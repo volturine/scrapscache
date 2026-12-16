@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import NotesFeed from '#lib/components/NotesFeed.svelte';
-	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
-	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
-	import { viewSearch } from '#lib/viewSearch.svelte.js';
 	import SectionHeader from '#lib/components/SectionHeader.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -17,7 +14,6 @@
 
 	const { openNote: openEditor } = useEditorActions();
 	const trashed = $derived(notesStore.trashedNotes);
-	const search = viewSearch('trash', () => trashed);
 
 	let confirmEmpty = $state(false);
 
@@ -33,11 +29,9 @@
 		<EmptyState
 			icon={Trash2}
 			description="Deleted notes stay here for {TRASH_PURGE_DAYS} days before they are deleted forever."
-			actionLabel={uiStore.searchPlace ? undefined : 'Back to notes'}
+			actionLabel="Back to notes"
 			href={resolve('')}
 		/>
-	{:else if search.notes.length === 0}
-		<SearchNoMatches here="trash" query={search.query} elsewhere={search.elsewhere} />
 	{:else}
 		<div class={notesShell(uiStore.layout)}>
 			<p class={trashViewStyles.banner}>
@@ -45,37 +39,33 @@
 				days.
 			</p>
 		</div>
-		<SectionHeader label="Trash" count={search.notes.length}>
-			<!-- Empty deletes every trashed note, including ones the search hides. -->
-			{#if !search.active}
-				{#if confirmEmpty}
-					<span class={text({ style: 'caption' })}>Delete all?</span>
-					<button
-						type="button"
-						onclick={emptyTrash}
-						class={button({ variant: 'danger', size: 'xs' })}
-					>
-						Yes
-					</button>
-					<button
-						type="button"
-						onclick={() => (confirmEmpty = false)}
-						class={button({ variant: 'quiet', size: 'xs' })}
-					>
-						No
-					</button>
-				{:else}
-					<button
-						type="button"
-						onclick={() => (confirmEmpty = true)}
-						class={button({ variant: 'quiet', size: 'xs' })}
-					>
-						<Trash2 class={iconSizeSm} aria-hidden="true" />Empty trash
-					</button>
-				{/if}
+		<SectionHeader label="Trash" count={trashed.length}>
+			{#if confirmEmpty}
+				<span class={text({ style: 'caption' })}>Delete all?</span>
+				<button
+					type="button"
+					onclick={emptyTrash}
+					class={button({ variant: 'danger', size: 'xs' })}
+				>
+					Yes
+				</button>
+				<button
+					type="button"
+					onclick={() => (confirmEmpty = false)}
+					class={button({ variant: 'quiet', size: 'xs' })}
+				>
+					No
+				</button>
+			{:else}
+				<button
+					type="button"
+					onclick={() => (confirmEmpty = true)}
+					class={button({ variant: 'quiet', size: 'xs' })}
+				>
+					<Trash2 class={iconSizeSm} aria-hidden="true" />Empty trash
+				</button>
 			{/if}
 		</SectionHeader>
-		<NotesFeed notes={search.notes} onOpen={openEditor} />
+		<NotesFeed notes={trashed} onOpen={openEditor} />
 	{/if}
-	<SearchAnnouncer message={search.announcement} />
 </div>

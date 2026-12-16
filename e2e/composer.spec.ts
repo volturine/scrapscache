@@ -760,37 +760,25 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(searchBtn).toBeFocused();
 
-		// Edge case 3: No Include archived item in Notes; Search in -> Archive shows the
-		// archive in place: the address, the filter and the open panel stay.
+		// Edge case 3: a filter finds archived notes too, with nothing to choose where to look.
 		await openTopbarSearch(page);
 		await filtersBtn.click();
-		await expect(
-			panel.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true })
-		).toHaveCount(0);
+		await expect(panel.getByRole('group', { name: 'Search in' })).toHaveCount(0);
 		await greenSwatch.click();
-
-		await panel.getByRole('menuitemradio', { name: 'Archive', exact: true }).click();
 		await expect(noteCard(page, 'Archived green')).toBeVisible();
-		await expect(page).toHaveURL(/\/$/);
 		await expect(panel).toBeVisible();
 		await expect(
 			searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true })
 		).toBeVisible();
-		const clearSearch = searchBox.getByRole('button', { name: 'Clear search', exact: true });
-		await expect(clearSearch).toBeVisible();
-
-		const archiveRadio = panel.getByRole('menuitemradio', { name: 'Archive', exact: true });
-		await expect(archiveRadio).toHaveAttribute('aria-checked', 'true');
-		await expect(archiveRadio).toHaveAttribute('data-state', 'checked');
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 
-		// Clear search drops the filter and stays in the archive; the next one returns to Notes.
-		await clearSearch.click();
-		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
-		await expect(noteCard(page, 'Archived green')).toBeVisible();
+		// Clear search drops the filter, and the notes come back.
+		const clearSearch = searchBox.getByRole('button', { name: 'Clear search', exact: true });
 		await clearSearch.click();
 		await expect(clearSearch).toHaveCount(0);
+		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+		await expect(noteCard(page, 'Archived green')).toBeHidden();
 		await expect(noteCard(page, 'Plain note')).toBeVisible();
 		await page.getByRole('button', { name: 'Archive', exact: true }).click();
 		await expect(page).toHaveURL(/\/archive$/);
@@ -817,21 +805,12 @@ test.describe('composer in the top bar', () => {
 		await expect(archiveField).toBeFocused();
 		expect(await archiveMark.boundingBox()).toEqual(markBoxBefore);
 
-		// Edge case 5: a label's view is searched as "Here", beside the other places.
+		// A label's view leaves for Notes from the sidebar.
 		await page
 			.getByRole('region', { name: 'Labels' })
 			.getByRole('button', { name: 'Tea', exact: true })
 			.click();
 		await expect(page).toHaveURL(/\/label\//);
-		await openTopbarSearch(page);
-		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
-		await expect(panel.getByRole('group', { name: 'Colour' })).toBeVisible();
-		await expect(panel.getByRole('menuitemradio', { name: 'Here', exact: true })).toHaveAttribute(
-			'aria-checked',
-			'true'
-		);
-		await page.keyboard.press('Escape');
-		await page.keyboard.press('Escape');
 
 		// Edge case 8: 768px (iPad mini portrait, sidebar open) — no overflow, nothing wraps, panel inside window.
 		await page.getByRole('button', { name: 'Notes', exact: true }).click();
@@ -870,8 +849,8 @@ test.describe('composer in the top bar', () => {
 		await page.keyboard.press('Escape');
 
 		// Short window (1085x500): panel stays inside the window and last row is reachable.
-		// The last row is Search in; pressing the place already chosen keeps the panel open.
-		const lastRow = panel.getByRole('menuitemradio', { name: 'Notes', exact: true });
+		// Pressing the last row, a switch, keeps the panel open.
+		const lastRow = panel.getByRole('menuitemcheckbox', { name: 'Has a reminder', exact: true });
 		await page.setViewportSize({ width: 1085, height: 500 });
 		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
 		await waitForPopover();
@@ -883,15 +862,17 @@ test.describe('composer in the top bar', () => {
 		await lastRow.scrollIntoViewIfNeeded();
 		await lastRow.click();
 		await expect(lastRow).toHaveAttribute('aria-checked', 'true');
+		await lastRow.click();
+		await expect(lastRow).toHaveAttribute('aria-checked', 'false');
 		await expect(panel).toBeVisible();
 		await page.keyboard.press('Escape');
 
-		// Very short window (1085x260): panel caps to available height, scrolls inside itself, and reaches the last row.
-		await page.setViewportSize({ width: 1085, height: 260 });
+		// Very short window (1085x220): panel caps to available height, scrolls inside itself, and reaches the last row.
+		await page.setViewportSize({ width: 1085, height: 220 });
 		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
 		await waitForPopover();
-		const panelBox260 = (await panel.boundingBox())!;
-		expect(panelBox260.y + panelBox260.height).toBeLessThanOrEqual(260);
+		const panelBox220 = (await panel.boundingBox())!;
+		expect(panelBox220.y + panelBox220.height).toBeLessThanOrEqual(220);
 		const scrollStats = await panel.evaluate((el) => ({
 			scrollHeight: el.scrollHeight,
 			clientHeight: el.clientHeight,
@@ -902,6 +883,8 @@ test.describe('composer in the top bar', () => {
 		await lastRow.scrollIntoViewIfNeeded();
 		await lastRow.click();
 		await expect(lastRow).toHaveAttribute('aria-checked', 'true');
+		await lastRow.click();
+		await expect(lastRow).toHaveAttribute('aria-checked', 'false');
 		await expect(panel).toBeVisible();
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');

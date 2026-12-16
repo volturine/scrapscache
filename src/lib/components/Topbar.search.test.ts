@@ -231,23 +231,6 @@ describe('Topbar search', () => {
 		}
 	);
 
-	it('names another place searched, keeps it when the text is cleared, and lets it go on the next clear', async () => {
-		uiStore.setView('kanban');
-		render(Topbar);
-		const field = screen.getByRole('searchbox', { name: 'Search notes' }) as HTMLInputElement;
-		uiStore.setSearchPlace('archive');
-		await waitFor(() => expect(field.placeholder).toBe('Search Archive'));
-
-		await fireEvent.input(field, { target: { value: 'tram' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
-		expect(field.value).toBe('');
-		expect(uiStore.searchPlace).toBe('archive');
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
-		expect(uiStore.shownView).toBe('kanban');
-		expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
-	});
-
 	it('keeps search mode after blur when a filter is active with no text, clears filters on Close search, and starts a note on Ctrl+/', async () => {
 		const outside = document.createElement('button');
 		outside.textContent = 'Outside';
@@ -331,10 +314,7 @@ describe('Topbar search', () => {
 		const reminderRow = within(filtersPanel).getByRole('menuitemcheckbox', {
 			name: 'Has a reminder'
 		});
-		const archivePlace = within(filtersPanel).getByRole('menuitemradio', {
-			name: 'Archive'
-		});
-		for (const target of [filtersPanel, greenSwatch, checklistSeg, reminderRow, archivePlace]) {
+		for (const target of [filtersPanel, greenSwatch, checklistSeg, reminderRow]) {
 			const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
 			target.dispatchEvent(down);
 			expect(down.defaultPrevented).toBe(true);

@@ -1,8 +1,9 @@
 <script lang="ts">
 	// The top bar while cards are picked: how many, and one action for all of them.
-	// It offers the actions every picked note has in its own menu: active notes can be
-	// pinned, reminded, labelled, coloured, archived and trashed; archived ones restored
-	// or trashed; trashed ones restored or deleted for good.
+	// Active notes can be pinned, reminded, labelled, coloured, archived and trashed;
+	// archived ones restored or trashed; trashed ones restored or deleted for good. Notes
+	// picked from a search can be of all three kinds: Restore then brings every one to
+	// Notes, Move to trash puts every one in the trash, and the rest wait for one kind.
 	import { Menu } from '@ark-ui/svelte/menu';
 	import {
 		Archive,
@@ -34,7 +35,7 @@
 	import ReminderPicker from './ReminderPicker.svelte';
 	import Tooltip from './Tooltip.svelte';
 
-	const view = $derived(uiStore.shownView);
+	const view = $derived(uiStore.view);
 	const activeLabelId = $derived(uiStore.activeLabelId);
 	/** Whether a note is still where it was picked: a card's own action may have moved it on. */
 	function inPlace(note: {
@@ -52,13 +53,15 @@
 		if (view === 'reminders') return !note.archived && note.reminder != null;
 		return !note.archived;
 	}
+	const picked = $derived(notesStore.notes.filter((note) => selectionStore.has(note.id)));
+	/** A search shows notes from everywhere, so a picked one stays for as long as it is found. */
 	const notes = $derived(
-		notesStore.notes.filter((note) => selectionStore.has(note.id) && inPlace(note))
+		uiStore.searching
+			? notesStore.search(uiStore.search, picked, uiStore.searchFilters)
+			: picked.filter(inPlace)
 	);
-	/** Which actions every picked note shares; see the note at the top. */
-	const place = $derived<'active' | 'archive' | 'trash'>(
-		view === 'trash' ? 'trash' : view === 'archive' ? 'archive' : 'active'
-	);
+	const allActive = $derived(notes.every((note) => !note.archived && !note.trashed));
+	const allTrashed = $derived(notes.length > 0 && notes.every((note) => note.trashed));
 	const ids = $derived(notes.map((note) => note.id));
 	const count = $derived(ids.length);
 	// A note that left the feed leaves the selection, so no action reaches it later.
@@ -139,7 +142,7 @@
 	</Tooltip>
 	<span class={styles.count} aria-live="polite">{count} selected</span>
 	<div class={styles.actions}>
-		{#if place === 'active'}
+		{#if allActive}
 			<Tooltip content={allPinned ? 'Unpin' : 'Pin to top'}>
 				<button
 					type="button"
@@ -235,6 +238,14 @@
 					<Archive class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
+		{:else}
+			<Tooltip content="Restore">
+				<button type="button" class={action} title="Restore" aria-label="Restore" onclick={restore}>
+					<RotateCcw class={iconMd} aria-hidden="true" />
+				</button>
+			</Tooltip>
+		{/if}
+		{#if !allTrashed}
 			<Tooltip content="Move to trash">
 				<button
 					type="button"
@@ -246,55 +257,36 @@
 					<Trash2 class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
+		{:else if confirmingDelete}
+			<span class={styles.confirm}>
+				Delete {count} forever?
+				<button
+					type="button"
+					class={button({ variant: 'danger', size: 'xs' })}
+					onclick={deleteForever}
+				>
+					Delete
+				</button>
+				<button
+					type="button"
+					class={button({ variant: 'ghost', size: 'xs' })}
+					onclick={() => (confirmingDelete = false)}
+				>
+					Keep
+				</button>
+			</span>
 		{:else}
-			<Tooltip content="Restore">
-				<button type="button" class={action} title="Restore" aria-label="Restore" onclick={restore}>
-					<RotateCcw class={iconMd} aria-hidden="true" />
+			<Tooltip content="Delete forever">
+				<button
+					type="button"
+					class={action}
+					title="Delete forever"
+					aria-label="Delete forever"
+					onclick={() => (confirmingDelete = true)}
+				>
+					<Trash2 class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
-			{#if place === 'archive'}
-				<Tooltip content="Move to trash">
-					<button
-						type="button"
-						class={action}
-						title="Move to trash"
-						aria-label="Move to trash"
-						onclick={trash}
-					>
-						<Trash2 class={iconMd} aria-hidden="true" />
-					</button>
-				</Tooltip>
-			{:else if confirmingDelete}
-				<span class={styles.confirm}>
-					Delete {count} forever?
-					<button
-						type="button"
-						class={button({ variant: 'danger', size: 'xs' })}
-						onclick={deleteForever}
-					>
-						Delete
-					</button>
-					<button
-						type="button"
-						class={button({ variant: 'ghost', size: 'xs' })}
-						onclick={() => (confirmingDelete = false)}
-					>
-						Keep
-					</button>
-				</span>
-			{:else}
-				<Tooltip content="Delete forever">
-					<button
-						type="button"
-						class={action}
-						title="Delete forever"
-						aria-label="Delete forever"
-						onclick={() => (confirmingDelete = true)}
-					>
-						<Trash2 class={iconMd} aria-hidden="true" />
-					</button>
-				</Tooltip>
-			{/if}
 		{/if}
 	</div>
 </div>

@@ -817,85 +817,104 @@ test.describe('on a touch screen', () => {
 	});
 });
 
-test('search filters the archive', async ({ page }) => {
-	await openEmptyApp(page);
-	await createNote(page, 'Apples', 'Fruit for the week');
-	await createNote(page, 'Bolts', 'Hardware for the shelf');
-	await quickAction(noteCard(page, 'Apples'), 'Archive');
-	await expect(noteCard(page, 'Apples')).toBeHidden();
-	await quickAction(noteCard(page, 'Bolts'), 'Archive');
-	await expect(noteCard(page, 'Bolts')).toBeHidden();
-
-	await page.goto('/archive');
-	const search = page.getByPlaceholder('Search', { exact: true });
-	await search.fill('shelf');
-	await expect(noteCard(page, 'Bolts')).toBeVisible();
-	await expect(noteCard(page, 'Apples')).toBeHidden();
-
-	await page.getByRole('button', { name: 'Clear search' }).click();
-	await expect(noteCard(page, 'Apples')).toBeVisible();
-	await expect(noteCard(page, 'Bolts')).toBeVisible();
-});
-
-test('a search that finds nothing in Notes looks in Archive with the same query', async ({
+test('a search shows the same notes on every screen, under Notes, Archive and Trash', async ({
 	page
 }) => {
 	await openEmptyApp(page);
-	await createNote(page, 'Retro board', 'Ideas for the next retro');
-	await quickAction(noteCard(page, 'Retro board'), 'Archive');
-	await expect(noteCard(page, 'Retro board')).toBeHidden();
-
-	const search = await openTopbarSearch(page);
-	await search.fill('retro');
-	await expect(page.getByText('No notes match “retro”', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: /^Show [0-9]+ in Archive$/ }).click();
-
-	await expect(noteCard(page, 'Retro board')).toBeVisible();
-	await expect(search).toHaveValue('retro');
-	await expect(page).toHaveURL(/\/$/);
-});
-
-test('Search in shows another place where you are, and keeps the search', async ({ page }) => {
-	await openEmptyApp(page);
+	await createNote(page, 'Other', 'River');
 	await createNote(page, 'Tram day', 'Lisbon');
+	await quickAction(noteCard(page, 'Tram day'), 'Add label…');
+	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
+	await labels.getByPlaceholder('Search or create a label…').fill('Work');
+	await labels.getByRole('button', { name: 'Create label' }).click();
+	await labels.getByRole('button', { name: 'Done' }).click();
 	await createNote(page, 'Old tram tickets', 'Lisbon');
 	await quickAction(noteCard(page, 'Old tram tickets'), 'Archive');
 	await expect(noteCard(page, 'Old tram tickets')).toBeHidden();
+	await createNote(page, 'Tram strike', 'Lisbon');
+	await quickAction(noteCard(page, 'Tram strike'), 'Move to trash');
+	await expect(noteCard(page, 'Tram strike')).toBeHidden();
 
-	for (const [path, home] of [
-		['/', 'Tram day'],
-		['/trash', null],
-		['/kanban', null]
-	] as const) {
-		await page.goto(path);
-		const header = page.locator('header').first();
-		const bar = header.getByRole('search');
-		if (path === '/') await openTopbarSearch(page);
+	const nav = page.getByRole('navigation', { name: 'Main navigation' });
+	const bar = page.locator('header').first().getByRole('search');
+	const results = page.locator('[data-search-results]');
+	/** What each screen shows of its own; it goes while the search is on and comes back after. */
+	const screens = {
+		Notes: noteCard(page, 'Other'),
+		Work: page.getByRole('heading', { level: 1, name: 'Work' }),
+		Reminders: page.locator('[data-reminders-view]'),
+		Kanban: page.locator('.kanban-columns'),
+		Archive: noteCard(page, 'Old tram tickets'),
+		Trash: page.getByRole('button', { name: 'Empty trash' })
+	};
+	const boxes: unknown[] = [];
+	for (const [name, own] of Object.entries(screens)) {
+		await (
+			name === 'Work'
+				? page.getByRole('region', { name: 'Labels' }).getByRole('button', { name })
+				: nav.getByRole('button', { name, exact: true })
+		)
+			.first()
+			.click();
+		await expect(own).toBeVisible();
+		const path = { Notes: /\/$/, Work: /\/label\// }[name] ?? `/${name.toLowerCase()}`;
+		await expect(page).toHaveURL(path);
+		if (['Notes', 'Work', 'Reminders'].includes(name)) await openTopbarSearch(page);
 		const field = bar.getByRole('searchbox', { name: 'Search notes' });
-		const resting = await bar.boundingBox();
 		await field.fill('tram');
+		for (const [place, title] of [
+			['Notes', 'Tram day'],
+			['Archive', 'Old tram tickets'],
+			['Trash', 'Tram strike']
+		] as const) {
+			const section = results.getByRole('region', { name: place });
+			await expect(section.getByRole('article')).toHaveCount(1);
+			await expect(section.getByRole('article')).toContainText(title);
+		}
+		await expect(results.getByRole('article')).toHaveCount(3);
+		if (name !== 'Archive') await expect(own).toBeHidden();
+		await expect(page).toHaveURL(path);
+		await page.evaluate(() =>
+			Promise.allSettled(document.getAnimations().map((animation) => animation.finished))
+		);
+		boxes.push(
+			await results
+				.getByRole('article')
+				.evaluateAll((cards) => cards.map((card) => JSON.stringify(card.getBoundingClientRect())))
+		);
 
-		await bar.getByRole('button', { name: 'Filters', exact: true }).click();
-		const panel = page.getByRole('menu', { name: 'Filters' });
-		await panel.getByRole('menuitemradio', { name: 'Archive' }).click();
-
-		// The panel, the text, the address and the field's place all stay.
-		await expect(noteCard(page, 'Old tram tickets')).toBeVisible();
-		await expect(panel).toBeVisible();
-		await expect(field).toHaveValue('tram');
-		expect(new URL(page.url()).pathname).toBe(path);
-		expect(await bar.boundingBox()).toEqual(resting);
-		await page.keyboard.press('Escape');
-		await expect(panel).toHaveCount(0);
-
-		// Leaving the search brings the view back.
 		await field.press('Escape');
-		await expect(noteCard(page, 'Old tram tickets')).toBeHidden();
-		if (home) await expect(noteCard(page, home)).toBeVisible();
+		await expect(results).toHaveCount(0);
+		await expect(own).toBeVisible();
+	}
+	for (const box of boxes) expect(box).toEqual(boxes[0]);
+});
+
+test('a search starts at its top, and the notes come back where they were scrolled', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 800, height: 420 });
+	await openEmptyApp(page);
+	for (let index = 1; index <= 9; index++)
+		await createNote(page, `Note ${index}`, 'one\ntwo\nthree\nfour\nfive');
+	const feed = page.getByRole('main');
+	await feed.evaluate((el) => el.scrollTo(0, 200));
+	await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(200);
+
+	for (const query of ['three', 'four']) {
+		const search = await openTopbarSearch(page);
+		await search.fill(query);
+		await expect(page.locator('[data-search-results]')).toBeVisible();
+		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(0);
+		await feed.evaluate((el) => el.scrollTo(0, 120));
+		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(120);
+		await page.getByRole('button', { name: 'Close search' }).click();
+		await expect(page.locator('[data-search-results]')).toHaveCount(0);
+		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(200);
 	}
 });
 
-test('a note started from another place’s notes takes no label or reminder from the view under them', async ({
+test('a note started from a search takes no label or reminder from the view under it', async ({
 	page
 }) => {
 	await openEmptyApp(page);
@@ -920,9 +939,6 @@ test('a note started from another place’s notes takes no label or reminder fro
 		await link.first().click();
 		if (view !== 'kanban') await openTopbarSearch(page);
 		await bar.getByRole('searchbox').fill(`from ${view}`);
-		await bar.getByRole('button', { name: 'Filters', exact: true }).click();
-		await page.getByRole('menuitemradio', { name: 'Notes', exact: true }).click();
-		await page.keyboard.press('Escape');
 		await page.getByRole('button', { name: `Create a note titled “from ${view}”` }).click();
 		await expect(page.getByPlaceholder('Title', { exact: true })).toHaveValue(`from ${view}`);
 		await page.keyboard.press('Escape');
@@ -941,24 +957,6 @@ test('a note started from another place’s notes takes no label or reminder fro
 	// None of them has a reminder.
 	await places.reminders.click();
 	await expect(page.getByText('Create a note, then add a reminder')).toBeVisible();
-});
-
-test('a search that finds nothing on the board says so in its place, and finds it elsewhere', async ({
-	page
-}) => {
-	await openEmptyApp(page);
-	await createNote(page, 'Tram day');
-	await createNote(page, 'Old tickets');
-	await quickAction(noteCard(page, 'Old tickets'), 'Archive');
-	await page.goto('/kanban');
-	const search = page.locator('header').first().getByRole('searchbox');
-	await search.fill('tickets');
-	await expect(page.getByText('No notes match “tickets”', { exact: true })).toBeVisible();
-	await expect(page.locator('.kanban-columns')).toBeHidden();
-	await page.getByRole('button', { name: 'Show 1 in Archive' }).click();
-	await expect(noteCard(page, 'Old tickets')).toBeVisible();
-	await search.press('Escape');
-	await expect(page.locator('.kanban-columns')).toBeVisible();
 });
 
 test('a query typed on a wide window goes when the window narrows to a phone', async ({ page }) => {

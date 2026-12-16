@@ -170,20 +170,15 @@ describe('column card order', () => {
 
 describe('insertIntoOrder', () => {
 	it('places a card above the one it was dropped on', () => {
-		expect(insertIntoOrder(['a', 'b', 'c'], ['a', 'b', 'c'], 'x', 1)).toEqual(['a', 'x', 'b', 'c']);
+		expect(insertIntoOrder(['a', 'b', 'c'], 'x', 1)).toEqual(['a', 'x', 'b', 'c']);
 	});
 
 	it('appends when the drop lands past the last card', () => {
-		expect(insertIntoOrder(['a', 'b'], ['a', 'b'], 'x', 2)).toEqual(['a', 'b', 'x']);
+		expect(insertIntoOrder(['a', 'b'], 'x', 2)).toEqual(['a', 'b', 'x']);
 	});
 
 	it('moves a card already in the column instead of duplicating it', () => {
-		expect(insertIntoOrder(['a', 'b', 'c'], ['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
-	});
-
-	it('splices at the visible anchor so search-hidden cards keep their place', () => {
-		// 'b' is hidden by a search; dropping above visible 'c' must land above 'c'.
-		expect(insertIntoOrder(['a', 'b', 'c'], ['a', 'c'], 'x', 1)).toEqual(['a', 'b', 'x', 'c']);
+		expect(insertIntoOrder(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
 	});
 });
 

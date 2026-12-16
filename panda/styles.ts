@@ -1008,7 +1008,6 @@ export const searchStyles = {
 			_hoverable: { color: 'scrapscache.accent' }
 		}
 	}),
-	separator: css(MENU_SEPARATOR),
 	menu: choiceMenu,
 	panel: css(ACTION_MENU_BOX),
 	item: css({

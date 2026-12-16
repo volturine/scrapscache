@@ -20,9 +20,6 @@
 	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
-	import { viewSearch } from '#lib/viewSearch.svelte.js';
-	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
-	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { Menu } from '@ark-ui/svelte/menu';
@@ -57,8 +54,6 @@
 	const { openNote } = useEditorActions();
 	const k = kanbanViewStyles;
 	const board = $derived(kanbanStore.activeBoard);
-	const search = viewSearch('kanban', () => notesStore.activeNotes);
-	const visibleNotes = $derived(search.notes);
 	const unusedTags = $derived(
 		notesStore.labels.filter(
 			(label) => !board.columns.some((column) => column.labelId === label.id)
@@ -71,7 +66,7 @@
 	);
 	const noteFilterActive = $derived(noteFilterNames.length > 0);
 	/** How many of the notes on show the filter lets onto the board. */
-	const filteredCount = $derived(boardNotes(board, visibleNotes).length);
+	const filteredCount = $derived(boardNotes(board, notesStore.activeNotes).length);
 
 	/**
 	 * On a phone the board rests on one column at a time, with a tab per column
@@ -117,18 +112,14 @@
 		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 	}
 
-	// The board goes while a search finds nothing, and comes back at its first column.
-	$effect(() => {
-		if (search.noMatches) activeColumnId = null;
-	});
-
 	let followFrame = 0;
 	/** Light the tab of the column nearest the board's start, wherever a swipe or a drag left it. */
 	function followBoard() {
 		if (followFrame || !layout.narrow) return;
 		followFrame = requestAnimationFrame(() => {
 			followFrame = 0;
-			if (!boardScroller) return;
+			// A board out of sight (a search or another view is on show) measures nothing.
+			if (!boardScroller?.clientWidth) return;
 			const left = boardScroller.scrollLeft;
 			const max = boardScroller.scrollWidth - boardScroller.clientWidth;
 			if (slidingTo !== null) {
@@ -389,7 +380,7 @@
 
 	function columnItems(column: KanbanColumn): ColumnItem[] {
 		let index = 0;
-		const items: ColumnItem[] = columnNotes(board, column, visibleNotes).map((note) => {
+		const items: ColumnItem[] = columnNotes(board, column, notesStore.activeNotes).map((note) => {
 			const carried = note.id === kanbanDrag.noteId;
 			// Only the cards still on show are numbered: that is what a drop aims at.
 			return { key: note.id, note, index: carried ? -1 : index++, carried };
@@ -420,11 +411,8 @@
 		if (!target) return;
 		const destination = board.columns.find((column) => column.id === target.columnId);
 		if (!destination) return;
-		// Ordering is stored over every note in the column, but aimed at with the
-		// ones search left on screen.
 		const order = insertIntoOrder(
 			columnNotes(board, destination, notesStore.activeNotes).map((note) => note.id),
-			columnNotes(board, destination, visibleNotes).map((note) => note.id),
 			noteId,
 			target.index
 		);
@@ -637,7 +625,7 @@
 					{noteFilterSummary()}
 				</p>
 				<span class={k.filterCount} data-board-filter-count>
-					{filteredCount} of {visibleNotes.length} notes
+					{filteredCount} of {notesStore.activeNotes.length} notes
 				</span>
 			</div>
 		</div>
@@ -646,7 +634,7 @@
 	{#if layout.narrow}
 		<!-- A tab per column: it lights for the column in view, brings its column up, and
 		     takes a carried card like a column does, with an empty list to land in. -->
-		<div class={k.phoneTabsRow} data-kanban-keep-clear hidden={search.noMatches}>
+		<div class={k.phoneTabsRow} data-kanban-keep-clear>
 			<!-- The add button leads the row: at its end it sat over the chips scrolling under it. -->
 			{@render addColumnMenu(true)}
 			<div
@@ -671,13 +659,15 @@
 						onkeydown={(event) => onTabKeydown(event, column)}
 					>
 						{columnName(column)}
-						<span class={k.colCount}>{columnNotes(board, column, visibleNotes).length}</span>
+						<span class={k.colCount}>
+							{columnNotes(board, column, notesStore.activeNotes).length}
+						</span>
 						<span data-kanban-list hidden></span>
 					</button>
 				{/each}
 			</div>
 		</div>
-		{#if noLabelColumns && !search.noMatches}
+		{#if noLabelColumns}
 			<div class={k.starterPhone}>{@render starterPanel()}</div>
 		{/if}
 		{#if kanbanDrag.active}
@@ -685,13 +675,8 @@
 		{/if}
 	{/if}
 
-	{#if search.noMatches}
-		<SearchNoMatches here="kanban" query={search.query} elsewhere={search.elsewhere} />
-	{/if}
-	<SearchAnnouncer message={search.announcement} />
 	<div
 		class={['kanban-columns', k.columnsContainer]}
-		hidden={search.noMatches}
 		bind:this={boardScroller}
 		onscroll={followBoard}
 		onscrollend={endSlide}

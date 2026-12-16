@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The two filter buttons inside the search field: Label, and Filters (one panel with
-	// heading + Clear, colour swatches, Type, Edited, Has a reminder, and Search in).
+	// heading + Clear, colour swatches, Type, Edited, and Has a reminder).
 	// Filters work with or without typed text.
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { Check, ListFilter, Tag } from '@lucide/svelte';
@@ -23,19 +23,11 @@
 		TYPE_NAMES,
 		type SearchEdited
 	} from '#lib/search.js';
-	import { PLACE_NAMES, SEARCH_PLACES, type SearchPlace } from '#lib/searchElsewhere.js';
 	import MenuChoiceRow from './MenuChoiceRow.svelte';
 	import MenuColorSwatches from './MenuColorSwatches.svelte';
 
 	let { onOpenChange }: { onOpenChange?: (open: boolean) => void } = $props();
 
-	const HERE = 'here';
-	const PLACES = SEARCH_PLACES.map((place) => ({ value: place, label: PLACE_NAMES[place] }));
-	/** A view that is not a place itself (a label, Kanban, Reminders) is searched as "Here". */
-	const viewPlace = $derived(SEARCH_PLACES.find((place) => place === uiStore.view));
-	const places = $derived<{ value: SearchPlace | typeof HERE; label: string }[]>(
-		viewPlace ? PLACES : [{ value: HERE, label: 'Here' }, ...PLACES]
-	);
 	const TYPES = SEARCH_TYPES.map((type) => ({ value: type, label: TYPE_NAMES[type] }));
 	const EDITED_SHORT_NAMES: Record<SearchEdited, string> = {
 		today: 'Today',
@@ -236,14 +228,6 @@
 							<span class={styles.switchThumb}></span>
 						</span>
 					</Menu.CheckboxItem>
-
-					<Menu.Separator class={styles.separator} />
-					<MenuChoiceRow
-						label="Search in"
-						options={places}
-						value={uiStore.searchPlace ?? viewPlace ?? HERE}
-						onChange={(place) => uiStore.setSearchPlace(place === HERE ? null : place)}
-					/>
 				</Menu.Content>
 			</Menu.Positioner>
 		</div>

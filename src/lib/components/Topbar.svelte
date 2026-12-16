@@ -26,7 +26,6 @@
 	import CommandPalette from './CommandPalette.svelte';
 	import SelectionBar from './SelectionBar.svelte';
 	import SearchFilters from './SearchFilters.svelte';
-	import { PLACE_NAMES } from '#lib/searchElsewhere.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import BackupPassphraseDialog from './BackupPassphraseDialog.svelte';
 	import BackupImportModeDialog from './BackupImportModeDialog.svelte';
@@ -157,16 +156,6 @@
 		searchOpen = false;
 		await tick();
 		searchButton?.focus();
-	}
-
-	/** The text and filters go first, so a new search starts in the place chosen; then the place. */
-	function clearSearch() {
-		if (uiStore.searchInput || uiStore.searchFiltering) {
-			uiStore.setSearchInput('');
-			uiStore.clearSearchFilters();
-		} else {
-			uiStore.setSearchPlace(null);
-		}
 	}
 
 	function onSearchFocusOut(event: FocusEvent) {
@@ -396,7 +385,7 @@
 			value={uiStore.searchInput}
 			oninput={(event) => uiStore.setSearchInput(event.currentTarget.value)}
 			type="search"
-			placeholder={uiStore.searchPlace ? `Search ${PLACE_NAMES[uiStore.searchPlace]}` : 'Search'}
+			placeholder="Search"
 			aria-label="Search notes"
 			class={cx(input({ variant: 'unstyled' }), styles.searchInput)}
 		/>
@@ -418,7 +407,7 @@
 				data-search-mark
 				onmousedown={(event) => event.preventDefault()}
 				onclick={() => {
-					clearSearch();
+					uiStore.clearSearch();
 					searchField?.focus();
 				}}
 				aria-label="Clear search"

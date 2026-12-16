@@ -424,10 +424,9 @@ A new screen or layout fails to compile until the tables list it. Add it to
 `e2e/layouts.spec.ts` too, and check any change to a screen's bar, panel, or
 menu in every cell there.
 
-Every view has the same search: the field with Label and Filters in `Topbar`, and
-`viewSearch(view, notes)` for the notes it finds and what it says about them. "Search
-in" (`uiStore.setSearchPlace`) shows another place's notes in the view, without
-navigating.
+Search is the same on every view: the field with Label and Filters in `Topbar`, and
+`SearchResults` in the view's place while a search is on (`uiStore.searching`), with
+every match under Notes, Archive and Trash. A view never filters its own notes.
 
 A menu row with a name and its choices is `MenuChoiceRow`; the colour dots in a
 menu are `MenuColorSwatches`. Use them in a new menu rather than their styles.

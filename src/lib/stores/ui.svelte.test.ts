@@ -137,36 +137,6 @@ describe('search state and filters', () => {
 		uiStore.setView('notes');
 	});
 
-	it('searches another place without leaving the view or losing the search', () => {
-		uiStore.setView('kanban');
-		uiStore.setSearchInput('tram');
-		uiStore.search = 'tram';
-		uiStore.setSearchFilter('color', 'green');
-
-		uiStore.setSearchPlace('archive');
-		expect(uiStore.view).toBe('kanban');
-		expect(uiStore.shownView).toBe('archive');
-		expect(uiStore.opened.archive).toBe(true);
-		expect(uiStore.searchInput).toBe('tram');
-		expect(uiStore.searchFilters.color).toBe('green');
-		expect(uiStore.searchingIn('archive')).toBe(true);
-		expect(uiStore.searchingIn('kanban')).toBe(false);
-
-		uiStore.clearSearch();
-		expect(uiStore.shownView).toBe('kanban');
-		expect(uiStore.searchActive).toBe(false);
-	});
-
-	it('takes the view itself as no other place, and forgets the place with the view', () => {
-		uiStore.setView('archive');
-		uiStore.setSearchPlace('archive');
-		expect(uiStore.searchPlace).toBeNull();
-
-		uiStore.setSearchPlace('trash');
-		uiStore.setView('notes');
-		expect(uiStore.shownView).toBe('notes');
-	});
-
 	it('keeps filters when typed text is cleared, and resets all on clearSearch', () => {
 		uiStore.setSearchInput('tram');
 		uiStore.setSearchFilter('color', 'green');
@@ -183,31 +153,29 @@ describe('search state and filters', () => {
 			reminder: true
 		});
 		expect(uiStore.searchFiltering).toBe(true);
-		expect(uiStore.searchingIn('notes')).toBe(true);
-		expect(uiStore.searchingIn('archive')).toBe(false);
+		expect(uiStore.searching).toBe(true);
 
 		uiStore.clearSearch();
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 		expect(uiStore.searchFiltering).toBe(false);
-		expect(uiStore.searchingIn('notes')).toBe(false);
+		expect(uiStore.searching).toBe(false);
 	});
 
-	it('reports searchFiltering and searchingIn for text and filters', () => {
+	it('reports searchFiltering and searching for text and filters', () => {
 		expect(uiStore.searchFiltering).toBe(false);
-		expect(uiStore.searchingIn('notes')).toBe(false);
+		expect(uiStore.searching).toBe(false);
 
 		uiStore.search = 'milk';
 		expect(uiStore.searchFiltering).toBe(false);
-		expect(uiStore.searchingIn('notes')).toBe(true);
-		expect(uiStore.searchingIn('trash')).toBe(false);
+		expect(uiStore.searching).toBe(true);
 
 		uiStore.search = '';
 		expect(uiStore.searchFiltering).toBe(false);
-		expect(uiStore.searchingIn('notes')).toBe(false);
+		expect(uiStore.searching).toBe(false);
 
 		uiStore.setSearchFilter('reminder', true);
 		expect(uiStore.searchFiltering).toBe(true);
-		expect(uiStore.searchingIn('notes')).toBe(true);
+		expect(uiStore.searching).toBe(true);
 	});
 });
 

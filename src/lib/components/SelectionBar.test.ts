@@ -96,14 +96,39 @@ describe('the top bar while notes are selected', () => {
 		expect(byId('b').color).toBe('blue');
 	});
 
-	it('acts on archived notes found from Notes as it does in the Archive', async () => {
-		notesStore.notes = [note('a', { archived: true })];
-		uiStore.setSearchPlace('archive');
+	it('acts on notes of every kind picked from a search', async () => {
+		notesStore.notes = [
+			note('a', { body: 'tram' }),
+			note('b', { body: 'tram', archived: true }),
+			note('t', { body: 'tram', trashed: true, trashedAt: 1 })
+		];
+		uiStore.search = 'tram';
+		render(Topbar);
+		for (const id of ['a', 'b', 't']) selectionStore.toggle(id);
+		const bar = await screen.findByRole('toolbar', { name: 'Selected notes' });
+		expect(bar.textContent).toContain('3 selected');
+		// What suits only one kind waits; nothing here can delete a note that is not in the trash.
+		for (const name of ['Pin to top', 'Archive', 'Delete forever'])
+			expect(screen.queryByRole('button', { name })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Move to trash' }));
+		expect(['a', 'b', 't'].map((id) => byId(id).trashed)).toEqual([true, true, true]);
+		expect(byId('t').trashedAt).toBe(1);
+
+		for (const id of ['a', 'b', 't']) selectionStore.toggle(id);
+		await screen.findByRole('button', { name: 'Delete forever' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+		expect(['a', 'b', 't'].some((id) => byId(id).trashed || byId(id).archived)).toBe(false);
+	});
+
+	it('lets go of a picked note the search no longer finds', async () => {
+		notesStore.notes = [note('a', { color: 'blue' }), note('b', { color: 'blue' })];
+		uiStore.setSearchFilter('color', 'blue');
 		render(Topbar);
 		selectionStore.toggle('a');
+		selectionStore.toggle('b');
 		await screen.findByRole('toolbar', { name: 'Selected notes' });
-		await fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
-		expect(byId('a').archived).toBe(false);
+		notesStore.setColorMany(['a'], 'red');
+		await waitFor(() => expect(selectionStore.ids).toEqual(['b']));
 	});
 
 	it('restores from the archive, and deletes from the trash only after a second step', async () => {

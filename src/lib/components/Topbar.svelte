@@ -11,7 +11,7 @@
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { portalToColumnActions } from '#lib/appViewport.js';
 	import { layout } from '#lib/layout.svelte.js';
-	import { hasFilters, topbarPlan, type ComposerDock, type Screen } from '#lib/topbarPlan.js';
+	import { topbarPlan, type ComposerDock, type Screen } from '#lib/topbarPlan.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
@@ -26,7 +26,7 @@
 	import CommandPalette from './CommandPalette.svelte';
 	import SelectionBar from './SelectionBar.svelte';
 	import SearchFilters from './SearchFilters.svelte';
-	import type { SearchedView } from '#lib/searchElsewhere.js';
+	import { PLACE_NAMES } from '#lib/searchElsewhere.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import BackupPassphraseDialog from './BackupPassphraseDialog.svelte';
 	import BackupImportModeDialog from './BackupImportModeDialog.svelte';
@@ -92,10 +92,7 @@
 	const dock = $derived<ComposerDock>(!composer ? 'none' : composer.overlay ? 'overlay' : 'docked');
 	const plan = $derived(topbarPlan(layout.kind, screen, dock));
 	const hasInlineComposer = $derived(plan.search === 'swap');
-	const searchedView = $derived<SearchedView | null>(hasFilters(screen) ? screen : null);
-	const searchMode = $derived(
-		hasInlineComposer && (searchOpen || uiStore.searchInput !== '' || uiStore.searchFiltering)
-	);
+	const searchMode = $derived(hasInlineComposer && (searchOpen || uiStore.searchActive));
 	const showSearchBox = $derived(plan.search === 'field' || searchMode);
 	const VIEW_TITLES: Record<Exclude<View, 'label'>, string> = {
 		notes: 'Notes',
@@ -145,7 +142,7 @@
 	$effect(() => {
 		void uiStore.view;
 		void uiStore.activeLabelId;
-		if (!untrack(() => uiStore.searchInput || uiStore.searchFiltering)) searchOpen = false;
+		if (!untrack(() => uiStore.searchActive)) searchOpen = false;
 	});
 
 	async function openSearch() {
@@ -160,6 +157,16 @@
 		searchOpen = false;
 		await tick();
 		searchButton?.focus();
+	}
+
+	/** The text and filters go first, so a new search starts in the place chosen; then the place. */
+	function clearSearch() {
+		if (uiStore.searchInput || uiStore.searchFiltering) {
+			uiStore.setSearchInput('');
+			uiStore.clearSearchFilters();
+		} else {
+			uiStore.setSearchPlace(null);
+		}
 	}
 
 	function onSearchFocusOut(event: FocusEvent) {
@@ -359,7 +366,6 @@
 			e.preventDefault();
 			if (searchMode) {
 				searchOpen = false;
-				if (uiStore.searchInput || uiStore.searchFiltering) uiStore.clearSearch();
 				flushSync();
 			}
 			startNewNote();
@@ -371,43 +377,38 @@
 	}
 </script>
 
-{#snippet searchBox(compact = false)}
+{#snippet searchBox()}
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		role="search"
-		class={cx(styles.searchBox, compact && styles.searchBoxCompact)}
-		onfocusin={compact ? () => (searchOpen = true) : undefined}
-		onfocusout={compact ? onSearchFocusOut : undefined}
-		onkeydown={compact
-			? (event) => {
-					if (event.key === 'Escape' && !event.defaultPrevented && !filterMenuOpen) {
-						event.preventDefault();
-						void closeSearch();
-					}
-				}
-			: undefined}
+		class={cx(styles.searchBox, layout.kind === 'wide' && styles.searchBoxCentred)}
+		onfocusin={() => (searchOpen = hasInlineComposer)}
+		onfocusout={onSearchFocusOut}
+		onkeydown={(event) => {
+			if (event.key !== 'Escape' || event.defaultPrevented || filterMenuOpen) return;
+			event.preventDefault();
+			if (hasInlineComposer) void closeSearch();
+			else uiStore.clearSearch();
+		}}
 	>
 		<input
 			bind:this={searchField}
 			value={uiStore.searchInput}
 			oninput={(event) => uiStore.setSearchInput(event.currentTarget.value)}
 			type="search"
-			placeholder="Search"
+			placeholder={uiStore.searchPlace ? `Search ${PLACE_NAMES[uiStore.searchPlace]}` : 'Search'}
 			aria-label="Search notes"
 			class={cx(input({ variant: 'unstyled' }), styles.searchInput)}
 		/>
-		{#if searchedView}
-			<!-- Opening a filter is being in search: one cleared after the field lost focus keeps the field. -->
-			<SearchFilters
-				here={searchedView}
-				onOpenChange={(open) => {
-					filterMenuOpen = open;
-					if (open && compact) searchOpen = true;
-				}}
-			/>
-		{/if}
-		{#if !compact && (uiStore.searchInput || uiStore.searchFiltering)}
-			<!-- Plain field with something to clear: replaces the magnifier in the same box so nothing shifts. -->
+		<!-- Opening a filter is being in search: one cleared after the field lost focus keeps the field. -->
+		<SearchFilters
+			onOpenChange={(open) => {
+				filterMenuOpen = open;
+				if (open && hasInlineComposer) searchOpen = true;
+			}}
+		/>
+		{#if uiStore.searchActive}
+			<!-- Something to clear: the cross replaces the magnifier in the same box so nothing shifts. -->
 			<button
 				type="button"
 				class={cx(
@@ -417,7 +418,7 @@
 				data-search-mark
 				onmousedown={(event) => event.preventDefault()}
 				onclick={() => {
-					uiStore.clearSearch();
+					clearSearch();
 					searchField?.focus();
 				}}
 				aria-label="Clear search"
@@ -534,7 +535,7 @@
 		{/if}
 
 		{#if showSearchBox}
-			{@render searchBox(searchMode)}
+			{@render searchBox()}
 		{/if}
 
 		<!-- Search and its close button take turns in one place, so the field has the note
@@ -569,6 +570,9 @@
 			>
 				<Search class={iconMd} aria-hidden="true" />
 			</button>
+		{:else if layout.kind === 'wide'}
+			<!-- No note bar to go back to: the button's place stays, so the field stands where it does on every view. -->
+			<span class={styles.searchToggleSpace} aria-hidden="true"></span>
 		{/if}
 
 		{#if plan.actions === 'column'}

@@ -20,6 +20,9 @@
 	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
+	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
+	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { Menu } from '@ark-ui/svelte/menu';
@@ -54,11 +57,8 @@
 	const { openNote } = useEditorActions();
 	const k = kanbanViewStyles;
 	const board = $derived(kanbanStore.activeBoard);
-	const visibleNotes = $derived(
-		uiStore.search
-			? notesStore.search(uiStore.search, notesStore.activeNotes)
-			: notesStore.activeNotes
-	);
+	const search = viewSearch('kanban', () => notesStore.activeNotes);
+	const visibleNotes = $derived(search.notes);
 	const unusedTags = $derived(
 		notesStore.labels.filter(
 			(label) => !board.columns.some((column) => column.labelId === label.id)
@@ -116,6 +116,11 @@
 		slideHold = setTimeout(endSlide, SLIDE_HOLD_MS);
 		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 	}
+
+	// The board goes while a search finds nothing, and comes back at its first column.
+	$effect(() => {
+		if (search.noMatches) activeColumnId = null;
+	});
 
 	let followFrame = 0;
 	/** Light the tab of the column nearest the board's start, wherever a swipe or a drag left it. */
@@ -641,7 +646,7 @@
 	{#if layout.narrow}
 		<!-- A tab per column: it lights for the column in view, brings its column up, and
 		     takes a carried card like a column does, with an empty list to land in. -->
-		<div class={k.phoneTabsRow} data-kanban-keep-clear>
+		<div class={k.phoneTabsRow} data-kanban-keep-clear hidden={search.noMatches}>
 			<!-- The add button leads the row: at its end it sat over the chips scrolling under it. -->
 			{@render addColumnMenu(true)}
 			<div
@@ -672,7 +677,7 @@
 				{/each}
 			</div>
 		</div>
-		{#if noLabelColumns}
+		{#if noLabelColumns && !search.noMatches}
 			<div class={k.starterPhone}>{@render starterPanel()}</div>
 		{/if}
 		{#if kanbanDrag.active}
@@ -680,8 +685,13 @@
 		{/if}
 	{/if}
 
+	{#if search.noMatches}
+		<SearchNoMatches here="kanban" query={search.query} elsewhere={search.elsewhere} />
+	{/if}
+	<SearchAnnouncer message={search.announcement} />
 	<div
 		class={['kanban-columns', k.columnsContainer]}
+		hidden={search.noMatches}
 		bind:this={boardScroller}
 		onscroll={followBoard}
 		onscrollend={endSlide}

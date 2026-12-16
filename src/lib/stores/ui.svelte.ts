@@ -2,6 +2,7 @@
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
 import { activeFilterCount, NO_FILTERS, type SearchFilters } from '#lib/search.js';
+import type { SearchPlace } from '#lib/searchElsewhere.js';
 import {
 	defaultReminderLanguages,
 	isReminderLanguage,
@@ -181,6 +182,8 @@ export class UIStore {
 	search = $state('');
 	/** The filters in the search field: label, colour, type, edited and reminder. */
 	searchFilters = $state<SearchFilters>(NO_FILTERS);
+	/** Where "Search in" sent the search; null searches the view itself. */
+	#searchPlace = $state<SearchPlace | null>(null);
 	settingsOpen = $state(false);
 	/** The command palette: Mod+K or the phone's Search tab. */
 	paletteOpen = $state(false);
@@ -335,6 +338,29 @@ export class UIStore {
 	clearSearch() {
 		this.setSearchInput('');
 		this.searchFilters = NO_FILTERS;
+		this.setSearchPlace(null);
+	}
+
+	get searchPlace(): SearchPlace | null {
+		return this.#searchPlace;
+	}
+
+	/**
+	 * Search another place from here: its notes show in this view's place, and the view,
+	 * its address and the search stay, so ending the search brings the view back.
+	 */
+	setSearchPlace(place: SearchPlace | null) {
+		const next = place === this.view ? null : place;
+		if (next === this.#searchPlace) return;
+		this.#searchPlace = next;
+		if (next) this.#open(next);
+		selectionStore.clear();
+		this.viewChangeHandler?.();
+	}
+
+	/** The view whose notes are on show: the place searched, or the view itself. */
+	get shownView(): View {
+		return this.#searchPlace ?? this.view;
 	}
 
 	setSearchFilter<K extends keyof SearchFilters>(key: K, value: SearchFilters[K]) {
@@ -350,14 +376,14 @@ export class UIStore {
 		return activeFilterCount(this.searchFilters) > 0;
 	}
 
-	/** Whether `view` is currently narrowed by a committed query or active search filters. */
-	searchingIn(view: View): boolean {
-		return this.view === view && (this.search.trim() !== '' || this.searchFiltering);
+	/** Whether the search holds anything: text, a filter, or another place to look in. */
+	get searchActive(): boolean {
+		return this.searchInput !== '' || this.searchFiltering || this.#searchPlace !== null;
 	}
 
-	/** The committed search for `view`: a hidden view keeps its whole list and skips the work. */
-	searchFor(view: View): string {
-		return this.view === view ? this.search : '';
+	/** Whether `view` is currently narrowed by a committed query or active search filters. */
+	searchingIn(view: View): boolean {
+		return this.shownView === view && (this.search.trim() !== '' || this.searchFiltering);
 	}
 
 	constructor() {
@@ -455,8 +481,8 @@ export class UIStore {
 		this.rawMarkdown = !this.rawMarkdown;
 	}
 
-	/** Show a view with a fresh search, or with `search` (and its filters) carried into it. */
-	setView(view: View, labelId: string | null = null, search = '', filters = NO_FILTERS) {
+	/** Show a view with a fresh search. */
+	setView(view: View, labelId: string | null = null) {
 		this.view = view;
 		this.activeLabelId = labelId;
 		// Showing a view closes the phone's Labels screen, wherever the move came from
@@ -464,10 +490,6 @@ export class UIStore {
 		this.labelsOpen = false;
 		this.clearSearch();
 		selectionStore.clear();
-		// A carried query filters the new view at once, without the typing debounce.
-		this.searchInput = search;
-		this.search = search;
-		this.searchFilters = filters;
 		this.viewChangeHandler?.();
 	}
 

@@ -171,14 +171,16 @@ describe('a filter with no text narrows the place', () => {
 			note({ id: 'a', title: 'Blue archived', color: 'blue', archived: true }),
 			note({ id: 'b', title: 'Red archived', color: 'red', archived: true })
 		];
-		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'blue' });
+		uiStore.setView('archive');
+		uiStore.searchFilters = { ...NO_FILTERS, color: 'blue' };
 		const view = render(ArchiveView);
 
 		expect(screen.queryByRole('button', { name: /^Open Blue archived/ })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /^Open Red archived/ })).toBeNull();
 		view.unmount();
 
-		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'green' });
+		uiStore.setView('archive');
+		uiStore.searchFilters = { ...NO_FILTERS, color: 'green' };
 		render(ArchiveView);
 		expect(screen.getByText('No notes match these filters')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
@@ -189,7 +191,8 @@ describe('a filter with no text narrows the place', () => {
 			note({ id: 'a', title: 'Blue trash', color: 'blue', trashed: true, trashedAt: 1 }),
 			note({ id: 'b', title: 'Red trash', color: 'red', trashed: true, trashedAt: 1 })
 		];
-		uiStore.setView('trash', null, '', { ...NO_FILTERS, color: 'blue' });
+		uiStore.setView('trash');
+		uiStore.searchFilters = { ...NO_FILTERS, color: 'blue' };
 		render(TrashView);
 
 		expect(screen.queryByRole('button', { name: /^Open Blue trash/ })).toBeTruthy();
@@ -209,7 +212,8 @@ describe('a filter with no text narrows the place', () => {
 			note({ id: 'a', title: 'Blue milk', color: 'blue', labels: ['label-1'] }),
 			note({ id: 'b', title: 'Red bread', color: 'red', labels: ['label-1'] })
 		];
-		uiStore.setView('label', 'label-1', '', { ...NO_FILTERS, color: 'blue' });
+		uiStore.setView('label', 'label-1');
+		uiStore.searchFilters = { ...NO_FILTERS, color: 'blue' };
 		render(LabelView);
 
 		expect(screen.getByRole('heading', { level: 1, name: 'Shopping' })).toBeTruthy();

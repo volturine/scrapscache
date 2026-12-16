@@ -3,6 +3,9 @@
 	import ReminderRow from '#lib/components/ReminderRow.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
+	import { viewSearch } from '#lib/viewSearch.svelte.js';
+	import SearchAnnouncer from '#lib/components/SearchAnnouncer.svelte';
+	import SearchNoMatches from '#lib/components/SearchNoMatches.svelte';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { appClock } from '#lib/appClock.svelte.js';
@@ -14,14 +17,12 @@
 	const { openNote } = useEditorActions();
 	const reminders = $derived(notesStore.notesWithReminders);
 
-	const searched = $derived(
-		uiStore.search ? notesStore.search(uiStore.search, reminders) : reminders
-	);
+	const search = viewSearch('reminders', () => reminders);
 	const picked = $derived(uiStore.reminderFilter);
 	const multiDay = $derived(picked != null && picked.to != null && picked.to !== picked.from);
 	/** Picked days list those days alone; otherwise what is overdue and due, soonest first. */
 	const groups = $derived(
-		picked ? [pickedDayGroup(searched, picked)] : agendaGroups(searched, appClock.now)
+		picked ? [pickedDayGroup(search.notes, picked)] : agendaGroups(search.notes, appClock.now)
 	);
 	const nothingFound = $derived(groups.every((group) => group.entries.length === 0));
 	const emptyDescription = $derived(
@@ -38,7 +39,9 @@
 			<ReminderCalendar notes={reminders} bind:selected={uiStore.reminderFilter} />
 		</div>
 		<div class={styles.agenda}>
-			{#if reminders.length === 0 || (nothingFound && !picked)}
+			{#if reminders.length > 0 && search.noMatches}
+				<SearchNoMatches here="reminders" query={search.query} elsewhere={search.elsewhere} />
+			{:else if reminders.length === 0 || (nothingFound && !picked)}
 				<EmptyState icon={AlarmClock} description={emptyDescription} />
 			{:else}
 				{#each groups as group (group.id)}
@@ -74,4 +77,5 @@
 			{/if}
 		</div>
 	</div>
+	<SearchAnnouncer message={search.announcement} />
 </div>

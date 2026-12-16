@@ -9,8 +9,9 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 const closeNote = vi.fn(async () => {
 	await composerStore.finish();
 });
+const startNewNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
-	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote })
+	useEditorActions: () => ({ startNewNote, openNote: vi.fn(), closeNote })
 }));
 
 import Topbar from './Topbar.svelte';
@@ -114,15 +115,13 @@ describe('Topbar search', () => {
 		).toBeNull();
 
 		await fireEvent.input(field, { target: { value: 'groceries' } });
-		// The close button stands where the Search button was; the field holds Label, Filters, and the magnifier.
+		// The close button stands where the Search button was; the field holds Label, Filters, and Clear search.
 		expect(
 			within(landmark)
 				.getAllByRole('button')
 				.map((btn) => btn.getAttribute('aria-label'))
-		).toEqual(['Label', 'Filters']);
-		expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
+		).toEqual(['Label', 'Filters', 'Clear search']);
 		expect(landmark.querySelectorAll('svg').length).toBe(3);
-		expect(within(landmark).queryByRole('button', { name: 'Clear search' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
 
 		await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
@@ -214,32 +213,42 @@ describe('Topbar search', () => {
 		expect(composerStore.writing).toBe(false);
 	});
 
-	it('shows Label and Filters in search mode and on Archive, but omits them on Kanban and Reminders', () => {
-		uiStore.setView('archive');
-		const archive = render(Topbar);
-		expect(
-			within(screen.getByRole('search'))
-				.getAllByRole('button')
-				.map((btn) => btn.getAttribute('aria-label'))
-		).toEqual(['Label', 'Filters']);
-		expect(screen.getByRole('search').querySelectorAll('svg').length).toBe(3);
-		archive.unmount();
+	it.each(['notes', 'label', 'archive', 'trash', 'kanban', 'reminders'] as const)(
+		'has the same field on %s: Label, Filters and the magnifier',
+		async (view) => {
+			uiStore.setView(view);
+			const docked = view === 'notes' || view === 'label' || view === 'reminders';
+			render(Topbar, { props: { composer: docked ? notesComposer : null } });
+			if (docked) await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
 
+			const landmark = screen.getByRole('search');
+			expect(
+				within(landmark)
+					.getAllByRole('button')
+					.map((btn) => btn.getAttribute('aria-label'))
+			).toEqual(['Label', 'Filters']);
+			expect(landmark.querySelector('[data-search-mark]')?.tagName).toBe('SPAN');
+		}
+	);
+
+	it('names another place searched, keeps it when the text is cleared, and lets it go on the next clear', async () => {
 		uiStore.setView('kanban');
-		const kanban = render(Topbar);
-		expect(within(screen.getByRole('search')).queryAllByRole('button')).toEqual([]);
-		kanban.unmount();
+		render(Topbar);
+		const field = screen.getByRole('searchbox', { name: 'Search notes' }) as HTMLInputElement;
+		uiStore.setSearchPlace('archive');
+		await waitFor(() => expect(field.placeholder).toBe('Search Archive'));
 
-		uiStore.setView('reminders', null, 'call');
-		const reminders = render(Topbar, { props: { composer: notesComposer } });
-		expect(within(screen.getByRole('search')).queryByRole('button', { name: 'Label' })).toBeNull();
-		expect(
-			within(screen.getByRole('search')).queryByRole('button', { name: 'Filters' })
-		).toBeNull();
-		reminders.unmount();
+		await fireEvent.input(field, { target: { value: 'tram' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+		expect(field.value).toBe('');
+		expect(uiStore.searchPlace).toBe('archive');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+		expect(uiStore.shownView).toBe('kanban');
+		expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
 	});
 
-	it('keeps search mode after blur when a filter is active with no text, and clears filters on Close search and Ctrl+/', async () => {
+	it('keeps search mode after blur when a filter is active with no text, clears filters on Close search, and starts a note on Ctrl+/', async () => {
 		const outside = document.createElement('button');
 		outside.textContent = 'Outside';
 		document.body.append(outside);
@@ -262,19 +271,20 @@ describe('Topbar search', () => {
 			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
 			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search notes' }));
 
-			// Ctrl+/ clears filters too even when no text was typed.
+			// Ctrl+/ asks for a new note with the search still on: the note takes after the notes on show.
 			uiStore.setSearchFilter('color', 'blue');
 			await waitFor(() => expect(screen.getByRole('search')).toBeTruthy());
 			await fireEvent.keyDown(window, { key: '/', ctrlKey: true });
-			await waitFor(() => expect(screen.queryByRole('search')).toBeNull());
-			expect(uiStore.searchFilters).toEqual(NO_FILTERS);
+			expect(startNewNote).toHaveBeenCalledTimes(1);
+			expect(uiStore.searchFilters.color).toBe('blue');
 		} finally {
 			outside.remove();
 		}
 	});
 
 	it('shows Clear search in the magnifier slot on the plain field when a filter is set with no text, and clears it on click', async () => {
-		uiStore.setView('archive', null, '', { ...NO_FILTERS, color: 'green' });
+		uiStore.setView('archive');
+		uiStore.searchFilters = { ...NO_FILTERS, color: 'green' };
 		render(Topbar);
 
 		const landmark = screen.getByRole('search');

@@ -760,8 +760,8 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(searchBtn).toBeFocused();
 
-		// Edge case 3: No Include archived item in Notes; Search in -> Archive navigates,
-		// closes panel, carries filter, and Archive's last slot is Clear search.
+		// Edge case 3: No Include archived item in Notes; Search in -> Archive shows the
+		// archive in place: the address, the filter and the open panel stay.
 		await openTopbarSearch(page);
 		await filtersBtn.click();
 		await expect(
@@ -770,29 +770,30 @@ test.describe('composer in the top bar', () => {
 		await greenSwatch.click();
 
 		await panel.getByRole('menuitemradio', { name: 'Archive', exact: true }).click();
-		await expect(page).toHaveURL(/\/archive$/);
-		await expect(panel).toHaveCount(0);
-		const archiveActiveFilters = searchBox.getByRole('button', {
-			name: 'Filters: 1 on',
-			exact: true
-		});
-		await expect(archiveActiveFilters).toBeVisible();
 		await expect(noteCard(page, 'Archived green')).toBeVisible();
+		await expect(page).toHaveURL(/\/$/);
+		await expect(panel).toBeVisible();
+		await expect(
+			searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true })
+		).toBeVisible();
 		const clearSearch = searchBox.getByRole('button', { name: 'Clear search', exact: true });
 		await expect(clearSearch).toBeVisible();
 
-		// In Archive the panel shows Search in with Archive chosen.
-		await archiveActiveFilters.click();
-		await expect(panel).toBeVisible();
 		const archiveRadio = panel.getByRole('menuitemradio', { name: 'Archive', exact: true });
 		await expect(archiveRadio).toHaveAttribute('aria-checked', 'true');
 		await expect(archiveRadio).toHaveAttribute('data-state', 'checked');
 		await page.keyboard.press('Escape');
 		await expect(panel).toHaveCount(0);
 
+		// Clear search drops the filter and stays in the archive; the next one returns to Notes.
+		await clearSearch.click();
+		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+		await expect(noteCard(page, 'Archived green')).toBeVisible();
 		await clearSearch.click();
 		await expect(clearSearch).toHaveCount(0);
-		await expect(searchBox.getByRole('button', { name: 'Filters', exact: true })).toBeVisible();
+		await expect(noteCard(page, 'Plain note')).toBeVisible();
+		await page.getByRole('button', { name: 'Archive', exact: true }).click();
+		await expect(page).toHaveURL(/\/archive$/);
 
 		// Archive plain field: nothing on shows Label, Filters, magnifier (no palette button); typing replaces magnifier with Clear search ✕ with zero layout shift.
 		const archiveField = searchBox.getByRole('searchbox', { name: 'Search notes', exact: true });
@@ -816,7 +817,7 @@ test.describe('composer in the top bar', () => {
 		await expect(archiveField).toBeFocused();
 		expect(await archiveMark.boundingBox()).toEqual(markBoxBefore);
 
-		// Edge case 5: Label view — no hairline and no Search in.
+		// Edge case 5: a label's view is searched as "Here", beside the other places.
 		await page
 			.getByRole('region', { name: 'Labels' })
 			.getByRole('button', { name: 'Tea', exact: true })
@@ -825,8 +826,10 @@ test.describe('composer in the top bar', () => {
 		await openTopbarSearch(page);
 		await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
 		await expect(panel.getByRole('group', { name: 'Colour' })).toBeVisible();
-		await expect(panel.getByRole('separator')).toHaveCount(0);
-		await expect(panel.getByRole('group', { name: 'Search in' })).toHaveCount(0);
+		await expect(panel.getByRole('menuitemradio', { name: 'Here', exact: true })).toHaveAttribute(
+			'aria-checked',
+			'true'
+		);
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 

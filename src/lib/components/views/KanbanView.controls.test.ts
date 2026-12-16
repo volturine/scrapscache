@@ -57,6 +57,7 @@ beforeEach(() => {
 		{ id: 'doing', name: 'Doing', createdAt: 1, updatedAt: 1 },
 		{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }
 	];
+	notesStore.loaded = true;
 	notesStore.notes = [
 		note('Plain'),
 		note('Worky', ['work']),
@@ -72,6 +73,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	window.matchMedia = desktopMatchMedia;
+	notesStore.loaded = false;
 	notesStore.notes = [];
 	notesStore.labels = [];
 	uiStore.clearSearch();
@@ -105,6 +107,26 @@ async function pick(
 	await fireEvent.pointerDown(option, { pointerType: 'mouse' });
 	await fireEvent.click(option);
 }
+
+describe('a search on the board', () => {
+	it('narrows by a filter, and says so in the board’s place when nothing matches', async () => {
+		render(KanbanView);
+		notesStore.notes = notesStore.notes.map((each) =>
+			each.title === 'Busy' ? { ...each, color: 'blue' } : each
+		);
+		uiStore.setView('kanban');
+		uiStore.setSearchFilter('color', 'blue');
+		await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+
+		uiStore.setSearchFilter('color', 'green');
+		await screen.findByText('No notes match these filters');
+		expect(document.querySelector<HTMLElement>('.kanban-columns')!.hidden).toBe(true);
+
+		uiStore.clearSearch();
+		await waitFor(() => expect(screen.getAllByRole('article').length).toBeGreaterThan(1));
+		expect(document.querySelector<HTMLElement>('.kanban-columns')!.hidden).toBe(false);
+	});
+});
 
 describe('Kanban columns', () => {
 	it('calls the first column Unsorted and counts every column', () => {

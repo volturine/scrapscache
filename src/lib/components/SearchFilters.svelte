@@ -2,7 +2,6 @@
 	// The two filter buttons inside the search field: Label, and Filters (one panel with
 	// heading + Clear, colour swatches, Type, Edited, Has a reminder, and Search in).
 	// Filters work with or without typed text.
-	import { goto } from '$app/navigation';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { Check, ListFilter, Tag } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
@@ -24,23 +23,19 @@
 		TYPE_NAMES,
 		type SearchEdited
 	} from '#lib/search.js';
-	import { PLACE_NAMES, type SearchedView, type SearchPlace } from '#lib/searchElsewhere.js';
-	import { pathForView } from '#lib/viewRoutes.js';
+	import { PLACE_NAMES, SEARCH_PLACES, type SearchPlace } from '#lib/searchElsewhere.js';
 	import MenuChoiceRow from './MenuChoiceRow.svelte';
 	import MenuColorSwatches from './MenuColorSwatches.svelte';
 
-	let {
-		here,
-		onOpenChange
-	}: {
-		here: SearchedView;
-		onOpenChange?: (open: boolean) => void;
-	} = $props();
+	let { onOpenChange }: { onOpenChange?: (open: boolean) => void } = $props();
 
-	const PLACES = (['notes', 'archive', 'trash'] as const).map((place) => ({
-		value: place,
-		label: PLACE_NAMES[place]
-	}));
+	const HERE = 'here';
+	const PLACES = SEARCH_PLACES.map((place) => ({ value: place, label: PLACE_NAMES[place] }));
+	/** A view that is not a place itself (a label, Kanban, Reminders) is searched as "Here". */
+	const viewPlace = $derived(SEARCH_PLACES.find((place) => place === uiStore.view));
+	const places = $derived<{ value: SearchPlace | typeof HERE; label: string }[]>(
+		viewPlace ? PLACES : [{ value: HERE, label: 'Here' }, ...PLACES]
+	);
 	const TYPES = SEARCH_TYPES.map((type) => ({ value: type, label: TYPE_NAMES[type] }));
 	const EDITED_SHORT_NAMES: Record<SearchEdited, string> = {
 		today: 'Today',
@@ -114,14 +109,6 @@
 		if (filtersHighlighted === 'clear') {
 			filtersHighlighted = null;
 		}
-	}
-
-	/** Move the search (and its filters) to another place. */
-	function setPlace(next: SearchPlace) {
-		const path = pathForView(next);
-		if (!path) return;
-		uiStore.setView(next, null, uiStore.search, filters);
-		void goto(path);
 	}
 </script>
 
@@ -250,16 +237,13 @@
 						</span>
 					</Menu.CheckboxItem>
 
-					{#if here !== 'label'}
-						<Menu.Separator class={styles.separator} />
-						<MenuChoiceRow
-							label="Search in"
-							options={PLACES}
-							value={here}
-							onChange={setPlace}
-							closeOnChange
-						/>
-					{/if}
+					<Menu.Separator class={styles.separator} />
+					<MenuChoiceRow
+						label="Search in"
+						options={places}
+						value={uiStore.searchPlace ?? viewPlace ?? HERE}
+						onChange={(place) => uiStore.setSearchPlace(place === HERE ? null : place)}
+					/>
 				</Menu.Content>
 			</Menu.Positioner>
 		</div>

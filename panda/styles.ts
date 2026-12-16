@@ -257,10 +257,14 @@ export const menuControlStyles = {
 			fontWeight: 'strong',
 			boxShadow: 'sm'
 		},
+		// A menu marks the segment the pointer or the arrow keys are on as it marks a row:
+		// with a fill, a stronger one on the chosen segment, which has a fill already.
+		'&[data-highlighted]': { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
+		'&[data-highlighted][data-state=checked]': { bg: 'scrapscache.interactiveActive' },
 		// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
 		// segment as well, whose shadow is its own. A radio's focus is always on the
 		// chosen one.
-		'&[data-highlighted], &[data-focus-visible]': {
+		'&[data-focus-visible]': {
 			color: 'scrapscache.text',
 			outline: '2px solid token(colors.scrapscache.focus)',
 			outlineOffset: '-2px'
@@ -3975,15 +3979,17 @@ export const topbarStyles = {
 		h: { base: '2rem', md: '2.5rem' },
 		...mutedText
 	}),
-	/** Clear search replaces the magnifier in the plain field without shifting neighbours. */
+	/** Clear search replaces the magnifier without shifting its neighbours. */
 	searchClear: css({ flexShrink: 0 }),
-	/** Search box in search mode: takes the note bar's box in the top row. */
-	searchBoxCompact: css({ maxW: '40rem', ml: 'auto' }),
+	/** On a wide window the field takes the note bar's box in the top row, on every view. */
+	searchBoxCentred: css({ maxW: '40rem', ml: 'auto' }),
 	/**
 	 * Search and its close button stand right after the bar, within reach of it: the bar
 	 * and the button are centred as one group, the button taking the free space on its far side.
 	 */
 	searchToggle: css({ mr: 'auto' }),
+	/** That button's place, on a view that has no note bar to switch to. */
+	searchToggleSpace: css({ w: '2.5rem', flexShrink: 0, mr: 'auto' }),
 	syncIcon: css({ display: 'block' })
 };
 

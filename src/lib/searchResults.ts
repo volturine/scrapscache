@@ -53,5 +53,5 @@ export function resultsAnnouncement(
 	const total = results.reduce((sum, { notes }) => sum + notes.length, 0);
 	const shown = shownQuery(query);
 	const places = results.map(({ place, notes }) => `${notes.length} in ${place}`).join(', ');
-	return `${noteCount(total)} ${shown ? `match “${shown}”` : 'shown'}: ${places}.`;
+	return `${noteCount(total)} ${shown ? `${total === 1 ? 'matches' : 'match'} “${shown}”` : 'shown'}: ${places}.`;
 }

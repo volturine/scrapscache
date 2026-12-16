@@ -1444,6 +1444,29 @@ test.describe('in iPhone Duo’s side column', () => {
 			await expect.poll(() => clear(notes)).toBe(true);
 		});
 
+		test('the Kanban board comes back from a search at the column it was on', async ({ page }) => {
+			await openWithSideColumn(page, 'right', '/kanban');
+			await page.getByRole('button', { name: 'To-Do · In-Progress · Done' }).first().click();
+			const tabs = page.locator('[data-kanban-tab]');
+			const board = page.locator('.kanban-columns');
+			const left = () => board.evaluate((el) => el.scrollLeft);
+			await expect(tabs.nth(2)).toBeVisible();
+			await tabs.nth(2).click();
+			await expect(tabs.nth(2)).toHaveAttribute('aria-current', 'true');
+			await expect.poll(left).toBeGreaterThan(300);
+			await page.waitForTimeout(1200);
+			const before = await left();
+
+			const search = page.getByRole('searchbox');
+			await search.fill('tram');
+			await expect(board).toBeHidden();
+			await search.press('Escape');
+			await expect(board).toBeVisible();
+			await expect.poll(left).toBe(before);
+			await page.waitForTimeout(200);
+			await expect(tabs.nth(2)).toHaveAttribute('aria-current', 'true');
+		});
+
 		test('a place answers a finger from under the palette', async ({ page }) => {
 			await openWithColumn(page);
 			const tab = (name: string) =>

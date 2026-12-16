@@ -91,6 +91,9 @@ describe('what a search says', () => {
 		expect(resultsAnnouncement('retro', NO_FILTERS, results)).toBe(
 			'3 notes match “retro”: 2 in Notes, 1 in Trash.'
 		);
+		expect(resultsAnnouncement('retro', NO_FILTERS, results.slice(1))).toBe(
+			'1 note matches “retro”: 1 in Trash.'
+		);
 		expect(resultsAnnouncement('', blue, results)).toBe('3 notes shown: 2 in Notes, 1 in Trash.');
 	});
 });

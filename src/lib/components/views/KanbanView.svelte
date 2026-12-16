@@ -112,18 +112,14 @@
 		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
 	}
 
-	// The board goes while a search is on, and comes back at its first column.
-	$effect(() => {
-		if (uiStore.searching) activeColumnId = null;
-	});
-
 	let followFrame = 0;
 	/** Light the tab of the column nearest the board's start, wherever a swipe or a drag left it. */
 	function followBoard() {
 		if (followFrame || !layout.narrow) return;
 		followFrame = requestAnimationFrame(() => {
 			followFrame = 0;
-			if (!boardScroller) return;
+			// A board out of sight (a search or another view is on show) measures nothing.
+			if (!boardScroller?.clientWidth) return;
 			const left = boardScroller.scrollLeft;
 			const max = boardScroller.scrollWidth - boardScroller.clientWidth;
 			if (slidingTo !== null) {

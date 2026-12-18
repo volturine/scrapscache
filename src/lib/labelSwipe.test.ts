@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createLabelSwipe, LABEL_TRAY_PX, type LabelSwipeVisual } from './labelSwipe';
 
 function session() {
-	const row = document.createElement('button');
+	// Pointer capture needs the row in the document, as it is in the list.
+	const row = document.body.appendChild(document.createElement('button'));
 	const opened: (string | null)[] = [];
 	const visuals: LabelSwipeVisual[] = [];
 	const swipe = createLabelSwipe({

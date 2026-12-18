@@ -4,7 +4,7 @@ import adapterStatic from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { execSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -127,18 +127,24 @@ if (HOSTED_CHALLENGE_ORIGINS.length === 0)
 	throw new Error('wrangler.jsonc names no PUBLIC_TURNSTILE_ORIGIN for the hosted servers');
 
 function cloudflareAdapter() {
-	const adapter = adapterCloudflare({ config: 'cf/wrangler.svelte.jsonc' });
+	const adapter = adapterCloudflare();
+	const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 	return {
 		...adapter,
 		async adapt(builder: Parameters<typeof adapter.adapt>[0]) {
 			await adapter.adapt(builder);
-			// adapter-cloudflare writes .wrangler/deploy/config.json to redirect
-			// `wrangler deploy` to its generated config from cf/wrangler.svelte.jsonc.
-			// This app deploys from the root wrangler.jsonc (main: cf/app.ts), which
-			// wraps the built worker to export AccountCoordinator and the queue handler.
-			rmSync(fileURLToPath(new URL('./.wrangler/deploy/config.json', import.meta.url)), {
-				force: true
-			});
+			// adapter-cloudflare writes its build to .cloudflare/output for the `cf`
+			// CLI, and `wrangler deploy` refuses to run while that folder exists. This
+			// app deploys from the root wrangler.jsonc (main: cf/app.ts), which wraps
+			// the built server to export AccountCoordinator and the queue handler, so
+			// the server and assets move to where that config and cf/app.ts read them.
+			const worker = path('./.cloudflare/output/v1/workers/default/');
+			const target = path('./.svelte-kit/cloudflare/');
+			rmSync(target, { recursive: true, force: true });
+			mkdirSync(target, { recursive: true });
+			renameSync(`${worker}bundle`, `${target}worker`);
+			renameSync(`${worker}assets`, `${target}client`);
+			rmSync(path('./.cloudflare/output'), { recursive: true, force: true });
 		}
 	};
 }

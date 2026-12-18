@@ -140,7 +140,7 @@
 		"fsevents@2.3.3": true,
 		"esbuild@0.28.2": true,
 		"@parcel/watcher@2.5.6": true,
-		"workerd@1.20261012.1": true
+		"workerd@1.20261208.1": true
 	},
 	"overrides": {
 		"lodash-es": "4.18.1",

@@ -25,7 +25,7 @@ describe('Worker entry modules', () => {
 		expect(named).toEqual(["{ AccountCoordinator } from './accountCoordinator';"]);
 	});
 
-	it('keeps the app Worker entry and Wrangler configs aligned with adapter-cloudflare output', () => {
+	it('keeps the app Worker entry and Wrangler config aligned with adapter-cloudflare output', async () => {
 		const parseJsonc = (path: string) =>
 			JSON.parse(
 				readFileSync(path, 'utf8')
@@ -33,6 +33,7 @@ describe('Worker entry modules', () => {
 					.filter((line) => !line.trim().startsWith('//'))
 					.join('\n')
 			) as {
+				name?: string;
 				main?: string;
 				compatibility_date?: string;
 				compatibility_flags?: string[];
@@ -41,18 +42,20 @@ describe('Worker entry modules', () => {
 
 		const appSource = readFileSync('cf/app.ts', 'utf8');
 		const rootConfig = parseJsonc('wrangler.jsonc');
-		const adapterConfig = parseJsonc('cf/wrangler.svelte.jsonc');
+		const { default: adapterConfig } = await import('../../../../cloudflare.config');
 
 		expect(appSource).toContain("from '../.svelte-kit/cloudflare/worker/index.js'");
 		expect(rootConfig.main).toBe('cf/app.ts');
+		// The adapter binds its assets as ASSETS when cloudflare.config.ts names none.
 		expect(rootConfig.assets).toEqual({
 			binding: 'ASSETS',
 			directory: '.svelte-kit/cloudflare/client'
 		});
-		expect(adapterConfig.main).toBeUndefined();
-		expect(adapterConfig.compatibility_date).toBe(rootConfig.compatibility_date);
-		expect(adapterConfig.compatibility_flags).toEqual(rootConfig.compatibility_flags);
-		expect(adapterConfig.assets?.binding).toBe(rootConfig.assets?.binding);
+		expect(adapterConfig.worker).toEqual({
+			name: rootConfig.name,
+			compatibilityDate: rootConfig.compatibility_date,
+			compatibilityFlags: rootConfig.compatibility_flags
+		});
 	});
 
 	it('sends the maintenance tick as JSON, which SvelteKit does not treat as a form', async () => {

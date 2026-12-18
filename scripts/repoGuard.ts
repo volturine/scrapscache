@@ -393,6 +393,27 @@ export function checkSource(relPath: string, source: string): GuardViolation[] {
 	});
 }
 
+const NODE_IMAGE_RE = /\bnode:[\w.-]+@sha256:[0-9a-f]{64}\b/g;
+const DOCKERFILES = ['docker/Dockerfile', 'recipes/mcp-server/docker/Dockerfile'];
+
+/**
+ * Every stage of an image runs the same Node: one tag and digest throughout.
+ * Dependabot updates `FROM` lines but not `COPY --from=`, which would otherwise
+ * ship an older Node binary than the one the app was built and installed with.
+ */
+export function checkDockerfile(relPath: string, source: string): GuardViolation[] {
+	const pins = [...source.matchAll(NODE_IMAGE_RE)];
+	const first = pins[0]?.[0];
+	return pins
+		.filter((pin) => pin[0] !== first)
+		.map((pin) => ({
+			file: relPath,
+			line: lineOfOffset(source, pin.index),
+			rule: 'docker/one-node-image',
+			message: `${pin[0]} differs from ${first}; pin every Node stage to the same image`
+		}));
+}
+
 function collectFiles(rootDir: string, subdirs: string[]): string[] {
 	const files: string[] = [];
 	const walk = (dir: string) => {
@@ -436,6 +457,9 @@ export function checkRepository(rootDir = process.cwd()): GuardViolation[] {
 		const relPath = relative(rootDir, file).replaceAll('\\', '/');
 		const source = readFileSync(file, 'utf8');
 		violations.push(...checkSource(relPath, source));
+	}
+	for (const relPath of DOCKERFILES) {
+		violations.push(...checkDockerfile(relPath, readFileSync(join(rootDir, relPath), 'utf8')));
 	}
 	return violations;
 }

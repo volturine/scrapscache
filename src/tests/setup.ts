@@ -88,8 +88,11 @@ if (typeof window !== 'undefined' && window.URL) {
 	window.URL.revokeObjectURL = () => {};
 }
 
-// jsdom lacks matchMedia; add a minimal stub.
-if (typeof window !== 'undefined' && !window.matchMedia) {
+// Every media query starts unmatched, and a test that wants a phone or a touch
+// screen says so by wrapping this stub. jsdom's own matchMedia (31.1 and later)
+// answers from its viewport instead, and keeps its methods on the prototype,
+// where `{ ...window.matchMedia(query) }` would drop them.
+if (typeof window !== 'undefined') {
 	window.matchMedia = (query: string) => ({
 		matches: false,
 		media: query,

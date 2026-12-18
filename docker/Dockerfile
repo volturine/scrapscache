@@ -23,7 +23,7 @@ RUN npm ci --omit=dev --ignore-scripts
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 
-COPY --from=node:24-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 /usr/local/bin/node /usr/local/bin/node
 
 # BODY_SIZE_LIMIT: the largest request the app accepts is one sync round, capped at
 # 17,000,000 bytes (a 16 MB envelope plus 1 MB of JSON, src/routes/api/sync/v2/delta).

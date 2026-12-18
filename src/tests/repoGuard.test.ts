@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkRepository, checkSource } from '../../scripts/repoGuard.ts';
+import { checkDockerfile, checkRepository, checkSource } from '../../scripts/repoGuard.ts';
 
 describe('repoGuard', () => {
 	it('passes on the current repository with zero violations', () => {
@@ -98,6 +98,21 @@ describe('repoGuard', () => {
 		expect(leak.map((v) => v.rule)).toEqual([
 			'privacy/no-sensitive-console-log',
 			'privacy/no-sensitive-console-log'
+		]);
+	});
+
+	it('requires every Node stage of a Dockerfile to use the same image', () => {
+		const digest = (c: string) => c.repeat(64);
+		const dockerfile = (runtime: string) =>
+			[
+				`FROM node:24-alpine@sha256:${digest('a')} AS build`,
+				`FROM alpine:3.25@sha256:${digest('c')} AS runtime`,
+				`COPY --from=node:24-alpine@sha256:${runtime} /usr/local/bin/node /usr/local/bin/node`
+			].join('\n');
+
+		expect(checkDockerfile('docker/Dockerfile', dockerfile(digest('a')))).toEqual([]);
+		expect(checkDockerfile('docker/Dockerfile', dockerfile(digest('b')))).toEqual([
+			expect.objectContaining({ file: 'docker/Dockerfile', line: 3, rule: 'docker/one-node-image' })
 		]);
 	});
 });

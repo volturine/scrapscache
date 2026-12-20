@@ -2,7 +2,7 @@ name: scrapscache
 
 services:
   sqld-relay:
-    image: ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+    image: ghcr.io/tursodatabase/libsql-server@sha256:df2fc3d8753aa096b0df0d1f2a16d6009442992f62b2bc6292d96b8a3f5f6de9
     restart: unless-stopped
     ports:
       - "127.0.0.1:${SCRAPSCACHE_RELAY_SQLD_PORT:-8080}:8080"
@@ -15,7 +15,7 @@ services:
       - no-new-privileges:true
 
   sqld-ops:
-    image: ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+    image: ghcr.io/tursodatabase/libsql-server@sha256:df2fc3d8753aa096b0df0d1f2a16d6009442992f62b2bc6292d96b8a3f5f6de9
     restart: unless-stopped
     ports:
       - "127.0.0.1:${SCRAPSCACHE_OPS_SQLD_PORT:-8081}:8080"

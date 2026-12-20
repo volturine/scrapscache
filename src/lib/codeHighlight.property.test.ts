@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import hljsCore from 'highlight.js/lib/core';
 import bashLang from 'highlight.js/lib/languages/bash';
 import cssLang from 'highlight.js/lib/languages/css';

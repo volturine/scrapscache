@@ -166,6 +166,8 @@ const HTML_ENTITIES: Record<string, string> = {
 const HTML_ENTITY_RE = /&(?:amp|lt|gt|quot|#x27);/g;
 const HLJS_TAG_RE = /<span class="([^"]*)">|<\/span>/g;
 const SHELL_FLAG_RE = /--[A-Za-z][\w-]*/g;
+// highlight.js 11.13+ scopes shell options itself (`hljs-attr`, mapped to 'type').
+const SHELL_FLAG_TOKEN_RE = /^--[A-Za-z][\w-]*$/;
 
 function decodeHtmlEntities(text: string): string {
 	if (!text.includes('&')) return text;
@@ -185,6 +187,10 @@ function appendToken(line: CodeToken[], text: string, kind: CodeToken['kind']) {
 function splitShellFlags(line: CodeToken[]): CodeToken[] {
 	const result: CodeToken[] = [];
 	for (const token of line) {
+		if (token.kind === 'type' && SHELL_FLAG_TOKEN_RE.test(token.text)) {
+			appendToken(result, token.text, 'flag');
+			continue;
+		}
 		if (token.kind !== 'plain' || !token.text.includes('--')) {
 			appendToken(result, token.text, token.kind);
 			continue;

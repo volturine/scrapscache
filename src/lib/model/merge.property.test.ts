@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { assertNoteInvariants } from '#lib/invariants.js';
 import { BodyAuthor } from './bodyDoc.js';

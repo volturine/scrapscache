@@ -36,6 +36,8 @@ export type SyncResult = RelayAnswer & {
 	snapshot?: SyncSnapshot;
 	/** The relay was reset, so the next sync has to send this device's whole copy. */
 	bootstrap?: boolean;
+	/** This device's cursor covers what the sync saved here, even if a later part of it failed. */
+	committed?: boolean;
 	/** The relay answered and will not take this as it is: asking again changes nothing. */
 	refused?: boolean;
 	/**

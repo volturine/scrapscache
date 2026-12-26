@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { backLayers } from '#lib/backLayers.svelte.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { useNotificationBackend } from '#lib/reminderNotify.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
+import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import ReminderPicker from './ReminderPicker.svelte';
 import { forgetSyncStates } from '../../tests/syncing';
@@ -16,6 +18,11 @@ const editorActions = vi.hoisted(() => ({
 vi.mock('#lib/editorContext.js', () => ({ useEditorActions: () => editorActions }));
 const shell = vi.hoisted(() => ({ native: false }));
 vi.mock('#lib/native.js', () => ({ isNativeApp: () => shell.native }));
+const wake = vi.hoisted(() => ({ register: vi.fn(async () => false) }));
+vi.mock('#lib/reminderWake.js', async (original) => ({
+	...(await original<typeof import('#lib/reminderWake.js')>()),
+	registerAllReminderDevices: wake.register
+}));
 
 const reminder = new Date(2026, 7, 12, 15, 30, 0, 0).getTime();
 
@@ -53,9 +60,61 @@ describe('ReminderPicker date and time controls', () => {
 
 		expect(screen.getByRole('grid')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'August 2026' })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Choose date' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Previous day' })).toBeNull();
 		expect(screen.queryByRole('listbox', { name: 'Minute' })).toBeNull();
+
+		// The same button goes back to the time.
+		const date = screen.getByRole('button', { name: 'Choose date' });
+		expect(date.getAttribute('aria-expanded')).toBe('true');
+		await fireEvent.click(date);
+		expect(screen.queryByRole('grid')).toBeNull();
+		expect(screen.getByRole('listbox', { name: 'Minute' })).toBeTruthy();
+	});
+
+	it('closes on the day already picked, keeping it and the focus', async () => {
+		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
+		await fireEvent.click(within(screen.getByRole('grid')).getByText('12'));
+		await tick();
+
+		expect(screen.queryByRole('grid')).toBeNull();
+		const date = screen.getByRole('button', { name: 'Choose date' });
+		expect(date.textContent).toContain('12');
+		expect(document.activeElement).toBe(date);
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
+	it('picks a day with Enter and brings up the month of a date set outside the calendar', async () => {
+		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
+		await fireEvent.keyDown(within(screen.getByRole('grid')).getAllByText('31')[1], {
+			key: 'Enter'
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+
+		expect(screen.getByRole('button', { name: 'September 2026' })).toBeTruthy();
+	});
+
+	it('leaves the caret in the typed time after the arrow keys were used in the calendar', async () => {
+		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
+		const frame = () => new Promise((resolve) => setTimeout(resolve, 40));
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
+		const day = within(screen.getByRole('grid')).getByText('12');
+		day.focus();
+		await fireEvent.keyDown(day, { key: 'ArrowDown' });
+		await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('19'));
+
+		const field = screen.getByRole('textbox', { name: 'Type a date or time' });
+		field.focus();
+		await vi.waitFor(async () => {
+			await fireEvent.input(field, { target: { value: '5 march 2027' } });
+			expect(screen.getByRole('button', { name: 'March 2027' })).toBeTruthy();
+		});
+		await frame();
+
+		expect(document.activeElement).toBe(field);
 	});
 
 	it('keeps day arrows independent of the date picker', async () => {
@@ -148,6 +207,24 @@ describe('ReminderPicker mobile wheel controls', () => {
 });
 
 describe('ReminderPicker remaining time', () => {
+	it('keeps the 31st when the month wheel is turned past a shorter month', async () => {
+		render(ReminderPicker, {
+			props: {
+				reminder: new Date(2027, 0, 31, 9).getTime(),
+				onClose: () => {},
+				forceMode: 'mobile'
+			}
+		});
+		const date = screen.getByRole('button', { name: 'Choose date' });
+		await fireEvent.click(date);
+		const month = screen.getByRole('listbox', { name: 'Month' });
+
+		await fireEvent.wheel(month, { deltaY: 36 });
+		expect(date.textContent).toContain('Feb 28');
+		await fireEvent.wheel(month, { deltaY: 36 });
+		expect(date.textContent).toContain('Mar 31');
+	});
+
 	it('shows the time left', () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(2026, 7, 12, 14, 30, 0, 0));
@@ -181,7 +258,7 @@ describe('ReminderPicker remaining time', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
 
 		expect(panel?.querySelector('[role=\"grid\"]')).toBeTruthy();
-		expect(panel?.querySelector('[aria-label=\"Hour\"]')).toBeNull();
+		expect(screen.queryByRole('listbox', { name: 'Hour' })).toBeNull();
 	});
 
 	it('updates remaining time when the hour changes', async () => {
@@ -294,7 +371,8 @@ describe('ReminderPicker closed-app alerts', () => {
 			useNotificationBackend({
 				permission: () => permission,
 				request: async () => permission,
-				close: async () => undefined
+				close: async () => undefined,
+				removeHiddenText: async () => undefined
 			});
 		}
 
@@ -312,18 +390,25 @@ describe('ReminderPicker closed-app alerts', () => {
 			expect(screen.queryByRole('button', { name: 'Open Sync settings' })).toBeNull();
 		});
 
-		it('calls the permission prompt the phone’s own while Save waits on it', async () => {
+		it('sets the reminder and closes while the permission prompt is still open', async () => {
 			shell.native = true;
+			const request = vi.fn(() => new Promise<NotificationPermission>(() => {}));
 			useNotificationBackend({
 				permission: () => 'default',
-				request: () => new Promise(() => {}),
-				close: async () => undefined
+				request,
+				close: async () => undefined,
+				removeHiddenText: async () => undefined
 			});
-			render(ReminderPicker, { props: { reminder: null, onClose: () => {} } });
+			const onApply = vi.fn();
+			const onClose = vi.fn();
+			render(ReminderPicker, { props: { reminder: null, onClose, onApply } });
 
 			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-			expect(screen.getByRole('button', { name: 'Allow in the prompt…' })).toBeTruthy();
+			expect(request).toHaveBeenCalledOnce();
+			expect(onApply).toHaveBeenCalledOnce();
+			expect(onApply.mock.calls[0][0]).toBeGreaterThan(Date.now());
+			expect(onClose).toHaveBeenCalledOnce();
 		});
 
 		it('says how to unblock notifications the phone blocks', () => {
@@ -333,6 +418,30 @@ describe('ReminderPicker closed-app alerts', () => {
 			expect(screen.getByText(/Blocked for this app/)).toBeTruthy();
 			expect(screen.queryByRole('button', { name: 'Open Sync settings' })).toBeNull();
 		});
+	});
+
+	it('has the workspace publish again when notifications are allowed after its sync ran', async () => {
+		let answer = (_: NotificationPermission) => {};
+		supportPush();
+		vi.stubGlobal('Notification', {
+			permission: 'default',
+			requestPermission: () => new Promise<NotificationPermission>((resolve) => (answer = resolve))
+		});
+		const profile = syncedWorkspace();
+		syncStore.activateProfile(profile);
+		wake.register.mockResolvedValueOnce(true);
+		const request = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
+		try {
+			render(ReminderPicker, { props: { reminder: null, onClose: () => {}, onApply: () => {} } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+			await tick();
+			expect(request).not.toHaveBeenCalled();
+
+			answer('granted');
+			await vi.waitFor(() => expect(request).toHaveBeenCalledExactlyOnceWith(profile.id));
+		} finally {
+			request.mockRestore();
+		}
 	});
 
 	it('says when the browser cannot alert a closed app, where Sync would not help', () => {
@@ -417,6 +526,9 @@ describe('ReminderPicker typed time', () => {
 			await screen.findByText(/^Mon, Oct 26, 9:00.*, then every week on Monday$/)
 		).toBeTruthy();
 		expect(screen.getByRole('button', { name: /Every week on Monday/ })).toBeTruthy();
+		// The date shown is the Monday, so this is a ready-made repeat and nothing opens.
+		expect(screen.getByRole('button', { name: 'Choose date' }).textContent).toContain('Oct 26');
+		expect(screen.queryByRole('group', { name: 'Custom repeat' })).toBeNull();
 		await fireEvent.keyDown(field, { key: 'Enter' });
 		await vi.waitFor(() =>
 			expect(onApply).toHaveBeenCalledWith(new Date(2026, 9, 26, 9, 0).getTime(), {
@@ -454,9 +566,7 @@ describe('ReminderPicker typed time', () => {
 		await screen.findByText(/^Thu, Oct 22, 9:00/);
 		await type('when I get home');
 
-		expect(
-			await screen.findByText('No date or time in that. Try “tomorrow 9am”, or pick one below.')
-		).toBeTruthy();
+		expect(await screen.findByText('No date or time in that. Try “tomorrow 9am”.')).toBeTruthy();
 		expect(selectedOption('Hour')).toBe('15');
 		expect(screen.getByRole('button', { name: 'Choose date' }).textContent).toContain('12');
 	});
@@ -566,6 +676,47 @@ describe('ReminderPicker repeat', () => {
 		);
 	});
 
+	it('is a layer of its own while the menu is open, so Back closes the menu alone', async () => {
+		render(ReminderPicker, { props: { reminder: null, onClose: () => {} } });
+		await fireEvent.click(screen.getByRole('button', { name: /Does not repeat/ }));
+		await screen.findAllByRole('menuitemradio');
+		await vi.waitFor(() => expect(backLayers.top?.name).toBe('menu'));
+
+		backLayers.top!.close();
+		await vi.waitFor(() => expect(screen.queryByRole('menuitemradio')).toBeNull());
+		expect(backLayers.top).toBeUndefined();
+	});
+
+	it('keeps a repeat picked below when the typed time is corrected or cleared', async () => {
+		render(ReminderPicker, { props: { reminder: null, onClose: () => {} } });
+		const field = screen.getByRole('textbox', { name: 'Type a date or time' });
+		const type = (value: string) => fireEvent.input(field, { target: { value } });
+		await type('tomorrow 9am');
+		await screen.findByText(/^Thu, Oct 22, 9:00/);
+
+		await chooseRepeat('Every week on Thursday');
+		await type('tomorrow 9pm');
+		expect(screen.getByRole('button', { name: /Every week on Thursday/ })).toBeTruthy();
+
+		// So does one put together from the custom controls.
+		await chooseRepeat('Custom…');
+		await fireEvent.click(screen.getByRole('button', { name: 'Friday' }));
+		await fireEvent.input(screen.getByRole('spinbutton'), {
+			target: { value: '2', valueAsNumber: 2 }
+		});
+		await type('tomorrow 8pm');
+		expect(
+			screen.getByRole('button', { name: /Every 2 weeks on Thursday and Friday/ })
+		).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Months' }));
+		await type('');
+		expect(screen.getByRole('button', { name: /Every 2 months/ })).toBeTruthy();
+
+		// A repeat in the text still says it for itself.
+		await type('every day at 9');
+		expect(screen.getByRole('button', { name: /Every day/ })).toBeTruthy();
+	});
+
 	it('builds a custom repeat: every few weeks on the days picked', async () => {
 		const onApply = vi.fn();
 		render(ReminderPicker, { props: { reminder: null, onClose: () => {}, onApply } });
@@ -619,5 +770,95 @@ describe('ReminderPicker repeat', () => {
 		await vi.waitFor(() =>
 			expect(onApply).toHaveBeenCalledWith(new Date(2026, 9, 22, 9, 0).getTime(), null)
 		);
+	});
+
+	it('keeps a repeat on the 31st when only its hour changes in a shorter month', async () => {
+		vi.setSystemTime(new Date(2026, 1, 10, 11, 15));
+		const onApply = vi.fn();
+		render(ReminderPicker, {
+			props: {
+				reminder: new Date(2026, 0, 31, 9, 0).getTime(),
+				repeat: { unit: 'month', every: 1, zone },
+				onClose: () => {},
+				onApply
+			}
+		});
+
+		expect(screen.getByRole('button', { name: 'Choose date' }).textContent).toContain('Feb 28');
+		expect(screen.getByRole('button', { name: 'Every month on the 31st' })).toBeTruthy();
+		expect(screen.getByText('Active')).toBeTruthy();
+		await fireEvent.click(
+			within(screen.getByRole('listbox', { name: 'Hour' })).getByRole('option', { name: '10' })
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(onApply).toHaveBeenCalledWith(new Date(2026, 1, 28, 10, 0).getTime(), {
+			unit: 'month',
+			every: 1,
+			day: 31,
+			zone
+		});
+	});
+
+	it('repeats on the day picked instead of the one it kept', async () => {
+		vi.setSystemTime(new Date(2026, 1, 10, 11, 15));
+		render(ReminderPicker, {
+			props: {
+				reminder: new Date(2026, 0, 31, 9, 0).getTime(),
+				repeat: { unit: 'month', every: 1, zone },
+				onClose: () => {}
+			}
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+
+		expect(screen.getByRole('button', { name: 'Every month on the 27th' })).toBeTruthy();
+	});
+
+	it('keeps the picked weekdays when Week is pressed again or come back to', async () => {
+		render(ReminderPicker, { props: { reminder: null, onClose: () => {} } });
+		await chooseRepeat('Custom…');
+		const custom = within(screen.getByRole('group', { name: 'Custom repeat' }));
+		const pressed = () =>
+			within(screen.getByRole('group', { name: 'On these days' }))
+				.getAllByRole('button', { pressed: true })
+				.map((day) => day.getAttribute('aria-label'));
+
+		await fireEvent.click(custom.getByRole('button', { name: 'Monday' }));
+		await fireEvent.click(custom.getByRole('button', { name: 'Week' }));
+		expect(pressed()).toEqual(['Monday', 'Wednesday']);
+
+		await fireEvent.click(custom.getByRole('button', { name: 'Month' }));
+		await fireEvent.click(custom.getByRole('button', { name: 'Week' }));
+		expect(pressed()).toEqual(['Monday', 'Wednesday']);
+	});
+
+	it('shows the number of weeks it uses once Every is left', async () => {
+		render(ReminderPicker, { props: { reminder: null, onClose: () => {} } });
+		await chooseRepeat('Custom…');
+		const every = screen.getByRole<HTMLInputElement>('spinbutton');
+
+		for (const typed of ['0', '1.5', '']) {
+			await fireEvent.input(every, { target: { value: typed } });
+			expect(every.value).toBe(typed);
+			await fireEvent.change(every);
+			expect(every.value).toBe('1');
+		}
+	});
+});
+
+describe('ReminderPicker on a device that folds or turns', () => {
+	it('keeps focus in the dialog when the calendar gives way to the date wheels', async () => {
+		const view = render(ReminderPicker, {
+			props: { reminder, onClose: () => {}, forceMode: 'desktop' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
+		within(screen.getByRole('grid')).getByText('12').focus();
+
+		await view.rerender({ forceMode: 'mobile' });
+		await tick();
+
+		expect(screen.getByRole('listbox', { name: 'Day' })).toBeTruthy();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Choose date' }));
 	});
 });

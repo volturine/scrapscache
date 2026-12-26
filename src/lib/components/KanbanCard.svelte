@@ -4,6 +4,8 @@
 	import KanbanCardBody from './KanbanCardBody.svelte';
 	import NoteActionsMenu from './NoteActionsMenu.svelte';
 	import type { MoveTargets } from '#lib/kanbanMove.js';
+	import { appClock } from '#lib/appClock.svelte.js';
+	import { openNoteLabel } from '#lib/noteName.js';
 	import { css, cx } from 'styled-system/css';
 	import { cardOpenControl } from '$panda/styles';
 
@@ -78,8 +80,9 @@
 	<button
 		bind:this={openButton}
 		type="button"
+		data-note-open={note.id}
 		class={cardOpenControl}
-		aria-label={`Open ${note.title || 'untitled note'}`}
+		aria-label={openNoteLabel(note, appClock.now)}
 	></button>
 	<NoteActionsMenu {note} bind:open={actionsOpen} {moveTo} />
 </article>

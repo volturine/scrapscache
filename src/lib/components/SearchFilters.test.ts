@@ -72,6 +72,39 @@ afterEach(() => {
 	notesStore.loaded = false;
 });
 
+describe('SearchFilters label menu', () => {
+	beforeEach(() => {
+		notesStore.labels = [
+			{ id: 'home', name: 'Home', createdAt: 1, updatedAt: 1 },
+			{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }
+		];
+	});
+	afterEach(() => (notesStore.loaded = false));
+
+	it('is walked with the arrow keys, from Any label on', async () => {
+		render(SearchFilters);
+		await fireEvent.click(screen.getByRole('button', { name: 'Label' }));
+		const menu = await screen.findByRole('menu', { name: 'Filter by label' });
+		const highlighted = () => menu.querySelector('[data-highlighted]')?.textContent?.trim();
+		for (const name of ['Any label', 'Home', 'Work']) {
+			await fireEvent.keyDown(menu, { key: 'ArrowDown' });
+			await waitFor(() => expect(highlighted()).toBe(name));
+		}
+		await fireEvent.keyDown(menu, { key: 'Enter' });
+		await waitFor(() => expect(uiStore.searchFilters.label).toBe('work'));
+	});
+
+	it('drops the filter of a label that is deleted', async () => {
+		notesStore.loaded = true;
+		uiStore.setSearchFilter('label', 'work');
+		uiStore.setSearchFilter('color', 'blue');
+		render(SearchFilters);
+		expect(screen.getByRole('button', { name: 'Label: Work' })).toBeTruthy();
+		notesStore.labels = notesStore.labels.filter((label) => label.id !== 'work');
+		await waitFor(() => expect(uiStore.searchFilters).toEqual({ ...NO_FILTERS, color: 'blue' }));
+	});
+});
+
 describe('the filter buttons in the search field', () => {
 	it('renders Label and Filters in order, narrows in one open panel, toggles off on second press, and clears everything together', async () => {
 		notesStore.labels = [{ id: 'travel', name: 'Travel', createdAt: 1, updatedAt: 1 }];

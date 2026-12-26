@@ -408,12 +408,11 @@ export class SyncStore implements SyncHost {
 		else if (state.issue?.message === UNREADABLE_ATTACHMENTS) state.issue = null;
 	}
 
-	async committedRevision(): Promise<number | null> {
-		if (!this.account) return null;
-		const cursor = await getSyncState<number>(
-			this.activePid,
-			syncControlKeys(this.account.accountId).cursor
-		).catch(() => undefined);
+	/** How far along the relay was when this device last settled `pid` with it. */
+	async committedRevision(pid: string, accountId: string): Promise<number | null> {
+		const cursor = await getSyncState<number>(pid, syncControlKeys(accountId).cursor).catch(
+			() => undefined
+		);
 		return Number.isSafeInteger(cursor) && Number(cursor) >= 0 ? Number(cursor) : null;
 	}
 

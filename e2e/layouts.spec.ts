@@ -415,3 +415,73 @@ for (const device of DEVICES) {
 		});
 	});
 }
+
+/** Every state the sidebar was in when a frame was drawn: whether it stood there at all. */
+async function watchSidebar(page: Page): Promise<() => Promise<boolean[]>> {
+	await page.addInitScript(() => {
+		const seen: boolean[] = [];
+		Object.assign(window, { sidebarFrames: seen });
+		const frame = () => {
+			if (document.querySelector('main')) seen.push(document.querySelector('aside') !== null);
+			requestAnimationFrame(frame);
+		};
+		requestAnimationFrame(frame);
+	});
+	return () =>
+		page.evaluate(() => (window as unknown as { sidebarFrames: boolean[] }).sidebarFrames);
+}
+
+test('hiding the sidebar gives the feed its room in one step', async ({ page }) => {
+	await openEmptyApp(page);
+	await expect(page.locator('aside')).toBeVisible();
+	const next = await page.evaluate(async () => {
+		document.querySelector<HTMLElement>('[aria-label="Toggle sidebar"]')!.click();
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		return {
+			sidebar: document.querySelector('aside') !== null,
+			feedLeft: document.querySelector('main')!.getBoundingClientRect().x
+		};
+	});
+	expect(next).toEqual({ sidebar: false, feedLeft: 0 });
+});
+
+test.describe('an open iPhone Duo', () => {
+	test.use({ viewport: { width: 1050, height: 739 }, hasTouch: true });
+
+	test('starts without the sidebar for a single frame', async ({ page }) => {
+		const frames = await watchSidebar(page);
+		await openWithSideColumn(page);
+		await expect.poll(async () => (await frames()).length).toBeGreaterThan(10);
+		expect((await frames()).filter(Boolean)).toHaveLength(0);
+	});
+});
+
+test.describe('a phone on its side', () => {
+	test.use({ viewport: { width: 734, height: 343 }, hasTouch: true });
+
+	test('the Labels screen scrolls to every label, then to Archive and Trash', async ({ page }) => {
+		await openEmptyApp(page);
+		await createNote(page, 'Tagged note');
+		await quickAction(noteCard(page, 'Tagged note'), 'Add label…');
+		const query = page.getByRole('dialog').getByPlaceholder('Search or create a label…');
+		for (const name of ['Alpha', 'Beta', 'Gamma', 'Omega']) {
+			await query.fill(name);
+			await query.press('Enter');
+			await expect(page.getByRole('checkbox', { name })).toBeChecked();
+		}
+		await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+
+		await page
+			.getByRole('navigation', { name: 'Main', exact: true })
+			.getByRole('button', { name: 'Labels', exact: true })
+			.click();
+		const labels = page.locator('[data-labels-screen]');
+		await expect(labels.getByRole('button', { name: /^Alpha/ })).toBeInViewport({ ratio: 1 });
+		const trash = labels.getByRole('button', { name: 'Trash', exact: true });
+		await trash.scrollIntoViewIfNeeded();
+		await expect(trash).toBeInViewport({ ratio: 1 });
+		await labels.getByRole('button', { name: /^Omega/ }).click();
+		await expect(page).toHaveTitle(/^Omega/);
+	});
+});

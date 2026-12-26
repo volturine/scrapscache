@@ -162,6 +162,14 @@ describe('version diff lines', () => {
 		]);
 	});
 
+	it('names a photo without its id', () => {
+		const added = note({ body: 'Trip\n![dunes.jpg](photo:4670-ab)\n![](photo:9)' });
+		expect(describeNoteVersionChange(added, note({ body: 'Trip' })).diff).toEqual([
+			{ kind: 'added', text: 'dunes.jpg' },
+			{ kind: 'added', text: 'photo' }
+		]);
+	});
+
 	it('has no lines for the earliest version or blank-only edits', () => {
 		expect(describeNoteVersionChange(note(), undefined).diff).toEqual([]);
 		const spaced = note({ body: 'alpha\n\ngamma' });

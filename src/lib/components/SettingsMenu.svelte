@@ -12,6 +12,7 @@
 	import { ChevronRight, Download, EllipsisVertical, Settings, Type, Upload } from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { uiStore, type Layout, type Theme } from '#lib/stores/ui.svelte.js';
+	import MenuBackLayer from './MenuBackLayer.svelte';
 	import MenuChoiceRow from './MenuChoiceRow.svelte';
 	import Tooltip from './Tooltip.svelte';
 	import PwaInstallSettings from './PwaInstallSettings.svelte';
@@ -20,6 +21,7 @@
 	import StorageSettings from './StorageSettings.svelte';
 	import ServerSettings from './ServerSettings.svelte';
 	import { isNativeApp } from '#lib/native.js';
+	import { onPressOutside } from '#lib/pressOutside.js';
 	import { iconArt } from '#lib/appIconArt.js';
 	import { describeChoice, masterName } from '#lib/native/appIcon.js';
 	import { appIconStore } from '#lib/stores/appIcon.svelte.js';
@@ -68,6 +70,18 @@
 	$effect(() => {
 		void appIconStore.load();
 	});
+	let trigger = $state<HTMLElement | null>(null);
+	let content = $state<HTMLElement | null>(null);
+	// The menu closes itself on a mouse press outside, which goes through to what it lands on.
+	$effect(() => {
+		if (!open) return;
+		return onPressOutside(
+			() => [content, trigger],
+			(event) => {
+				if (event.pointerType !== 'mouse') open = false;
+			}
+		);
+	});
 	const id = $props.id();
 	const ids = {
 		appearance: `${id}-appearance`,
@@ -81,11 +95,13 @@
 </script>
 
 <Menu.Root bind:open positioning={{ placement }} closeOnSelect={false}>
+	<MenuBackLayer />
 	<Tooltip content={phone ? 'More' : 'Settings'}>
 		<Menu.Trigger
+			bind:ref={trigger}
 			class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-			title={phone ? 'More' : 'Settings'}
 			aria-label={phone ? 'More' : 'Settings'}
+			data-settings-trigger
 		>
 			{#if phone}
 				<EllipsisVertical class={iconMd} aria-hidden="true" />
@@ -97,7 +113,7 @@
 	<!-- In iPhone Duo's column the trigger sits in a clipped stack; the menu escapes it. -->
 	<Portal disabled={placement !== 'left-start'}>
 		<Menu.Positioner class={styles.positioner}>
-			<Menu.Content class={cx(popover, styles.popover)}>
+			<Menu.Content bind:ref={content} class={cx(popover, styles.popover)}>
 				<Menu.ItemGroup class={styles.section} aria-labelledby={ids.appearance}>
 					<Menu.ItemGroupLabel id={ids.appearance} class={styles.sectionLabel}>
 						Appearance

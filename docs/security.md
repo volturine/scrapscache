@@ -96,7 +96,12 @@ backup carries the workspace's canvas library and reminder history along with it
 
 Before store/sync, images are re-encoded in the browser to strip EXIF/GPS,
 optionally resize, and prefer WebP. Original camera files are not retained as
-the long-term attachment format.
+the long-term attachment format. An animated GIF is the exception: one that fits
+the size limit is kept as it is, since a re-encode would leave a single frame.
+
+A picked file and the drawing on an open canvas are kept in the workspace's own
+database on the device until they are in the note, and dropped then. They are
+never logged or sent; the relay only gets the encrypted attachment they become.
 
 ## Server hardening
 

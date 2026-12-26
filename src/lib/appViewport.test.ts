@@ -77,6 +77,19 @@ describe('appKeyboardFrame', () => {
 			})
 		).toEqual({ viewportOffsetTop: 32, keyboardTop: 0, keyboardBottom: 0 });
 	});
+
+	it('leaves an open note where it is while the reader pans over it zoomed in', () => {
+		expect(
+			appKeyboardFrame({
+				editorOpen: true,
+				visualTop: 320,
+				visualHeight: 300,
+				layoutHeight: 844,
+				visualScale: 2.5,
+				occlusion: { top: 0, bottom: 0 }
+			})
+		).toEqual({ viewportOffsetTop: 0, keyboardTop: 0, keyboardBottom: 0 });
+	});
 });
 
 describe('isKeyboardOccluding', () => {
@@ -344,6 +357,46 @@ describe('attachAppViewport', () => {
 		detach();
 	});
 
+	it('lets go of a held frame when the device turns, as its safe areas change sides', () => {
+		const insets: Record<string, string> = { paddingTop: '59px' };
+		const realComputedStyle = window.getComputedStyle;
+		vi.stubGlobal('getComputedStyle', (element: Element) => {
+			const style = realComputedStyle(element);
+			return new Proxy(style, {
+				get: (target, key) => insets[String(key)] ?? Reflect.get(target, key)
+			});
+		});
+		vi.stubGlobal('innerWidth', 393);
+		vi.stubGlobal('innerHeight', 852);
+		const detach = attachAppViewport(document.body);
+		const inset = (side: string) =>
+			document.documentElement.style.getPropertyValue(`--app-inset-${side}`);
+		expect(inset('top')).toBe('59px');
+
+		const release = holdKeyboardFrame();
+		// Without a turn the hold keeps everything as it stood.
+		insets.paddingTop = '20px';
+		window.dispatchEvent(new Event('resize'));
+		expect(inset('top')).toBe('59px');
+
+		// The window turns first; the insets follow at the same width.
+		vi.stubGlobal('innerWidth', 852);
+		vi.stubGlobal('innerHeight', 393);
+		window.dispatchEvent(new Event('resize'));
+		Object.assign(insets, { paddingTop: '0px', paddingLeft: '59px', paddingRight: '59px' });
+		window.dispatchEvent(new Event('resize'));
+		expect([inset('top'), inset('left'), inset('right')]).toEqual(['0px', '59px', '59px']);
+
+		// The next hold is whole again.
+		release();
+		const releaseNext = holdKeyboardFrame();
+		insets.paddingLeft = '10px';
+		window.dispatchEvent(new Event('resize'));
+		expect(inset('left')).toBe('59px');
+		releaseNext();
+		detach();
+	});
+
 	it('resets restingLayoutHeight when rotating from portrait to landscape while typing on iOS', () => {
 		vi.stubGlobal('innerWidth', 393);
 		vi.stubGlobal('innerHeight', 844);
@@ -436,6 +489,98 @@ describe('attachAppViewport', () => {
 		window.dispatchEvent(new Event('resize'));
 		expect(document.activeElement).toBe(body);
 		detach();
+	});
+
+	/** A focused note on a touch screen, and a way to give the window a new size. */
+	function focusedNote(width: number, height: number) {
+		vi.stubGlobal('navigator', { ...navigator, maxTouchPoints: 5 });
+		vi.stubGlobal('innerWidth', width);
+		vi.stubGlobal('innerHeight', height);
+		vi.stubGlobal('visualViewport', {
+			height,
+			offsetTop: 0,
+			scale: 1,
+			addEventListener: () => {},
+			removeEventListener: () => {}
+		});
+		document.documentElement.classList.add('editor-open');
+		const body = document.createElement('textarea');
+		document.body.append(body);
+		const detach = attachAppViewport(document.body);
+		body.focus();
+		const resize = (size: { width?: number; layout: number; visual: number }) => {
+			if (size.width) vi.stubGlobal('innerWidth', size.width);
+			vi.stubGlobal('innerHeight', size.layout);
+			Object.assign(window.visualViewport!, { height: size.visual });
+			window.dispatchEvent(new Event('resize'));
+		};
+		return { body, detach, resize };
+	}
+
+	it('keeps the field when a hardware keyboard takes over from the one on the screen', () => {
+		// iOS lays its keyboard over the page and takes it away at the first hardware key.
+		const { body, detach, resize } = focusedNote(820, 1180);
+		resize({ layout: 1180, visual: 840 });
+		expect(document.documentElement.classList.contains('keyboard-open')).toBe(true);
+		resize({ layout: 1180, visual: 1180 });
+		expect(document.documentElement.classList.contains('keyboard-open')).toBe(false);
+		expect(document.activeElement).toBe(body);
+		detach();
+	});
+
+	it('lets go of the field when Android puts its keyboard away', () => {
+		// Android shrinks the window with its keyboard, and keeps the field focused after it.
+		const { body, detach, resize } = focusedNote(412, 813);
+		resize({ layout: 477, visual: 477 });
+		expect(document.documentElement.classList.contains('keyboard-open')).toBe(true);
+		resize({ layout: 813, visual: 813 });
+		expect(document.activeElement).not.toBe(body);
+		detach();
+	});
+
+	it('leaves the field alone when a window with a mouse is made shorter and taller', () => {
+		// A touch laptop: the person drags the window's edge and types on real keys.
+		vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: fine)' }));
+		const { body, detach, resize } = focusedNote(1280, 800);
+		resize({ layout: 600, visual: 600 });
+		expect(document.documentElement.classList.contains('keyboard-open')).toBe(false);
+		resize({ layout: 800, visual: 800 });
+		expect(document.activeElement).toBe(body);
+		detach();
+	});
+
+	it('leaves the field alone when an iPad window is made shorter and taller', () => {
+		vi.stubGlobal('CSS', { supports: (name: string) => name === '-webkit-touch-callout' });
+		const { body, detach, resize } = focusedNote(1024, 1366);
+		resize({ layout: 1000, visual: 1000 });
+		resize({ layout: 1366, visual: 1366 });
+		expect(document.activeElement).toBe(body);
+		detach();
+	});
+
+	it('takes the insets of the new orientation when turned with the keyboard up', () => {
+		let padding = { paddingTop: '62px', paddingLeft: '0px', paddingRight: '0px' };
+		const realComputedStyle = window.getComputedStyle;
+		vi.stubGlobal('getComputedStyle', (element: Element) => {
+			const style = realComputedStyle(element);
+			return new Proxy(style, {
+				get: (target, key) =>
+					key in padding ? padding[key as keyof typeof padding] : Reflect.get(target, key)
+			});
+		});
+		const root = document.documentElement;
+		const { detach, resize } = focusedNote(402, 874);
+		resize({ layout: 874, visual: 540 });
+		expect(root.style.getPropertyValue('--app-inset-top')).toBe('62px');
+
+		// The window turns first and the insets follow a moment later.
+		resize({ width: 874, layout: 402, visual: 180 });
+		padding = { paddingTop: '0px', paddingLeft: '62px', paddingRight: '62px' };
+		resize({ layout: 402, visual: 180 });
+		expect(root.style.getPropertyValue('--app-inset-top')).toBe('0px');
+		expect(root.style.getPropertyValue('--app-inset-left')).toBe('62px');
+		detach();
+		publishSideColumn(null);
 	});
 
 	it('does not misread a pinch-zoom on a touch screen as a software keyboard', () => {

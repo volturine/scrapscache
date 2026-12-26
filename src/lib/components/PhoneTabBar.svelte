@@ -7,6 +7,7 @@
 	import { AlarmClock, Kanban, Search, StickyNote, Tag, type LucideIcon } from '@lucide/svelte';
 	import { iconSizeMd as iconMd, phoneTabsStyles as styles } from '$panda/styles';
 	import { useEditorActions } from '#lib/editorContext.js';
+	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import { pathForView } from '#lib/viewRoutes.js';
 	import { cx } from 'styled-system/css';
@@ -61,6 +62,8 @@
 	function openLabels() {
 		void closeNote();
 		leavePalette();
+		// As going to any other place: the picked cards are not on this screen.
+		selectionStore.clear();
 		uiStore.labelsOpen = true;
 	}
 </script>

@@ -22,6 +22,8 @@ const MOUSE_START_PX = 5;
 const EDGE_SPEED = 12;
 /** How near a scroller's top or bottom the finger runs the list along. */
 const EDGE_BAND_PX = 64;
+/** How far towards an edge a card picked up near it must go before the list runs. */
+const EDGE_INTENT_PX = 8;
 /** How far the carried card must hang past a side before the board turns a page. */
 const PAGE_TRIGGER_PX = 16;
 /** Quiet time after a page, so holding the card at a side steps column by column. */
@@ -79,9 +81,22 @@ export function dropIndexAt(
 	return tops.length;
 }
 
+/**
+ * The column at a point, or the one above or below it on the board. A column is only as
+ * tall as its cards, so a card over the room under a short one belongs to that column,
+ * and so does a tall card whose middle hangs off the screen while its list runs.
+ */
 function columnAt(x: number, y: number): HTMLElement | null {
-	const hit = document.elementFromPoint(x, y);
-	return hit instanceof Element ? hit.closest<HTMLElement>('[data-kanban-column]') : null;
+	const hit = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-kanban-column]');
+	if (hit) return hit;
+	// Only within the board's own box: columns scrolled out of it lie under the sidebar.
+	const board = document.querySelector<HTMLElement>('.kanban-columns');
+	const holds = (el: HTMLElement) => {
+		const rect = el.getBoundingClientRect();
+		return x >= rect.left && x <= rect.right;
+	};
+	if (!board || !holds(board)) return null;
+	return [...board.querySelectorAll<HTMLElement>('[data-kanban-column]')].find(holds) ?? null;
 }
 
 /**
@@ -268,6 +283,8 @@ class KanbanDragController {
 	#pointerX = 0;
 	#pointerY = 0;
 	#frame = 0;
+	/** Where the pointer was at pick-up, until it has been clear of the list's edges. */
+	#liftedAtY: number | null = null;
 	#clickSuppressedUntil = 0;
 	#pagedAt = 0;
 	#scrolledX = 0;
@@ -288,6 +305,8 @@ class KanbanDragController {
 	press(event: PointerEvent, card: KanbanCardPress): void {
 		if (this.#press || !event.isPrimary) return;
 		if (event.pointerType === 'mouse' && event.button !== 0) return;
+		// The click that belonged to the last drop came before this press, if at all.
+		this.#clickSuppressedUntil = 0;
 
 		const rect = card.card.getBoundingClientRect();
 		const column = card.card.closest<HTMLElement>('[data-kanban-column]');
@@ -322,7 +341,7 @@ class KanbanDragController {
 		}
 	}
 
-	/** Abandon the gesture with no drop, e.g. when the board unmounts. */
+	/** Abandon the gesture with no drop, e.g. when the board leaves the screen. */
 	cancel(): void {
 		this.#finish(false);
 		// Nothing was dropped, so no click needs swallowing either.
@@ -338,6 +357,7 @@ class KanbanDragController {
 		// picked up already hanging over a side. Start the page cooldown here:
 		// the board holds still until the card is deliberately pushed somewhere.
 		this.#pagedAt = performance.now();
+		this.#liftedAtY = this.#pointerY;
 		this.#scrolledX = press.scrollX?.scrollLeft ?? 0;
 		this.#scrolledY = press.scrollY?.scrollTop ?? 0;
 		this.#scrolledTabs = tabScroller()?.scrollLeft ?? 0;
@@ -359,6 +379,7 @@ class KanbanDragController {
 		document.addEventListener('touchmove', preventDefault, { passive: false, capture: true });
 		press.card.addEventListener('touchmove', preventDefault, { passive: false });
 		window.addEventListener('contextmenu', preventDefault);
+		window.addEventListener('keydown', this.#onKeyDown, { capture: true });
 		navigator.vibrate?.(8);
 		// One frame later the ghost has its start transform and can animate in.
 		requestAnimationFrame(() => {
@@ -447,7 +468,18 @@ class KanbanDragController {
 		const rect = el.getBoundingClientRect();
 		if (this.#pointerX < rect.left || this.#pointerX > rect.right) return;
 		const speed = edgeSpeed(this.#pointerY, rect.top, rect.bottom);
-		if (speed !== 0) el.scrollTop += speed;
+		if (speed === 0) {
+			this.#liftedAtY = null;
+			return;
+		}
+		// Picked up near an edge, the card has gone nowhere yet: a still finger must not
+		// run the list, only one that goes on towards that edge.
+		if (
+			this.#liftedAtY !== null &&
+			(this.#pointerY - this.#liftedAtY) * Math.sign(speed) < EDGE_INTENT_PX
+		)
+			return;
+		el.scrollTop += speed;
 	}
 
 	/** Run the phone's tab row along when the finger nears either end of it. */
@@ -577,6 +609,26 @@ class KanbanDragController {
 		if (dropped) press.onDrop(press.noteId, press.columnId, target);
 	};
 
+	/** Escape puts the carried card back where it was. */
+	#onKeyDown = (event: KeyboardEvent): void => {
+		if (event.key !== 'Escape') return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		this.#finish(false);
+		// The button is still down, and the click its release raises must not open the note.
+		this.#clickSuppressedUntil = Infinity;
+		window.addEventListener('pointerup', this.#onReleaseAfterEscape);
+		window.addEventListener('pointercancel', this.#onReleaseAfterEscape);
+	};
+
+	#onReleaseAfterEscape = (): void => {
+		window.removeEventListener('pointerup', this.#onReleaseAfterEscape);
+		window.removeEventListener('pointercancel', this.#onReleaseAfterEscape);
+		// A new press has already ended the wait when the release itself went unseen.
+		if (this.#clickSuppressedUntil !== Infinity) return;
+		this.#clickSuppressedUntil = performance.now() + CLICK_SUPPRESS_MS;
+	};
+
 	#onPointerCancel = (event: PointerEvent): void => {
 		if (event.pointerId !== this.#press?.pointerId) return;
 		this.#finish(false);
@@ -616,6 +668,7 @@ class KanbanDragController {
 		document.removeEventListener('touchmove', preventDefault, { capture: true });
 		press?.card.removeEventListener('touchmove', preventDefault);
 		window.removeEventListener('contextmenu', preventDefault);
+		window.removeEventListener('keydown', this.#onKeyDown, { capture: true });
 		if (this.#frame) cancelAnimationFrame(this.#frame);
 		this.#frame = 0;
 		document.documentElement.classList.remove('kanban-dragging', 'kanban-dragging-touch');

@@ -43,14 +43,19 @@ type ToBlobCall = { type: string; quality: number };
  * yields PNG, and only JPEG honours the quality argument. jsdom has no canvas
  * backend at all, so decoding and drawing are stubbed as well.
  */
-function installFakeCanvas(encode: (call: ToBlobCall) => Blob) {
+function installFakeCanvas(encode: (call: ToBlobCall) => Blob, drawn: string[] = []) {
 	const calls: ToBlobCall[] = [];
 	vi.stubGlobal(
 		'createImageBitmap',
 		vi.fn(async () => ({ width: 4000, height: 3000, close: () => {} }))
 	);
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-		drawImage: () => {},
+		drawImage: () => drawn.push('photo'),
+		setTransform: () => {},
+		transform: (...matrix: number[]) => drawn.push(`turn ${matrix.join(' ')}`),
+		fillRect(this: CanvasRenderingContext2D) {
+			drawn.push(`${this.fillStyle} ${this.globalCompositeOperation}`);
+		},
 		imageSmoothingEnabled: true,
 		imageSmoothingQuality: 'high'
 	} as unknown as CanvasRenderingContext2D);
@@ -61,6 +66,7 @@ function installFakeCanvas(encode: (call: ToBlobCall) => Blob) {
 	) {
 		const call = { type: type ?? 'image/png', quality: typeof quality === 'number' ? quality : 1 };
 		calls.push(call);
+		drawn.push(call.type);
 		callback(encode(call));
 	});
 	return calls;
@@ -151,5 +157,34 @@ describe('image optimization without a WebP encoder', () => {
 		expect(result.mime).toBe('image/png');
 		expect({ width: result.width, height: result.height }).toEqual({ width: 1600, height: 1200 });
 		expect(calls.map((call) => call.type)).toEqual(['image/webp', 'image/jpeg']);
+	});
+
+	it('puts white behind a transparent picture before it becomes a JPEG', async () => {
+		const drawn: string[] = [];
+		installFakeCanvas(
+			({ type }) => blobOfSize(16, type === 'image/webp' ? 'image/png' : type),
+			drawn
+		);
+		await optimizeImageBlob(new Blob(['logo'], { type: 'image/png' }), 'compressed');
+		expect(drawn).toEqual(['photo', 'image/webp', '#ffffff destination-over', 'image/jpeg']);
+	});
+
+	it('leaves the transparency of a WebP alone', async () => {
+		const drawn: string[] = [];
+		installFakeCanvas(({ type }) => blobOfSize(16, type), drawn);
+		await optimizeImageBlob(new Blob(['logo'], { type: 'image/png' }), 'compressed');
+		expect(drawn).toEqual(['photo', 'image/webp']);
+	});
+
+	it('gives a photo turned on its side the shape it then has', async () => {
+		const drawn: string[] = [];
+		installFakeCanvas(({ type }) => blobOfSize(16, type), drawn);
+		const turned = await optimizeImageBlob(new Blob(['photo'], { type: 'image/png' }), 'hd', {
+			turns: 1,
+			region: { x: 0, y: 0, width: 1, height: 1 }
+		});
+		expect({ width: turned.width, height: turned.height }).toEqual({ width: 1920, height: 2560 });
+		// Clockwise about the origin, then right by the photo's height: all of it stays in.
+		expect(drawn[0]).toBe('turn 0 1 -1 0 3000 0');
 	});
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
-const navigationMocks = vi.hoisted(() => ({ goto: vi.fn() }));
+const navigationMocks = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 
 vi.mock('$app/navigation', () => navigationMocks);
 

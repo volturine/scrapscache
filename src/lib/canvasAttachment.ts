@@ -10,7 +10,8 @@ const MAX_CANVAS_BYTES = 7 * 1024 * 1024;
 const MAX_CANVAS_ELEMENTS = 25_000;
 const MAX_PREVIEW_LENGTH = 1_500_000;
 const MAX_FILE_ID_LENGTH = 256;
-const ALLOWED_ELEMENT_TYPES = new Set([
+/** What a canvas can hold. An embedded web page is not among them: the page's rules block it. */
+export const CANVAS_ELEMENT_TYPES: ReadonlySet<string> = new Set([
 	'rectangle',
 	'diamond',
 	'ellipse',
@@ -18,7 +19,8 @@ const ALLOWED_ELEMENT_TYPES = new Set([
 	'arrow',
 	'freedraw',
 	'text',
-	'image'
+	'image',
+	'frame'
 ]);
 const ALLOWED_FILE_MIMES = new Set([
 	'image/png',
@@ -73,7 +75,7 @@ function validFileId(value: unknown): value is string {
 
 function validElement(value: unknown): value is CanvasElement {
 	if (!isRecord(value) || typeof value.type !== 'string') return false;
-	if (!ALLOWED_ELEMENT_TYPES.has(value.type)) return false;
+	if (!CANVAS_ELEMENT_TYPES.has(value.type)) return false;
 	if (value.type === 'image' && !validFileId(value.fileId)) return false;
 	return (
 		typeof value.id === 'string' &&
@@ -119,6 +121,16 @@ function persistableElements(elements: unknown[], files: unknown): CanvasElement
 	);
 }
 
+/** The scene as it is stored: what a canvas may hold, and none of the editor's own state. */
+export function storableScene(scene: CanvasScene): Required<CanvasScene> {
+	const elements = persistableElements(scene.elements, scene.files);
+	return {
+		elements,
+		appState: normalizeAppState(scene.appState),
+		files: sceneFiles(scene.files, elements)
+	};
+}
+
 function validPreview(value: unknown): value is string {
 	return (
 		typeof value === 'string' &&
@@ -154,10 +166,16 @@ function parseDocument(value: unknown): StoredCanvasDocument {
 	if (!Array.isArray(value.elements) || value.elements.length > MAX_CANVAS_ELEMENTS) {
 		throw new Error('This canvas contains too many objects.');
 	}
-	if (!value.elements.every(validElement) || !validPreview(value.previewDataUrl)) {
+	// A kind this version does not know, drawn on a newer one, is left out: the rest still opens.
+	const elements = value.elements.filter(
+		(element) =>
+			!isRecord(element) ||
+			typeof element.type !== 'string' ||
+			CANVAS_ELEMENT_TYPES.has(element.type)
+	);
+	if (!elements.every(validElement) || !validPreview(value.previewDataUrl)) {
 		throw new Error('This canvas contains unsupported content.');
 	}
-	const elements = value.elements;
 	const files = sceneFiles(value.files, elements);
 	if (elements.some((element) => element.type === 'image' && !files[String(element.fileId)])) {
 		throw new Error('This canvas contains unsupported content.');
@@ -209,8 +227,7 @@ export async function createCanvasAttachment(
 	previewDataUrl: string,
 	existing?: NoteImage
 ): Promise<NoteImage> {
-	const elements = persistableElements(scene.elements, scene.files);
-	const files = sceneFiles(scene.files, elements);
+	const { elements, appState, files } = storableScene(scene);
 	if (elements.length === 0) throw new Error('Draw something before saving the canvas.');
 	if (elements.length > MAX_CANVAS_ELEMENTS)
 		throw new Error('This canvas contains too many objects.');
@@ -220,7 +237,7 @@ export async function createCanvasAttachment(
 		version: 1,
 		engine: 'excalidraw',
 		elements,
-		appState: normalizeAppState(scene.appState),
+		appState,
 		files,
 		previewDataUrl
 	};
@@ -246,7 +263,7 @@ export function mergeCanvasEdit(
 	attachments: NoteImage[],
 	saved: NoteImage,
 	sourceHash?: string
-): { attachments: NoteImage[]; conflict: boolean } {
+): { attachments: NoteImage[]; saved: NoteImage; conflict: boolean } {
 	const current = attachments.find((attachment) => attachment.id === saved.id);
 	const conflict = !!(
 		current &&
@@ -267,6 +284,7 @@ export function mergeCanvasEdit(
 		attachments: replaced
 			? attachments.map((attachment) => (attachment.id === result.id ? result : attachment))
 			: [...attachments, result],
+		saved: result,
 		conflict
 	};
 }

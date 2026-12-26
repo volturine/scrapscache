@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	defaultReminderLanguages,
 	loadPhraseReaders,
@@ -33,9 +33,22 @@ describe('English', async () => {
 		['tomorrow morning', at(10, 22, 8)],
 		['friday evening', at(10, 23, 18)],
 		['tonight', at(10, 21, 18)],
+		['tonight at midnight', at(10, 22, 0)],
+		['the day after tomorrow', at(10, 23, 12)],
 		['noon', at(10, 21, 12)]
 	])('reads "%s"', (text, expected) => {
 		expect(read(text)?.at).toEqual(expected);
+	});
+
+	it('reads "day after tomorrow" without its "the", as typed', () => {
+		expect(read('call mum day after tomorrow at 9')).toEqual({
+			text: 'day after tomorrow at 9',
+			at: at(10, 23, 9)
+		});
+	});
+
+	it('does not take seconds for a minute already begun', () => {
+		expect(read('in 30 seconds')?.at).toEqual(at(10, 21, 11, 16));
 	});
 
 	it('keeps the picked time when only a day is typed', () => {
@@ -76,9 +89,49 @@ describe('Slovak', async () => {
 		['23. 10. o 14:30', at(10, 23, 14, 30)],
 		['23.10.2027 o 7', at(10, 23, 7, 0, 2027)],
 		['24. októbra o 9', at(10, 24, 9)],
-		['ZAJTRA VECER', at(10, 22, 18)]
+		['ZAJTRA VECER', at(10, 22, 18)],
+		['zajtra ráno o 7', at(10, 22, 7)],
+		['zajtra večer o 8', at(10, 22, 20)],
+		['v sobotu ráno o 10', at(10, 24, 10)],
+		['večer 8', at(10, 21, 20)],
+		['poobede o 3', at(10, 21, 15)],
+		['za 2h', at(10, 21, 13, 15)],
+		['za 30min', at(10, 21, 11, 45)],
+		['o 2 hodiny', at(10, 21, 13, 15)],
+		['o 2 hod', at(10, 22, 2)],
+		// A day or a part of the day beside it, on either side, makes it a clock time.
+		['zajtra o 7 hodín', at(10, 22, 7)],
+		['o 7 hodín zajtra', at(10, 22, 7)],
+		['o 7 hodín, zajtra', at(10, 22, 7)],
+		['o 7 hodín ráno', at(10, 22, 7)],
+		['ráno o 7 hodín', at(10, 22, 7)],
+		['o 8 hodín večer', at(10, 21, 20)],
+		['večer o 8 hodín', at(10, 21, 20)],
+		['o 8 hodín v pondelok', at(10, 26, 8)],
+		['o 8 hodín 23. 10.', at(10, 23, 8)],
+		// An hour or half of one is no clock time, whatever stands beside it.
+		['o hodinu zajtra', at(10, 21, 12, 15)],
+		['o pol hodiny večer', at(10, 21, 11, 45)],
+		['za 2 mesiace o 9', at(12, 21, 9)],
+		['za rok', at(10, 21, 12, 0, 2027)],
+		['budúci týždeň v utorok o 9', at(10, 27, 9)],
+		['v piatok budúci týždeň', at(10, 30, 12)],
+		['10.12.26', at(12, 10, 12)],
+		['5.12 o 9', at(12, 5, 9)],
+		['5.12', at(10, 22, 5, 12)]
 	])('reads "%s"', (text, expected) => {
 		expect(read(text)?.at).toEqual(expected);
+	});
+
+	it('reads the word for hours with the clock time it belongs to', () => {
+		expect(read('o 8 hodín v pondelok')?.text).toBe('o 8 hodín v pondelok');
+		expect(read('zajtra o 7 hodín')?.text).toBe('zajtra o 7 hodín');
+		// Alone, a number of hours is a length of time and no clock time.
+		expect(read('trvá to 2 hodiny')).toBeNull();
+	});
+
+	it('reads a long text pasted into the field', () => {
+		expect(read('o 2 hodiny '.repeat(5000))?.at).toEqual(at(10, 21, 13, 15));
 	});
 
 	it('moves a time already gone today to tomorrow', () => {
@@ -116,6 +169,8 @@ describe('Slovak', async () => {
 		// A number word it does not know is no number: never "one minute" by default.
 		expect(read('za dvadsať minút')).toBeNull();
 		expect(read('za tridsať hodín')).toBeNull();
+		// Nor is the number of a length it cannot read a clock time.
+		expect(read('za 2 storočia o 9')).toBeNull();
 	});
 });
 
@@ -130,6 +185,8 @@ describe('Czech', async () => {
 		['za půl hodiny', at(10, 21, 11, 45)],
 		['ve středu', at(10, 28, 12)],
 		['příští týden', at(10, 28, 12)],
+		['večer v 8', at(10, 21, 20)],
+		['za dva měsíce v 9', at(12, 21, 9)],
 		['24. října ve 13:15', at(10, 24, 13, 15)]
 	])('reads "%s"', (text, expected) => {
 		expect(read(text)?.at).toEqual(expected);
@@ -142,6 +199,8 @@ describe('several languages', async () => {
 	it('keeps the reading that understood the most', () => {
 		expect(read('tomorrow 9am')?.at).toEqual(at(10, 22, 9));
 		expect(read('zajtra o 9')?.at).toEqual(at(10, 22, 9));
+		// English reads the month first; the earlier language wins a tie.
+		expect(read('10.12.26')?.at).toEqual(at(12, 10, 12));
 	});
 
 	it.each([
@@ -152,6 +211,34 @@ describe('several languages', async () => {
 	] as const)('loads %s on demand', async (language, text) => {
 		const other = await reader(language);
 		expect(other(text)?.at).toEqual(at(10, 22, 9));
+	});
+});
+
+describe('a time past a clock change', () => {
+	beforeEach(() => vi.stubEnv('TZ', 'Europe/Bratislava'));
+	afterEach(() => vi.unstubAllEnvs());
+
+	it.each([
+		['en', 'in 2 weeks at 5pm', [2026, 10, 4, 17, 0]],
+		['en', 'in 5 days at 9', [2026, 9, 26, 9, 0]],
+		['en', 'in 2 months at 9', [2026, 11, 21, 9, 0]],
+		['de', 'in 2 Wochen um 17 Uhr', [2026, 10, 4, 17, 0]]
+	] as const)('%s reads "%s" on that day’s clock', async (language, text, parts) => {
+		const read = await reader(language);
+		const date = read(text)!.at;
+		expect([
+			date.getFullYear(),
+			date.getMonth(),
+			date.getDate(),
+			date.getHours(),
+			date.getMinutes()
+		]).toEqual(parts);
+	});
+
+	it('keeps a zone that was typed', async () => {
+		expect((await reader('en'))('tomorrow 5pm UTC')?.at.toISOString()).toBe(
+			'2026-10-22T17:00:00.000Z'
+		);
 	});
 });
 

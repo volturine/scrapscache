@@ -27,6 +27,17 @@ export async function openWithSideColumn(
 	return session;
 }
 
+/**
+ * Load another view by its address, or this one again. A menu or dialog that has just
+ * closed is still taking its history entry away, and that Back would stop a load already
+ * under way.
+ */
+export async function loadView(page: Page, path = page.url()): Promise<void> {
+	await page.waitForFunction(() => !JSON.stringify(history.state).includes('layers'));
+	if (path === page.url()) await page.reload();
+	else await page.goto(path);
+}
+
 /** Open the app on an empty workspace: no starter notes, sidebar as the desktop layout shows it. */
 export async function openEmptyApp(page: Page, path = '/'): Promise<void> {
 	await page.addInitScript(() => localStorage.setItem('scrapscache-seeded', '1'));

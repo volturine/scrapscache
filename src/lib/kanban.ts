@@ -272,25 +272,39 @@ export function orderColumnNotes(notes: Note[], order: string[]): Note[] {
 
 /**
  * A tag column contains notes with that tag. The backlog uses {@link noteMatchesBacklog}.
- * Either way, only notes the board's note filter lets on.
+ * This is every one of them, those the board's note filter hides included.
  */
-export function columnNotes(board: KanbanBoard, column: KanbanColumn, notes: Note[]): Note[] {
+export function columnMembers(board: KanbanBoard, column: KanbanColumn, notes: Note[]): Note[] {
 	const columnLabelId = column.labelId;
-	const onBoard = boardNotes(board, notes);
 	const members =
 		columnLabelId !== null
-			? onBoard.filter((note) => note.labels.includes(columnLabelId))
-			: onBoard.filter((note) => noteMatchesBacklog(board, note));
+			? notes.filter((note) => note.labels.includes(columnLabelId))
+			: notes.filter((note) => noteMatchesBacklog(board, note));
 	return orderColumnNotes(members, column.order);
 }
 
+/** The cards a column shows: its notes that the board's note filter lets on. */
+export function columnNotes(board: KanbanBoard, column: KanbanColumn, notes: Note[]): Note[] {
+	return boardNotes(board, columnMembers(board, column, notes));
+}
+
 /**
- * Place `noteId` at `index` of a column's card list, counted without the card itself,
- * or last when the index lies past the end.
+ * A column's order with `noteId` put at `index` of the cards on show, counted without
+ * the card itself, or after the last of them when the index lies past the end. Cards
+ * the board's note filter hides keep their places among the others.
  */
-export function insertIntoOrder(orderedIds: string[], noteId: string, index: number): string[] {
-	const rest = orderedIds.filter((id) => id !== noteId);
-	return [...rest.slice(0, index), noteId, ...rest.slice(index)];
+export function orderWithCard(
+	board: KanbanBoard,
+	column: KanbanColumn,
+	notes: Note[],
+	noteId: string,
+	index: number
+): string[] {
+	const others = (list: Note[]) => list.map((note) => note.id).filter((id) => id !== noteId);
+	const rest = others(columnMembers(board, column, notes));
+	const shown = others(columnNotes(board, column, notes));
+	const at = index < shown.length ? rest.indexOf(shown[index]) : rest.indexOf(shown.at(-1)!) + 1;
+	return [...rest.slice(0, at), noteId, ...rest.slice(at)];
 }
 
 /**

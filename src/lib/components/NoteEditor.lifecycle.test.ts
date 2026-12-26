@@ -8,6 +8,7 @@ import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { emptyWorkspace, seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { composerStore } from '#lib/stores/composer.svelte.js';
+import { readPendingNotes } from '#lib/noteStorage.js';
 import { rememberRecentNote } from '#lib/recentNotes.js';
 import CommandPalette from './CommandPalette.svelte';
 import NoteEditor from './NoteEditor.svelte';
@@ -241,6 +242,51 @@ it('keeps unsaved input on the original note when sync moves it into Trash', asy
 	expect(onClose).toHaveBeenCalledOnce();
 	expect(notesStore.notes).toHaveLength(1);
 	expect(notesStore.notes[0]).toMatchObject({ id: base.id, body: 'Milk!', trashed: true });
+	expect(actionUndo.past.map((step) => step.message)).toEqual(['Moved to trash']);
+});
+
+it('says a note was trashed elsewhere when that closes it, and undo brings it back', async () => {
+	const { base, type, onClose } = open();
+	await type('!');
+	const elsewhere = createEditContext(() => Date.now() + 1);
+	notesStore.notes = [
+		applyNoteEdit(base, { trashed: true, trashedAt: Date.now(), pinned: false }, elsewhere)
+	];
+	await tick();
+
+	expect(onClose).toHaveBeenCalledOnce();
+	expect(actionUndo.bar).toBe('Note moved to trash elsewhere');
+	actionUndo.undo();
+	expect(notesStore.notes[0]).toMatchObject({ body: 'Milk!', trashed: false, trashedAt: null });
+	actionUndo.redo();
+	expect(notesStore.notes[0].trashed).toBe(true);
+});
+
+it('undo after a change from elsewhere never reaches back past the text it dropped', async () => {
+	const { base, type, body } = open();
+	const undone = vi.fn();
+	const action = { message: 'Note archived', noteIds: [], undo: undone, redo: vi.fn() };
+	actionUndo.push(action);
+	await type('!');
+	window.dispatchEvent(new Event('pagehide'));
+	notesStore.notes = [
+		applyNoteEdit(notesStore.notes[0], { body: 'Bread\nMilk!' }, createEditContext(Date.now))
+	];
+	await tick();
+	expect(body.textContent).toContain('Bread');
+
+	await fireEvent.keyDown(body, { key: 'z', ctrlKey: true });
+	expect(undone).not.toHaveBeenCalled();
+	expect(notesStore.notes[0].id).toBe(base.id);
+
+	// Typing after the change is undone as ever, and so is an action made after it.
+	await type('?');
+	await fireEvent.keyDown(body, { key: 'z', ctrlKey: true });
+	expect(body.textContent).not.toContain('?');
+	expect(undone).not.toHaveBeenCalled();
+	actionUndo.push(action);
+	await fireEvent.keyDown(body, { key: 'z', ctrlKey: true });
+	expect(undone).toHaveBeenCalledOnce();
 });
 
 it('keeps the editor and its draft through a same-workspace reload', async () => {
@@ -255,7 +301,7 @@ it('keeps the editor and its draft through a same-workspace reload', async () =>
 	expect(notesStore.notes[0]).toMatchObject({ id: base.id, body: 'Milk!' });
 });
 
-it.each(['Delete note', 'Archive', 'Close note'])(
+it.each(['Move to trash', 'Archive', 'Close note'])(
 	'discards a blank new note on %s',
 	async (name) => {
 		const blank = notesStore.createNote();
@@ -390,4 +436,25 @@ it('shows only content activity for a recently pinned note in the command palett
 	rememberRecentNote(syncStore.activePid, item.id);
 	const view = render(CommandPalette, { props: { onClose: vi.fn(), onBackup: vi.fn() } });
 	expect(view.getByRole('group', { name: 'Recent' }).textContent).toContain('Created');
+});
+
+it('journals typing within 300 ms, whether or not it pauses', async () => {
+	const { base, type } = open();
+	await notesStore.waitForPendingProfileWrites();
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	for (const letter of ['a', 'b', 'c', 'd']) {
+		await type(letter);
+		await vi.advanceTimersByTimeAsync(100);
+	}
+	expect(readPendingNotes(TEST_WORKSPACE)[base.id].body).toContain('Milkabc');
+});
+
+it('stands in for the composer without fading in over its text', () => {
+	const base = notesStore.createNote({ title: 'Title', body: 'Milk' });
+	composerStore.draftId = base.id;
+	const view = render(NoteEditor, { props: { noteId: base.id, onClose: vi.fn() } });
+	expect(view.container.querySelector('[data-editor-overlay][data-handed-over]')).toBeTruthy();
+	view.unmount();
+	composerStore.draftId = null;
+	expect(open().container.querySelector('[data-handed-over]')).toBeNull();
 });

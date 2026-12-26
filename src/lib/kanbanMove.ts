@@ -1,4 +1,9 @@
-import { boardColumnLabelIds, moveNoteLabels, type KanbanColumn } from '#lib/kanban.js';
+import {
+	boardColumnLabelIds,
+	columnMembers,
+	moveNoteLabels,
+	type KanbanColumn
+} from '#lib/kanban.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
@@ -29,6 +34,24 @@ function placeIn(order: readonly string[], noteId: string, slot: Slot | null): s
 	const at =
 		slot.before === null ? rest.length : next === -1 ? Math.min(slot.index, rest.length) : next;
 	return [...rest.slice(0, at), noteId, ...rest.slice(at)];
+}
+
+/**
+ * The labels of the board's other columns that a card keeps when it moves from `source`
+ * to `destination`. With any, a card moved to Unsorted leaves its column and no more.
+ */
+export function otherColumnLabels(
+	boardId: string,
+	labels: readonly string[],
+	source: KanbanColumn,
+	destination: KanbanColumn
+): string[] {
+	const board = kanbanStore.boards.find((candidate) => candidate.id === boardId);
+	if (!board) return [];
+	const columnLabels = boardColumnLabelIds(board);
+	return labels.filter(
+		(id) => columnLabels.has(id) && id !== source.labelId && id !== destination.labelId
+	);
 }
 
 /**
@@ -64,12 +87,32 @@ export function moveCardToColumn(move: {
 	const destinationId = destination.id;
 	const sourceSlot = slotOf(source.order, noteId);
 	const destinationSlot = slotOf(order, noteId);
+	// A card that was in the destination too had a place of its own there. The place it
+	// showed in, not the stored one: the move writes down an order for the whole column.
+	const board = kanbanStore.boards.find((candidate) => candidate.id === boardId);
+	const heldSlot = board
+		? slotOf(
+				columnMembers(board, destination, notesStore.activeNotes).map((member) => member.id),
+				noteId
+			)
+		: null;
+	const kept = otherColumnLabels(boardId, note.labels, source, destination);
 
 	notesStore.updateNote(noteId, { labels });
 	kanbanStore.placeCard(boardId, noteId, sourceId, destinationId, [...order]);
 
-	/** Take `take` labels off and put `give` back, moving the card from `leave` to `enter`. */
-	function trade(take: string[], give: string[], leave: string, enter: string, slot: Slot | null) {
+	/**
+	 * Take `take` labels off and put `give` back, moving the card from `leave` to `enter`.
+	 * With a `held` slot it stays in `leave` too, in that place.
+	 */
+	function trade(
+		take: string[],
+		give: string[],
+		leave: string,
+		enter: string,
+		slot: Slot | null,
+		held: Slot | null = null
+	) {
 		const current = notesStore.notes.find((candidate) => candidate.id === noteId);
 		if (!current || current.trashed || current.archived) return;
 		// Only while the card still carries what the last step left it with.
@@ -80,25 +123,28 @@ export function moveCardToColumn(move: {
 		const column = board?.columns.find((candidate) => candidate.id === enter);
 		if (!board || !column) return;
 		// ...and still sits in the column it leaves: with that column's label, or in the
-		// Backlog with none of the board's column labels. A column removed since then is
-		// not a later move, so only the labels above decide.
+		// Backlog with none of the board's column labels but those it kept through the
+		// move. A column removed since then is not a later move, so only the labels above
+		// decide.
 		const from = board.columns.find((candidate) => candidate.id === leave);
 		const inLeave =
 			!from ||
 			(from.labelId === null
-				? !current.labels.some((id) => boardColumnLabelIds(board).has(id))
+				? !current.labels.some((id) => boardColumnLabelIds(board).has(id) && !kept.includes(id))
 				: current.labels.includes(from.labelId));
 		if (!inLeave) return;
 		notesStore.updateNote(noteId, {
 			labels: [...current.labels.filter((id) => !take.includes(id)), ...give]
 		});
 		kanbanStore.placeCard(boardId, noteId, leave, enter, placeIn(column.order, noteId, slot));
+		if (from && held)
+			kanbanStore.placeCard(boardId, noteId, leave, leave, placeIn(from.order, noteId, held));
 	}
 
 	actionUndo.push({
 		message,
 		noteIds: [noteId],
-		undo: () => trade(added, removed, destinationId, sourceId, sourceSlot),
+		undo: () => trade(added, removed, destinationId, sourceId, sourceSlot, heldSlot),
 		redo: () => trade(removed, added, sourceId, destinationId, destinationSlot)
 	});
 }

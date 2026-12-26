@@ -47,6 +47,14 @@ describe('sync cloud indicator', () => {
 		expect(syncControl().getAttribute('aria-busy')).toBe('false');
 	});
 
+	it('leaves the name of the button alone, which says what sync needs', () => {
+		syncControl().setAttribute('aria-label', 'Sync settings, sync needs attention');
+		store.onSyncStart?.();
+		store.onSyncEnd?.();
+		vi.advanceTimersByTime(SYNC_ICON_ROTATION_MS);
+		expect(syncControl().getAttribute('aria-label')).toBe('Sync settings, sync needs attention');
+	});
+
 	it('keeps spinning past one rotation until a long sync ends', () => {
 		store.onSyncStart?.();
 		vi.advanceTimersByTime(SYNC_ICON_ROTATION_MS + 400);

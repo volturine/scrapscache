@@ -12,15 +12,17 @@
 	import { iconButton, menuItem } from 'styled-system/recipes';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
+	import { onPressOutside } from '#lib/pressOutside.js';
 	import AppDialog from './AppDialog.svelte';
+	import { holdCardFocus } from '#lib/cardFocus.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
-	import { reminderStore } from '#lib/stores/reminders.svelte.js';
 	import type { Note, NoteColor } from '#lib/types.js';
 	import { writeClipboardText } from '#lib/utils.js';
 	import { noteToPlainText } from '#lib/checklistBody.js';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import LabelMenu from './LabelMenu.svelte';
+	import MenuBackLayer from './MenuBackLayer.svelte';
 	import MenuColorSwatches from './MenuColorSwatches.svelte';
 	import {
 		Archive,
@@ -56,6 +58,7 @@
 	let reminderDialogOpen = $state(false);
 	let reminderPicker = $state<ReminderPicker | undefined>();
 	let labelDialogOpen = $state(false);
+	let labelMenu = $state<LabelMenu | undefined>();
 	const itemClass = cx(menuItem({ density: 'compact' }), styles.item);
 
 	function close() {
@@ -73,31 +76,21 @@
 		if (!selectionStore.has(note.id)) selectionStore.toggle(note.id);
 	}
 
-	function trash() {
+	/** An action that takes the card out of this list, or elsewhere in it. */
+	async function move(action: (id: string) => unknown) {
+		const refocus = holdCardFocus([note.id]);
 		close();
-		if (note.trashed) void notesStore.deleteNoteForever(note.id);
-		else notesStore.trashNote(note.id);
+		// A note deleted for good stays in the list until that is stored.
+		await action(note.id);
+		refocus();
 	}
 
-	function restore() {
-		close();
-		notesStore.restoreNote(note.id);
-	}
-
-	function restoreToArchive() {
-		close();
-		notesStore.restoreToArchive(note.id);
-	}
-
-	function archive() {
-		close();
-		notesStore.toggleArchive(note.id);
-	}
-
-	function pin() {
-		close();
-		notesStore.togglePin(note.id);
-	}
+	const trash = () =>
+		move((id) => (note.trashed ? notesStore.deleteNotesForever([id]) : notesStore.trashNote(id)));
+	const restore = () => move((id) => notesStore.restoreNote(id));
+	const restoreToArchive = () => move((id) => notesStore.restoreToArchive(id));
+	const archive = () => move((id) => notesStore.toggleArchive(id));
+	const pin = () => move((id) => notesStore.togglePin(id));
 
 	async function copy() {
 		if (await writeClipboardText(noteToPlainText(note))) {
@@ -127,57 +120,9 @@
 		notesStore.updateNote(note.id, { color });
 	}
 
-	/** How long after its pointerup a press may still deliver its click. */
-	const CLICK_AFTER_UP_MS = 500;
-
-	/**
-	 * Swallow the click that ends the press `pointerId`, wherever it lands. The swallow
-	 * gives way to the next press or key, to the press being cancelled (it turned into
-	 * a scroll), and shortly after the press ends without a click.
-	 */
-	function swallowNextClick(pointerId: number) {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		function swallow(e: MouseEvent) {
-			e.preventDefault();
-			e.stopImmediatePropagation();
-			stop();
-		}
-		function ended(e: PointerEvent) {
-			if (e.pointerId !== pointerId) return;
-			if (e.type === 'pointercancel') stop();
-			else timer = setTimeout(stop, CLICK_AFTER_UP_MS);
-		}
-		function stop() {
-			clearTimeout(timer);
-			window.removeEventListener('click', swallow, true);
-			window.removeEventListener('pointerdown', stop, true);
-			window.removeEventListener('keydown', stop, true);
-			window.removeEventListener('pointerup', ended, true);
-			window.removeEventListener('pointercancel', ended, true);
-		}
-		window.addEventListener('click', swallow, true);
-		window.addEventListener('pointerdown', stop, true);
-		window.addEventListener('keydown', stop, true);
-		window.addEventListener('pointerup', ended, true);
-		window.addEventListener('pointercancel', ended, true);
-	}
-
-	// An outside press closes the menu. The tap that does so must not also open the
-	// note under the finger, nor start a hold, swipe or drag on it; a mouse click
-	// elsewhere goes through, as it does outside any menu.
+	// Any press outside closes the menu; one by touch does nothing else.
 	$effect(() => {
-		if (!open) return;
-		function onWindowPointerDown(e: PointerEvent) {
-			const target = e.target as Node | null;
-			if (content?.contains(target) || trigger?.contains(target)) return;
-			close();
-			if (e.pointerType !== 'mouse') {
-				e.stopPropagation();
-				swallowNextClick(e.pointerId);
-			}
-		}
-		window.addEventListener('pointerdown', onWindowPointerDown, true);
-		return () => window.removeEventListener('pointerdown', onWindowPointerDown, true);
+		if (open) return onPressOutside(() => [content, trigger], close);
 	});
 
 	onMount(() => () => {
@@ -191,6 +136,7 @@
 	lazyMount
 	unmountOnExit
 >
+	<MenuBackLayer />
 	<Menu.Trigger
 		bind:ref={trigger}
 		class={cx(iconButton({ variant: 'ghost', size: 'compact' }), styles.trigger)}
@@ -280,9 +226,12 @@
 								>
 									{#each moveTo.columns as column (column.id)}
 										<Menu.RadioItem value={column.id} class={itemClass}>
-											<Menu.ItemIndicator>
-												<Check size={14} aria-hidden="true" />
-											</Menu.ItemIndicator>
+											<!-- The tick's room is there in every row, so the names line up. -->
+											<span class={styles.check}>
+												<Menu.ItemIndicator>
+													<Check size={16} aria-hidden="true" />
+												</Menu.ItemIndicator>
+											</span>
 											<Menu.ItemText>{column.name}</Menu.ItemText>
 										</Menu.RadioItem>
 									{/each}
@@ -327,8 +276,11 @@
 			panel: css({ outline: 'none' })
 		}}
 		panel={{ onclick: (e) => e.stopPropagation() }}
+		initialFocusEl={() => labelMenu?.initialFocus() ?? null}
+		onEscapeKeyDown={(event) => labelMenu?.onEscapeKeyDown(event)}
 	>
 		<LabelMenu
+			bind:this={labelMenu}
 			noteId={note.id}
 			onClose={() => {
 				labelDialogOpen = false;
@@ -357,7 +309,6 @@
 			repeat={note.repeat}
 			onApply={(r, repeat) => {
 				notesStore.setReminder(note.id, r, repeat);
-				reminderStore.sync(notesStore.notes);
 				reminderDialogOpen = false;
 			}}
 			onClose={() => {

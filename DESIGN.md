@@ -29,8 +29,8 @@ Semantic aliases only (`scrapscache.*`); each carries a light and dark value:
 - **On media (photos, canvases, video):** `media*` tokens — dark glass surfaces and white text that work over any image, in both themes
 - **Focus:** `focus` ring color, 2px, `outlineOffset: 2px` (−2px inside menus)
 - **On coloured notes:** `onNote.*` — the `noteSurface` recipe re-points
-  `textMuted`, `badgeText`, `overdue`, `accent` and `focus` to these inside every
-  coloured note, so components keep using the `scrapscache.*` names and still meet
+  `textMuted`, `badgeText`, `overdue`, `accent`, `focus` and the code colours to these
+  inside every coloured note, so components keep using the `scrapscache.*` names and still meet
   4.5:1 (3:1 for focus) on every note colour; `theme.contrast.test.ts` checks it
 
 Theme switch is a `dark` class on `<html>`; `mode()` in `panda/theme.ts` pairs
@@ -89,7 +89,8 @@ backdrop fade and panel rise).
 
 ## Motion
 
-Shared keyframes: `cardIn`, `swapIn`/`swapOut`, `fadeIn`/`fadeOut`. Dialog
+Shared keyframes: `cardIn`, `swapIn`/`swapOut`, `fadeIn`/`fadeOut`,
+`shadeIn` (a scrim under something already on screen). Dialog
 panels rise and scale from 0.96 over 200ms with a decelerating curve; backdrops
 fade 180ms; popovers use `swapIn` at 140ms. Transitions name the properties they
 move — never `transition: all`. Hover feedback only under `_hoverable` so touch

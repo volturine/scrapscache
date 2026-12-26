@@ -13,7 +13,7 @@ import {
 	type RewritePlan,
 	uploadGeneration
 } from '#lib/db/idb.js';
-import { isTombstoned, withoutTombstoned } from '#lib/model/index.js';
+import { isTombstoned, uid, withoutTombstoned } from '#lib/model/index.js';
 import { editContext, syncClock } from '#lib/editContext.js';
 import { relaySync, syncStore } from '#lib/stores/sync.svelte.js';
 import { relay } from '#lib/relayClient.js';
@@ -32,6 +32,7 @@ import { fileToNoteImage } from '#lib/noteImages.js';
 import { replacementFitsStorage } from '#lib/storageCapacity.js';
 import { formatStorageError } from '#lib/imageBlob.js';
 import { BackupImportMode, importedReminderHistory, prepareImportedNotes } from '#lib/backup.js';
+import { countNowhere } from '#lib/backupAttachments.js';
 import { loadLazyModule } from '#lib/staleModuleReload.js';
 import { planBackupImport, planKeepImport } from '#lib/workspaceImport.js';
 import { identityFromSyncKey } from '#lib/syncPairing.js';
@@ -170,6 +171,15 @@ class WorkspaceRewrites {
 	importing = $state(false);
 
 	/**
+	 * How many attachments a backup lists that are neither in it nor on this device, for
+	 * the person to know before it is imported. A file that is no backup lists none.
+	 */
+	async attachmentsNowhere(data: unknown): Promise<number> {
+		const { normalizeBackup } = await loadLazyModule(() => import('#lib/backupNormalize.js'));
+		return countNowhere(syncStore.activeId, normalizeBackup(data)?.notes ?? []);
+	}
+
+	/**
 	 * Bring a full backup into the workspace on screen. Adding keeps what is there;
 	 * replacing leaves only the backup. See `runImport` for how it lands.
 	 */
@@ -186,11 +196,12 @@ class WorkspaceRewrites {
 				return { success: false, error: 'That file is not a valid Scraps Cache full backup.' };
 			const notes = prepareImportedNotes(backup.notes, mode, editContext);
 			const replace = mode === BackupImportMode.Replace;
+			const boardIds = new Map(backup.boards.map((board) => [board.id, uid()]));
 			return {
 				success: true,
 				notes,
 				plan: (accountId) =>
-					planBackupImport({ backup, notes, mode, now: syncClock.now(), accountId }),
+					planBackupImport({ backup, notes, mode, now: syncClock.now(), accountId, boardIds }),
 				// Recorded before the notes land, so reminders a device already handled stay handled.
 				beforeLanding: () =>
 					reminderHistoryStore.restore(
@@ -202,12 +213,7 @@ class WorkspaceRewrites {
 				afterLanding: replace ? () => notesStore.forgetUnsaved(pid) : undefined,
 				whenOpen: replace
 					? () => {
-							if (
-								backup.activeBoardId &&
-								kanbanStore.boards.some((board) => board.id === backup.activeBoardId)
-							) {
-								kanbanStore.selectBoard(backup.activeBoardId);
-							}
+							kanbanStore.selectBoard(boardIds.get(backup.activeBoardId) ?? '');
 							uiStore.restoreState(backup.ui);
 						}
 					: undefined
@@ -363,7 +369,7 @@ class WorkspaceRewrites {
 					notesStore.recordPersistenceError('Could not show what a rewrite landed', err);
 				} finally {
 					syncScheduler.changed(pid);
-					syncScheduler.announce(pid, true);
+					syncScheduler.announce(pid, 'rewritten');
 				}
 				return true;
 			})

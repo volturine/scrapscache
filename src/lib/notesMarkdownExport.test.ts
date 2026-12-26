@@ -63,6 +63,55 @@ describe('Markdown notes export', () => {
 		expect(Object.keys(files).sort()).toEqual(['notes/Trip-2.md', 'notes/Trip.md']);
 	});
 
+	it('gives titles that differ only in case files a Mac or Windows disk keeps apart', async () => {
+		const zip = await buildNotesMarkdownZip([
+			note({ title: 'Todo', images: [attachment({ name: 'Map.png' })] }),
+			note({ title: 'TODO', images: [attachment({ name: 'map.png' })] }),
+			note({ title: 'todo-2' })
+		]);
+		const names = Object.keys(unzipSync(zip));
+
+		expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length);
+		expect(names).toContain('notes/Todo.md');
+		expect(names).toContain('notes/TODO-2.md');
+	});
+
+	it('keeps every file name short enough for a disk, with its extension', async () => {
+		const zip = await buildNotesMarkdownZip(
+			['long '.repeat(60), '買い物'.repeat(100)].flatMap((title) => [
+				note({ title, images: [attachment({ name: `${'写真'.repeat(100)}.png` })] }),
+				note({ title })
+			])
+		);
+		const names = Object.keys(unzipSync(zip)).map((path) => path.split('/').at(-1)!);
+
+		expect(names).toHaveLength(6);
+		for (const name of names) {
+			expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+			expect(name).toMatch(/\.(md|png)$/);
+			expect(name).not.toContain('\ufffd');
+		}
+		// Cut from a row of dots, it is still a name: a file called only `.md` is hidden.
+		const dots = await buildNoteMarkdownFile(note({ title: '. '.repeat(80) }));
+		expect(dots.name).toMatch(/^[^.].*\.md$/);
+	});
+
+	it('names files in the script of their titles', async () => {
+		const titles = ['Список покупок', '買い物リスト', 'Łódź trip', 'हिन्दी'];
+		const zip = await buildNotesMarkdownZip(titles.map((title) => note({ title })));
+
+		expect(Object.keys(unzipSync(zip)).sort()).toEqual(
+			[
+				'notes/Список-покупок.md',
+				'notes/買い物リスト.md',
+				'notes/Łódź-trip.md',
+				'notes/हिन्दी.md'
+			].sort()
+		);
+		expect((await buildNoteMarkdownFile(note({ title: '買い物' }))).name).toBe('買い物.md');
+		expect((await buildNoteMarkdownFile(note({ title: '🎉🎉' }))).name).toBe('Untitled.md');
+	});
+
 	it('fails instead of silently omitting an attachment with unavailable bytes', async () => {
 		await expect(
 			buildNotesMarkdownZip([

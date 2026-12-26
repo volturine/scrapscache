@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { backLayers } from '#lib/backLayers.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import { viewForPath } from '#lib/viewRoutes.js';
 	import NotesHomeView from '#lib/components/views/NotesHomeView.svelte';
@@ -25,7 +26,8 @@
 	applyPath(page.url.pathname);
 
 	afterNavigate(({ to, shallow }) => {
-		if (shallow) return;
+		// After a reload SvelteKit does a whole navigation for the entry of a closed layer.
+		if (shallow || backLayers.leaving) return;
 		if (to) applyPath(to.url.pathname);
 	});
 </script>

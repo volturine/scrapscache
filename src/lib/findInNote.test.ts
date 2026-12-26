@@ -77,6 +77,9 @@ describe('findShortcut', () => {
 		expect(findShortcut(keys({ code: 'KeyF', key: 'f', ctrlKey: true }), true)).toBeNull();
 		expect(findShortcut(keys({ code: 'KeyH', key: 'h', ctrlKey: true }), true)).toBeNull();
 		expect(findShortcut(keys({ code: 'KeyG', key: 'g', metaKey: true }), true)).toBe('next');
+		// Dvorak types F with the key a US keyboard has Y on.
+		expect(findShortcut(keys({ code: 'KeyY', key: 'f', metaKey: true }), true)).toBe('find');
+		expect(findShortcut(keys({ code: 'KeyF', key: 'u', metaKey: true }), true)).toBeNull();
 		expect(
 			findShortcut(keys({ code: 'KeyG', key: 'G', metaKey: true, shiftKey: true }), true)
 		).toBe('previous');

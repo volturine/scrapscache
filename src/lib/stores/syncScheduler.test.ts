@@ -3,12 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type Saved = (snapshot: SyncSnapshot, decisions: AttachmentDecisions) => Promise<void>;
 
 const driver = vi.hoisted(() => ({
-	sync: vi.fn<(profile: { id: string }, signal: AbortSignal, saved: Saved) => Promise<string>>()
+	sync: vi.fn<
+		(
+			profile: { id: string },
+			signal: AbortSignal,
+			saved: Saved,
+			committed: (notes: Note[]) => void
+		) => Promise<string>
+	>()
 }));
 vi.mock('#lib/workspaceSync.js', () => ({ syncWorkspace: driver.sync }));
 
 import type { AttachmentDecisions } from '#lib/attachmentSettling.js';
 import { clearSyncOutbox, getSyncOutboxKeys, markSyncOutbox } from '#lib/db/idb.js';
+import type { Note } from '#lib/types.js';
 import type { StoredProfile } from '#lib/profiles.js';
 import { createSyncIdentity, randomOpaqueId } from '#lib/syncPairing.js';
 import { syncSnapshot, type SyncSnapshot } from '#lib/syncRecords.js';
@@ -220,6 +228,32 @@ describe('the sync scheduler', () => {
 		]);
 	});
 
+	it.each(['synced', 'refused', 'failed'] as const)(
+		'tells the notes a sync committed once it has ended, also when it %s',
+		async (outcome) => {
+			const heard: Array<[string | undefined, string[]]> = [];
+			listening.push(
+				syncScheduler.whenCommitted((pid, notes) => {
+					heard.push([name(pid), notes.map((note) => note.id)]);
+				})
+			);
+			driver.sync.mockImplementationOnce(async (_profile, _signal, saved) => {
+				await saved({ ...syncSnapshot(), notes: [{ id: 'saved' } as Note] }, new Map());
+				return outcome;
+			});
+			await syncScheduler.request(open.id);
+			expect(heard).toEqual([]);
+
+			driver.sync.mockImplementationOnce(async (_profile, _signal, _saved, committed) => {
+				committed([{ id: 'committed' } as Note]);
+				expect(heard).toEqual([]);
+				return outcome;
+			});
+			await syncScheduler.request(other.id);
+			expect(heard).toEqual([['other', ['committed']]]);
+		}
+	);
+
 	it('tells everyone who listens, and nobody who stopped', async () => {
 		const heard: string[] = [];
 		const stop = syncScheduler.whenSynced(() => void heard.push('first'));
@@ -231,6 +265,22 @@ describe('the sync scheduler', () => {
 		channel.onmessage?.({ data: { type: 'local-sync-complete', pid: open.id } } as MessageEvent);
 
 		expect(heard).toEqual(['first', 'second', 'second']);
+	});
+
+	it('tells of a save apart from a sync: the relay has nothing new after one', async () => {
+		const heard: string[] = [];
+		listening.push(
+			syncScheduler.whenSynced(() => void heard.push('synced')),
+			syncScheduler.whenSaved((pid) => void heard.push(`saved ${name(pid)}`))
+		);
+		const { channel } = syncScheduler as unknown as { channel: BroadcastChannel };
+		channel.onmessage?.({ data: { type: 'saved', pid: open.id } } as MessageEvent);
+		expect(heard).toEqual(['saved open']);
+
+		const post = vi.spyOn(channel, 'postMessage');
+		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		syncScheduler.landed(open.id);
+		expect(post).toHaveBeenCalledExactlyOnceWith({ type: 'saved', pid: open.id });
 	});
 
 	it('is busy while any workspace syncs, whichever one a window shows', async () => {

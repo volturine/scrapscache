@@ -85,7 +85,11 @@ export async function parseExcalidrawScene(
 
 export async function convertExcalidrawFileToCanvas(file: File): Promise<NoteImage> {
 	const { scene, name } = await parseExcalidrawScene(file, file.name);
+	return canvasFromScene(scene, name);
+}
 
+/** A new canvas attachment of a drawing, with its preview. */
+export async function canvasFromScene(scene: CanvasScene, name: string): Promise<NoteImage> {
 	let previewDataUrl = FALLBACK_CANVAS_PREVIEW;
 	let width = 480;
 	let height = 360;

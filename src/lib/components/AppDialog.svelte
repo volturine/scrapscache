@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import type { HTMLAttributes } from 'svelte/elements';
 	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import { layerWhile, type LayerName } from '#lib/backLayers.svelte.js';
 
 	type Part = HTMLAttributes<HTMLDivElement> & Record<symbol, unknown>;
 
@@ -13,7 +14,7 @@
 	 * renders into the app overlay box, without one in place, and without a
 	 * `backdrop` class it has no backdrop. `positioner` and
 	 * `panel` add attributes or handlers to those parts. The panel needs a name:
-	 * a `Dialog.Title` inside, or `label`.
+	 * a `Dialog.Title` inside, or `label`. The browser's Back closes it.
 	 */
 	let {
 		open = true,
@@ -22,6 +23,7 @@
 		positioner,
 		panel,
 		label,
+		layer = 'dialog',
 		children,
 		...root
 	}: Omit<DialogRootProps, 'open' | 'onOpenChange' | 'children'> & {
@@ -31,8 +33,16 @@
 		positioner?: Part;
 		panel?: Part;
 		label?: string;
+		layer?: LayerName;
 		children: Snippet;
 	} = $props();
+
+	layerWhile(
+		() => open,
+		// svelte-ignore state_referenced_locally
+		layer,
+		() => onClose()
+	);
 </script>
 
 {#snippet parts()}

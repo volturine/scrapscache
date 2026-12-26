@@ -74,6 +74,24 @@ describe('modalLayer', () => {
 		expect(document.activeElement).toBe(byId('opener'));
 	});
 
+	it('gives focus to the dialog underneath when the opener is gone', () => {
+		const byId = page();
+		byId('dialog').setAttribute('role', 'dialog');
+		byId('dialog').setAttribute('aria-modal', 'true');
+		const releaseEditor = modalLayer(byId('dialog'));
+		byId('inside').focus();
+		const photo = document.createElement('div');
+		photo.tabIndex = -1;
+		document.querySelector('[data-app-overlay]')!.append(photo);
+		const releasePhoto = modalLayer(photo);
+
+		byId('inside').remove();
+		photo.remove();
+		releasePhoto();
+		expect(document.activeElement).toBe(byId('dialog'));
+		releaseEditor();
+	});
+
 	it('leaves focus that moved elsewhere on purpose', () => {
 		const byId = page();
 		byId('opener').focus();

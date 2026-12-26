@@ -151,6 +151,17 @@ describe('matchesFilters', () => {
 		expect(matchesFilters(note({ reminder: null }), { ...NO_FILTERS, reminder: false })).toBe(true);
 	});
 
+	it('goes by when the content was last written, not by a pin or a label', () => {
+		const now = new Date(2026, 5, 15, 14, 30, 0).getTime();
+		const long = now - 60 * 86_400_000;
+		const pinned = note({
+			updatedAt: now,
+			fieldTimes: { title: long, body: long, images: long, pinned: now }
+		});
+		expect(matchesFilters(pinned, { ...NO_FILTERS, edited: 'today' }, now)).toBe(false);
+		expect(matchesFilters(pinned, { ...NO_FILTERS, edited: 'year' }, now)).toBe(true);
+	});
+
 	it('counts all set filters including edited and reminder', () => {
 		expect(activeFilterCount(NO_FILTERS)).toBe(0);
 		expect(activeFilterCount({ ...NO_FILTERS, label: 'a', type: 'link' })).toBe(2);
@@ -205,6 +216,22 @@ describe('matchSegments', () => {
 			{ text: 'stanbul', match: false }
 		]);
 		expect(matchSegments('xİ', 'xi')).toEqual([{ text: 'xİ', match: true }]);
+	});
+
+	it('marks a letter with its accent, stored as one character or as two', () => {
+		for (const form of ['NFC', 'NFD'] as const) {
+			const text = 'Le Café noir'.normalize(form);
+			const word = 'Café'.normalize(form);
+			for (const query of ['cafe', 'café', 'cafe\u0301']) {
+				expect(matchSegments(text, query)).toEqual([
+					{ text: 'Le ', match: false },
+					{ text: word, match: true },
+					{ text: ' noir', match: false }
+				]);
+			}
+		}
+		// Marks that make another letter stay: か does not match が.
+		expect(matchRanges('がく', 'か')).toEqual([]);
 	});
 
 	it('folds the whole text as the store does, so a final sigma matches by its context', () => {

@@ -3,6 +3,7 @@
 	import { CloudOff, TriangleAlert } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { syncAttentions, type SyncAttentionTone } from '#lib/syncAttention.js';
+	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncScheduler } from '#lib/stores/syncScheduler.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -20,6 +21,8 @@
 
 	const active = $derived(
 		syncAttentions({
+			deviceReadFailed: notesStore.deviceReadFailed,
+			deviceSaveFailed: Object.keys(notesStore.failedNoteSaves).length > 0,
 			synced: syncStore.isLoggedIn,
 			keyRetired: syncStore.keyRetired,
 			issue: syncStore.issue,
@@ -66,6 +69,7 @@
 		if (shown.action === 'retry')
 			void syncScheduler.request(syncStore.activeId).catch(() => undefined);
 		else if (shown.action === 'open-settings') uiStore.syncOpen = true;
+		else if (shown.action === 'read-again') void notesStore.readDeviceAgain();
 	}
 
 	const icons: Record<SyncAttentionTone, typeof TriangleAlert> = {

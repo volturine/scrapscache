@@ -136,7 +136,10 @@ test('C13: untitled card clears the corner actions button on its first body line
 	await bar.getByRole('button', { name: 'Done' }).click();
 	await expect(bodyBox).toBeHidden();
 
-	const card = noteCard(page, 'untitled note');
+	const card = noteCard(
+		page,
+		'An untitled first line long enough to reach across the entire width of the card'
+	);
 	await expect(card).toBeVisible();
 
 	const actionsBtn = card.getByRole('button', { name: 'Note actions' });

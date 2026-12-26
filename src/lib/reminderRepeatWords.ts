@@ -7,7 +7,13 @@ import type { ReminderLanguage } from './reminderPhrase.js';
 
 export type TypedRepeat = Omit<ReminderRepeat, 'zone'>;
 
-export type FoundRepeat = { repeat: TypedRepeat; index: number; end: number };
+export type FoundRepeat = {
+	repeat: TypedRepeat;
+	index: number;
+	end: number;
+	/** The day of the month named with a monthly repeat: "every month on the 15th". */
+	monthDay?: number;
+};
 
 interface RepeatWords {
 	/** Written without spaces between words (Japanese, Chinese). */
@@ -29,6 +35,10 @@ interface RepeatWords {
 	and?: string[];
 	/** Monday to Friday. */
 	workweek?: string[];
+	/** Around and between the ends of a run of days: "from Monday to Friday". A dash always joins one. */
+	run?: { from: string[]; to: string[] };
+	/** What makes a number a day of the month, and the words it may take before or after it. */
+	monthDay?: { ordinal: string[]; before?: string[]; after?: string[] };
 	/** Whole words for a repeat: "daily", "fortnightly", "隔週". */
 	phrases?: [words: string[], unit: RepeatUnit, every?: number][];
 	/** Whole words for one weekday each, Sunday first: "mondays", "montags", "по понедельникам". */
@@ -70,6 +80,8 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			'weekdays',
 			'workdays'
 		],
+		run: { from: ['from'], to: ['to', 'through', 'thru', 'till', 'until'] },
+		monthDay: { ordinal: ['st', 'nd', 'rd', 'th'], before: ['on the', 'on', 'the'], after: ['of'] },
 		phrases: [
 			[['daily', 'everyday'], 'day'],
 			[['weekly'], 'week'],
@@ -98,13 +110,13 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			year: ['rok', 'roky', 'rokov', 'roka']
 		},
 		days: [
-			['nedeľu', 'nedeľa'],
-			['pondelok'],
-			['utorok'],
-			['stredu', 'streda'],
-			['štvrtok'],
-			['piatok'],
-			['sobotu', 'sobota']
+			['nedeľu', 'nedeľa', 'nedele'],
+			['pondelok', 'pondelka'],
+			['utorok', 'utorka'],
+			['stredu', 'streda', 'stredy'],
+			['štvrtok', 'štvrtka'],
+			['piatok', 'piatka'],
+			['sobotu', 'sobota', 'soboty']
 		],
 		on: ['v', 'vo', 'na'],
 		and: ['a'],
@@ -116,6 +128,8 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			'pracovné dni',
 			'cez týždeň'
 		],
+		run: { from: ['od'], to: ['až', 'do', 'až do'] },
+		monthDay: { ordinal: ['.'] },
 		phrases: [
 			[['denne', 'každodenne'], 'day'],
 			[['týždenne'], 'week'],
@@ -146,10 +160,10 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['neděli', 'neděle'],
 			['pondělí'],
 			['úterý'],
-			['středu', 'středa'],
-			['čtvrtek'],
-			['pátek'],
-			['sobotu', 'sobota']
+			['středu', 'středa', 'středy'],
+			['čtvrtek', 'čtvrtka'],
+			['pátek', 'pátku'],
+			['sobotu', 'sobota', 'soboty']
 		],
 		on: ['v', 've'],
 		and: ['a'],
@@ -161,6 +175,8 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			'pracovní dny',
 			'všední dny'
 		],
+		run: { from: ['od'], to: ['až', 'do', 'až do'] },
+		monthDay: { ordinal: ['.'] },
 		phrases: [
 			[['denně', 'každodenně'], 'day'],
 			[['týdně'], 'week'],
@@ -651,7 +667,12 @@ function words<T>(entries: [string[], T][]): { pattern: string; of: Map<string, 
 	return { pattern: sorted.length ? `(?:${sorted.map(escape).join('|')})` : '(?!)', of };
 }
 
-type Pattern = { regex: RegExp; read: (match: RegExpExecArray) => TypedRepeat | null };
+type Pattern = {
+	regex: RegExp;
+	read: (match: RegExpExecArray) => TypedRepeat | null;
+	/** The day of the month the match named. */
+	monthDay?: (match: RegExpExecArray) => number;
+};
 
 function compile(lexicon: RepeatWords): Pattern[] {
 	const tight = !!lexicon.tight;
@@ -706,6 +727,51 @@ function compile(lexicon: RepeatWords): Pattern[] {
 		patterns.push({
 			regex: new RegExp(`${start}${workweek}${stop}`, flags),
 			read: () => ({ unit: 'week', every: 1, weekdays: WORKWEEK })
+		});
+	}
+	if (lexicon.run) {
+		const from = words([[lexicon.run.from, true]]).pattern;
+		const to = words([[lexicon.run.to, true]]).pattern;
+		patterns.push({
+			regex: new RegExp(
+				`${start}(${every}${gap})?(?:${from}${gap})?(${days.pattern})(?:\\s*[-–]\\s*|${gap}${to}${gap})(${days.pattern})${stop}`,
+				flags
+			),
+			read: (match) => {
+				const first = days.of.get(fold(match[2]))!;
+				const length = ((days.of.get(fold(match[3]))! - first + 7) % 7) + 1;
+				const weekdays = Array.from({ length }, (_, k) => (first + k) % 7).sort((a, b) => a - b);
+				// Without "every", only the working week is a repeat: other runs may be one stay.
+				if (!match[1] && weekdays.join() !== WORKWEEK.join()) return null;
+				return { unit: 'week', every: 1, weekdays };
+			}
+		});
+	}
+	if (lexicon.monthDay) {
+		const { ordinal, before = [], after = [] } = lexicon.monthDay;
+		const month = words([[lexicon.units.month, true]]).pattern;
+		const monthly = words(
+			(lexicon.phrases ?? []).flatMap(([forms, unit, n]) =>
+				unit === 'month' && !n ? [[forms, true]] : []
+			)
+		).pattern;
+		const often = `(?:${every}${gap}(?:${count}${gap})?${month}|${monthly})`;
+		const day = `(\\d{1,2})${words([[ordinal, true]]).pattern}`;
+		const lead = `(?:${words([[before, true]]).pattern}${gap})?`;
+		const tail = `(?:${gap}${words([[after, true]]).pattern})?`;
+		const read = (n: string | undefined, monthDay: number): TypedRepeat | null =>
+			monthDay >= 1 && monthDay <= 31 ? { unit: 'month', every: toCount(n) } : null;
+		// every month on the 15th, každý mesiac 15.
+		patterns.push({
+			regex: new RegExp(`${start}${often}${gap}${lead}${day}(?![\\p{L}\\p{N}])`, flags),
+			read: (match) => read(match[1], Number(match[2])),
+			monthDay: (match) => Number(match[2])
+		});
+		// the 15th of every month, 15. každý mesiac
+		patterns.push({
+			regex: new RegExp(`${start}${lead}${day}${tail}${gap}${often}${stop}`, flags),
+			read: (match) => read(match[2], Number(match[1])),
+			monthDay: (match) => Number(match[1])
 		});
 	}
 	if (lexicon.phrases?.length) {
@@ -777,7 +843,12 @@ export function findRepeat(text: string, language: ReminderLanguage): FoundRepea
 		if (!match) continue;
 		const repeat = pattern.read(match);
 		if (!repeat || repeat.every < 1 || repeat.every > 999) continue;
-		const found = { repeat, index: from[match.index], end: from[match.index + match[0].length] };
+		const found: FoundRepeat = {
+			repeat,
+			index: from[match.index],
+			end: from[match.index + match[0].length],
+			...(pattern.monthDay ? { monthDay: pattern.monthDay(match) } : {})
+		};
 		const length = found.end - found.index;
 		if (
 			!best ||
@@ -788,4 +859,25 @@ export function findRepeat(text: string, language: ReminderLanguage): FoundRepea
 		}
 	}
 	return best;
+}
+
+/** Whether `text` ends in "every": what comes next was meant to repeat. */
+export function endsInEvery(text: string, language: ReminderLanguage): boolean {
+	const { tight, every } = WORDS[language];
+	const pattern = words([[every, true]]).pattern;
+	return new RegExp(`${tight ? '' : '(?<![\\p{L}\\p{N}])'}${pattern}\\s*$`, 'iu').test(fold(text));
+}
+
+/**
+ * Whether the text between a repeat and its time only joins them: "every year on March 5",
+ * "todos los lunes a las 9". A word of two letters ("at", "um", "в") is taken for one that does.
+ */
+export function joins(text: string, language: ReminderLanguage): boolean {
+	const { tight, on = [], partsOfDay = [], monthDay } = WORDS[language];
+	// "každú noc o 23": the part of the day was left for the time, which has a better one.
+	const known = words([[[...on, ...partsOfDay, ...(monthDay?.before ?? [])], true]]).pattern;
+	const joining = tight
+		? `${known}|\\p{L}(?!\\p{L})`
+		: `(?<!\\p{L})(?:${known}|\\p{L}{1,2})(?!\\p{L})`;
+	return new RegExp(`^(?:[^\\p{L}\\p{N}]|${joining})*$`, 'iu').test(fold(text));
 }

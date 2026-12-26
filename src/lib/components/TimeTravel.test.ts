@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoteHistoryEntry } from '#lib/historyClient.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
+import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import type { SyncNote } from '#lib/syncRecords.js';
 import type { Note } from '#lib/types.js';
 import TimeTravel from './TimeTravel.svelte';
@@ -102,7 +103,21 @@ afterEach(() => {
 	vi.clearAllMocks();
 	vi.restoreAllMocks();
 	syncStore.account = null;
+	syncStore.lastSync = 0;
 });
+
+const rowTexts = (container: HTMLElement) =>
+	[...container.querySelectorAll('[data-history-row]')].map((row) =>
+		row.textContent?.replace(/\s+/g, ' ').trim()
+	);
+
+/** A sync of this workspace went through. */
+async function syncSettles() {
+	syncStore.lastSync += 1;
+	// The request the sync may cause has been answered by then.
+	await new Promise((resolve) => setTimeout(resolve));
+	await tick();
+}
 
 describe('TimeTravel', () => {
 	it('stays hidden until the note has been synced', async () => {
@@ -136,6 +151,81 @@ describe('TimeTravel', () => {
 			expect.stringMatching(/Antifragile$/)
 		]);
 		expect(rows[0].getAttribute('aria-current')).toBe('true');
+	});
+
+	describe('after a sync', () => {
+		const live = 'Antifragile\nSapiens\nDeep Work\nMore';
+		const newest = entry(50, live);
+
+		it('lists the version it sent, and asks for nothing when there is none', async () => {
+			const { container, rerender } = renderTimeTravel();
+			await openRail(container);
+			syncStore.lastSync += 1;
+			await tick();
+			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
+
+			await rerender({ note: note({ body: live }) });
+			expect(rowTexts(container)[0]).toBe('Now Not synced yet');
+			history.loadNoteHistory.mockResolvedValue([newest, ...entries]);
+			syncStore.lastSync += 1;
+			await waitFor(() => expect(rowTexts(container)[0]).toMatch(/Current \+1 More$/));
+			expect(history.loadNoteHistory).toHaveBeenCalledTimes(2);
+		});
+
+		it('asks again when another window synced the workspace', async () => {
+			let synced: Parameters<typeof syncScheduler.whenSynced>[0] = () => undefined;
+			vi.spyOn(syncScheduler, 'whenSynced').mockImplementation((listener) => {
+				synced = listener;
+				return () => undefined;
+			});
+			const { container, rerender } = renderTimeTravel();
+			await openRail(container);
+			// The other window's save of this note is here before the sync that sent it is over.
+			await rerender({ note: note({ body: live }) });
+			synced('another-workspace');
+			await tick();
+			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
+			synced(syncStore.activePid);
+			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
+		});
+
+		it('waits until the list is put away, so no row changes under the keyboard', async () => {
+			const { container } = renderTimeTravel({ note: note({ body: live }) });
+			await fireEvent.click(await openRail(container));
+			history.loadNoteHistory.mockResolvedValue([newest, ...entries]);
+			syncStore.lastSync += 1;
+			await tick();
+			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
+
+			await fireEvent.pointerDown(document.body);
+			await waitFor(() => expect(rowTexts(container)[0]).toMatch(/Current/));
+		});
+
+		it('keeps the list, and shows no error, when the newer one cannot be had', async () => {
+			const { container } = renderTimeTravel({ note: note({ body: live }) });
+			await openRail(container);
+			const before = rowTexts(container);
+			history.loadNoteHistory.mockRejectedValue(new Error('offline'));
+			syncStore.lastSync += 1;
+			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
+			await tick();
+			expect(rowTexts(container)).toEqual(before);
+			expect(container.querySelector('[role="alert"]')).toBeNull();
+		});
+
+		it('shows the first answer when the sync ends before it and the newer one cannot be had', async () => {
+			let answer: (loaded: NoteHistoryEntry[]) => void = () => undefined;
+			history.loadNoteHistory.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+			history.loadNoteHistory.mockRejectedValueOnce(new Error('offline'));
+			const { container } = renderTimeTravel();
+			syncStore.lastSync += 1;
+			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
+			await tick();
+			answer(entries);
+			expect((await openRail(container)).getAttribute('aria-label')).toBe(
+				'Version history, 3 saved versions'
+			);
+		});
 	});
 
 	it('marks one tick per saved version with the current save active', async () => {
@@ -310,6 +400,88 @@ describe('TimeTravel', () => {
 		await fireEvent.click(trigger, { detail: 0 });
 		await waitFor(() =>
 			expect(document.activeElement?.hasAttribute('data-history-row')).toBe(true)
+		);
+	});
+
+	it('lists the version a sync has just sent, and asks for nothing when a sync changed nothing', async () => {
+		const edited = note({ body: 'Antifragile\nSapiens\nDeep Work\nMore', updatedAt: 50 });
+		const { container } = renderTimeTravel({ note: edited });
+		await fireEvent.click(await openRail(container));
+		expect(rowTexts(container)[0]).toBe('Now Not synced yet');
+		await fireEvent.pointerDown(document.body);
+
+		history.loadNoteHistory.mockResolvedValue([entry(50, edited.body), ...entries]);
+		await syncSettles();
+		expect(rowTexts(container)[0]).toMatch(/Current \+1 More$/);
+		expect(rowTexts(container)).toHaveLength(4);
+
+		const asked = history.loadNoteHistory.mock.calls.length;
+		await syncSettles();
+		expect(history.loadNoteHistory).toHaveBeenCalledTimes(asked);
+	});
+
+	it('lists the version a restore replaced once the restored note is sent', async () => {
+		const { container, rerender } = renderTimeTravel();
+		await fireEvent.click(await openRail(container));
+		await fireEvent.pointerDown(document.body);
+		await rerender({ note: note({ body: 'Antifragile', updatedAt: 50 }) });
+		history.loadNoteHistory.mockResolvedValue([entry(50, 'Antifragile'), ...entries]);
+		await syncSettles();
+		expect(rowTexts(container)).toEqual([
+			expect.stringMatching(/Current/),
+			expect.stringMatching(/\+1 Deep Work$/),
+			expect.stringMatching(/\+1 Sapiens$/),
+			expect.stringMatching(/Antifragile$/)
+		]);
+	});
+
+	it('drops the answer to an older request that arrives late', async () => {
+		const edited = note({ body: 'Antifragile\nSapiens\nDeep Work\nMore', updatedAt: 50 });
+		let answerFirst!: (value: NoteHistoryEntry[]) => void;
+		history.loadNoteHistory.mockImplementationOnce(
+			() => new Promise<NoteHistoryEntry[]>((resolve) => (answerFirst = resolve))
+		);
+		const { container } = renderTimeTravel({ note: edited });
+		await tick();
+		history.loadNoteHistory.mockResolvedValue([entry(50, edited.body), ...entries]);
+		syncStore.lastSync += 1;
+		await fireEvent.click(await openRail(container));
+		answerFirst(entries);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(rowTexts(container)[0]).toMatch(/Current \+1 More$/);
+	});
+
+	it('shows nothing offline and fills in with the next sync', async () => {
+		// Safari's words for a request that got no answer.
+		history.loadNoteHistory.mockRejectedValue(new TypeError('Load failed'));
+		const { container } = renderTimeTravel();
+		await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalled());
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(container.querySelector('nav')).toBeNull();
+
+		history.loadNoteHistory.mockResolvedValue(entries);
+		await syncSettles();
+		await fireEvent.click(await openRail(container));
+		expect(rowTexts(container)[0]).toMatch(/Current \+1 Deep Work$/);
+	});
+
+	it('does not call a note unsynced when its history could not be loaded', async () => {
+		history.loadNoteHistory.mockRejectedValue(new Error('Could not load sync history.'));
+		const { container, getByRole } = renderTimeTravel();
+		await fireEvent.click(await openRail(container));
+		expect(rowTexts(container)).toEqual(['Now']);
+		expect(getByRole('alert').textContent).toBe('Could not load sync history.');
+	});
+
+	it('keeps its place when the version being looked at was replaced by a later save', async () => {
+		const { container, getByRole, onPreviewVersion } = renderTimeTravel({
+			previewEntry: { ...entries[1], historyId: 29, savedAt: 29_000 }
+		});
+		const trigger = await openRail(container);
+		expect(trigger.querySelector('[data-active]')?.getAttribute('data-tick')).toBe('1');
+		await fireEvent.click(getByRole('button', { name: 'Older version' }));
+		await waitFor(() =>
+			expect(onPreviewVersion).toHaveBeenCalledWith(entries[2].note, entries[2], 0)
 		);
 	});
 });

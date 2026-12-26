@@ -321,7 +321,10 @@ test('raw Markdown colours each kind of syntax on the editor and card', async ({
 
 test('Replace All skips the entire photo marker, including its name', async ({ page }) => {
 	const body = await draft(page);
-	await paste(body, '![photo.jpg](photo:photo)\nphoto');
+	// Written, not pasted: a paste leaves out the line of a photo the note does not have.
+	await page.keyboard.insertText('![photo.jpg](photo:photo)');
+	await page.keyboard.press('Enter');
+	await page.keyboard.insertText('photo');
 	await page.keyboard.press('ControlOrMeta+f');
 	const find = composer(page).getByRole('search', { name: 'Find in note' });
 	await find.getByRole('textbox', { name: 'Find', exact: true }).fill('photo');

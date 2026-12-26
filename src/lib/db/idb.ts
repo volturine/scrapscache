@@ -44,9 +44,12 @@ export {
 	holdAttachmentWrites,
 	hydrateNoteAttachments,
 	mergeNote,
+	notesAwaitingAttachments,
 	pruneOrphanImageBlobs,
 	putNote,
-	saveNote
+	readStoredAttachmentVersions,
+	saveNote,
+	UNFINISHED_PREFIX
 } from './notes.js';
 
 export {
@@ -58,11 +61,13 @@ export {
 	getAllLabels,
 	getFiredReminderKeys,
 	getSyncState,
+	getSyncStateEntries,
 	mergeStoredLabels,
 	mergeWorkspaceState,
 	rewriteWorkspace,
 	saveLabel,
 	setSyncState,
+	type HeldBytes,
 	type RewritePlan,
 	type StoredWorkspace
 } from './workspace.js';

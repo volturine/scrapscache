@@ -1,11 +1,13 @@
 import type { SyncIssue } from '#lib/relaySync.js';
 /**
- * What, if anything, sync needs from the user right now. The cloud icon stays
- * quiet; a banner above the feed speaks up only for these states, each with the
+ * What, if anything, this device's storage or sync needs from the user right now.
+ * The cloud icon stays quiet; a banner above the feed speaks up only for these states, each with the
  * next step as a button. A server that could not be reached is not one of them:
  * the notes are saved on this device and the sync is tried again by itself.
  */
 export const SyncAttentionKind = {
+	DeviceRead: 'device-read',
+	DeviceSave: 'device-save',
 	KeyRetired: 'key-retired',
 	Error: 'error',
 	StorageFull: 'storage-full',
@@ -16,8 +18,8 @@ export type SyncAttentionKind = (typeof SyncAttentionKind)[keyof typeof SyncAtte
 
 export type SyncAttentionTone = 'danger' | 'warning' | 'muted';
 
-/** The one button on a banner: open Sync settings, or try the sync again. */
-export type SyncAttentionAction = 'open-settings' | 'retry';
+/** The one button on a banner: open Sync settings, try the sync again, or read the notes again. */
+export type SyncAttentionAction = 'open-settings' | 'retry' | 'read-again';
 
 export type SyncAttention = {
 	kind: SyncAttentionKind;
@@ -32,7 +34,10 @@ export type SyncAttention = {
 };
 
 export type SyncAttentionInput = {
-	/** Whether the open workspace syncs at all; a private one has nothing to say. */
+	/** The notes on this device could not be read, or a note could not be saved to it. */
+	deviceReadFailed: boolean;
+	deviceSaveFailed: boolean;
+	/** Whether the open workspace syncs at all; a private one has nothing to say about sync. */
 	synced: boolean;
 	keyRetired: boolean;
 	/** What the last sync has to say, and what kind of thing it is. */
@@ -52,7 +57,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Sync errors as people read them: a dead connection is not a stack of fetch jargon. */
 export function friendlySyncError(raw: string | null | undefined, fallback: string): string {
 	if (!raw) return fallback;
-	if (/Failed to fetch|NetworkError|network error/i.test(raw))
+	// Chromium, Firefox and Safari each have their own words for a request that got no answer.
+	if (/Failed to fetch|NetworkError|network error|Load failed/i.test(raw))
 		return 'the server could not be reached';
 	return raw;
 }
@@ -66,6 +72,30 @@ export function offlineFor(ms: number): string {
 /** Every state that needs attention right now, the most pressing first. */
 export function syncAttentions(input: SyncAttentionInput): SyncAttention[] {
 	const all: SyncAttention[] = [];
+	if (input.deviceReadFailed) {
+		all.push({
+			kind: SyncAttentionKind.DeviceRead,
+			tone: 'danger',
+			title: 'Your notes could not be read on this device.',
+			body: 'What you see may not be everything.',
+			action: 'read-again',
+			actionLabel: 'Try again',
+			key: SyncAttentionKind.DeviceRead,
+			dismissible: false
+		});
+	}
+	if (input.deviceSaveFailed) {
+		all.push({
+			kind: SyncAttentionKind.DeviceSave,
+			tone: 'danger',
+			title: 'Your last changes could not be saved on this device.',
+			body: 'Retrying… Keep this window open, and free up space if the device is full.',
+			action: null,
+			actionLabel: null,
+			key: SyncAttentionKind.DeviceSave,
+			dismissible: false
+		});
+	}
 	if (!input.synced) return all;
 	if (input.keyRetired) {
 		all.push({

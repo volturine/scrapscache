@@ -17,7 +17,10 @@ const STAYS_LIVE = '[aria-live], [role="status"], [role="alert"], [data-over-mod
  * Make `dialog` modal for as long as it is mounted (`{@attach modalLayer}`): every
  * element already on the page outside it becomes inert — unfocusable, unclickable
  * and hidden from assistive technology — focus moves into it, and when it goes,
- * focus returns to whatever held it before.
+ * focus returns to whatever held it before. When that went away meanwhile (the photo
+ * that opened the viewer was deleted in it), focus goes to the dialog still open under
+ * it, or to the open composer's own controls: never to a text field, which would bring
+ * up a phone's keyboard.
  *
  * This is native `inert` rather than a focus trap because these overlays share the
  * page with content that opens on top of them later: Excalidraw appends its dialogs
@@ -56,13 +59,22 @@ export function modalLayer(dialog: HTMLElement, beside?: string): () => void {
 
 	if (!dialog.contains(doc.activeElement)) dialog.focus({ preventScroll: true });
 
+	const nextInLine = () => {
+		const open = [
+			...doc.querySelectorAll<HTMLElement>(
+				'[role="dialog"][aria-modal="true"], [data-note-composer][data-open] footer button'
+			)
+		];
+		return open.find((element) => !dialog.contains(element) && !element.closest('[inert]'));
+	};
+
 	return () => {
 		for (const element of inerted) element.removeAttribute('inert');
 		const current = doc.activeElement;
 		// Focus left on purpose (another note opened from a reminder) stays where it went.
 		const focusLost = !current || current === doc.body || dialog.contains(current);
-		if (focusLost && opener?.isConnected && !opener.closest('[inert]')) {
-			opener.focus({ preventScroll: true });
-		}
+		if (!focusLost) return;
+		const back = opener?.isConnected && !opener.closest('[inert]') ? opener : nextInLine();
+		back?.focus({ preventScroll: true });
 	};
 }

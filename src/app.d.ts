@@ -4,7 +4,10 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** What covers the page on this history entry (see #lib/backLayers). */
+			layers?: readonly import('#lib/backLayers.svelte.js').LayerName[];
+		}
 		// interface Platform {}
 	}
 

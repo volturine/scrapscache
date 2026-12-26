@@ -23,8 +23,9 @@
 	let { icon: Icon, tagline, description, actionLabel, onAction, href, actions }: Props = $props();
 </script>
 
-<!-- Nothing until the notes have been read: empty copy would flash before the cards. -->
-{#if notesStore.loaded}
+<!-- Nothing until the notes have been read: empty copy would flash before the cards. A
+     device whose notes could not be read is not an empty one either; the banner says so. -->
+{#if notesStore.loaded && !(notesStore.deviceReadFailed && notesStore.notes.length === 0)}
 	<div class={cx(notesShell(), emptyStateStyles.root)}>
 		<Icon size={24} strokeWidth={1.5} aria-hidden="true" />
 		{#if tagline}

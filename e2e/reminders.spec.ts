@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createNote, editor, noteCard, noteCardOpen, openEmptyApp } from './app';
+import { createNote, editor, loadView, noteCard, noteCardOpen, openEmptyApp } from './app';
 
 test('a due reminder shows the in-app alert and can be dismissed', async ({ page }) => {
 	await openEmptyApp(page);
@@ -25,7 +25,7 @@ test('a due reminder shows the in-app alert and can be dismissed', async ({ page
 	await expect(noteCardOpen(page, 'Call the vet')).toBeFocused();
 	await expect(noteCardOpen(page, 'Call the vet')).toHaveAccessibleName(/overdue reminder/);
 
-	await page.reload();
+	await loadView(page);
 	await expect(noteCard(page, 'Call the vet')).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Due reminders' })).toBeHidden();
 });
@@ -66,6 +66,41 @@ test('a typed time is read, shown and saved with Enter', async ({ page }) => {
 			.getByRole('button', { name: /reminder/i })
 			.first()
 	).toHaveAccessibleName(/Tomorrow.*9:30/);
+});
+
+test('the calendar opens in place, works from the keyboard and leaves focus on the bell', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'Dentist');
+	await noteCard(page, 'Dentist').click();
+	const bell = editor(page).getByRole('button', { name: 'Reminder', exact: true });
+	await bell.click();
+	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const date = picker.getByRole('button', { name: 'Choose date' });
+	await expect(date).toBeVisible();
+	const top = async () => (await picker.boundingBox())!.y;
+	const before = await top();
+
+	await date.press('Enter');
+	const selected = picker.locator('button[data-view="day"][data-selected]');
+	await expect(selected).toBeVisible();
+	expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+	await selected.press('ArrowDown');
+	const nextWeek = picker.locator('button[data-view="day"][data-focus]:not([data-selected])');
+	await expect(nextWeek).toBeFocused();
+	const day = (await nextWeek.getAttribute('data-value'))!.slice(-2).replace(/^0/, '');
+	await nextWeek.press('Enter');
+	await expect(date).toBeFocused();
+	await expect(date).toContainText(` ${day}, `);
+
+	await picker.getByRole('button', { name: 'Save', exact: true }).click();
+	// Removed from the chip, which goes with it: the bell beside it has the focus.
+	await editor(page)
+		.getByRole('button', { name: /^Reminder, / })
+		.click();
+	await picker.getByRole('button', { name: 'Remove' }).click();
+	await expect(bell).toBeFocused();
 });
 
 test('a repeating reminder shows its next time and opens on it again', async ({ page }) => {
@@ -110,7 +145,7 @@ test('the Reminders view groups what is due and opens a note from its row', asyn
 	await page.keyboard.press('Escape');
 	await expect(editor(page)).toBeHidden();
 
-	await page.goto('/reminders');
+	await loadView(page, '/reminders');
 	const overdue = page.getByRole('region', { name: 'Overdue' });
 	await expect(overdue.getByRole('heading', { name: 'Overdue' })).toBeVisible();
 	// "Previous day" lands a day back from the picker's next-hour default: late in the

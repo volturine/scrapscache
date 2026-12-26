@@ -119,10 +119,14 @@ export function attachReservedRegions(): () => void {
 		reported = true;
 		apply();
 	}).catch(() => null);
-	// The column can change sides or go without new regions; the insets arrive by resize.
+	// The column can change sides or go without new regions, and iOS can report it after
+	// them with no resize: it is published once its insets are.
 	window.addEventListener('resize', apply);
+	const columnObserver = new MutationObserver(apply);
+	columnObserver.observe(root, { attributes: true, attributeFilter: ['data-side-column'] });
 	return () => {
 		window.removeEventListener('resize', apply);
+		columnObserver.disconnect();
 		void listening.then((handle) => handle?.remove());
 		clear();
 	};

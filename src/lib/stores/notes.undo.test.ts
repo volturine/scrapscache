@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NoteImage } from '#lib/types.js';
+import type { Label, Note, NoteImage } from '#lib/types.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { actionUndo, runUndoChord } from './actionUndo.svelte';
+import { mergeKanbanBoards } from '#lib/kanban.js';
+import { mergeLabelLists, mergeNoteLists, withoutTombstoned } from '#lib/model/index.js';
+import { kanbanStore } from './kanban.svelte';
 import { notesStore } from './notes.svelte';
 import { syncScheduler } from './syncScheduler';
 import { syncStore } from './sync.svelte';
@@ -167,6 +170,7 @@ describe('note undo', () => {
 
 		const event = {
 			key: 'z',
+			code: 'KeyZ',
 			metaKey: true,
 			ctrlKey: false,
 			altKey: false,
@@ -254,6 +258,18 @@ describe('note undo', () => {
 		expect(note(created.id)?.images?.map((image) => image.id)).toEqual(['keep']);
 	});
 
+	it('leaves a photo that came back changed from another device as it is', async () => {
+		const created = notesStore.createNote({ title: 'Photo' });
+		notesStore.updateNote(created.id, { images: [photo('shot')] });
+		await notesStore.removeAttachment(created.id, photo('shot'));
+		const cropped = { ...photo('shot'), dataUrl: 'data:image/png;base64,Y3JvcHBlZA==' };
+		notesStore.updateNote(created.id, { images: [cropped] });
+
+		actionUndo.undo();
+
+		expect(note(created.id)?.images?.map((image) => image.dataUrl)).toEqual([cropped.dataUrl]);
+	});
+
 	it('removes and restores a photo marker at its original place through redo', async () => {
 		const body = 'Before\n![shot.jpg](photo:shot)\nAfter';
 		const created = notesStore.createNote({ title: 'Photo', body });
@@ -317,6 +333,108 @@ describe('note undo', () => {
 		);
 		expect(note(created.id)?.images?.map((image) => image.id)).toEqual(['shot']);
 		expect(actionUndo.past).toHaveLength(0);
+	});
+
+	describe('a deleted label on a board', () => {
+		/** A board with a Doing column holding one note, filtered by Work. */
+		function setUp() {
+			const doing = notesStore.createLabel('Doing')!;
+			const work = notesStore.createLabel('Work')!;
+			const card = notesStore.createNote({ title: 'Card', labels: [doing.id, work.id] });
+			const board = kanbanStore.createBoard('Sprint');
+			kanbanStore.addTagColumn(board.id, doing.id);
+			const column = kanbanStore.activeBoard.columns[1];
+			kanbanStore.placeCard(board.id, card.id, column.id, column.id, [card.id]);
+			kanbanStore.setNoteFilter(board.id, { action: 'keep', labelIds: [work.id] });
+			return { doing, work, card, board, column };
+		}
+
+		const labelNamed = (name: string) => notesStore.labels.find((item) => item.name === name)!;
+		const boardNow = (id: string) => kanbanStore.boards.find((item) => item.id === id)!;
+
+		it('takes its column, card order and board filter with it, through undo, redo and undo', () => {
+			const { doing, work, card, board, column } = setUp();
+
+			notesStore.removeLabel(doing.id);
+			actionUndo.undo();
+			actionUndo.redo();
+			expect(note(card.id)?.labels).toEqual([work.id]);
+			actionUndo.undo();
+			const revived = labelNamed('Doing');
+			expect(revived.id).not.toBe(doing.id);
+			expect(note(card.id)?.labels).toContain(revived.id);
+			expect(boardNow(board.id).columns[1]).toMatchObject({
+				id: column.id,
+				labelId: revived.id,
+				order: [card.id]
+			});
+
+			notesStore.removeLabel(work.id);
+			actionUndo.undo();
+			expect(boardNow(board.id).noteFilter.labelIds).toEqual([labelNamed('Work').id]);
+		});
+
+		it('gets no second column when the board has one for the label that took its name', () => {
+			const { doing, board } = setUp();
+			notesStore.removeLabel(doing.id);
+			const again = notesStore.createLabel('Doing')!;
+			kanbanStore.addTagColumn(board.id, again.id);
+
+			// The step under test, whatever was recorded since.
+			actionUndo.undo();
+
+			expect(boardNow(board.id).columns.map((item) => item.labelId)).toEqual([null, again.id]);
+		});
+
+		it('comes back on a device that already took the delete, and the deleted id stays gone', () => {
+			const { doing, card, board } = setUp();
+			const copy = () => ({
+				notes: JSON.parse(JSON.stringify(notesStore.notes)) as Note[],
+				labels: JSON.parse(JSON.stringify(notesStore.labels)) as Label[],
+				labelTombstones: { ...notesStore.deletedLabelIds },
+				boards: kanbanStore.boardsForSync()
+			});
+			const beforeDelete = copy();
+			notesStore.removeLabel(doing.id);
+			const peer = copy();
+			actionUndo.undo();
+			const here = copy();
+			const revived = labelNamed('Doing');
+
+			// One device took the delete first, the other was away for all of it.
+			for (const other of [peer, beforeDelete]) {
+				// Both ways round: the devices must agree whoever merges.
+				for (const [left, right] of [
+					[other, here],
+					[here, other]
+				]) {
+					const tombstones = { ...left.labelTombstones, ...right.labelTombstones };
+					const labels = withoutTombstoned(mergeLabelLists(left.labels, right.labels), tombstones);
+					expect(labels.map((item) => item.id)).toContain(revived.id);
+					expect(labels.map((item) => item.id)).not.toContain(doing.id);
+					expect(
+						mergeNoteLists(left.notes, right.notes).find((item) => item.id === card.id)?.labels
+					).toEqual(note(card.id)?.labels);
+					expect(
+						mergeKanbanBoards(left.boards, right.boards)
+							.find((item) => item.id === board.id)
+							?.columns.map((item) => item.labelId)
+					).toEqual([null, revived.id]);
+				}
+			}
+			expect(notesStore.deletedLabelIds[doing.id]).toBeGreaterThan(0);
+		});
+	});
+
+	it('refuses a rename to the name another label has, and takes a new case of its own', () => {
+		const delta = notesStore.createLabel('Delta')!;
+		const echo = notesStore.createLabel('Echo')!;
+
+		expect(notesStore.renameLabel(echo.id, ' delta ')).toBe(false);
+		expect(notesStore.labels.map((item) => item.name)).toEqual(['Delta', 'Echo']);
+
+		expect(notesStore.renameLabel(delta.id, 'DELTA')).toBe(true);
+		expect(notesStore.labelsById.get(delta.id)?.name).toBe('DELTA');
 	});
 
 	it('keeps tags added after a label was deleted', () => {

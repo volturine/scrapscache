@@ -10,13 +10,14 @@
 		iconSizeMd as iconMd,
 		searchStyles
 	} from '$panda/styles';
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { composing } from '#lib/imeEnter.js';
 	import { goto } from '$app/navigation';
 	import {
 		AlarmClock,
 		Archive,
 		ArrowLeft,
+		ChevronDown,
 		Cloud,
 		CornerDownLeft,
 		Download,
@@ -37,12 +38,12 @@
 	import { plainLine } from '#lib/noteLine.js';
 	import { pagePanLock } from '#lib/pagePanLock.js';
 	import { readRecentNotes } from '#lib/recentNotes.js';
-	import { matchSegments, type MatchSegment } from '#lib/search.js';
+	import { foldText, matchRanges, matchSegments, type MatchSegment } from '#lib/search.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { noteContentTime, notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
-	import type { Note } from '#lib/types.js';
+	import type { Label, Note } from '#lib/types.js';
 	import { noteActivity } from '#lib/utils.js';
 	import { pathForView } from '#lib/viewRoutes.js';
 	import { cx } from 'styled-system/css';
@@ -53,6 +54,8 @@
 
 	const NOTE_LIMIT = 8;
 	const LABEL_LIMIT = 4;
+	/** The groups shown past their limit, for the query as it stands. */
+	let shownWhole = $state<Group[]>([]);
 
 	type Group = 'Recent' | 'Notes' | 'Labels' | 'Actions';
 	type Entry = {
@@ -63,6 +66,8 @@
 		badge: string | null;
 		note: Note | null;
 		icon: LucideIcon | null;
+		/** Choosing it leaves the palette open. */
+		stays?: boolean;
 		run: () => void;
 	};
 	type Action = {
@@ -81,8 +86,9 @@
 	let query = $state('');
 	let active = $state(0);
 	let field = $state<HTMLInputElement | null>(null);
+	let results = $state<HTMLElement | null>(null);
 	const q = $derived(query.trim());
-	const needle = $derived(q.toLowerCase());
+	const needle = $derived(foldText(q));
 	// Read once: the list should not shift under the pointer while the palette is open.
 	const recentIds = readRecentNotes(syncStore.activePid);
 
@@ -90,9 +96,9 @@
 		return (note.body ?? '').split('\n').map(plainLine).filter(Boolean);
 	}
 
-	/** The title, or the first line standing in for one. */
+	/** The title, or the first line standing in for one unless the note's preview is hidden. */
 	function noteTitle(note: Note): string {
-		return note.title.trim() || bodyLines(note)[0] || 'Untitled note';
+		return note.title.trim() || (!note.secret && bodyLines(note)[0]) || 'Untitled note';
 	}
 
 	/** A long line cut down around the match, so the matched words stay in view. */
@@ -107,17 +113,19 @@
 	}
 
 	function noteDetail(note: Note): string {
-		const lines = note.title.trim() ? bodyLines(note) : bodyLines(note).slice(1);
+		// A note whose preview is hidden is found by its text, but the text stays hidden here too.
+		const lines = note.secret ? [] : bodyLines(note).slice(note.title.trim() ? 0 : 1);
 		if (needle) {
 			for (const line of lines) {
-				const at = line.toLowerCase().indexOf(needle);
-				if (at >= 0) return around(line, at);
+				const match = matchRanges(line, q)[0];
+				if (match) return around(line, match.start);
 			}
 			const labels = note.labels
 				.map((labelId) => notesStore.labelsById.get(labelId)?.name)
 				.filter((name): name is string => !!name);
-			if (labels.some((name) => name.toLowerCase().includes(needle))) return labels.join(' · ');
+			if (labels.some((name) => foldText(name).includes(needle))) return labels.join(' · ');
 		}
+		if (note.secret) return 'Preview hidden';
 		return lines[0] ? around(lines[0], 0) : '';
 	}
 
@@ -213,7 +221,7 @@
 	});
 
 	function actionMatches(action: Action): boolean {
-		if (action.title.toLowerCase().includes(needle)) return true;
+		if (foldText(action.title).includes(needle)) return true;
 		return (action.keywords ?? '').split(' ').some((word) => word.startsWith(needle));
 	}
 
@@ -230,9 +238,53 @@
 		};
 	}
 
+	function labelEntry(label: Label): Entry {
+		const count = notesStore.activeNotes.filter((note) => note.labels.includes(label.id)).length;
+		return {
+			key: `Labels:${label.id}`,
+			group: 'Labels',
+			title: matchSegments(label.name, q),
+			detail: [
+				{
+					text:
+						count === 0
+							? 'No notes with this label yet'
+							: `Show the ${count === 1 ? 'note' : `${count} notes`} with this label`,
+					match: false
+				}
+			],
+			badge: null,
+			note: null,
+			icon: Tag,
+			run: () => void go('label', label.id)
+		};
+	}
+
 	/** Active notes first, then archived, then trashed. */
 	function placeRank(note: Note): number {
 		return note.trashed ? 2 : note.archived ? 1 : 0;
+	}
+
+	/** The first `limit` of a group, and under them a row that shows the rest. */
+	function limited<T>(
+		group: 'Notes' | 'Labels',
+		limit: number,
+		all: T[],
+		entry: (item: T) => Entry
+	) {
+		if (all.length <= limit || shownWhole.includes(group)) return all.map(entry);
+		const rest: Entry = {
+			key: `${group}:all`,
+			group,
+			title: [{ text: `Show all ${all.length} ${group.toLowerCase()}`, match: false }],
+			detail: [],
+			badge: null,
+			note: null,
+			icon: ChevronDown,
+			stays: true,
+			run: () => shownWhole.push(group)
+		};
+		return [...all.slice(0, limit).map(entry), rest];
 	}
 
 	const entries = $derived.by((): Entry[] => {
@@ -258,36 +310,15 @@
 		const notes = notesStore
 			.search(q, searchableNotes)
 			.map((note, index) => ({ note, index }))
-			.sort((a, b) => placeRank(a.note) - placeRank(b.note) || a.index - b.index)
-			.slice(0, NOTE_LIMIT)
-			.map(({ note }) => noteEntry(note, 'Notes', noteDetail(note)));
-		const labels = notesStore.labels
-			.filter((label) => label.name.toLowerCase().includes(needle))
-			.slice(0, LABEL_LIMIT)
-			.map((label): Entry => {
-				const count = notesStore.activeNotes.filter((note) =>
-					note.labels.includes(label.id)
-				).length;
-				return {
-					key: `Labels:${label.id}`,
-					group: 'Labels',
-					title: matchSegments(label.name, q),
-					detail: [
-						{
-							text:
-								count === 0
-									? 'No notes with this label yet'
-									: `Show the ${count === 1 ? 'note' : `${count} notes`} with this label`,
-							match: false
-						}
-					],
-					badge: null,
-					note: null,
-					icon: Tag,
-					run: () => void go('label', label.id)
-				};
-			});
-		return [...notes, ...labels, ...actions.filter(actionMatches).map(actionEntry)];
+			.sort((a, b) => placeRank(a.note) - placeRank(b.note) || a.index - b.index);
+		const labels = notesStore.labels.filter((label) => foldText(label.name).includes(needle));
+		return [
+			...limited('Notes', NOTE_LIMIT, notes, ({ note }) =>
+				noteEntry(note, 'Notes', noteDetail(note))
+			),
+			...limited('Labels', LABEL_LIMIT, labels, labelEntry),
+			...actions.filter(actionMatches).map(actionEntry)
+		];
 	});
 
 	const groups = $derived.by(() => {
@@ -307,10 +338,24 @@
 		document.getElementById(optionId(current))?.scrollIntoView?.({ block: 'nearest' });
 	});
 
+	// Focused again by the dialog, a note's text would scroll up to its start. The body puts
+	// back what was selected in it by itself.
+	const bodyEl = document.activeElement?.closest<HTMLElement>('[data-body-editor]') ?? null;
+
+	function returnToBody() {
+		const elsewhere = document.activeElement && document.activeElement !== document.body;
+		if (bodyEl?.isConnected && !elsewhere) bodyEl.focus({ preventScroll: true });
+	}
+	onDestroy(() => void tick().then(returnToBody));
+
 	function choose(entry: Entry) {
+		if (entry.stays) return entry.run();
 		onClose();
 		// After the palette lets go of focus, so a note or dialog it opens can take it.
-		void tick().then(entry.run);
+		void tick().then(() => {
+			returnToBody();
+			entry.run();
+		});
 	}
 
 	function onKeydown(event: KeyboardEvent) {
@@ -347,12 +392,19 @@
 		if (target instanceof Element && target.closest('[data-column-stack]')) event.preventDefault();
 	}}
 	initialFocusEl={() => field}
+	restoreFocus={!bodyEl}
 	classes={{
 		...d,
+		// The phone's palette is the whole screen, so nothing is left to dim.
+		backdrop:
+			layout.kind === 'phone'
+				? undefined
+				: cx(d.backdrop, layout.navigation === 'rail' && styles.columnBackdrop),
 		positioner: cx(d.positioner, layout.narrow && styles.phonePositioner),
 		panel: cx(d.panel, styles.panel, layout.narrow && styles.phonePanel)
 	}}
 	label="Search notes, labels and actions"
+	layer="palette"
 	lazyMount
 	unmountOnExit
 >
@@ -372,7 +424,11 @@
 		<input
 			bind:this={field}
 			bind:value={query}
-			oninput={() => (active = 0)}
+			oninput={() => {
+				active = 0;
+				shownWhole = [];
+				if (results) results.scrollTop = 0;
+			}}
 			onkeydown={onKeydown}
 			type="text"
 			role="combobox"
@@ -391,7 +447,7 @@
 		{#if !layout.narrow}<kbd class={styles.kbd}>esc</kbd>{/if}
 	</div>
 	<!-- The phone's sheet has the keys up: a drag scrolls this list, never the page under it. -->
-	<div class={styles.results} {@attach layout.narrow && pagePanLock}>
+	<div bind:this={results} class={styles.results} {@attach layout.narrow && pagePanLock}>
 		<div id={listId} role="listbox" aria-label="Results">
 			{#each groups as group (group.name)}
 				<div role="group" aria-labelledby={`${id}-${group.name}`} class={styles.group}>

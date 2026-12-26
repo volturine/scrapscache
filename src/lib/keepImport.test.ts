@@ -190,4 +190,27 @@ describe('materializeKeepTakeout', () => {
 			})
 		]);
 	});
+
+	it('gives a trashed note its days in Trash from the import, however old it is', async () => {
+		const files = { 'Bin.json': strToU8(JSON.stringify(keepNote({ isTrashed: true }))) };
+		const before = Date.now();
+		const { notes } = await materializeKeepTakeout(files);
+		expect(notes[0].trashedAt).toBeGreaterThanOrEqual(before);
+		expect(notes[0].updatedAt).toBe(1_700_000_000_000);
+	});
+
+	it.each([
+		['a.jpeg', 'a.jpg'],
+		['a.jpg', 'a.jpeg'],
+		['A.JPEG', 'a.jpg'],
+		['a.jpeg', 'A.JPG']
+	])('finds the photo a note calls %s in an archive that holds %s', async (named, held) => {
+		const { notes } = await materializeKeepTakeout({
+			'Takeout/Keep/Photo.json': strToU8(
+				JSON.stringify(keepNote({ attachments: [{ filePath: named, mimetype: 'image/jpeg' }] }))
+			),
+			[`Takeout/Keep/${held}`]: PNG
+		});
+		expect(notes[0].images).toHaveLength(1);
+	});
 });

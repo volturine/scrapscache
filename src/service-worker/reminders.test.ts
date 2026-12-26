@@ -63,12 +63,13 @@ function loadServiceWorker(
 	showNotification: ReturnType<typeof vi.fn>,
 	clients: Record<string, unknown> = {},
 	scope = 'https://scrapscache.example/',
-	caches: Record<string, unknown> = { open: vi.fn(), keys: vi.fn() }
+	caches: Record<string, unknown> = { open: vi.fn(), keys: vi.fn() },
+	up: { title: string }[] = []
 ) {
 	const listeners = new Map<string, (event: unknown) => void>();
 	const sw = {
 		location: { origin: 'https://scrapscache.example' },
-		registration: { showNotification, scope },
+		registration: { showNotification, scope, getNotifications: async () => up },
 		clients,
 		indexedDB,
 		crypto,
@@ -119,6 +120,25 @@ function loadClickHandler(clients: Record<string, unknown>) {
 }
 
 describe('reminder service worker', () => {
+	it('names a note whose preview is hidden without its text', async () => {
+		const note = {
+			...reminderNote('550e8400-e29b-41d4-a716-446655440000', '', 1_000),
+			body: 'PIN 1234',
+			secret: true
+		};
+		await seedWorkspace('home', [note]);
+		await seedRegistry([{ id: 'home', tag: 'home-tag' }]);
+		const show = vi.fn().mockResolvedValue(undefined);
+		await loadPushHandler(show)({
+			type: 'reminder-wake',
+			id: reminderWakeId(note.id, note.reminder),
+			fireAt: note.reminder
+		});
+
+		expect(show).toHaveBeenCalledWith('Untitled note', expect.anything());
+		expect(JSON.stringify(show.mock.calls)).not.toContain('PIN');
+	});
+
 	it('shows the note from whichever workspace holds it, and claims it there', async () => {
 		const note = reminderNote('550e8400-e29b-41d4-a716-446655440000', 'Pick up groceries', 1_000);
 		await seedWorkspace('work', []);
@@ -293,6 +313,41 @@ describe('reminder service worker', () => {
 });
 
 describe('service worker receipt queue', () => {
+	it('takes a notification renamed as its note was hidden for no dismissal', async () => {
+		const pid = 'system-renamed';
+		await seedWorkspace(pid, []);
+		const wakeId = reminderWakeId('renamed', 1000);
+		const postMessage = vi.fn();
+		const up = [{ title: 'Untitled note' }];
+		const listeners = loadServiceWorker(
+			vi.fn(),
+			{ matchAll: async () => [{ postMessage }] },
+			undefined,
+			undefined,
+			up
+		);
+		const close = async (title: string) => {
+			let completion: Promise<void> | undefined;
+			listeners.get('notificationclose')!({
+				notification: {
+					title,
+					tag: `scrapscache-reminder:${wakeId}`,
+					data: { workspaceId: pid, noteId: 'renamed', wakeId, reminder: 1000 }
+				},
+				waitUntil: (promise: Promise<void>) => {
+					completion = promise;
+				}
+			});
+			await completion;
+		};
+
+		await close('PIN 1234');
+		expect(postMessage).not.toHaveBeenCalled();
+		// Dismissed by the user, while the browser still lists it.
+		await close('Untitled note');
+		expect(postMessage).toHaveBeenCalledOnce();
+	});
+
 	it('records a system dismissal without invoking note sync', async () => {
 		const pid = 'system-dismiss';
 		const note = reminderNote('note-system', 'System reminder', 1000);

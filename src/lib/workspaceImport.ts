@@ -6,6 +6,12 @@ import type { Label, Note } from '#lib/types.js';
 import type { RewritePlan, StoredWorkspace } from '#lib/db/idb.js';
 import { BackupImportMode, type ScrapsCacheBackup } from '#lib/backup.js';
 import {
+	bytesToTake,
+	unfinishedForCopies,
+	unfinishedUnderNewIds,
+	type Unfinished
+} from '#lib/backupAttachments.js';
+import {
 	CANVAS_LIBRARY_STATE_KEY,
 	CANVAS_LIBRARY_TOMBSTONES_KEY,
 	isCanvasLibraryEntry,
@@ -98,8 +104,11 @@ export function planBackupImport(input: {
 	now: number;
 	/** The relay account the workspace syncs with, when it syncs. */
 	accountId: string | null;
+	/** The ids a replacement gives the backup's boards, by the ids they had. */
+	boardIds: ReadonlyMap<string, string>;
 }): RewritePlan {
-	const { backup, notes, mode, now, accountId } = input;
+	const { backup, notes, mode, now, accountId, boardIds } = input;
+	const heldBytes = bytesToTake(backup.notes, notes);
 	const library = [CANVAS_LIBRARY_STATE_KEY, CANVAS_LIBRARY_TOMBSTONES_KEY];
 	if (mode === BackupImportMode.Keep) {
 		return {
@@ -111,8 +120,10 @@ export function planBackupImport(input: {
 				return {
 					clear: false,
 					notes: added.notes,
+					heldBytes,
 					labels: added.labels,
 					state: {
+						...unfinishedForCopies(stored.unfinished as Unfinished, backup.notes, notes),
 						[CANVAS_LIBRARY_STATE_KEY]: restored.entries,
 						[CANVAS_LIBRARY_TOMBSTONES_KEY]: restored.tombstones
 					},
@@ -177,7 +188,7 @@ export function planBackupImport(input: {
 					noteFilter: { ...board.noteFilter, labelIds: relabelled(board.noteFilter.labelIds) }
 				});
 				return normalized && (deletedInBackup[normalized.id] || 0) < normalized.updatedAt
-					? [{ ...normalized, id: uid() }]
+					? [{ ...normalized, id: boardIds.get(normalized.id)! }]
 					: [];
 			});
 			const before: unknown = stored.state[BOARDS_IDB];
@@ -190,8 +201,10 @@ export function planBackupImport(input: {
 			return {
 				clear: true,
 				notes: relabelledNotes,
+				heldBytes,
 				labels,
 				state: {
+					...unfinishedUnderNewIds(stored.unfinished as Unfinished, backup.notes, notes),
 					[NOTE_IDB]: tombstones,
 					[LABEL_IDB]: labelTombstones,
 					[BOARD_IDB]: boardTombstones,

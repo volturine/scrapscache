@@ -70,7 +70,8 @@ The same SvelteKit app serves the UI and the sync API when self-hosted.
   on the same body base merge. First edits of a text-only copy identify that base
   by its body write stamp and contents. A newer text-only snapshot creates one full
   replacement shared by every receiving device. Across replacement bases, the
-  latest body write wins. Attachments merge by id with removals remembered;
+  latest body write wins. A checkbox ticked or unticked on two devices at once
+  merges to one checkbox, ticked when either device ticked it. Attachments merge by id with removals remembered;
   other fields are last-write-wins per field, ties broken by writer.
 - **Reminder wakes** — optional account-scoped opaque wake IDs and `fireAt`
   timestamps. A repeating reminder's times are worked out on each device from its
@@ -120,7 +121,18 @@ The same SvelteKit app serves the UI and the sync API when self-hosted.
 - **Attachments** — full bytes loaded when needed; grid/list may keep thumbnails
   only in memory. A picked photo is re-encoded on the way in; a picked file that
   is not (a video, a document) is refused over 8 MB, since the relay takes 16 MB of
-  ciphertext per envelope and the bytes travel base64-encoded twice. A photo's
+  ciphertext per envelope and the bytes travel base64-encoded twice. Until it is
+  in the note, a picked file or the drawing on an open canvas is kept in the
+  workspace's database (`src/lib/unfinishedAttachments.ts`), and the next start
+  finishes what a stopped app left: an edited drawing comes back as a copy beside
+  the canvas it was made on. An entry carries the id its photo has in the note, and a
+  drawing's the hash it was last saved under, so what the note already has is not added
+  again, and a photo it lists without bytes gets them back in its place. Until then
+  neither a start nor a sync takes that photo for absent, and a blank note is not
+  dropped. One that stops the app while it is converted, at three starts in a row, is let
+  go; one that could not be converted or saved is tried again at each start. An entry
+  waits while its note is in the trash, and is deleted
+  with the note, in the same transaction. A photo's
   place in the body is a marker line (`src/lib/photoMarker.ts`) that leaves with
   the photo and comes back with an undo. "Download" hands the bytes to the share
   sheet in the app (iOS offers Save Image there) and to a download on the web.
@@ -229,7 +241,10 @@ is the same. An
 edit never undoes what a sync brought, and a sync never undoes an edit. A window
 that shows a workspace takes in what something else saved one way, writing
 nothing: after a sync that ran in it, what that sync saved is merged into what
-it holds; after a sync in another window, what the database holds is. A rewrite
+it holds; after a sync or a save in another window, what the database holds is.
+Every save tells the other windows once it is in the database and saves pause, in a
+workspace that does not sync too. They are told of a sync apart from a save: only
+after a sync is there something new on the relay to ask for. A rewrite
 in another window takes things away as well, so after one the workspace is
 loaded again.
 
@@ -266,7 +281,8 @@ as free as working in one that only lives on this device. So a server that could
 not be reached is not shown as an error. The notes are saved here and the sync is
 tried again by itself; the cloud icon stays calm and Sync settings reads "Saved on
 this device · Waiting to sync". The banner above the feed is kept for what needs
-the user: a sync the server turned down, a full account, a retired key.
+the user: a sync the server turned down, a full account, a retired key, and in any
+workspace a device whose storage could not be read or saved to.
 
 A backup or Google Keep import is read and prepared without holding anything,
 then lands in one IndexedDB transaction (`rewriteWorkspace` in
@@ -274,6 +290,16 @@ then lands in one IndexedDB transaction (`rewriteWorkspace` in
 library and the upload queue are written together or not at all. It lands in the
 workspace it was started for, whichever one is open by then, so a tab closed
 part-way leaves that workspace exactly as it was.
+
+A backup can be made while the bytes of an attachment are not on the device: what a
+synced workspace lacks is asked of the relay for a few seconds, and the dialog says
+how many attachments the backup goes without. Restoring one never costs the device
+bytes it has (`src/lib/backupAttachments.ts`): what the backup lists without bytes
+keeps the ones held here, and an original still on its way into a note goes on into
+the restored one, or into the copy as well when the import only adds. Both are read in
+the transaction that lands the import, so a photo another window crops or adds
+meanwhile is there, and typing there holds nothing up. What is in neither is counted
+before the import, and settled as any attachment a note lists without bytes.
 
 Notifications are one switch for the whole app (the browser's permission), but
 each synced workspace gets a push subscription of its own: a service worker
@@ -392,7 +418,9 @@ but never block them: when the two together exceed the quota, the account's
 oldest versions give way.
 The note editor loads a note's versions in one request, previews a selected
 version, and restores it to that note. A device decrypts the version and any
-matching attachments in memory; history is never written into IndexedDB.
+matching attachments in memory; history is never written into IndexedDB. The list
+is loaded again after a sync that changed the open note, and not shown while it could
+not be loaded for want of a connection.
 
 Deleting a record for good (a note emptied from the trash, an attachment nothing
 needs any more) removes it and every version of it from the relay in the same

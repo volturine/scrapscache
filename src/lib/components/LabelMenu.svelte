@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { isKeyboardField } from '#lib/appViewport.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { composing } from '#lib/imeEnter.js';
 	import { labelMenuStyles as styles, popover } from '$panda/styles';
 	import { Checkbox } from '@ark-ui/svelte/checkbox';
+	import { foldText } from '#lib/search.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { Check, Plus, Search, Tag } from '@lucide/svelte';
 	import { css, cx } from 'styled-system/css';
@@ -23,7 +24,7 @@
 	let queryInput = $state<HTMLInputElement | null>(null);
 	let root = $state<HTMLDivElement | null>(null);
 
-	// When opened over an active note with the software keyboard up, NoteEditor disables
+	// When opened over a note being typed with the software keyboard up, its host disables
 	// AppDialog's restoreFocus so toggling labels keeps the keyboard open. If the user
 	// focuses this menu's search input, closing would drop focus to body and collapse the
 	// keyboard unless we hand focus straight back to the note field.
@@ -33,7 +34,7 @@
 		document.documentElement.classList.contains('keyboard-open') &&
 		activeAtOpen instanceof HTMLElement &&
 		isKeyboardField(activeAtOpen) &&
-		activeAtOpen.closest('[role="dialog"][aria-label="Note editor"]') !== null
+		activeAtOpen.closest('[role="dialog"][aria-label="Note editor"], [data-note-composer]') !== null
 			? activeAtOpen
 			: null;
 	let menuTookFocus = false;
@@ -59,14 +60,20 @@
 
 	const note = $derived(notesStore.notes.find((n) => n.id === noteId));
 	const trimmed = $derived(query.trim());
+	/**
+	 * The labels that lead the list: the note's, as the menu opened or the search last
+	 * changed. One ticked since stays where it is, under the finger that may untick it.
+	 */
+	const leading = $derived.by(() => {
+		void trimmed;
+		return untrack(() => note?.labels ?? []);
+	});
 	const matches = $derived.by(() => {
 		const base = trimmed
-			? notesStore.labels.filter((label) =>
-					label.name.toLowerCase().includes(trimmed.toLowerCase())
-				)
+			? notesStore.labels.filter((label) => foldText(label.name).includes(foldText(trimmed)))
 			: notesStore.labels;
-		const active = base.filter((label) => note?.labels.includes(label.id));
-		const rest = base.filter((label) => !note?.labels.includes(label.id));
+		const active = base.filter((label) => leading.includes(label.id));
+		const rest = base.filter((label) => !leading.includes(label.id));
 		return [...active, ...rest];
 	});
 	const exact = $derived(
@@ -76,6 +83,16 @@
 	// Hold the height the full list needs (capped at the scroll height) so filtering
 	// never shrinks the popover and shifts it under the pointer on every keystroke.
 	const listMinHeight = $derived(`${Math.min(notesStore.labels.length, 5) * 3.125}rem`);
+
+	/** Ready for a name to be typed. A phone or tablet keeps its keyboard down until the field is tapped. */
+	export function initialFocus(): HTMLElement | null {
+		return matchMedia('(pointer: coarse)').matches ? null : queryInput;
+	}
+
+	/** For the dialog around this: the first Escape is the search's, while there is text to clear. */
+	export function onEscapeKeyDown(event: KeyboardEvent) {
+		if (query !== '' && event.target === queryInput) event.preventDefault();
+	}
 
 	function toggle(id: string) {
 		if (!note) return;

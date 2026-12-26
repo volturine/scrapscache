@@ -12,6 +12,7 @@ import {
 	repeatChoices,
 	repeatShortLabel,
 	repeatTimes,
+	startRepeat,
 	type ReminderRepeat
 } from './reminderRepeat.js';
 
@@ -212,6 +213,60 @@ describe('a note with a repeating reminder', () => {
 	});
 });
 
+describe('a monthly or yearly repeat that starts in a shorter month', () => {
+	const february = bratislava('2027-02-03T11:00');
+
+	it('keeps the day it was set for', () => {
+		const picked = bratislava('2027-02-28T10:00');
+		const kept = startRepeat(picked, repeat({ unit: 'month', every: 1, day: 31 }), february);
+		expect(kept).toEqual({ first: picked, repeat: repeat({ unit: 'month', every: 1, day: 31 }) });
+		expect(take(kept.first, kept.repeat, 3)).toEqual([
+			'Sun 2027-02-28 10:00',
+			'Wed 2027-03-31 10:00',
+			'Fri 2027-04-30 10:00'
+		]);
+		expect(describeRepeat(kept.first, kept.repeat)).toBe('every month on the 31st');
+		expect(
+			repeatChoices(kept.first, ZONE, kept.repeat).find((choice) => choice.id === 'month')?.label
+		).toBe('Every month on the 31st');
+
+		const leap = startRepeat(picked, repeat({ unit: 'year', every: 1, day: 29 }), february);
+		expect(describeRepeat(leap.first, leap.repeat)).toBe('every year on February 29');
+		expect(take(leap.first, leap.repeat, 2)).toEqual([
+			'Sun 2027-02-28 10:00',
+			'Tue 2028-02-29 10:00'
+		]);
+	});
+
+	it('does not drift when the picked time has gone and the next month is shorter', () => {
+		const picked = bratislava('2026-10-31T09:00');
+		const kept = startRepeat(
+			picked,
+			repeat({ unit: 'month', every: 1 }),
+			bratislava('2026-10-31T11:00')
+		);
+		expect(take(kept.first, kept.repeat, 2)).toEqual([
+			'Mon 2026-11-30 09:00',
+			'Thu 2026-12-31 09:00'
+		]);
+	});
+
+	it('goes by the first time once that is moved to a day the month has', () => {
+		const moved = bratislava('2027-02-10T10:00');
+		expect(take(moved, repeat({ unit: 'month', every: 1, day: 31 }), 2)).toEqual([
+			'Wed 2027-02-10 10:00',
+			'Wed 2027-03-10 10:00'
+		]);
+	});
+
+	it('names no day where the first time has it', () => {
+		const picked = bratislava('2027-03-31T10:00');
+		expect(
+			startRepeat(picked, repeat({ unit: 'month', every: 1, day: 31 }), february).repeat
+		).toEqual(repeat({ unit: 'month', every: 1 }));
+	});
+});
+
 describe('repeat words', () => {
 	const thursday = bratislava('2026-10-22T09:00');
 
@@ -258,6 +313,16 @@ describe('normalizeRepeat', () => {
 			every: 1,
 			weekdays: [1, 5],
 			zone: ZONE
+		});
+	});
+
+	it('keeps a day of the month only where a month can lack it', () => {
+		const monthly = { unit: 'month', every: 1, zone: ZONE };
+		expect(normalizeRepeat({ ...monthly, day: 31 })).toEqual({ ...monthly, day: 31 });
+		expect(normalizeRepeat({ ...monthly, day: 28 })).toEqual(monthly);
+		expect(normalizeRepeat({ ...monthly, unit: 'day', day: 31 })).toEqual({
+			...monthly,
+			unit: 'day'
 		});
 	});
 

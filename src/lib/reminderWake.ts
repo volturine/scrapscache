@@ -20,8 +20,9 @@ let cachedVapidKey: string | null = null;
 /** `accountId\0endpoint` of every account this browser is registered under. */
 const registeredDevices = new Set<string>();
 const registrationFlights = new Map<string, Promise<boolean>>();
-let publishedWakes: { accountId: string; revision: number; signature: string } | null = null;
-let publishFlight: { key: string; promise: Promise<ReminderWake[] | null> } | null = null;
+/** What the relay last took of each account, and what is on its way to it. */
+const publishedWakes = new Map<string, string>();
+const publishFlights = new Map<string, Promise<ReminderWake[] | null>>();
 const WAKE_ID_RE = /^[A-Za-z0-9_-]{43}$/;
 
 type Workspace = Pick<StoredProfile, 'id' | 'syncKey'>;
@@ -147,9 +148,14 @@ async function workspaceSubscription(
 	return { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } };
 }
 
+function syncedWorkspace(pid: string): Workspace | undefined {
+	return syncStore.profiles.find((profile) => profile.id === pid && profile.syncKey);
+}
+
 /** Register one synced workspace's subscription on the relay. No-op when already registered. */
-export async function registerReminderDevice(workspace: Workspace): Promise<boolean> {
-	if (!workspace.syncKey) return false;
+export async function registerReminderDevice(pid: string): Promise<boolean> {
+	const workspace = syncedWorkspace(pid);
+	if (!workspace) return false;
 	const account = identityFromSyncKey(workspace.syncKey);
 	const subscription = await workspaceSubscription(workspace.id);
 	if (!subscription) return false;
@@ -189,7 +195,7 @@ export async function registerAllReminderDevices(): Promise<boolean> {
 	if (!reminderPushSupported() || Notification.permission !== 'granted') return false;
 	const synced = syncStore.profiles.filter((profile) => profile.syncKey);
 	await dropUnusedSubscriptions(new Set(synced.map((profile) => profile.id)));
-	const results = await Promise.all(synced.map((profile) => registerReminderDevice(profile)));
+	const results = await Promise.all(synced.map((profile) => registerReminderDevice(profile.id)));
 	return results.some(Boolean);
 }
 
@@ -214,47 +220,42 @@ async function dropUnusedSubscriptions(syncedIds: Set<string>): Promise<void> {
 	}
 }
 
-/** Make the relay wake list match this snapshot. No-op when it already does. */
-export async function publishReminderWakes(notes: ReminderNote[]): Promise<ReminderWake[] | null> {
-	const account = syncStore.account;
-	if (!account) return null;
+/**
+ * Make the relay's wakes of a workspace match these notes. The relay takes only one list
+ * for each revision, so they must be the notes of the sync that committed it: sent
+ * sooner, a new reminder would be taken for one the relay has. No-op when it has them.
+ */
+export async function publishReminderWakes(
+	pid: string,
+	notes: ReminderNote[]
+): Promise<ReminderWake[] | null> {
+	const workspace = syncedWorkspace(pid);
+	if (!workspace) return null;
+	const account = identityFromSyncKey(workspace.syncKey);
 	const wakes = relayReminderWakes(notes, Date.now());
-	const signature = JSON.stringify(wakes);
-	const revision = await syncStore.committedRevision();
+	const revision = await syncStore.committedRevision(pid, account.accountId);
 	if (revision === null) return null;
-	if (
-		publishedWakes?.accountId === account.accountId &&
-		publishedWakes.revision === revision &&
-		publishedWakes.signature === signature
-	)
-		return wakes;
-	const key = `${account.accountId}\0${revision}\0${signature}`;
-	if (publishFlight?.key === key) return publishFlight.promise;
+	const body = JSON.stringify({ revision, wakes });
+	if (publishedWakes.get(account.accountId) === body) return wakes;
+	const key = `${account.accountId}\0${body}`;
+	const pending = publishFlights.get(key);
+	if (pending) return pending;
 	const promise = (async () => {
 		try {
 			const response = await relay.authorizedFetch(
 				'/api/sync/push/wakes',
-				{
-					method: 'PUT',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						revision,
-						wakes
-					})
-				},
+				{ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body },
 				account
 			);
 			if (!response.ok) return null;
-			publishedWakes = { accountId: account.accountId, revision, signature };
+			publishedWakes.set(account.accountId, body);
 			return wakes;
 		} catch {
 			return null;
 		}
 	})();
-	publishFlight = { key, promise };
-	return promise.finally(() => {
-		if (publishFlight?.promise === promise) publishFlight = null;
-	});
+	publishFlights.set(key, promise);
+	return promise.finally(() => publishFlights.delete(key));
 }
 
 /** Fetch the wakes stored on the relay for one workspace. */
@@ -306,7 +307,7 @@ export async function unregisterReminderDevice(workspace: Workspace): Promise<vo
 	for (const key of registeredDevices) {
 		if (key.startsWith(`${account.accountId}\0`)) registeredDevices.delete(key);
 	}
-	if (publishedWakes?.accountId === account.accountId) publishedWakes = null;
+	publishedWakes.delete(account.accountId);
 	let response: Response;
 	try {
 		response = await relay.authorizedFetch(

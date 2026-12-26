@@ -43,6 +43,34 @@ describe('notesStore.search', () => {
 		expect(notesStore.search('WORK', pool).map((found) => found.id)).toEqual(['label']);
 	});
 
+	it('finds words without their accents, and with them however they are stored', () => {
+		notesStore.labels = [{ id: 'praca', name: 'Práca', createdAt: 1, updatedAt: 1 }];
+		const pool = [
+			note({ id: 'composed', title: 'Café menu' }),
+			note({ id: 'decomposed', body: 'the cafe\u0301 on the corner' }),
+			note({ id: 'plain', body: 'internet cafe' }),
+			note({ id: 'label', labels: ['praca'] })
+		];
+
+		for (const query of ['cafe', 'CAFÉ', 'cafe\u0301']) {
+			expect(notesStore.search(query, pool).map((found) => found.id)).toEqual([
+				'composed',
+				'decomposed',
+				'plain'
+			]);
+		}
+		expect(notesStore.search('praca', pool).map((found) => found.id)).toEqual(['label']);
+	});
+
+	it('finds a photo by its name, not by the id in its line, which nobody sees', () => {
+		const pool = [note({ id: 'trip', body: 'Beach day\n![dunes.webp](photo:358a7e78-4670)' })];
+
+		expect(notesStore.search('dunes', pool)).toEqual(pool);
+		expect(notesStore.search('beach day', pool)).toEqual(pool);
+		expect(notesStore.search('4670', pool)).toEqual([]);
+		expect(notesStore.search('photo:', pool)).toEqual([]);
+	});
+
 	it('keeps the whole pool for a blank query', () => {
 		const pool = [note({ id: 'a' }), note({ id: 'b' })];
 

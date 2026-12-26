@@ -43,7 +43,13 @@ describe('English repeats', async () => {
 		['fortnightly', { unit: 'week', every: 2 }, at(10, 21, 12)],
 		['monthly', { unit: 'month', every: 1 }, at(10, 21, 12)],
 		['every year on december 24', { unit: 'year', every: 1 }, at(12, 24, 12)],
-		['every morning', daily, at(10, 22, 8)]
+		['every morning', daily, at(10, 22, 8)],
+		['every mon-fri at 9', workweek, at(10, 22, 9)],
+		['monday to friday at 9', workweek, at(10, 22, 9)],
+		['every tuesday through thursday at 9', weekly(2, 3, 4), at(10, 22, 9)],
+		['every month on the 15th at 9', { unit: 'month', every: 1 }, at(11, 15, 9)],
+		['the 1st of every month', { unit: 'month', every: 1 }, at(11, 1, 12)],
+		['every 2 months on the 31st', { unit: 'month', every: 2 }, at(10, 31, 12)]
 	] as const)('reads "%s"', (text, repeat, first) => {
 		const phrase = read(text);
 		expect(phrase?.repeat).toEqual(repeat);
@@ -56,6 +62,22 @@ describe('English repeats', async () => {
 			repeat: weekly(0),
 			first: at(10, 25, 18)
 		});
+	});
+
+	it('reads nothing from a repeat there is none of', () => {
+		expect(read('every 2 hours')).toBeNull();
+		expect(read('every 15 minutes')).toBeNull();
+	});
+
+	it('shows words between the repeat and its time as not read', () => {
+		expect(read('every monday in the gym at 9')?.text).toBe('every monday … at 9');
+		expect(read('tomorrow and then every day')?.text).toBe('tomorrow … every day');
+		expect(read('every year on march 5')?.text).toBe('every year on march 5');
+		expect(read('every day at noon')?.text).toBe('every day at noon');
+	});
+
+	it('takes a run of days for one stay unless it says "every"', () => {
+		expect(read('friday to sunday')?.repeat).toBeUndefined();
 	});
 
 	it('reads no repeat from a single time', () => {
@@ -72,6 +94,11 @@ describe('Slovak and Czech repeats', async () => {
 		['každý deň o 9', daily, at(10, 22, 9)],
 		['denne o 20', daily, at(10, 21, 20)],
 		['každý pondelok o 8', weekly(1), at(10, 26, 8)],
+		// A repeat comes at a time of the day: this is no start in seven hours.
+		['každý deň o 7 hodín', daily, at(10, 22, 7)],
+		['každý deň o 2 hodiny', daily, at(10, 22, 2)],
+		['každý pondelok o 9 hodín', weekly(1), at(10, 26, 9)],
+		['o 9 hodín každý pondelok', weekly(1), at(10, 26, 9)],
 		['každú stredu', weekly(3), at(10, 21, 12)],
 		['v pondelky a v stredy o 9', weekly(1, 3), at(10, 26, 9)],
 		['každý pracovný deň o 7:30', workweek, at(10, 22, 7, 30)],
@@ -79,7 +106,12 @@ describe('Slovak and Czech repeats', async () => {
 		['každý druhý deň', { unit: 'day', every: 2 }, at(10, 21, 12)],
 		['každý mesiac', { unit: 'month', every: 1 }, at(10, 21, 12)],
 		['každé ráno', daily, at(10, 22, 8)],
-		['KAZDY VECER', daily, at(10, 21, 18)]
+		['KAZDY VECER', daily, at(10, 21, 18)],
+		['každý večer o 8', daily, at(10, 21, 20)],
+		['pondelok až piatok o 8', workweek, at(10, 22, 8)],
+		['od pondelka do piatka o 8', workweek, at(10, 22, 8)],
+		['každý mesiac 15. o 9', { unit: 'month', every: 1 }, at(11, 15, 9)],
+		['mesačne 1.', { unit: 'month', every: 1 }, at(11, 1, 12)]
 	] as const)('Slovak reads "%s"', (text, repeat, first) => {
 		const phrase = slovak(text);
 		expect(phrase?.repeat).toEqual(repeat);

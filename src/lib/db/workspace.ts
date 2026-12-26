@@ -20,7 +20,14 @@ import {
 	uniqueOutboxKeys,
 	uploadGeneration
 } from './outbox.js';
-import { detachNote, imageKeysOf, imageRow, storedImageBytes, type ImageRow } from './notes.js';
+import {
+	detachNote,
+	imageKeysOf,
+	imageRow,
+	storedImageBytes,
+	unfinishedKeysOf,
+	type ImageRow
+} from './notes.js';
 
 function plainLabel(label: Label): Label {
 	return copyLabel(label);
@@ -207,6 +214,17 @@ export type StoredWorkspace = {
 	state: Record<string, unknown>;
 	/** Moves on with every save that queues something to upload: see `uploadGeneration`. */
 	uploadGeneration: number;
+	/** What is still on its way into notes, by its key: see `unfinishedAttachments.ts`. */
+	unfinished: [key: string, item: unknown][];
+};
+
+/** An attachment to store in a note from the bytes held for it under whichever note. */
+export type HeldBytes = {
+	/** The id it is held under, and the version to take when there are several. */
+	imageId: string;
+	contentHash?: string;
+	/** The note it goes into, and the id it gets there. */
+	to: { noteId: string; imageId: string };
 };
 
 /** Everything one rewrite of a workspace writes. */
@@ -214,6 +232,11 @@ export type WorkspaceRewrite = {
 	/** Drop every note, attachment and label stored before writing. */
 	clear: boolean;
 	notes: Note[];
+	/**
+	 * Attachments of those notes whose bytes this device already holds. They are taken
+	 * as they are stored at that moment, before anything is dropped.
+	 */
+	heldBytes?: readonly HeldBytes[];
 	labels: Label[];
 	/** Notes to delete, with their attachments. */
 	dropNotes?: readonly string[];
@@ -270,29 +293,51 @@ export async function rewriteWorkspace(
 			const imageStore = tx.objectStore(IMAGES_STORE);
 			const labelStore = tx.objectStore(LABELS_STORE);
 			const stateStore = tx.objectStore(SYNC_STATE_STORE);
-			const [noteIds, labels, values, generation] = await Promise.all([
+			const [noteIds, labels, values, generation, unfinishedKeys, unfinished] = await Promise.all([
 				noteStore.getAllKeys(),
 				labelStore.getAll(),
 				Promise.all(stateKeys.map((key) => stateStore.get(key))),
-				stateStore.get(OUTBOX_GENERATION_KEY)
+				stateStore.get(OUTBOX_GENERATION_KEY),
+				stateStore.getAllKeys(unfinishedKeysOf()),
+				stateStore.getAll(unfinishedKeysOf())
 			]);
 			const rewrite = plan({
 				noteIds: noteIds.map(String),
 				labels: (labels as Label[]).map(plainLabel),
 				state: Object.fromEntries(stateKeys.map((key, index) => [key, values[index]])),
-				uploadGeneration: Number(generation ?? 0)
+				uploadGeneration: Number(generation ?? 0),
+				unfinished: unfinishedKeys.map((key, index) => [String(key), unfinished[index]])
 			});
+			const held: ImageRow[] = [];
+			if (rewrite.heldBytes?.length) {
+				const imageKeys = (await imageStore.getAllKeys()).map(String);
+				for (const { imageId, contentHash, to } of rewrite.heldBytes) {
+					let row: ImageRow['value'] | undefined;
+					for (const key of imageKeys.filter((key) => key.endsWith(`::${imageId}`))) {
+						const candidate = (await imageStore.get(key)) as ImageRow['value'];
+						if (!row || candidate.hash === contentHash) row = candidate;
+					}
+					if (row) held.push({ key: `${to.noteId}::${to.imageId}`, value: row });
+				}
+			}
 			if (rewrite.clear)
-				await Promise.all([noteStore.clear(), imageStore.clear(), labelStore.clear()]);
+				await Promise.all([
+					noteStore.clear(),
+					imageStore.clear(),
+					labelStore.clear(),
+					stateStore.delete(unfinishedKeysOf())
+				]);
 			for (const id of rewrite.dropNotes ?? []) {
 				await noteStore.delete(id);
 				await imageStore.delete(imageKeysOf(id));
+				await stateStore.delete(unfinishedKeysOf(id));
 			}
 			for (const id of rewrite.dropLabels ?? []) await labelStore.delete(id);
 			for (const note of rewrite.notes) {
 				for (const blob of blobs.get(note.id) ?? []) await imageStore.put(blob.value, blob.key);
 				await noteStore.put(detachNote(note));
 			}
+			for (const row of held) await imageStore.put(row.value, row.key);
 			for (const label of rewrite.labels) await labelStore.put(plainLabel(label));
 			for (const [key, value] of Object.entries(rewrite.state ?? {}))
 				await stateStore.put(value, key);
@@ -316,6 +361,14 @@ export async function rewriteWorkspace(
 export async function getSyncState<T>(pid: string, key: string): Promise<T | undefined> {
 	const db = await getDB(pid);
 	return (await db.get(SYNC_STATE_STORE, key)) as T | undefined;
+}
+
+/** Every entry whose key starts with `prefix`. */
+export async function getSyncStateEntries<T>(pid: string, prefix: string): Promise<[string, T][]> {
+	const store = (await getDB(pid)).transaction(SYNC_STATE_STORE).store;
+	const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+	const [keys, values] = await Promise.all([store.getAllKeys(range), store.getAll(range)]);
+	return keys.map((key, index) => [String(key), values[index] as T]);
 }
 
 export async function setSyncState(pid: string, key: string, value: unknown): Promise<void> {

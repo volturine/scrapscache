@@ -119,7 +119,8 @@ describe('reminder wake requests', () => {
 	});
 
 	it('does not publish an unchanged wake snapshot twice', async () => {
-		syncStore.account = createSyncIdentity();
+		const home = workspace('home');
+		syncStore.profiles = [home];
 		vi.spyOn(syncStore, 'committedRevision').mockResolvedValue(3);
 		const requestMock = vi
 			.spyOn(relay, 'authorizedFetch')
@@ -135,18 +136,19 @@ describe('reminder wake requests', () => {
 			}
 		];
 
-		expect(await publishReminderWakes(notes)).toHaveLength(1);
-		expect(await publishReminderWakes(notes)).toHaveLength(1);
+		expect(await publishReminderWakes(home.id, notes)).toHaveLength(1);
+		expect(await publishReminderWakes(home.id, notes)).toHaveLength(1);
 		expect(requestMock).toHaveBeenCalledOnce();
 		expect(requestMock).toHaveBeenCalledWith(
 			'/api/sync/push/wakes',
 			expect.objectContaining({ method: 'PUT' }),
-			expect.objectContaining({ accountId: syncStore.account!.accountId })
+			expect.objectContaining({ accountId: identityFromSyncKey(home.syncKey).accountId })
 		);
 	});
 
 	it('publishes an unchanged wake snapshot again after the sync revision advances', async () => {
-		syncStore.account = createSyncIdentity();
+		const home = workspace('home');
+		syncStore.profiles = [home];
 		let revision = 3;
 		vi.spyOn(syncStore, 'committedRevision').mockImplementation(async () => revision);
 		const requestMock = vi
@@ -163,9 +165,9 @@ describe('reminder wake requests', () => {
 			}
 		];
 
-		expect(await publishReminderWakes(notes)).toHaveLength(1);
+		expect(await publishReminderWakes(home.id, notes)).toHaveLength(1);
 		revision = 4;
-		expect(await publishReminderWakes(notes)).toHaveLength(1);
+		expect(await publishReminderWakes(home.id, notes)).toHaveLength(1);
 		expect(requestMock).toHaveBeenCalledTimes(2);
 		expect(
 			JSON.parse(String(requestMock.mock.calls[1]?.[1]?.body)) as { revision: number }

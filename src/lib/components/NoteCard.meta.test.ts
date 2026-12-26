@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { tickAppClock } from '#lib/appClock.svelte.js';
@@ -28,6 +28,22 @@ function note(partial: Partial<Note> = {}): Note {
 afterEach(() => {
 	notesStore.notes = [];
 	notesStore.labels = [];
+});
+
+describe('NoteCard entrance', () => {
+	it('is over soon after the card was made, also where the browser held it off the screen', () => {
+		vi.useFakeTimers();
+		try {
+			render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
+			const entering = () => document.querySelector('[class*="cardIn"]');
+			expect(entering()).not.toBeNull();
+			vi.advanceTimersByTime(500);
+			flushSync();
+			expect(entering()).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe('NoteCard trash countdown', () => {

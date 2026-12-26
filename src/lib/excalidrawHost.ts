@@ -1,6 +1,11 @@
 import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { Excalidraw, exportToCanvas, loadFromBlob } from '@excalidraw/excalidraw';
+import {
+	Excalidraw,
+	exportToCanvas,
+	hashElementsVersion,
+	loadFromBlob
+} from '@excalidraw/excalidraw';
 // A `<link>` added when a canvas mounts, not a CSS import: SvelteKit attaches the
 // stylesheets of every lazily imported module to the page that can load them, so an
 // import here would block the first paint of every notes page on 140 KB of CSS.
@@ -12,7 +17,12 @@ import type {
 	ExcalidrawImperativeAPI,
 	LibraryItems
 } from '@excalidraw/excalidraw/types';
-import type { CanvasElement, CanvasFile, CanvasScene } from './canvasAttachment';
+import {
+	CANVAS_ELEMENT_TYPES,
+	type CanvasElement,
+	type CanvasFile,
+	type CanvasScene
+} from './canvasAttachment';
 import { stableStringify } from './model/stableStringify';
 import { linkStylesheet } from './stylesheetLink';
 
@@ -25,6 +35,8 @@ export interface ExcalidrawHost {
 	thumbnail(): Promise<{ dataUrl: string; width: number; height: number }>;
 	/** Show a library that changed outside this editor. */
 	showLibrary(items: readonly unknown[]): void;
+	/** Whether Escape still puts something down inside the drawing: a tool, a line, a menu. */
+	wantsEscape(): boolean;
 }
 
 interface HostOptions {
@@ -34,18 +46,9 @@ interface HostOptions {
 	library: readonly unknown[];
 	/** The library as this editor last showed it, and as the user has now left it. */
 	onLibraryChange(previous: readonly unknown[], next: readonly unknown[]): void;
+	/** The drawing itself changed: whether it now differs from the one that was opened. */
+	onDrawingChange?(differs: boolean): void;
 }
-
-const SAVED_ELEMENT_TYPES = new Set([
-	'rectangle',
-	'diamond',
-	'ellipse',
-	'line',
-	'arrow',
-	'freedraw',
-	'text',
-	'image'
-]);
 
 function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
 	return new Promise((resolve, reject) => {
@@ -73,11 +76,18 @@ function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
 	});
 }
 
-function sceneElements(elements?: CanvasElement[]): readonly ExcalidrawElement[] {
-	if (!elements) return [];
-	return elements.filter((element) =>
-		SAVED_ELEMENT_TYPES.has(element.type)
-	) as unknown as ExcalidrawElement[];
+/**
+ * What of a drawing is kept. Excalidraw holds on to erased elements so it can bring them
+ * back; saved, they would show in the preview and carry the photos the user took out.
+ */
+function keptElements<T extends { type: string; isDeleted?: unknown }>(
+	elements: readonly T[]
+): T[] {
+	return elements.filter((element) => !element.isDeleted && CANVAS_ELEMENT_TYPES.has(element.type));
+}
+
+function sceneElements(elements: CanvasElement[] = []): readonly ExcalidrawElement[] {
+	return keptElements(elements) as unknown as ExcalidrawElement[];
 }
 
 function sceneFiles(files?: Record<string, CanvasFile>): BinaryFiles {
@@ -165,10 +175,8 @@ export async function renderCanvasThumbnail(
 export async function restoreSceneFromBlob(blob: Blob): Promise<CanvasScene> {
 	if (typeof loadFromBlob !== 'function') throw new Error('loadFromBlob is not available.');
 	const restored = await loadFromBlob(blob, null, null);
-	const rawElements = (restored.elements ?? []) as (CanvasElement & { isDeleted?: boolean })[];
-	const elements = rawElements.filter((el) => !el.isDeleted);
 	return {
-		elements: sceneElements(elements) as unknown as CanvasElement[],
+		elements: keptElements(restored.elements ?? []) as unknown as CanvasElement[],
 		appState: (restored.appState ?? {}) as Record<string, unknown>,
 		files: sceneFiles(restored.files as unknown as Record<string, CanvasFile>) as unknown as Record<
 			string,
@@ -191,6 +199,11 @@ export async function mountExcalidraw(
 		let files: BinaryFiles = sceneFiles(options.initialScene?.files);
 		let api: ExcalidrawImperativeAPI | null = null;
 		let shownLibrary: readonly unknown[] = options.library;
+		// Scrolling, zooming and selecting are reported as changes too. This says what is
+		// drawn, and `opened` what was drawn when Excalidraw had loaded the scene.
+		const drawing = () => `${hashElementsVersion(elements)}:${appState.viewBackgroundColor}`;
+		let opened: string | null = null;
+		let shown: string | null = null;
 		// Excalidraw reports every library it is given back through onLibraryChange,
 		// normalized. That report is its copy of ours, not something the user did.
 		let loadingLibrary = true;
@@ -227,23 +240,49 @@ export async function mountExcalidraw(
 					.finally(() => {
 						libraryPushes -= 1;
 					});
+			},
+			wantsEscape() {
+				const state = api?.getAppState();
+				if (!state) return false;
+				if (
+					state.contextMenu ||
+					state.openMenu ||
+					state.openPopup ||
+					// A docked sidebar stays; Escape is not for it.
+					(state.openSidebar && !state.defaultSidebarDockedPreference) ||
+					state.openDialog ||
+					// Its toolbar's own menus and pop-ups, and the questions it asks over the page.
+					node.querySelector('.dropdown-menu, [data-radix-popper-content-wrapper]') ||
+					document.querySelector('.excalidraw-modal-container [role="dialog"]')
+				) {
+					return true;
+				}
+				if (state.viewModeEnabled) return false;
+				return (
+					state.activeTool.type !== 'selection' ||
+					!!(
+						state.editingTextElement ||
+						state.editingLinearElement ||
+						state.croppingElementId ||
+						state.newElement ||
+						state.multiElement
+					)
+				);
 			}
 		});
 
 		root.render(
 			React.createElement(Excalidraw, {
 				initialData: {
-					// A new canvas carries no background of its own, so the editor surface
-					// shows through and the screen stays one colour from the status bar to
-					// the home indicator. Saved scenes keep the background they were given.
-					appState: { viewBackgroundColor: 'transparent' } as Partial<AppState>,
-					...(options.initialScene
-						? {
-								elements: sceneElements(options.initialScene.elements),
-								appState: options.initialScene.appState as Partial<AppState>,
-								files: sceneFiles(options.initialScene.files)
-							}
-						: {}),
+					elements: sceneElements(options.initialScene?.elements),
+					// A canvas given no background of its own lets the editor surface show
+					// through, so the screen stays one colour from the status bar to the
+					// home indicator. Saved scenes keep the background they were given.
+					appState: {
+						viewBackgroundColor: 'transparent',
+						...options.initialScene?.appState
+					} as Partial<AppState>,
+					files: sceneFiles(options.initialScene?.files),
 					libraryItems: options.library as LibraryItems
 				},
 				excalidrawAPI: (instance) => {
@@ -251,9 +290,15 @@ export async function mountExcalidraw(
 					resolve(buildHost());
 				},
 				onChange: (nextElements, nextAppState, nextFiles) => {
-					elements = nextElements.filter((element) => SAVED_ELEMENT_TYPES.has(element.type));
+					elements = keptElements(nextElements);
 					appState = nextAppState;
 					files = nextFiles;
+					const now = drawing();
+					opened ??= now;
+					shown ??= now;
+					if (now === shown) return;
+					shown = now;
+					options.onDrawingChange?.(now !== opened);
 				},
 				onLibraryChange: (items) => {
 					const previous = shownLibrary;

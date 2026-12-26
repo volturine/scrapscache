@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
@@ -106,6 +106,7 @@ afterEach(() => {
 function pressUndo() {
 	runUndoChord({
 		key: 'z',
+		code: 'KeyZ',
 		metaKey: true,
 		ctrlKey: false,
 		altKey: false,
@@ -199,7 +200,7 @@ describe('NoteEditor header reminder controls', () => {
 
 		// A click that got through anyway changes nothing more.
 		await fireEvent.click(check);
-		expect(expand.getAttribute('aria-pressed')).toBe('false');
+		expect(expand.getAttribute('aria-label')).toBe('Expand note');
 		expect(document.activeElement).not.toBe(title);
 	});
 
@@ -266,7 +267,8 @@ describe('NoteEditor header reminder controls', () => {
 		});
 
 		const hide = container.querySelector('button[aria-label="Hide preview"]') as HTMLButtonElement;
-		expect(hide.getAttribute('aria-pressed')).toBe('false');
+		// The name says what a press does; a pressed state would say the opposite.
+		expect(hide.hasAttribute('aria-pressed')).toBe(false);
 		await fireEvent.click(hide);
 		await tick();
 		expect(notesStore.notes[0].secret).toBe(true);
@@ -276,7 +278,7 @@ describe('NoteEditor header reminder controls', () => {
 		);
 
 		const show = container.querySelector('button[aria-label="Show preview"]') as HTMLButtonElement;
-		expect(show.getAttribute('aria-pressed')).toBe('true');
+		expect(show.hasAttribute('aria-pressed')).toBe(false);
 		// The limit stays on the control, for a tooltip and for assistive technology.
 		expect(show.title).toContain('Anyone using this device can still open it.');
 		const describedBy = show.getAttribute('aria-describedby')!;
@@ -553,7 +555,7 @@ describe('NoteEditor task focus', () => {
 
 		const first = openArchived();
 		expect(first.getByRole('button', { name: 'Restore' })).toBeTruthy();
-		expect(first.getByRole('button', { name: 'Delete note' })).toBeTruthy();
+		expect(first.getByRole('button', { name: 'Move to trash' })).toBeTruthy();
 		expect(first.queryByRole('button', { name: 'Archive' })).toBeNull();
 		expect(first.queryByRole('button', { name: 'Pin' })).toBeNull();
 		expect(first.queryByRole('button', { name: 'Reminder' })).toBeNull();
@@ -565,7 +567,7 @@ describe('NoteEditor task focus', () => {
 		first.unmount();
 
 		const second = openArchived();
-		await fireEvent.click(second.getByRole('button', { name: 'Delete note' }));
+		await fireEvent.click(second.getByRole('button', { name: 'Move to trash' }));
 		expect(trashNote).toHaveBeenCalledWith('note-1');
 		expect(second.onClose).toHaveBeenCalledOnce();
 	});
@@ -646,7 +648,9 @@ describe('NoteEditor task focus', () => {
 			props: { noteId: 'note-1', onClose: () => {} }
 		});
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const color = container.querySelector('footer button[aria-label="Color"]') as HTMLButtonElement;
+		const color = container.querySelector(
+			'footer button[aria-label="Colour"]'
+		) as HTMLButtonElement;
 		editor.focus();
 
 		// A finger that slid off the button, or a touch that scrolled, is not a press.
@@ -728,7 +732,7 @@ describe('NoteEditor task focus', () => {
 			});
 			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 			const color = container.querySelector(
-				'footer button[aria-label="Color"]'
+				'footer button[aria-label="Colour"]'
 			) as HTMLButtonElement;
 			editor.focus();
 
@@ -750,13 +754,80 @@ describe('NoteEditor task focus', () => {
 		}
 	});
 
+	it('leaves focus in the body while the Share menu is open over the software keyboard', async () => {
+		notesStore.notes = [note({ body: 'Plain note' })];
+		document.documentElement.classList.add('keyboard-open');
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+		try {
+			const { container, getByRole, findByRole } = render(NoteEditor, {
+				props: { noteId: 'note-1', onClose: () => {} }
+			});
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			const blurred = vi.fn();
+			editor.addEventListener('blur', blurred);
+
+			releaseTouch(getByRole('button', { name: 'Share' }), { clientX: 0, clientY: 0 });
+			const menu = await findByRole('menu', { name: 'Share' });
+			await settle();
+			expect(menu.dataset.state).toBe('open');
+			expect(document.activeElement).toBe(editor);
+
+			await fireEvent.keyDown(editor, { key: 'Escape' });
+			await vi.waitFor(() => expect(menu.dataset.state).toBe('closed'));
+			await settle();
+			expect(document.activeElement).toBe(editor);
+			expect(blurred).not.toHaveBeenCalled();
+		} finally {
+			document.documentElement.classList.remove('keyboard-open');
+		}
+	});
+
+	it('goes back to the field written in after a colour chosen with a mouse, and to the button after a touch or a key', async () => {
+		notesStore.notes = [note()];
+		const { container } = render(NoteEditor, { noteId: 'note-1', onClose: () => {} });
+		const field = container.querySelector<HTMLElement>('[data-note-title]')!;
+		const colour = container.querySelector<HTMLElement>('button[aria-label="Colour"]')!;
+		const closePalette = async () => {
+			await waitFor(() =>
+				expect(document.querySelector('[aria-label="Colour"][role="dialog"]')).toBeTruthy()
+			);
+			await new Promise((done) => setTimeout(done, 50));
+			await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+			await waitFor(() =>
+				expect(document.querySelector('[aria-label="Colour"][role="dialog"]')).toBeNull()
+			);
+		};
+		field.focus();
+		await fireEvent.pointerDown(colour, { pointerType: 'mouse' });
+		colour.focus();
+		await fireEvent.click(colour);
+		await closePalette();
+		await waitFor(() => expect(document.activeElement).toBe(field));
+
+		// A finger may find the keyboard put away and the field still focused.
+		field.focus();
+		await fireEvent.pointerDown(colour, { pointerType: 'touch' });
+		colour.focus();
+		await fireEvent.click(colour);
+		await closePalette();
+		await waitFor(() => expect(document.activeElement).toBe(colour));
+
+		await fireEvent.keyDown(colour, { key: 'Enter' });
+		await fireEvent.click(colour);
+		await closePalette();
+		await waitFor(() => expect(document.activeElement).toBe(colour));
+	});
+
 	it('applies a touched color without dismissing the keyboard', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		const { container } = render(NoteEditor, {
 			props: { noteId: 'note-1', onClose: () => {} }
 		});
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const color = container.querySelector('footer button[aria-label="Color"]') as HTMLButtonElement;
+		const color = container.querySelector(
+			'footer button[aria-label="Colour"]'
+		) as HTMLButtonElement;
 		editor.focus();
 
 		const pointerDown = dispatchTouchPointer(color, 'pointerdown');
@@ -770,9 +841,7 @@ describe('NoteEditor task focus', () => {
 		expect(document.activeElement).toBe(editor);
 		expect(editor.closest('[role="dialog"]')?.classList.contains('editor-caret-hidden')).toBe(true);
 
-		const yellow = popup.querySelector(
-			'button[aria-label="Set color yellow"]'
-		) as HTMLButtonElement;
+		const yellow = popup.querySelector('button[aria-label="Yellow"]') as HTMLButtonElement;
 		const palettePointerDown = dispatchTouchPointer(yellow, 'pointerdown');
 		expect(palettePointerDown.defaultPrevented).toBe(true);
 		expect(document.activeElement).toBe(editor);
@@ -884,18 +953,43 @@ describe('NoteEditor task focus', () => {
 		expect(notesStore.notes[0].labels).toEqual(['label-1']);
 	});
 
-	it('renders all footer action buttons in a single row without wrapping', () => {
+	it('takes the first Escape in the labels to clear what was typed, the next to close them', async () => {
+		notesStore.notes = [note({ body: 'Plain note' })];
+		notesStore.labels = [{ id: 'label-1', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		const { container } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+		const popup = () => container.querySelector('[data-editor-popup]');
+		await fireEvent.click(container.querySelector('footer button[aria-label="Labels"]')!);
+		await vi.waitFor(() => expect(popup()).not.toBeNull());
+		const dialog = popup()!;
+		// The dialog listens for Escape once it is up.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const query = dialog.querySelector<HTMLInputElement>('input:not([type=checkbox])')!;
+		await fireEvent.input(query, { target: { value: 'Wo' } });
+		await fireEvent.keyDown(query, { key: 'Escape' });
+		expect(query.value).toBe('');
+		expect(popup()).not.toBeNull();
+
+		// A ticked checkbox has a value of its own, and nothing to clear.
+		const box = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+		await fireEvent.click(box);
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		await vi.waitFor(() => expect(popup()).toBeNull());
+	});
+
+	it('renders all footer action buttons', () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		const { getByRole, container } = render(NoteEditor, {
 			props: { noteId: 'note-1', onClose: () => {} }
 		});
 		expect(getByRole('button', { name: 'Attach' })).toBeTruthy();
-		expect(getByRole('button', { name: 'New canvas' })).toBeTruthy();
+		expect(getByRole('button', { name: 'New drawing' })).toBeTruthy();
 		expect(getByRole('button', { name: 'Labels' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Color' })).toBeTruthy();
+		expect(getByRole('button', { name: 'Colour' })).toBeTruthy();
 		expect(getByRole('button', { name: 'Share' })).toBeTruthy();
 		expect(getByRole('button', { name: 'Archive' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Delete note' })).toBeTruthy();
+		expect(getByRole('button', { name: 'Move to trash' })).toBeTruthy();
 		const footer = container.querySelector('footer');
 		expect(footer).toBeTruthy();
 	});
@@ -955,11 +1049,16 @@ describe('NoteEditor share menu', () => {
 	it('copies the link where there is no share sheet, and still copies the note text', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-		const { findByRole, getByRole } = await openShareMenu();
+		const { container, findByRole, getByRole } = await openShareMenu();
 
 		await choose(await findByRole('menuitem', { name: 'Copy link' }));
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
 		expect(readNoteLink(new URL(writeText.mock.calls[0][0]))?.noteId).toBe('note-1');
+
+		// The button only swaps its icon, so a screen reader is told.
+		await vi.waitFor(() =>
+			expect(container.querySelector('p[aria-live="polite"]')?.textContent).toBe('Copied')
+		);
 
 		await fireEvent.click(getByRole('button', { name: 'Share' }));
 		await choose(await findByRole('menuitem', { name: 'Copy note' }));
@@ -1075,7 +1174,7 @@ describe('NoteEditor share menu', () => {
 		const { getByRole, findByRole, queryByRole } = await openShareMenu();
 		await findByRole('menuitem', { name: 'Copy note' });
 
-		await fireEvent.click(getByRole('button', { name: 'Color' }));
+		await fireEvent.click(getByRole('button', { name: 'Colour' }));
 
 		await vi.waitFor(() => expect(queryByRole('menuitem', { name: 'Copy note' })).toBeNull());
 	});

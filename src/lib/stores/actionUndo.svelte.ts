@@ -8,6 +8,7 @@
  * stamp from `undoStamp`, so a shortcut always takes the newest step first.
  * The stack is this tab only. Each step writes a normal edit, so the result syncs.
  */
+import { shortcutLetter } from '#lib/shortcutLetter.js';
 
 const LIMIT = 50;
 const BAR_MS = 6_000;
@@ -38,6 +39,7 @@ export function undoStamp(): number {
 
 type ChordEvent = {
 	key: string;
+	code: string;
 	metaKey: boolean;
 	ctrlKey: boolean;
 	altKey: boolean;
@@ -54,6 +56,8 @@ class ActionUndo {
 	editedAt = 0;
 	/** Latest action, shown with an Undo button for a few seconds. */
 	bar = $state<string | null>(null);
+	/** False while the bar only says what happened, with nothing to take back. */
+	barUndoes = $state(true);
 	/** True while undo or redo is writing, so that write is not recorded again. */
 	private applying = false;
 	private timer: ReturnType<typeof setTimeout> | null = null;
@@ -63,6 +67,11 @@ class ActionUndo {
 		this.recordEdit();
 		this.past = [...this.past, { ...entry, at: this.editedAt }].slice(-LIMIT);
 		this.show(entry.message);
+	}
+
+	/** Say on the bar that something finished which has no undo. */
+	announce(message: string): void {
+		this.show(message, false);
 	}
 
 	/**
@@ -139,10 +148,11 @@ class ActionUndo {
 		this.show(null);
 	}
 
-	private show(message: string | null): void {
+	private show(message: string | null, undoes = true): void {
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = null;
 		this.bar = message;
+		this.barUndoes = undoes;
 		if (!message) return;
 		this.timer = setTimeout(() => {
 			this.bar = null;
@@ -165,7 +175,7 @@ export function setEditorUndo(fn: (redo: boolean) => boolean | void): () => void
 
 export function undoChord(event: ChordEvent): 'undo' | 'redo' | null {
 	if (event.altKey || (!event.metaKey && !event.ctrlKey)) return null;
-	const key = event.key.toLowerCase();
+	const key = shortcutLetter(event);
 	if (key === 'z') return event.shiftKey ? 'redo' : 'undo';
 	if (key === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey) return 'redo';
 	return null;

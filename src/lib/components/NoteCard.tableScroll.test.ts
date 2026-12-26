@@ -145,4 +145,21 @@ describe('NoteCard gallery table scroll', () => {
 		expect(code.scrollLeft).toBe(60);
 		expect(onOpen).not.toHaveBeenCalled();
 	});
+
+	it('leaves the swipe of a hidden preview to the card, whatever table is under it', () => {
+		const hidden = { ...note(), secret: true };
+		notesStore.notes = [hidden];
+		render(NoteCard, { props: { note: hidden, onOpen: vi.fn() } });
+		const scroll = document.querySelector('[data-markdown-table-container]') as HTMLElement;
+		Object.defineProperty(scroll, 'scrollWidth', { configurable: true, get: () => 400 });
+		Object.defineProperty(scroll, 'clientWidth', { configurable: true, get: () => 120 });
+		document.elementsFromPoint = () => [scroll];
+
+		const card = screen.getByRole('button', { name: 'Open Wide table' });
+		card.dispatchEvent(pointer('pointerdown', 80, 40));
+		card.dispatchEvent(pointer('pointermove', 40, 42));
+		card.dispatchEvent(pointer('pointerup', 40, 42));
+
+		expect(scroll.scrollLeft).toBe(0);
+	});
 });

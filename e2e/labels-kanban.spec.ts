@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { createNote, noteCard, openEmptyApp, quickAction } from './app';
-import type { Locator } from '@playwright/test';
+import { composerPrompt, createNote, loadView, noteCard, openEmptyApp, quickAction } from './app';
+import type { Locator, Page } from '@playwright/test';
 
 /** Move a card to another column from its "…" menu. */
 async function moveTo(card: Locator, column: string): Promise<void> {
@@ -45,7 +45,7 @@ test('a kanban board gains a label column that holds the tagged note', async ({ 
 	await labels.getByRole('button', { name: 'Create label' }).click();
 	await labels.getByRole('button', { name: 'Done' }).click();
 
-	await page.goto('/kanban');
+	await loadView(page, '/kanban');
 	await expect(page.getByRole('button', { name: /^Board: Untitled board/ })).toBeVisible();
 	await expect(page.locator('[data-kanban-column]')).toHaveCount(1);
 
@@ -80,7 +80,7 @@ test('moving a card to another column says where it went and can be undone', asy
 	await expect(labels.getByRole('checkbox', { name: 'Doing' })).not.toBeChecked();
 	await labels.getByRole('button', { name: 'Done' }).click();
 
-	await page.goto('/kanban');
+	await loadView(page, '/kanban');
 	for (const name of ['Todo', 'Doing']) {
 		await page.getByRole('button', { name: 'Add a label column' }).click();
 		await page
@@ -108,6 +108,60 @@ test('moving a card to another column says where it went and can be undone', asy
 	await expect(doing.getByRole('button', { name: 'Open Moving card' })).toBeHidden();
 });
 
+test('a card carried under a short column lands in it, and Escape puts a card back', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	for (const title of ['Third', 'Second', 'First']) await createNote(page, title);
+	await page.goto('/kanban');
+	await page
+		.getByRole('region', { name: 'Boards group your notes by label' })
+		.getByRole('button', { name: 'To-Do · In-Progress · Done' })
+		.click();
+	const todo = page.getByRole('region', { name: 'To-Do label column' });
+	const card = noteCard(page, 'Third');
+	const short = (await todo.boundingBox())!;
+
+	/** Straight across from the bottom of Unsorted, to the bare page under the empty To-Do. */
+	async function carryAcross() {
+		const from = (await card.boundingBox())!;
+		expect(from.y).toBeGreaterThan(short.y + short.height);
+		await page.mouse.move(from.x + 40, from.y + 20);
+		await page.mouse.down();
+		await page.mouse.move(from.x + 40 + short.x - from.x, from.y + 20, { steps: 10 });
+	}
+
+	await carryAcross();
+	await page.keyboard.press('Escape');
+	await page.mouse.up();
+	await expect(todo.getByRole('article')).toHaveCount(0);
+
+	await carryAcross();
+	await page.mouse.up();
+	await expect(todo.getByRole('article')).toHaveCount(1);
+	await expect(page.getByRole('status')).toContainText('Moved to To-Do');
+});
+
+test('the board menu hands the keyboard on: to its button after a rename, to Cancel before a delete', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await page.goto('/kanban');
+	await page.getByRole('button', { name: /^Board: / }).click();
+	await page.getByRole('menuitem', { name: 'Rename board' }).click();
+	await expect(page.getByRole('textbox', { name: 'Board name' })).toBeFocused();
+	await page.keyboard.type('Launch');
+	await page.keyboard.press('Enter');
+	const board = page.getByRole('button', { name: 'Board: Launch' });
+	await expect(board).toBeFocused();
+	// The Enter that ended the rename did not press the button as well.
+	await expect(page.getByRole('menu', { name: 'Boards' })).toBeHidden();
+
+	await board.click();
+	await page.getByRole('menuitem', { name: 'Delete board' }).click();
+	await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+});
+
 test('a label is created from the + in the sidebar, not from the filter field', async ({
 	page
 }) => {
@@ -131,6 +185,54 @@ test('a label is created from the + in the sidebar, not from the filter field', 
 	await expect(page).toHaveURL(/\/label\//);
 	await expect(page).toHaveTitle(/^Reading/);
 	await expect(labels.getByRole('button', { name: 'Reading', exact: true })).toBeVisible();
+});
+
+async function createLabels(page: Page, names: string[]): Promise<void> {
+	for (const name of names) {
+		await page.getByRole('button', { name: 'New label' }).click();
+		await page.getByRole('textbox', { name: 'New label name' }).fill(name);
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveTitle(new RegExp(`^${name}`));
+	}
+}
+
+test('deleting the label on show takes the keyboard to the next one', async ({ page }) => {
+	await openEmptyApp(page);
+	await createLabels(page, ['Alpha', 'Gamma', 'Beta']);
+	const row = (name: string) => page.getByRole('button', { name, exact: true });
+	await row('Beta').press('Delete');
+	await page.getByRole('button', { name: 'Delete label only' }).press('Enter');
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(row('Gamma')).toBeFocused();
+});
+
+test('on a phone, Back after deleting the label under the Labels screen closes that screen', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createLabels(page, ['Work']);
+	await page.setViewportSize({ width: 390, height: 844 });
+	const title = page.locator('[data-view-title]');
+	await page
+		.getByRole('navigation', { name: 'Main' })
+		.getByRole('button', { name: 'Labels' })
+		.click();
+	await expect(title).toHaveText('Labels');
+	await page.getByRole('button', { name: 'Work', exact: true }).press('Delete');
+	await page.getByRole('button', { name: 'Delete label only' }).click();
+	await page.waitForFunction(
+		() => location.pathname === '/' && JSON.stringify(history.state).includes('labels')
+	);
+	await expect(title).toHaveText('Labels');
+	await page.goBack();
+	await expect(title).toHaveCount(0);
+	await expect(page).toHaveURL(/\/$/);
+	await expect(composerPrompt(page)).toBeVisible();
+	// The address under that is the deleted label's, and the page says so.
+	await page.goBack();
+	await expect(page).toHaveURL(/\/label\//);
+	await expect(page.getByText('This label no longer exists.')).toBeVisible();
 });
 
 test('a new board explains that columns are labels and starts from a template', async ({
@@ -425,18 +527,15 @@ test.describe('on a phone', () => {
 		}
 		// It rests with a label column at its start, lit in the tabs: the card drops there.
 		const columns = page.locator('section[data-kanban-column]');
-		await expect
-			.poll(async () => {
-				const starts = await columns.evaluateAll((all) =>
-					all.map((column) => Math.round(column.getBoundingClientRect().x))
-				);
-				return starts.indexOf(boardStart);
-			})
-			.toBeGreaterThan(0);
-		const shown = await columns.evaluateAll(
-			(all, x) => all.findIndex((column) => Math.round(column.getBoundingClientRect().x) === x),
-			boardStart
-		);
+		// A slow run turns it to the last column, which ends the board short of the start.
+		const resting = () =>
+			columns.evaluateAll((all, x) => {
+				const at = all.findIndex((column) => Math.round(column.getBoundingClientRect().x) === x);
+				const last = all.at(-1)!.getBoundingClientRect();
+				return at < 0 && last.right <= window.innerWidth ? all.length - 1 : at;
+			}, boardStart);
+		await expect.poll(resting).toBeGreaterThan(0);
+		const shown = await resting();
 		await expect(tabs.nth(shown)).toHaveAttribute('aria-current', 'true');
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 		await expect(tabs.nth(shown)).toHaveText(/\s1\s*$/);

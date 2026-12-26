@@ -141,8 +141,8 @@ test.describe('open note shell on touch devices', () => {
 		await waitForAnimations(sheet);
 
 		// Give the note a colour distinct from the app background so band matching is unambiguous.
-		await sheet.getByRole('button', { name: 'Color' }).click();
-		await page.getByRole('radio', { name: 'Set color blue' }).click();
+		await sheet.getByRole('button', { name: 'Colour' }).click();
+		await page.getByRole('radio', { name: 'Blue', exact: true }).click();
 
 		const readChrome = () =>
 			page.evaluate(() => {
@@ -210,16 +210,16 @@ test.describe('open note shell on touch devices', () => {
 
 		// Opening a picker over the filled note keeps the keyboard/filled state,
 		// shades the bands once (over the note colour), and picking a new colour updates them.
-		await sheet.getByRole('button', { name: 'Color' }).tap();
-		await expect(page.getByRole('radio', { name: 'Set color green' })).toBeVisible();
+		await sheet.getByRole('button', { name: 'Colour' }).tap();
+		await expect(page.getByRole('radio', { name: 'Green', exact: true })).toBeVisible();
 		const withPopup = await readChrome();
 		expect(withPopup.filled).toBe(true);
 		expect(withPopup.bodyBeforeShadow).not.toBe('none');
 		expect(withPopup.sampleBg).not.toBe(withPopup.dialogBg);
 		expect(withPopup.sampleBg).not.toBe(before.sampleBg);
 
-		await page.getByRole('radio', { name: 'Set color green' }).tap();
-		await expect(page.getByRole('radio', { name: 'Set color green' })).toBeHidden();
+		await page.getByRole('radio', { name: 'Green', exact: true }).tap();
+		await expect(page.getByRole('radio', { name: 'Green', exact: true })).toBeHidden();
 		const recoloured = await readChrome();
 		expect(recoloured.filled).toBe(true);
 		expect(recoloured.dialogBg).not.toBe(typing.dialogBg);
@@ -389,7 +389,7 @@ test.describe('open note shell on touch devices', () => {
 				};
 			};
 			const archive = dialog.querySelector<HTMLElement>('footer button[aria-label="Archive"]')!;
-			const del = dialog.querySelector<HTMLElement>('footer button[aria-label="Delete note"]')!;
+			const del = dialog.querySelector<HTMLElement>('footer button[aria-label="Move to trash"]')!;
 			const toggle = dialog.querySelector<HTMLElement>(
 				'[data-preview-dock] button[aria-label="Show previews"]'
 			)!;
@@ -475,9 +475,113 @@ test.describe('open note shell on touch devices', () => {
 		await expect(search).toBeHidden();
 		await expect(body).toBeFocused();
 	});
+
+	test('header and footer fit a 320px phone with a reminder set, up to the largest App text', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 640 });
+		await openEmptyApp(page);
+		await createNote(page, 'Reminded', 'Plain line');
+		await noteCard(page, 'Reminded').click();
+		const sheet = editor(page);
+		await sheet.getByRole('button', { name: 'Reminder', exact: true }).tap();
+		await page.getByPlaceholder(/Type a time/).fill('every monday and wednesday 9:30am');
+		await page.getByRole('button', { name: 'Save' }).tap();
+		await expect(sheet.getByRole('button', { name: /^Repeating reminder/ })).toBeVisible();
+
+		// App text 14 (the default) and 20.
+		for (const root of ['', '22.857px']) {
+			await page.evaluate((size) => (document.documentElement.style.fontSize = size), root);
+			await waitForAnimations(sheet);
+			const bars = await sheet.evaluate((dialog) => {
+				const box = dialog.getBoundingClientRect();
+				return ['header', 'footer'].map((name) => {
+					const buttons = [...dialog.querySelectorAll<HTMLElement>(`:scope > ${name} button`)]
+						.filter((button) => button.offsetWidth > 0)
+						.map((button) => button.getBoundingClientRect());
+					return {
+						inside: buttons.every((r) => r.left >= box.left && r.right <= box.right + 0.5),
+						narrowest: Math.min(...buttons.map((r) => r.width))
+					};
+				});
+			});
+			for (const bar of bars) {
+				expect(bar.inside).toBe(true);
+				expect(bar.narrowest).toBeGreaterThanOrEqual(31.5);
+			}
+		}
+	});
+
+	test('a synced note keeps room for its history rail, before the relay answers and while typing', async ({
+		page
+	}) => {
+		// The workspace registers, and the relay answers nothing after that.
+		await page.route(/\/api\/sync\//, () => undefined);
+		await page.route(/\/api\/sync\/register/, (route) =>
+			route.fulfill({
+				json:
+					route.request().method() === 'GET'
+						? { turnstileOrigin: null }
+						: { accountId: route.request().postDataJSON().accountId }
+			})
+		);
+		await openEmptyApp(page);
+		await createNote(page, 'Synced note', 'A line of text');
+		await page.getByRole('button', { name: /^Sync settings/ }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByRole('button', { name: /^Expand / }).click();
+		await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
+		// By key: a click this soon, where the button before it stood, counts as a double click.
+		await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
+		await expect(dialog.getByRole('button', { name: 'Connect another device' })).toBeVisible();
+		await dialog.getByRole('button', { name: 'Close' }).click();
+
+		await page.setViewportSize({ width: 393, height: 852 });
+		await noteCard(page, 'Synced note').click();
+		const scroller = editor(page).locator('.scrollable:has([data-note-title])');
+		const room = () => scroller.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+		const before = await room();
+		expect(before).toBeGreaterThan(35);
+		await setEmulatedKeyboard(page, 336);
+		expect(await room()).toBe(before);
+	});
+
+	test('the header leaves a landscape phone the lines being typed when the keyboard takes the rest', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 863, height: 360 });
+		await openEmptyApp(page);
+		await createNote(page, 'Landscape', 'First\nSecond\nThird');
+		await noteCard(page, 'Landscape').click();
+		const sheet = editor(page);
+		await sheet.getByRole('textbox', { name: 'Note body' }).focus();
+		await expect(sheet.locator('header').first()).toBeVisible();
+
+		await setEmulatedKeyboard(page, 300);
+		await page.setViewportSize({ width: 863, height: 60 });
+		await expect(sheet.locator('header').first()).toBeHidden();
+	});
 });
 
 test.describe('open note shell on desktop', () => {
+	test('a link to another note opens it while a popup of the open note is up', async ({ page }) => {
+		await openEmptyApp(page);
+		await createNote(page, 'First', 'one');
+		await createNote(page, 'Second', 'two');
+		await noteCard(page, 'Second').click();
+		await expect(editor(page)).toBeVisible();
+		const second = await page.evaluate(() => location.hash);
+		await page.keyboard.press('Escape');
+		await expect(editor(page)).toBeHidden();
+
+		await noteCard(page, 'First').click();
+		await editor(page).getByRole('button', { name: 'Colour', exact: true }).click();
+		await expect(page.getByRole('dialog', { name: 'Colour' })).toBeVisible();
+		await page.evaluate((hash) => (location.hash = hash), second);
+		await expect(page.getByRole('dialog', { name: 'Colour' })).toBeHidden();
+		await expect(editor(page).locator('[data-note-title]')).toHaveValue('Second');
+	});
+
 	test('at 1440×900 expanded, content column is ≤ 46rem and centred with one left edge while header/footer stay full width', async ({
 		page
 	}) => {
@@ -581,8 +685,8 @@ test.describe('open note shell on desktop', () => {
 		await expect(alert).toHaveCount(0);
 
 		// Tapping the active swatch keeps the color and closes the palette.
-		await sheet.getByRole('button', { name: 'Color' }).click();
-		const activeSwatch = page.getByRole('radio', { name: 'Set color default' });
+		await sheet.getByRole('button', { name: 'Colour' }).click();
+		const activeSwatch = page.getByRole('radio', { name: 'Default', exact: true });
 		await expect(activeSwatch).toBeVisible();
 		await activeSwatch.click();
 		await expect(activeSwatch).toBeHidden();
@@ -627,4 +731,24 @@ test.describe('open note shell on desktop', () => {
 		}));
 		expect(reducedNames).toEqual({ overlay: 'none', sheet: 'none' });
 	});
+});
+
+test('a double-click that opens or closes a note does only that', async ({ page }) => {
+	await openEmptyApp(page);
+	for (const title of ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'])
+		await createNote(page, title);
+
+	// The second click lands on what the note put over the card, which closes it.
+	const box = (await noteCard(page, 'Eight').boundingBox())!;
+	const at = [box.x + 12, box.y + box.height / 2] as const;
+	await page.mouse.dblclick(...at);
+	await expect(editor(page)).toBeVisible();
+	await page.waitForTimeout(400);
+	await expect(editor(page).getByPlaceholder('Title', { exact: true })).toHaveValue('Eight');
+
+	// Beside the note, over that same card: the first click closes, the second opens nothing.
+	await page.mouse.dblclick(...at);
+	await expect(editor(page)).toBeHidden();
+	await page.waitForTimeout(400);
+	await expect(editor(page)).toBeHidden();
 });

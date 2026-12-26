@@ -190,6 +190,9 @@ export class SyncRun {
 	private cancelled = (): boolean =>
 		this.signal?.aborted === true || !this.deps.host.holds(this.pid, this.account.syncKey);
 
+	/** The cursor recorded here covers what was last saved. */
+	private committed = false;
+
 	/** What this sync learns is recorded for its workspace, while it is on this key. */
 	private state(): WorkspaceSyncState {
 		return this.deps.host.state(this.pid, this.account.syncKey);
@@ -799,6 +802,7 @@ export class SyncRun {
 		)
 			return true;
 		if (this.cancelled()) return false;
+		this.committed = false;
 		this.merged = await this.applyPulled(this.merged, this.pid, {
 			relayHolds: (id, hash) => relayHeldVersions(this.onRelay).get(id) === hash,
 			relayHas: (id, hash) => {
@@ -913,6 +917,7 @@ export class SyncRun {
 				]
 			);
 			this.state().syncedCursor = this.cursor;
+			this.committed = true;
 		}
 		for (const keysAtGeneration of internalAcknowledgements.values()) {
 			for (const key of keysAtGeneration) internallyMarkedOutbox.delete(key);
@@ -979,6 +984,7 @@ export class SyncRun {
 		return {
 			success: true,
 			snapshot: this.merged,
+			committed: this.committed,
 			...(this.bootstrap ? { bootstrap: true } : {})
 		};
 	}
@@ -1003,6 +1009,6 @@ export class SyncRun {
 				result.status >= 400 &&
 				result.status < 500 &&
 				![401, 408, 429].includes(result.status));
-		return { success: false, error, ...(refused ? { refused } : {}) };
+		return { success: false, error, committed: this.committed, ...(refused ? { refused } : {}) };
 	}
 }

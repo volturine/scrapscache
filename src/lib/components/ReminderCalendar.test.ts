@@ -188,6 +188,53 @@ describe('ReminderCalendar daily and range filtering', () => {
 		await tick();
 		expect(getFilterState(container)).toBeNull();
 	});
+
+	it('brings today’s month back with Today, and only there takes the filter off', async () => {
+		vi.setSystemTime(new Date(2026, 10, 15, 12));
+		const { container } = render(ReminderCalendarTestWrapper, { props: { notes: [] } });
+		const today = screen.getByRole('button', { name: 'Today' });
+		const next = () => screen.getByRole('button', { name: 'Next month' });
+
+		await fireEvent.click(next());
+		await fireEvent.click(next());
+		expect(screen.getByRole('button', { name: 'January 2027' })).toBeTruthy();
+		await fireEvent.click(today);
+		expect(screen.getByRole('button', { name: 'November 2026' })).toBeTruthy();
+		expect(getFilterState(container)?.from).toBe('2026-11-15');
+
+		await fireEvent.click(next());
+		await fireEvent.click(today);
+		expect(screen.getByRole('button', { name: 'November 2026' })).toBeTruthy();
+		expect(getFilterState(container)?.from).toBe('2026-11-15');
+
+		await fireEvent.click(today);
+		expect(getFilterState(container)).toBeNull();
+	});
+
+	it.each(['Enter', ' '])('filters by a day with the key %j', async (key) => {
+		const { container } = render(ReminderCalendarTestWrapper, { props: { notes: [] } });
+		const day = container.querySelector<HTMLElement>('button[data-value$="-15"]')!;
+
+		await fireEvent.keyDown(day, { key });
+
+		expect(getFilterState(container)?.from).toMatch(/-15$/);
+		expect(day.getAttribute('aria-label')).not.toMatch(/^Starting range/);
+	});
+
+	it('moves focus with the arrow keys', async () => {
+		vi.useRealTimers();
+		const { container } = render(ReminderCalendarTestWrapper, { props: { notes: [] } });
+		const today = container.querySelector<HTMLElement>('button[data-focus]')!;
+		const back = new Date().getDate() > 1;
+		today.focus();
+
+		await fireEvent.keyDown(today, { key: back ? 'ArrowLeft' : 'ArrowRight' });
+
+		await vi.waitFor(() => {
+			expect(document.activeElement).not.toBe(today);
+			expect(document.activeElement?.getAttribute('data-part')).toBe('table-cell-trigger');
+		});
+	});
 });
 
 describe('ReminderCalendar with a repeating reminder', () => {
@@ -226,6 +273,49 @@ describe('ReminderCalendar with a repeating reminder', () => {
 			.map((day) => new Date(`${day.getAttribute('data-value')}T12:00`).getDay());
 		expect(marked.length).toBeGreaterThanOrEqual(8);
 		expect(new Set(marked)).toEqual(new Set([1, 4]));
+	});
+
+	it('marks the last days of a six-week month and moves the ring at midnight', async () => {
+		const now = new Date(2026, 11, 23, 23, 55).getTime();
+		vi.useFakeTimers();
+		vi.setSystemTime(now);
+		tickAppClock(now);
+		const { container } = render(ReminderCalendarTestWrapper, {
+			props: {
+				notes: [
+					{
+						id: 'daily',
+						title: 'Pills',
+						body: '',
+						color: 'default',
+						pinned: false,
+						archived: false,
+						trashed: false,
+						trashedAt: null,
+						createdAt: 1,
+						updatedAt: 1,
+						reminder: now,
+						repeat: {
+							unit: 'day',
+							every: 1,
+							zone: Intl.DateTimeFormat().resolvedOptions().timeZone
+						},
+						labels: []
+					}
+				]
+			}
+		});
+		expect(container.querySelector('[data-value="2027-01-10"] .reminder-dot')).toBeTruthy();
+		const ringed = () =>
+			[...container.querySelectorAll('button[data-today]')].map((day) =>
+				day.getAttribute('data-value')
+			);
+		expect(ringed()).toEqual(['2026-12-23']);
+
+		vi.setSystemTime(now + 600_000);
+		tickAppClock(now + 600_000);
+		await tick();
+		expect(ringed()).toEqual(['2026-12-24']);
 	});
 
 	it('marks a day red while a reminder on it is overdue', () => {

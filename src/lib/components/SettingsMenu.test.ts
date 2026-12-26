@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import type { AppIconChoice } from '#lib/native/appIcon.js';
@@ -181,5 +181,32 @@ describe('SettingsMenu', () => {
 		} finally {
 			Reflect.deleteProperty(window, 'visualViewport');
 		}
+	});
+
+	it('closes on a tap outside without the tap reaching what is under it; a mouse click goes through', async () => {
+		await openMenu();
+		const under = document.body.appendChild(document.createElement('button'));
+		const pressed = vi.fn();
+		under.addEventListener('pointerdown', pressed);
+		under.addEventListener('click', pressed);
+		const settings = screen.getByRole('button', { name: 'Settings' });
+		const press = async (pointerType: string) => {
+			await fireEvent.pointerDown(under, { pointerType, pointerId: 7 });
+			await fireEvent.pointerUp(under, { pointerType, pointerId: 7 });
+			await fireEvent.click(under);
+		};
+
+		await press('touch');
+		await waitFor(() => expect(settings.getAttribute('aria-expanded')).toBe('false'));
+		expect(pressed).not.toHaveBeenCalled();
+		await press('touch');
+		expect(pressed).toHaveBeenCalledTimes(2);
+
+		pressed.mockClear();
+		await fireEvent.click(settings);
+		await waitFor(() => expect(settings.getAttribute('aria-expanded')).toBe('true'));
+		await press('mouse');
+		expect(pressed).toHaveBeenCalledTimes(2);
+		under.remove();
 	});
 });

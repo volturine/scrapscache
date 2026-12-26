@@ -45,7 +45,7 @@
 			borderWidth: 'hairline',
 			borderColor: 'scrapscache.borderFaint',
 			boxShadow: 'sm',
-			touchAction: 'pan-y',
+			touchAction: 'pan-y pinch-zoom',
 			userSelect: 'none'
 		})
 	)}
@@ -97,6 +97,8 @@
 					note.secret && css({ flex: '1', minH: 0, overflow: 'hidden' })
 				)}
 			>
+				<!-- Hidden for a screen reader, the keyboard and find in page too: they get the
+				     caption over it. -->
 				<div
 					class={cx(
 						css({}),
@@ -111,21 +113,22 @@
 								pt: !note.title && note.reminder == null ? 'sm' : 0
 							})
 					)}
+					inert={note.secret}
 				>
-					<NoteBodyDisplay {note} />
+					<NoteBodyDisplay {note} topRoom={!note.title && note.reminder == null} />
 				</div>
 				{#if note.secret}
 					<div
 						class={cx(card.hazeOverlay, css({ pointerEvents: 'none', zIndex: 10 }))}
 						data-secret-overlay
-						aria-hidden="true"
 					>
 						<EyeOff
+							aria-hidden="true"
 							class={css({
 								w: '1.5rem',
 								h: '1.5rem',
 								color: 'scrapscache.textMuted',
-								filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))'
+								_dark: { filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))' }
 							})}
 						/>
 						<span class={secretPreviewCaption}>Preview hidden</span>

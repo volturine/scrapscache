@@ -109,6 +109,30 @@ test.describe('C4: open composer fits above the keyboard at every width', () => 
 	}
 });
 
+test('every button of the open bar is inside it, however narrow it is or large its text', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	for (const { width, text } of [
+		{ width: 320, text: '' },
+		{ width: 393, text: '22px' },
+		{ width: 768, text: '' },
+		{ width: 820, text: '20px' }
+	]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.reload();
+		await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+		await composerPrompt(page).click();
+		const bar = (await composer(page).boundingBox())!;
+		for (const button of await composer(page).locator('footer').getByRole('button').all()) {
+			const box = (await button.boundingBox())!;
+			expect(box.x, `${width} px`).toBeGreaterThanOrEqual(bar.x);
+			expect(box.x + box.width, `${width} px`).toBeLessThanOrEqual(bar.x + bar.width);
+		}
+		await composer(page).getByRole('button', { name: 'Done', exact: true }).click();
+	}
+});
+
 test('C8: tapping a card while the composer is open closes the composer without opening the card', async ({
 	page
 }) => {
@@ -125,6 +149,24 @@ test('C8: tapping a card while the composer is open closes the composer without 
 	await expect(composerPrompt(page)).toBeVisible();
 	await expect(editor(page)).toBeHidden();
 	await expect(noteCard(page, 'Quick thought')).toBeVisible();
+});
+
+test('a note is saved once when the bar is put away with the caret still in the text', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await composerPrompt(page).click();
+	const body = composer(page).getByRole('textbox', { name: 'Note body' });
+	await body.click();
+	await page.keyboard.type('Written once');
+	await page.keyboard.press('Escape');
+	await expect(body).toHaveCount(0);
+	// Chromium blurs the body as it is removed; a save armed by that wrote a second note
+	// a moment later, which the feed hid as an open draft until the next start.
+	await page.waitForTimeout(1200);
+	await page.reload();
+	await expect(page.getByRole('main').getByText('Written once').first()).toBeVisible();
+	await expect(page.getByRole('main').getByText('Written once')).toHaveCount(1);
 });
 
 test('C15: an empty checklist handed over to the editor leaves no ghost note', async ({ page }) => {
@@ -265,14 +307,14 @@ test('F4: open composer paints over the sync attention banner and stays clear of
 	}
 });
 
-test('L1: 4 s of continuous typing without an 800 ms pause survives reload', async ({ page }) => {
+test('L1: 4 s of continuous typing without a pause survives reload', async ({ page }) => {
 	await openEmptyApp(page);
 	await composerPrompt(page).click();
 	const bar = composer(page);
 	const titleBox = bar.getByPlaceholder('Title', { exact: true });
 	await titleBox.click();
 
-	// Type continuously every 250 ms for ~4 s (never pausing 800 ms), then reload immediately.
+	// Type continuously every 250 ms for ~4 s (never pausing), then reload immediately.
 	const chunks = Array.from({ length: 16 }, (_, i) => String.fromCharCode(65 + i));
 	for (const ch of chunks) {
 		await page.keyboard.type(ch);
@@ -340,8 +382,8 @@ test.describe('composer in the top bar', () => {
 		// Re-open: pressing inside the sheet and opening its popups must not close it.
 		await composerPrompt(page).click();
 		await title.fill('Long desktop draft');
-		await bar.getByRole('button', { name: 'Color' }).click();
-		await page.getByRole('radio', { name: 'Set color yellow' }).click();
+		await bar.getByRole('button', { name: 'Colour' }).click();
+		await page.getByRole('radio', { name: 'Yellow', exact: true }).click();
 		await expect(title).toHaveValue('Long desktop draft');
 
 		// 45 lines in a 1085x500 window: sheet stays inside viewport, body scrolls, Done stays visible.
@@ -664,7 +706,9 @@ test.describe('composer in the top bar', () => {
 
 		// Edge case 4: Clear with a Label filter also on clears everything, keeps panel open, removes Clear,
 		// and keyboard navigation continues cleanly after the highlighted item leaves.
-		await openTopbarSearch(page);
+		// By key: a click this soon, where Close search was pressed, counts as a double click.
+		await searchBtn.press('Enter');
+		await expect(field).toBeFocused();
 		await searchBox.getByRole('button', { name: 'Label', exact: true }).click();
 		await page.getByRole('menuitemradio', { name: 'Tea', exact: true }).click();
 		await expect(searchBox.getByRole('button', { name: 'Label: Tea', exact: true })).toBeVisible();

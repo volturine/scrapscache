@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Note } from '#lib/types.js';
 	import type { Snippet } from 'svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import NoteCard from './NoteCard.svelte';
 	import MasonryGrid from './MasonryGrid.svelte';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -13,11 +13,14 @@
 	let {
 		notes,
 		onOpen,
+		resetKey,
 		class: className = '',
 		children
 	}: {
 		notes: Note[];
 		onOpen: (id: string) => void;
+		/** What the notes were picked by, for a list that changes with it: another shows its first page. */
+		resetKey?: string;
 		class?: string;
 		children?: Snippet<[Note]>;
 	} = $props();
@@ -40,21 +43,31 @@
 	);
 	const shownNotes = $derived(streaming ? visibleNotes.slice(0, renderedCount) : visibleNotes);
 
+	let root = $state<HTMLElement | null>(null);
 	let streamFrame: number | undefined;
 
 	function pumpStream() {
 		if (streamFrame !== undefined) cancelAnimationFrame(streamFrame);
 		streaming = true;
-		const tick = () => {
+		const paint = () => {
 			streamFrame = undefined;
 			if (renderedCount >= visibleNotes.length) {
 				streaming = false;
 				return;
 			}
 			renderedCount += BATCH_STEP;
-			streamFrame = requestAnimationFrame(tick);
+			streamFrame = requestAnimationFrame(paint);
 		};
-		streamFrame = requestAnimationFrame(tick);
+		streamFrame = requestAnimationFrame(paint);
+	}
+
+	/** Go to another page, from its first note: the old offset means nothing on it. */
+	async function turnTo(page: number) {
+		pageIndex = page;
+		renderedCount = FIRST_BATCH;
+		pumpStream();
+		await tick();
+		root?.scrollIntoView({ block: 'start' });
 	}
 
 	onMount(() => {
@@ -64,10 +77,23 @@
 		};
 	});
 
+	function showPage(index: number) {
+		pageIndex = index;
+		renderedCount = FIRST_BATCH;
+		pumpStream();
+	}
+
+	$effect.pre(() => {
+		void resetKey;
+		untrack(() => {
+			if (pageIndex > 0) showPage(0);
+		});
+	});
+
 	const paginationBtn = button({ variant: 'secondary', size: 'sm' });
 </script>
 
-<div class={[notesShell(), className]}>
+<div bind:this={root} class={[notesShell(), className]}>
 	{#if uiStore.layout === 'grid'}
 		<MasonryGrid notes={shownNotes} {onOpen} {children} />
 	{:else}
@@ -89,11 +115,7 @@
 			<button
 				type="button"
 				disabled={safePageIndex === 0}
-				onclick={() => {
-					pageIndex = Math.max(0, safePageIndex - 1);
-					renderedCount = FIRST_BATCH;
-					pumpStream();
-				}}
+				onclick={() => void turnTo(safePageIndex - 1)}
 				class={paginationBtn}
 			>
 				Previous
@@ -104,11 +126,7 @@
 			<button
 				type="button"
 				disabled={safePageIndex >= pageCount - 1}
-				onclick={() => {
-					pageIndex = Math.min(pageCount - 1, safePageIndex + 1);
-					renderedCount = FIRST_BATCH;
-					pumpStream();
-				}}
+				onclick={() => void turnTo(safePageIndex + 1)}
 				class={paginationBtn}
 			>
 				Next

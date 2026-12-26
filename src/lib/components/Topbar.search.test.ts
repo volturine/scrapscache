@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { backLayers } from '#lib/backLayers.svelte.js';
 import { isApplePlatform } from '#lib/platform.js';
 import { NO_FILTERS } from '#lib/search.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
@@ -74,6 +75,51 @@ describe('Topbar search', () => {
 
 		expect(uiStore.paletteOpen).toBe(true);
 		await screen.findByRole('combobox', { name: 'Search notes, labels and actions' });
+	});
+
+	it('takes the shortcut from a keyboard without Latin letters, and leaves it to an open dialog', async () => {
+		render(Topbar);
+		const mod = isApplePlatform() ? { metaKey: true } : { ctrlKey: true };
+		const press = () => fireEvent.keyDown(window, { key: 'л', code: 'KeyK', ...mod });
+
+		const close = vi.fn();
+		const removeDialog = backLayers.open({ name: 'dialog', close });
+		// Prevented all the same: the browser would open its own search with it.
+		expect(await press()).toBe(false);
+		expect(uiStore.paletteOpen).toBe(false);
+		removeDialog();
+
+		const removeMenu = backLayers.open({ name: 'menu', close });
+		await press();
+		expect(close).toHaveBeenCalledOnce();
+		expect(uiStore.paletteOpen).toBe(true);
+		removeMenu();
+	});
+
+	it('leaves Ctrl+/ to an open dialog, a drawing too, but not to an open note', async () => {
+		render(Topbar);
+		startNewNote.mockClear();
+		const press = () => fireEvent.keyDown(window, { key: '/', ctrlKey: true });
+		const removeNote = backLayers.open({ name: 'note', close() {} });
+		for (const name of ['dialog', 'palette'] as const) {
+			const remove = backLayers.open({ name, close() {} });
+			await press();
+			expect(startNewNote).not.toHaveBeenCalled();
+			remove();
+		}
+		await press();
+		expect(startNewNote).toHaveBeenCalledOnce();
+		removeNote();
+	});
+
+	it('keeps an empty search open when the window is left', async () => {
+		render(Topbar, { props: { composer: notesComposer } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }), { detail: 1 });
+		const field = screen.getByRole('searchbox', { name: 'Search notes' });
+		await waitFor(() => expect(document.activeElement).toBe(field));
+		// A window that loses focus says so to the field, which stays the page's active element.
+		await fireEvent.focusOut(field, { relatedTarget: null });
+		expect(screen.getByRole('search')).toBeTruthy();
 	});
 
 	it('renders the note bar and Search button in the top row when a composer is provided', () => {

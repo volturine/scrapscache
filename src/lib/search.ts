@@ -4,6 +4,7 @@ import { isImageAttachment } from './noteImages.js';
 import { isCanvasAttachment } from './canvasAttachment.js';
 import { extractHttpUrls } from './linkPreview.js';
 import { parseMarkdownBlocks } from './markdown.js';
+import { noteContentTime } from './model/index.js';
 
 /** What a note holds, as the Type filter narrows a search by it. */
 export type SearchType = 'checklist' | 'image' | 'drawing' | 'link';
@@ -93,34 +94,44 @@ export function matchesFilters(note: Note, filters: SearchFilters, now = Date.no
 	if (filters.label !== null && !note.labels.includes(filters.label)) return false;
 	if (filters.color !== null && note.color !== filters.color) return false;
 	if (filters.type !== null && !noteHasType(note, filters.type)) return false;
-	if (filters.edited !== null && note.updatedAt < editedSince(filters.edited, now)) return false;
+	if (filters.edited !== null && noteContentTime(note) < editedSince(filters.edited, now))
+		return false;
 	if (filters.reminder && note.reminder === null) return false;
 	return true;
+}
+
+const ACCENTS = /[\u0300-\u036f]/g;
+
+/**
+ * Text as a search compares it: "cafe" finds "Café", however its é is stored. The
+ * whole text is lowercased at once, so Greek final sigma folds by its context.
+ */
+export function foldText(text: string): string {
+	return text.toLowerCase().normalize('NFD').replace(ACCENTS, '').normalize('NFC');
 }
 
 export type MatchSegment = { text: string; match: boolean };
 export type MatchRange = { start: number; end: number };
 
 /**
- * Where `query` occurs in `text`, as ranges of the original string. The search
- * compares the whole text lowercased, as the notes store does (so Greek final sigma
- * folds by its context), and some letters grow when lowercased (İ becomes two code
- * units), so every folded code unit keeps the bounds of the character it came from:
- * a match starts where its first unit's character starts and ends where its last
- * unit's character ends.
+ * Where `query` occurs in `text`, as ranges of the original string. Folded text can be
+ * shorter or longer than what it came from, so every folded code unit keeps the bounds
+ * of its character, accents included: a match starts where its first unit's character
+ * starts and ends where its last unit's character ends.
  */
 export function matchRanges(text: string, query: string): MatchRange[] {
-	const needle = query.trim().toLowerCase();
+	const needle = foldText(query.trim());
 	if (!needle || !text) return [];
-	const folded = text.toLowerCase();
+	const folded = foldText(text);
+	if (!folded.includes(needle)) return [];
 	// Per folded unit, the original character's bounds. Each character folds to as
 	// many units on its own as in the whole, so the per-character lengths lay out the
 	// whole-string fold; should they ever disagree, units map one to one.
 	const starts: number[] = [];
 	const ends: number[] = [];
 	let at = 0;
-	for (const character of text) {
-		const units = character.toLowerCase().length;
+	for (const [character] of text.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
+		const units = character.length === 1 && character < '\x80' ? 1 : foldText(character).length;
 		for (let unit = 0; unit < units; unit += 1) {
 			starts.push(at);
 			ends.push(at + character.length);
@@ -162,7 +173,7 @@ function cut(text: string, offset: number, ranges: MatchRange[]): MatchSegment[]
 }
 
 /**
- * `text` cut into the runs that match `query` (case-insensitive, every occurrence) and
+ * `text` cut into the runs that match `query` (as `foldText` compares, every occurrence) and
  * the runs between them, so a card can mark why it was found. An empty query is one
  * unmatched run; empty text is no runs.
  */

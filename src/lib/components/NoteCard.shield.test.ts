@@ -140,6 +140,6 @@ describe('NoteCard gallery scrolling', () => {
 	});
 
 	it('lets a vertical swipe on the tag row scroll the gallery', () => {
-		expect(slotRecipes.noteCard.base?.labelsRow?.touchAction).toBe('pan-x pan-y');
+		expect(slotRecipes.noteCard.base?.labelsRow?.touchAction).toBe('pan-x pan-y pinch-zoom');
 	});
 });

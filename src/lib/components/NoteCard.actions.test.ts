@@ -238,6 +238,26 @@ describe('NoteCard actions menu', () => {
 		selectionStore.clear();
 	});
 
+	it('takes the first Escape in the labels to clear what was typed, the next to close them', async () => {
+		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
+		await openMenu();
+		await choose('Add label…');
+		const dialog = await screen.findByRole('dialog');
+		const query = dialog.querySelector<HTMLInputElement>('input:not([type=checkbox])')!;
+
+		await fireEvent.input(query, { target: { value: 'Wo' } });
+		await fireEvent.keyDown(query, { key: 'Escape' });
+		expect(query.value).toBe('');
+		expect(screen.queryByRole('dialog')).not.toBeNull();
+
+		// Also from a ticked label, whose checkbox has a value of its own.
+		const box = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+		await fireEvent.click(box);
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
 	it('pins the note, and offers Unpin once it is pinned', async () => {
 		const pin = vi.spyOn(notesStore, 'togglePin').mockImplementation(() => {});
 		render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
@@ -364,6 +384,9 @@ describe('NoteCard actions menu', () => {
 		const blurred = document.querySelector('[data-secret-content]');
 		expect(blurred).toBeTruthy();
 		expect(blurred?.textContent).toContain('Secret content');
+		// A screen reader, the keyboard and find in page get the caption, not the text under it.
+		expect((blurred as HTMLElement).inert).toBe(true);
+		expect(overlay?.closest('[aria-hidden="true"]')).toBeNull();
 		const secretBody = document.querySelector('[data-secret-body]');
 		expect(secretBody).toBeTruthy();
 		expect(secretBody?.className).toContain('d_flex');

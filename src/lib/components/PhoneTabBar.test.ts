@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sideColumn } from '#lib/sideColumn.svelte.js';
+import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import PhoneTabBar from './PhoneTabBar.svelte';
 
@@ -34,6 +36,8 @@ afterEach(() => {
 	uiStore.setView('notes');
 	uiStore.paletteOpen = false;
 	uiStore.labelsOpen = false;
+	sideColumn.side = null;
+	selectionStore.clear();
 	navigation.goto.mockClear();
 	closeNote.mockClear();
 });
@@ -85,6 +89,13 @@ describe('PhoneTabBar', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
 		expect(uiStore.labelsOpen).toBe(false);
 		expect(navigation.goto).toHaveBeenCalledWith('/');
+	});
+
+	it('lets a selection go on the way to Labels, as every other place does', async () => {
+		selectionStore.toggle('note-1');
+		render(PhoneTabBar);
+		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
+		expect(selectionStore.active).toBe(false);
 	});
 
 	it('keeps Labels lit on a label, Archive and Trash, which are reached from it', () => {
@@ -144,6 +155,7 @@ describe('PhoneTabBar as iPhone Duo’s rail', () => {
 
 	it('opens the Labels screen on a wide window too, where the open Duo has no sidebar', async () => {
 		layout('wide');
+		sideColumn.side = 'right';
 		render(PhoneTabBar, { props: { rail: 'right' } });
 		const labels = screen.getByRole('button', { name: 'Labels' });
 		expect(labels.hasAttribute('aria-expanded')).toBe(false);

@@ -69,6 +69,40 @@ describe('saving what a window changes, apart from the store that holds it', () 
 		expect(readPendingNotes(WORKSPACE)).toEqual({});
 	});
 
+	it('journals each step of typing at once and writes the database once typing rests', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+		const saveNote = vi.spyOn(idb, 'saveNote');
+		const typed = note('n1', 'a');
+		const saving = new NoteSaving(window_([typed]).host);
+		for (const title of ['ab', 'abc']) {
+			typed.title = title;
+			saving.persistTyping('n1');
+			expect(readPendingNotes(WORKSPACE).n1.title).toBe(title);
+			await vi.advanceTimersByTimeAsync(300);
+		}
+		expect(saveNote).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(500);
+		expect(saveNote).toHaveBeenCalledOnce();
+		await vi.waitFor(() => expect(readPendingNotes(WORKSPACE)).toEqual({}));
+		expect((await getAllNotesMetadata(WORKSPACE)).map(({ title }) => title)).toEqual(['abc']);
+	});
+
+	it('writes typing that never rests after 2.5 s, and at once when asked', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+		const saveNote = vi.spyOn(idb, 'saveNote');
+		const saving = new NoteSaving(window_([note('n1')]).host);
+		for (let step = 0; step < 9; step += 1) {
+			saving.persistTyping('n1');
+			await vi.advanceTimersByTimeAsync(300);
+		}
+		expect(saveNote).toHaveBeenCalledOnce();
+
+		saving.persistTyping('n1');
+		saving.writeTyped();
+		await vi.waitFor(() => expect(saveNote).toHaveBeenCalledTimes(2));
+	});
+
 	it('says when a save failed, keeps the note journaled, and tries again by itself', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const held = note('n1', 'Kept through a failed save');

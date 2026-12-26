@@ -15,20 +15,31 @@
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { canvasLibraryStore } from '#lib/stores/canvasLibrary.js';
 	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import { layerWhile } from '#lib/backLayers.svelte.js';
 	import { modalLayer } from '#lib/modalLayer.js';
+	import { keepDrawing } from '#lib/unfinishedAttachments.js';
+	import { notesStore } from '#lib/stores/notes.svelte.js';
+	import { syncStore } from '#lib/stores/sync.svelte.js';
+
+	/** How long a change may be only on screen before the device holds it. */
+	const KEEP_AFTER_MS = 500;
 
 	let {
 		attachment = null,
 		readOnly = false,
+		ownerNote,
 		onSave,
 		onClose
 	}: {
 		attachment?: NoteImage | null;
 		readOnly?: boolean;
+		/** The note the drawing goes into, made now if there is none yet. */
+		ownerNote?: () => string | null;
 		onSave?: (attachment: NoteImage, sourceHash?: string) => void | Promise<void>;
 		onClose: () => void;
 	} = $props();
 
+	let shell = $state<HTMLDivElement | null>(null);
 	let hostNode = $state<HTMLDivElement | null>(null);
 	let host: ExcalidrawHost | null = null;
 	let stopLibrary: (() => void) | null = null;
@@ -38,6 +49,46 @@
 	let error = $state('');
 	let staleModule = $state(false);
 	let sourceHash: string | undefined;
+	/** The device's copy of the drawing while it is neither saved nor thrown away. */
+	let kept: ReturnType<typeof keepDrawing> | null = null;
+	let keepTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The last press of Done, and the content hash it gave the drawing, while nothing is drawn after it. */
+	let tried: { savedAs?: string } | null = null;
+
+	function keepNow() {
+		if (!keepTimer) return;
+		clearTimeout(keepTimer);
+		keepTimer = null;
+		if (!host) return;
+		const noteId = kept ? null : ownerNote?.();
+		// What is kept of an edit comes back beside the canvas it was made on: nobody
+		// has said yet that it replaces it.
+		if (noteId)
+			kept = keepDrawing(
+				syncStore.activePid,
+				noteId,
+				attachment ? 'Canvas (edited copy)' : 'Canvas'
+			);
+		void kept?.save(host.snapshot());
+	}
+
+	function onDrawingChange(differs: boolean) {
+		if (readOnly) return;
+		dirty = differs;
+		tried = null;
+		if (!staleModule) error = '';
+		// Undone back to the drawing that was opened: a copy of it would come back as an edit.
+		if (!differs) return stopKeeping();
+		keepTimer ??= setTimeout(keepNow, KEEP_AFTER_MS);
+	}
+
+	/** The drawing is in the note, was let go of, or has no change left in it: the device's copy has no more use. */
+	function stopKeeping() {
+		if (keepTimer) clearTimeout(keepTimer);
+		keepTimer = null;
+		void kept?.clear();
+		kept = null;
+	}
 
 	onMount(() => {
 		let cancelled = false;
@@ -55,7 +106,8 @@
 					dark: uiStore.effectiveDark,
 					readOnly,
 					library: canvasLibraryStore.items(),
-					onLibraryChange: (previous, next) => canvasLibraryStore.applyEditorChange(previous, next)
+					onLibraryChange: (previous, next) => canvasLibraryStore.applyEditorChange(previous, next),
+					onDrawingChange
 				});
 				if (cancelled) {
 					mounted.destroy();
@@ -78,6 +130,13 @@
 	});
 
 	onDestroy(() => {
+		keepNow();
+		// Going back in the browser takes the canvas down with its note, past every question.
+		// A save under way puts it there itself.
+		if (kept && host && !saving)
+			void kept
+				.leave(host.snapshot(), tried?.savedAs)
+				.then(() => notesStore.finishAbandonedAttachments());
 		stopLibrary?.();
 		host?.destroy();
 	});
@@ -85,13 +144,23 @@
 	function close() {
 		if (saving) return;
 		if (dirty && !confirm('Discard your unsaved canvas changes?')) return;
+		stopKeeping();
 		onClose();
 	}
 
-	function markCanvasInteraction(event: Event) {
-		if (readOnly) return;
-		const target = event.target instanceof Element ? event.target : null;
-		if (target?.closest('.scrapscache-canvas')) dirty = true;
+	layerWhile(() => true, 'dialog', close);
+
+	/**
+	 * Escape first puts down what the drawing holds, then closes the canvas as its X does.
+	 * Taken on the way in: Excalidraw stops every key it hears, so none comes back out.
+	 */
+	function onWindowKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.isComposing || !shell || shell.closest('[inert]')) return;
+		if (event.target instanceof Element && event.target.matches('input, textarea')) return;
+		if (host?.wantsEscape()) return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
 	}
 
 	async function save() {
@@ -99,14 +168,17 @@
 		error = '';
 		saving = true;
 		try {
+			keepNow();
 			const preview = await host.thumbnail();
-			const saved = await createCanvasAttachment(
-				host.snapshot(),
-				preview.dataUrl,
-				attachment ?? undefined
-			);
+			const scene = host.snapshot();
+			const attempt: { savedAs?: string } = (tried = {});
+			const saved = await createCanvasAttachment(scene, preview.dataUrl, attachment ?? undefined);
+			attempt.savedAs = saved.contentHash;
+			// Said before the note has it: stopped after that, the next start does not add it again.
+			await kept?.save(scene, attempt.savedAs);
 			await onSave?.({ ...saved, width: preview.width, height: preview.height }, sourceHash);
 			dirty = false;
+			stopKeeping();
 			onClose();
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : 'Could not save this canvas.';
@@ -116,14 +188,14 @@
 	}
 </script>
 
+<!-- A phone can end a hidden page without another word. -->
+<svelte:document onvisibilitychange={() => document.visibilityState === 'hidden' && keepNow()} />
+<svelte:window onpagehide={keepNow} onkeydowncapture={onWindowKeydown} />
+
 <div
+	bind:this={shell}
 	{@attach portalToAppOverlay}
 	{@attach modalLayer}
-	onpointerdown={markCanvasInteraction}
-	onkeydown={markCanvasInteraction}
-	onpaste={markCanvasInteraction}
-	ondrop={markCanvasInteraction}
-	onwheel={markCanvasInteraction}
 	class={[
 		'canvas-editor-shell',
 		css({
@@ -138,7 +210,7 @@
 	role="dialog"
 	tabindex="-1"
 	aria-modal="true"
-	aria-label={readOnly ? 'View canvas' : attachment ? 'Edit canvas' : 'New canvas'}
+	aria-label={readOnly ? 'View drawing' : attachment ? 'Edit drawing' : 'New drawing'}
 >
 	<header
 		class={hstack({
@@ -152,7 +224,7 @@
 	>
 		<button
 			type="button"
-			class={['canvas-header-action', iconButton({ variant: 'ghost', size: 'sm' })]}
+			class={iconButton({ variant: 'ghost', size: 'sm' })}
 			onclick={close}
 			aria-label={readOnly ? 'Close canvas' : 'Cancel canvas editing'}
 		>
@@ -183,45 +255,58 @@
 		{/if}
 	</header>
 
-	{#if error}
-		<div
-			class={hstack({
-				position: 'relative',
-				zIndex: 10,
-				gap: 'md',
-				justify: 'space-between',
-				borderBottomWidth: 'hairline',
-				borderColor: 'scrapscache.danger',
-				bg: 'scrapscache.dangerSubtle',
-				px: 'lg',
-				py: 'sm',
-				color: 'scrapscache.danger'
-			})}
-		>
-			<span>{error}</span>
-			{#if staleModule}
-				<button
-					type="button"
-					class={css({
-						flexShrink: 0,
-						fontWeight: 'heading',
-						textDecoration: 'underline',
-						textDecorationColor: 'scrapscache.danger',
-						textUnderlineOffset: '2px',
-						cursor: 'pointer'
-					})}
-					onclick={() => location.reload()}
-				>
-					Reload
-				</button>
-			{/if}
-		</div>
-	{/if}
-
 	<div class={css({ position: 'relative', minH: 0, flex: '1' })}>
+		{#if error}
+			<!-- Below the tools and above the zoom and undo bar: over the drawing, which stays in reach. -->
+			<div
+				role="alert"
+				class={hstack({
+					position: 'absolute',
+					bottom: '5.5rem',
+					insetX: 0,
+					zIndex: 30,
+					w: 'fit-content',
+					maxW: 'calc(100% - 2rem)',
+					mx: 'auto',
+					gap: 'md',
+					pointerEvents: 'none',
+					rounded: 'control',
+					borderWidth: 'hairline',
+					borderColor: 'scrapscache.danger',
+					bg: 'scrapscache.dangerSubtle',
+					px: 'lg',
+					py: 'sm',
+					color: 'scrapscache.danger'
+				})}
+			>
+				<span>{error}</span>
+				{#if staleModule}
+					<button
+						type="button"
+						class={css({
+							flexShrink: 0,
+							pointerEvents: 'auto',
+							fontWeight: 'heading',
+							textDecoration: 'underline',
+							textDecorationColor: 'scrapscache.danger',
+							textUnderlineOffset: '2px',
+							cursor: 'pointer'
+						})}
+						onclick={() => location.reload()}
+					>
+						Reload
+					</button>
+				{/if}
+			</div>
+		{/if}
 		<div
 			bind:this={hostNode}
-			class={['scrapscache-canvas', css({ position: 'absolute', inset: 0 })]}
+			class={[
+				'scrapscache-canvas',
+				css({ position: 'absolute', inset: 0 }),
+				// What is saved is the drawing as it was at Done; a stroke after that would be lost.
+				saving && css({ pointerEvents: 'none' })
+			]}
 		></div>
 		{#if loading}
 			<div

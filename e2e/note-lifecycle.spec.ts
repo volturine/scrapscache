@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { composerPrompt, createNote, editor, noteCard, openEmptyApp } from './app';
+import { composer, composerPrompt, createNote, editor, noteCard, openEmptyApp } from './app';
 
 async function openNote(page: Page) {
 	await openEmptyApp(page);
@@ -91,12 +91,9 @@ test('a remote permanent deletion releases the feed and preserves pending text u
 test('Escape clears the label filter, then dismisses only the current popup', async ({ page }) => {
 	const dialog = await openNote(page);
 	await dialog.getByRole('button', { name: 'Labels' }).click();
-	// The popup takes focus a moment after it opens. A key pressed before that would
-	// land wherever that focus ends up, not in the field.
-	await expect(
-		page.getByRole('dialog', { name: 'Labels' }).getByRole('button', { name: 'Done' })
-	).toBeFocused();
 	const search = page.getByRole('textbox', { name: 'Search labels' });
+	// The popup takes focus a moment after it opens, ready for a label to be typed.
+	await expect(search).toBeFocused();
 	await search.fill('filter');
 	await page.keyboard.press('Escape');
 	await expect(search).toHaveValue('');
@@ -126,6 +123,87 @@ test('Back dismisses the active popup before the note', async ({ page }) => {
 	await expect(dialog).toBeHidden();
 });
 
+test('on a phone, Back closes what covers the page before it goes back', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openEmptyApp(page);
+	const tab = (name: string) =>
+		page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
+	const title = page.locator('[data-view-title]');
+	const search = page.getByRole('combobox', { name: 'Search notes, labels and actions' });
+	/** Which entry of the tab's history this is. */
+	const entry = () => page.evaluate<number>('navigation.currentEntry.index');
+	const start = await entry();
+
+	await tab('Labels').click();
+	await expect(title).toHaveText('Labels');
+	await expect.poll(entry).toBe(start + 1);
+	// A reload comes back to Labels, on the same entry.
+	await page.reload();
+	await expect(title).toHaveText('Labels');
+	await tab('Search').click();
+	await expect(search).toBeFocused();
+	await expect.poll(entry).toBe(start + 2);
+	await page.goBack();
+	await expect(search).toHaveCount(0);
+	await expect(title).toHaveText('Labels');
+	await page.goBack();
+	await expect(tab('Notes')).toHaveAttribute('aria-current', 'page');
+
+	// Closed by its own button, Search leaves no Back behind that does nothing.
+	await tab('Kanban').click();
+	await expect(page).toHaveURL(/\/kanban$/);
+	const board = await entry();
+	await tab('Search').click();
+	await expect.poll(entry).toBe(board + 1);
+	await page.getByRole('button', { name: 'Close search' }).click();
+	await expect(search).toHaveCount(0);
+	await expect.poll(entry).toBe(board);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/$/);
+});
+
+test('a reload or another address goes through with the bar open on a phone, and Back still closes it', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await openEmptyApp(page);
+	const title = composer(page).getByPlaceholder('Title', { exact: true });
+	const open = async (text: string) => {
+		await composerPrompt(page).click();
+		await title.fill(text);
+		await page.waitForFunction(() => JSON.stringify(history.state).includes('composer'));
+	};
+	await open('Kept over a reload');
+	await page.reload();
+	await expect(noteCard(page, 'Kept over a reload')).toBeVisible();
+
+	await open('Kept on the way out');
+	await page.evaluate(() => location.assign('/privacy'));
+	await expect(page).toHaveURL(/\/privacy$/);
+	await page.goto('/');
+	await expect(noteCard(page, 'Kept on the way out')).toBeVisible();
+
+	// Put away while a slow load is under way, the bar must not stop it either.
+	await open('Closed meanwhile');
+	await page.route('**/terms', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		await route.continue();
+	});
+	await page.evaluate(() => {
+		location.assign('/terms');
+		const buttons = document.querySelectorAll<HTMLElement>('[data-note-composer] button');
+		const done = [...buttons].find((button) => button.textContent?.trim() === 'Done')!;
+		setTimeout(() => done.click(), 50);
+	});
+	await expect(page).toHaveURL(/\/terms$/);
+
+	await page.goto('/');
+	await open('Closed by Back');
+	await page.goBack();
+	await expect(title).toBeHidden();
+	await expect(page).toHaveURL(/\/$/);
+});
+
 test('only empty page space focuses the body', async ({ page }) => {
 	const dialog = await openNote(page);
 	const body = dialog.getByRole('textbox', { name: 'Note body' });
@@ -151,7 +229,8 @@ test('a failed local write brings the editor back with the unsaved draft', async
 	await dialog.getByRole('button', { name: 'Close note' }).click();
 	await expect(dialog.getByRole('alert')).toContainText('Could not save');
 	await expect(title).toHaveValue('Still here');
-	await dialog.getByRole('button', { name: 'Close note' }).click();
+	// By key: a second click this soon, on the button that came back, counts as a double click.
+	await dialog.getByRole('button', { name: 'Close note' }).press('Enter');
 	await expect(page).not.toHaveURL(/note=/);
 	await composerPrompt(page).click();
 	await expect(page.getByPlaceholder('Title', { exact: true })).toBeFocused();

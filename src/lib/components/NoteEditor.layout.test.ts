@@ -226,12 +226,12 @@ describe('NoteEditor Keep-style layout', () => {
 		});
 
 		const expand = getByRole('button', { name: 'Expand note' });
-		expect(expand.getAttribute('aria-pressed')).toBe('false');
+		expect(expand.hasAttribute('aria-pressed')).toBe(false);
 
 		await fireEvent.click(expand);
 
 		const shrink = getByRole('button', { name: 'Shrink note' });
-		expect(shrink.getAttribute('aria-pressed')).toBe('true');
+		expect(shrink.hasAttribute('aria-pressed')).toBe(false);
 		expect(document.documentElement.classList.contains('editor-expanded')).toBe(true);
 		expect(document.documentElement.classList.contains('editor-filled')).toBe(true);
 	});
@@ -456,6 +456,38 @@ describe('NoteEditor Keep-style layout', () => {
 				// Turning the phone does re-decide.
 				Object.defineProperty(window, 'innerWidth', { configurable: true, value: width + 200 });
 				window.dispatchEvent(new Event('resize'));
+				await vi.waitFor(() => expect(getByRole('button', { name: 'Shrink note' })).toBeTruthy());
+			} finally {
+				Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+				delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+			}
+		});
+
+		it('decides again once the keyboard is gone when the phone was turned under it', async () => {
+			const width = window.innerWidth;
+			const root = document.documentElement;
+			Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+			try {
+				layOut(100 + 17 * 24);
+				notesStore.notes = [note()];
+				const { getByRole } = render(NoteEditor, {
+					props: { noteId: 'note-1', onClose: () => {} }
+				});
+				const frames = async () => {
+					await new Promise((resolve) => requestAnimationFrame(resolve));
+					await new Promise((resolve) => requestAnimationFrame(resolve));
+				};
+				await frames();
+				root.classList.add('keyboard-open');
+				dialogHeight = 100 + 4 * 24;
+				Object.defineProperty(window, 'innerWidth', { configurable: true, value: width + 200 });
+				window.dispatchEvent(new Event('resize'));
+				await frames();
+				expect(getByRole('button', { name: 'Expand note' })).toBeTruthy();
+
+				// iOS takes its keyboard away without resizing the window.
+				dialogHeight = 100 + 10 * 24;
+				root.classList.remove('keyboard-open');
 				await vi.waitFor(() => expect(getByRole('button', { name: 'Shrink note' })).toBeTruthy());
 			} finally {
 				Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });

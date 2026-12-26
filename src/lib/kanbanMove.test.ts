@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSyncIdentity } from '#lib/syncPairing.js';
+import { columnNotes } from './kanban';
 import { moveCardToColumn } from './kanbanMove';
 import { actionUndo } from './stores/actionUndo.svelte';
 import { kanbanStore } from './stores/kanban.svelte';
@@ -262,6 +263,70 @@ describe('moveCardToColumn', () => {
 
 		// Back in front of Y, the card that followed it; Y still before X.
 		expect(column(doing).order).toEqual([b, y, x]);
+	});
+
+	it('puts back the label of a card in two columns that was moved to Unsorted from one', () => {
+		const { boardId, todo, doing, done, a, b, c } = setUpBoard();
+		notesStore.updateNote(b, { labels: [todo, doing] });
+		move(boardId, b, todo, null);
+		expect(labelsOf(b)).toEqual([doing]);
+		const step = actionUndo.past.at(-1)!;
+
+		actionUndo.undo();
+		expect(labelsOf(b)!.toSorted()).toEqual([todo, doing].toSorted());
+		expect(column(todo).order).toEqual([a, b, c]);
+
+		actionUndo.redo();
+		expect(labelsOf(b)).toEqual([doing]);
+		// Tagged into a third column since: that later move is left alone.
+		notesStore.updateNote(b, { labels: [doing, done] });
+		step.undo();
+		expect(labelsOf(b)).toEqual([doing, done]);
+	});
+
+	it('puts a card that was already in the destination back in its old place there', () => {
+		const { boardId, todo, doing, a, b, c } = setUpBoard();
+		const [x, y] = ['X', 'Y'].map((title) => notesStore.createNote({ title, labels: [doing] }).id);
+		notesStore.updateNote(b, { labels: [todo, doing] });
+		reorder(boardId, doing, [x, b, y]);
+		move(boardId, b, todo, doing);
+		expect(column(doing).order).toEqual([x, y, b]);
+
+		actionUndo.undo();
+		expect(labelsOf(b)!.toSorted()).toEqual([todo, doing].toSorted());
+		expect(column(todo).order).toEqual([a, b, c]);
+		expect(column(doing).order).toEqual([x, b, y]);
+
+		actionUndo.redo();
+		expect(column(doing).order).toEqual([x, y, b]);
+		actionUndo.undo();
+		expect(column(doing).order).toEqual([x, b, y]);
+	});
+
+	it('puts it back where it showed in a destination nobody had arranged by hand', () => {
+		const { boardId, todo, doing, b } = setUpBoard();
+		const [x, y] = ['X', 'Y'].map((title) => notesStore.createNote({ title, labels: [doing] }).id);
+		notesStore.updateNote(b, { labels: [todo, doing] });
+		const shown = () =>
+			columnNotes(kanbanStore.boards[0], column(doing), notesStore.activeNotes).map(({ id }) => id);
+		const before = shown();
+		expect(before.toSorted()).toEqual([x, b, y].toSorted());
+		// To the end, or to the start for a card that was last: a place it did not have.
+		const rest = before.filter((id) => id !== b);
+		const order = before.at(-1) === b ? [b, ...rest] : [...rest, b];
+		moveCardToColumn({
+			boardId,
+			noteId: b,
+			source: column(todo),
+			destination: column(doing),
+			order,
+			message: 'Moved'
+		});
+		expect(shown()).toEqual(order);
+
+		actionUndo.undo();
+
+		expect(shown()).toEqual(before);
 	});
 
 	it('records no step for a card that no longer exists', () => {

@@ -67,3 +67,41 @@ export function pressOnTouchRelease(node: HTMLElement): () => void {
 		node.removeEventListener('touchend', press);
 	};
 }
+
+/** What the pressed element does with a touch itself: a field places its caret. */
+const FIELD = 'input, textarea, select, [contenteditable]';
+
+/**
+ * `{@attach keepFieldUnderPopup(close)}` on the full-screen positioner of a popup over
+ * a note being typed: its controls press as above, and a touch anywhere else lets go
+ * of nothing either. Left to iOS, a tap between two swatches or beside the panel blurs
+ * the note, and the panel slides away with the keyboard instead of closing.
+ */
+export function keepFieldUnderPopup(close: () => void): (node: HTMLElement) => () => void {
+	return (node) => {
+		const releasePresses = pressOnTouchRelease(node);
+		let start: Touch | null = null;
+		const onStart = (event: TouchEvent) => {
+			start = event.touches.length === 1 ? event.touches[0] : null;
+		};
+		const onEnd = (event: TouchEvent) => {
+			const from = start;
+			start = null;
+			// Pressed above, or a scroll, which cannot be cancelled.
+			if (event.defaultPrevented || !event.cancelable) return;
+			if (!(event.target instanceof Element) || event.target.closest(FIELD)) return;
+			event.preventDefault();
+			const touch = event.changedTouches[0];
+			if (event.target !== node || !from || !touch) return;
+			const moved = Math.hypot(touch.clientX - from.clientX, touch.clientY - from.clientY);
+			if (moved <= TOUCH_TAP_SLOP) close();
+		};
+		node.addEventListener('touchstart', onStart, { passive: true });
+		node.addEventListener('touchend', onEnd);
+		return () => {
+			releasePresses();
+			node.removeEventListener('touchstart', onStart);
+			node.removeEventListener('touchend', onEnd);
+		};
+	};
+}

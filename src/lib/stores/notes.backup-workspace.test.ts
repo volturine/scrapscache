@@ -138,7 +138,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 		notesStore.createNote({ title: 'Beta' });
 		await waitForDeviceWrites(workspaceB.id);
 
-		const backup = await notesStore.exportBackup();
+		const { backup } = await notesStore.exportBackup();
 		const serialized = JSON.stringify(backup);
 
 		expect(backup.notes.map((note) => note.title)).toEqual(['Beta']);
@@ -298,6 +298,22 @@ describe('backup and Keep import stay in the open workspace', () => {
 		);
 	});
 
+	it('opens the board that was open when the backup was made', async () => {
+		await openWorkspace(workspaceA);
+		const second = kanbanStore.createBoard('Second');
+		kanbanStore.createBoard('Third');
+		kanbanStore.selectBoard(second.id);
+		const { backup } = await notesStore.exportBackup();
+
+		await openWorkspace(workspaceB);
+		const result = await workspaceRewrites.importBackup(backup, BackupImportMode.Replace);
+
+		expect(result).toEqual({ success: true });
+		expect(kanbanStore.boards.find(({ id }) => id === kanbanStore.activeBoardId)?.name).toBe(
+			'Second'
+		);
+	});
+
 	it('brings nothing back that was waiting to be saved again when a backup replaced the workspace', async () => {
 		await openWorkspace(workspaceA);
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -333,7 +349,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 		);
 		await waitForDeviceWrites(workspaceA.id);
 
-		const backup = await notesStore.exportBackup();
+		const { backup } = await notesStore.exportBackup();
 		expect(backup.canvasLibrary).toEqual([shape]);
 		expect(backup.reminderHistory).toEqual([
 			{ id: wake, noteId: noted.id, firedAt: reminder, dismissedAt: 9 }

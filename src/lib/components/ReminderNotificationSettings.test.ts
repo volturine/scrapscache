@@ -25,7 +25,7 @@ describe('ReminderNotificationSettings', () => {
 		vi.stubGlobal('Notification', notification);
 
 		await openMenu();
-		expect(screen.getByText('Off. Tap to turn them on.')).toBeTruthy();
+		expect(screen.getByText('Off. Select to turn them on.')).toBeTruthy();
 		expect(screen.queryByText(/Blocked/)).toBeNull();
 		const enableItem = screen.getByRole('menuitem', { name: 'Turn on reminder alerts' });
 		await fireEvent.pointerDown(enableItem, { pointerType: 'mouse' });
@@ -44,7 +44,7 @@ describe('ReminderNotificationSettings', () => {
 
 		await openMenu();
 
-		expect(screen.queryByText(/Tap to turn them on/)).toBeNull();
+		expect(screen.queryByText(/Select to turn them on/)).toBeNull();
 		// The page cannot ask again once the browser blocks it; only site settings can.
 		// The sentence describes the item, so moving through the menu reaches it.
 		expect(

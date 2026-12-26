@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { kanbanDrag } from '#lib/kanbanDrag.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { noteActionsStyles } from '$panda/styles';
 import KanbanCard from './KanbanCard.svelte';
 
 function note(partial: Partial<Note> = {}): Note {
@@ -47,6 +48,41 @@ afterEach(() => {
 });
 
 describe('KanbanCard actions menu', () => {
+	it('keeps the first line of a note without a title clear of the … button', () => {
+		render(KanbanCard, {
+			props: {
+				note: note({ title: '', body: 'A first line as wide as the card' }),
+				columnId: 'todo',
+				index: 0,
+				onOpen: vi.fn(),
+				onDrop: vi.fn()
+			}
+		});
+		const line = screen.getByText('A first line as wide as the card').closest('p')!;
+		for (const name of noteActionsStyles.topRoomParagraph.split(/\s+/)) {
+			expect(line.classList.contains(name)).toBe(true);
+		}
+	});
+
+	it('gives a screen reader the caption of a hidden preview, not the text under it', () => {
+		render(KanbanCard, {
+			props: {
+				note: note({ secret: true, body: 'PIN 1234\n[ ] Call the bank' }),
+				columnId: 'todo',
+				index: 0,
+				onOpen: vi.fn(),
+				onDrop: vi.fn()
+			}
+		});
+		for (const text of ['PIN 1234', 'Call the bank']) {
+			let node: HTMLElement | null = screen.getByText(text);
+			while (node && !node.inert) node = node.parentElement;
+			expect(node).not.toBeNull();
+			expect(node!.contains(screen.getByRole('heading', { name: 'Ship it' }))).toBe(false);
+		}
+		expect(screen.getByText('Preview hidden').closest('[aria-hidden="true"]')).toBeNull();
+	});
+
 	it('shows the menu from the … button and from a right-click', async () => {
 		const shown = card();
 
@@ -130,4 +166,43 @@ describe('KanbanCard actions menu', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it.each([true, false])(
+		'keeps the keyboard on a card once a delete for good is over, stored: %s',
+		async (works) => {
+			const [first, second] = [
+				note({ trashed: true, trashedAt: 1 }),
+				note({ id: 'note-2', title: 'Other' })
+			];
+			notesStore.notes = [first, second];
+			const props = { columnId: 'todo', index: 0, onOpen: vi.fn(), onDrop: vi.fn() };
+			const { unmount } = render(KanbanCard, { props: { ...props, note: first } });
+			render(KanbanCard, { props: { ...props, note: second } });
+			let settle = () => {};
+			vi.spyOn(notesStore.saving, 'saveNoteDeletes').mockReturnValue(
+				new Promise((resolve, reject) => {
+					settle = () => (works ? resolve({ [first.id]: 1 }) : reject(new Error('Storage full')));
+				})
+			);
+			const failed = vi.spyOn(notesStore, 'recordPersistenceError').mockImplementation(() => {});
+
+			const trigger = screen.getAllByRole('button', { name: 'Note actions' })[0];
+			trigger.focus();
+			// The keyboard is in use; Enter itself would open the menu, and the click close it.
+			await fireEvent.keyDown(trigger, { key: 'Shift' });
+			await fireEvent.click(trigger);
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete forever' }));
+			await waitFor(() => expect(menu()).toBeNull());
+			if (works) unmount();
+			else (document.activeElement as HTMLElement).blur();
+			await new Promise((done) => setTimeout(done));
+			settle();
+
+			const next = works ? 'Open Other' : /^Open (?!Other)/;
+			await waitFor(() =>
+				expect(document.activeElement).toBe(screen.getByRole('button', { name: next }))
+			);
+			expect(failed).toHaveBeenCalledTimes(works ? 0 : 1);
+		}
+	);
 });

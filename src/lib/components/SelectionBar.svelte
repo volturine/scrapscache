@@ -26,12 +26,14 @@
 		popover
 	} from '$panda/styles';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
+	import { holdCardFocus, keyboardFocused } from '#lib/cardFocus.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
-	import { reminderStore } from '#lib/stores/reminders.svelte.js';
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER, type NoteColor } from '#lib/types.js';
+	import { tick } from 'svelte';
 	import AppDialog from './AppDialog.svelte';
+	import MenuBackLayer from './MenuBackLayer.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
 	import Tooltip from './Tooltip.svelte';
 
@@ -82,36 +84,36 @@
 	let reminderOpen = $state(false);
 	let reminderPicker = $state<ReminderPicker | undefined>();
 	let confirmingDelete = $state(false);
+	let deleteButton = $state<HTMLButtonElement | null>(null);
+	let keepButton = $state<HTMLButtonElement | null>(null);
 	const itemClass = cx(menuItem({ density: 'compact' }), styles.item);
 	const action = iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } });
 
-	function done() {
+	/** Let the selection go after `action` on it; the bar goes too, so the keyboard returns to the cards. */
+	async function finish(action?: (picked: string[]) => void | Promise<void>) {
+		const refocus = holdCardFocus(ids);
+		const applied = action?.(ids);
 		selectionStore.clear();
+		// Notes deleted for good stay in the list until that is stored.
+		await applied;
+		refocus();
 	}
 
 	function pin() {
 		notesStore.pinNotes(ids, !allPinned);
 	}
 
-	function archive() {
-		notesStore.archiveNotes(ids);
-		done();
-	}
+	const archive = () => finish((picked) => notesStore.archiveNotes(picked));
+	const trash = () => finish((picked) => notesStore.trashNotes(picked));
+	const restore = () => finish((picked) => notesStore.restoreNotes(picked));
+	const deleteForever = () => finish((picked) => notesStore.deleteNotesForever(picked));
 
-	function trash() {
-		notesStore.trashNotes(ids);
-		done();
-	}
-
-	function restore() {
-		notesStore.restoreNotes(ids);
-		done();
-	}
-
-	function deleteForever() {
-		notesStore.deleteNotesForever(ids);
-		confirmingDelete = false;
-		done();
+	/** Ask, or take the question back; the keyboard goes on with what replaced the pressed button. */
+	async function askDelete(open: boolean) {
+		const refocus = keyboardFocused();
+		confirmingDelete = open;
+		await tick();
+		if (refocus) (open ? keepButton : deleteButton)?.focus({ preventScroll: true });
 	}
 
 	function recolor(value: string) {
@@ -121,8 +123,11 @@
 
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || event.defaultPrevented || reminderOpen) return;
+		// An open note lies over the cards, so this Escape is for it.
+		if (document.documentElement.classList.contains('editor-open')) return;
 		event.preventDefault();
-		done();
+		if (confirmingDelete) void askDelete(false);
+		else void finish();
 	}
 </script>
 
@@ -130,24 +135,24 @@
 
 <div class={styles.bar} role="toolbar" aria-label="Selected notes" data-selection-bar>
 	<Tooltip content="Clear selection">
-		<button
-			type="button"
-			class={action}
-			title="Clear selection"
-			aria-label="Clear selection"
-			onclick={done}
-		>
+		<button type="button" class={action} aria-label="Clear selection" onclick={() => finish()}>
 			<X class={iconMd} aria-hidden="true" />
 		</button>
 	</Tooltip>
-	<span class={styles.count} aria-live="polite">{count} selected</span>
+	<!-- The delete question says the number too, and needs the room. -->
+	<span
+		class={cx(styles.count, confirmingDelete && styles.countAsked)}
+		aria-live="polite"
+		aria-atomic="true"
+	>
+		{count}<span class={styles.countWord}>{' selected'}</span>
+	</span>
 	<div class={styles.actions}>
 		{#if allActive}
 			<Tooltip content={allPinned ? 'Unpin' : 'Pin to top'}>
 				<button
 					type="button"
 					class={action}
-					title={allPinned ? 'Unpin' : 'Pin to top'}
 					aria-label={allPinned ? 'Unpin' : 'Pin to top'}
 					onclick={pin}
 				>
@@ -161,7 +166,6 @@
 				<button
 					type="button"
 					class={action}
-					title="Remind me…"
 					aria-label="Remind me…"
 					onclick={() => (reminderOpen = true)}
 				>
@@ -174,8 +178,9 @@
 				unmountOnExit
 				closeOnSelect={false}
 			>
+				<MenuBackLayer />
 				<Tooltip content="Labels">
-					<Menu.Trigger class={action} title="Labels" aria-label="Labels">
+					<Menu.Trigger class={action} aria-label="Labels">
 						<Tag class={iconMd} aria-hidden="true" />
 					</Menu.Trigger>
 				</Tooltip>
@@ -192,7 +197,9 @@
 									onCheckedChange={(checked) => notesStore.setLabelMany(ids, label.id, checked)}
 									class={itemClass}
 								>
-									<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
+									<span class={styles.indicator}>
+										<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
+									</span>
 									<Menu.ItemText>{label.name}</Menu.ItemText>
 								</Menu.CheckboxItem>
 							{/each}
@@ -206,8 +213,9 @@
 				unmountOnExit
 				closeOnSelect={false}
 			>
+				<MenuBackLayer />
 				<Tooltip content="Colour">
-					<Menu.Trigger class={action} title="Colour" aria-label="Colour">
+					<Menu.Trigger class={action} aria-label="Colour">
 						<Palette class={iconMd} aria-hidden="true" />
 					</Menu.Trigger>
 				</Tooltip>
@@ -222,7 +230,11 @@
 							>
 								{#each NOTE_COLOR_ORDER as color (color)}
 									<Menu.RadioItem value={color} class={itemClass}>
-										<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
+										<span class={styles.indicator}>
+											<Menu.ItemIndicator>
+												<Check size={14} aria-hidden="true" />
+											</Menu.ItemIndicator>
+										</span>
 										<span class={cx(styles.swatch, noteSurface({ color }))} aria-hidden="true"
 										></span>
 										<Menu.ItemText>{NOTE_COLOR_NAMES[color]}</Menu.ItemText>
@@ -234,26 +246,20 @@
 				</div>
 			</Menu.Root>
 			<Tooltip content="Archive">
-				<button type="button" class={action} title="Archive" aria-label="Archive" onclick={archive}>
+				<button type="button" class={action} aria-label="Archive" onclick={archive}>
 					<Archive class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
 		{:else}
 			<Tooltip content="Restore">
-				<button type="button" class={action} title="Restore" aria-label="Restore" onclick={restore}>
+				<button type="button" class={action} aria-label="Restore" onclick={restore}>
 					<RotateCcw class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
 		{/if}
 		{#if !allTrashed}
 			<Tooltip content="Move to trash">
-				<button
-					type="button"
-					class={action}
-					title="Move to trash"
-					aria-label="Move to trash"
-					onclick={trash}
-				>
+				<button type="button" class={action} aria-label="Move to trash" onclick={trash}>
 					<Trash2 class={iconMd} aria-hidden="true" />
 				</button>
 			</Tooltip>
@@ -270,7 +276,8 @@
 				<button
 					type="button"
 					class={button({ variant: 'ghost', size: 'xs' })}
-					onclick={() => (confirmingDelete = false)}
+					bind:this={keepButton}
+					onclick={() => void askDelete(false)}
 				>
 					Keep
 				</button>
@@ -280,9 +287,9 @@
 				<button
 					type="button"
 					class={action}
-					title="Delete forever"
 					aria-label="Delete forever"
-					onclick={() => (confirmingDelete = true)}
+					bind:this={deleteButton}
+					onclick={() => void askDelete(true)}
 				>
 					<Trash2 class={iconMd} aria-hidden="true" />
 				</button>
@@ -310,7 +317,6 @@
 			reminder={null}
 			onApply={(reminder, repeat) => {
 				notesStore.setReminderMany(ids, reminder, repeat);
-				reminderStore.sync(notesStore.notes);
 				reminderOpen = false;
 			}}
 			onClose={() => (reminderOpen = false)}

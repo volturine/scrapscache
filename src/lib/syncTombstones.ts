@@ -21,6 +21,11 @@ export function sanitizeTombstones(value: unknown): Tombstones {
 	);
 }
 
+/** The deletes in `now` that were not there, or not that late, in `before`. */
+export function changedTombstones(before: Tombstones, now: Tombstones): Tombstones {
+	return Object.fromEntries(Object.entries(now).filter(([id, at]) => before[id] !== at));
+}
+
 /** The later delete of each record in either map. */
 export function newestTombstones(held: Tombstones, other: Tombstones): Tombstones {
 	const merged = { ...held };

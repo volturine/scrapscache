@@ -10,6 +10,8 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000;
 const quiet: SyncAttentionInput = {
+	deviceReadFailed: false,
+	deviceSaveFailed: false,
 	synced: true,
 	keyRetired: false,
 	issue: null,
@@ -34,6 +36,17 @@ describe('resolveSyncAttention', () => {
 				usage: { storageBytes: 100, maxBytes: 100 }
 			}).map((attention) => attention.kind)
 		).toEqual([SyncAttentionKind.StorageFull]);
+	});
+
+	it('speaks of this device before sync, and for a private workspace too', () => {
+		const input = { ...quiet, deviceSaveFailed: true, issue: stopped('No') };
+		expect(syncAttentions(input).map((attention) => attention.kind)).toEqual([
+			SyncAttentionKind.DeviceSave,
+			SyncAttentionKind.Error
+		]);
+		expect(resolveSyncAttention({ ...input, synced: false, deviceReadFailed: true })?.kind).toBe(
+			SyncAttentionKind.DeviceRead
+		);
 	});
 
 	it('says nothing while sync is quiet, and nothing at all for a private workspace', () => {
@@ -167,6 +180,7 @@ describe('resolveSyncAttention', () => {
 		expect(friendlySyncError('NetworkError when attempting to fetch resource.', 'x')).toBe(
 			'the server could not be reached'
 		);
+		expect(friendlySyncError('Load failed', 'x')).toBe('the server could not be reached');
 		expect(friendlySyncError('Sync network error', 'x')).toBe('the server could not be reached');
 		expect(friendlySyncError('Quota exceeded', 'x')).toBe('Quota exceeded');
 		expect(friendlySyncError(null, 'fallback')).toBe('fallback');

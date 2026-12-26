@@ -471,7 +471,7 @@ describe('a retried upload sent with a new one', () => {
 			1
 		);
 		const { cursor } = (await saved.json()) as { cursor: number };
-		await sync(
+		const mixed = await sync(
 			[
 				{ id: 'two', slot: SLOT, ciphertext: 'two-bytes', expectedId: 'one' },
 				{ id: 'other', slot: other, ciphertext: 'other-bytes' }
@@ -479,6 +479,9 @@ describe('a retried upload sent with a new one', () => {
 			100_000_000,
 			cursor
 		);
+		expect(await mixed.json()).toMatchObject({ writesAccepted: true });
+		const live = await client.execute('SELECT id FROM envelopes ORDER BY seq');
+		expect(live.rows.map((row) => row.id)).toEqual(['two', 'other']);
 		const usage = await client.execute('SELECT versions, bytes FROM account_history_usage');
 		expect(usage.rows.map(({ versions, bytes }) => [Number(versions), Number(bytes)])).toEqual([
 			[1, 'one-bytes'.length]

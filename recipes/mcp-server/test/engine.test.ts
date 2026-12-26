@@ -355,6 +355,30 @@ plain text line`;
 		expect(uploadedEnvelopes).toHaveLength(0);
 	});
 
+	it('gives created notes a time for every field', async () => {
+		const session = new McpSession(mockSyncClient);
+		await session.createNote({ title: 'New' });
+		const upload = uploadedEnvelopes.at(-1)!;
+		const payload = decryptSyncPayload<{ kind: 'note'; value: Record<string, any> }>(
+			syncKey,
+			upload.ciphertext,
+			upload.slot
+		);
+		expect(Object.keys(payload.value.fieldTimes).sort()).toEqual([
+			'archived',
+			'body',
+			'color',
+			'images',
+			'labels',
+			'linkPreviews',
+			'pinned',
+			'reminder',
+			'secret',
+			'title',
+			'trashed'
+		]);
+	});
+
 	it('lists tags/labels in the note vault', async () => {
 		const session = new McpSession(mockSyncClient);
 		await session.createNote({

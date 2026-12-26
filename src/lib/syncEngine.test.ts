@@ -159,15 +159,20 @@ describe('incremental sync engine', () => {
 		expect(result.baseline['note:n1']).toBe('sent-fp');
 	});
 
-	it('deletes library slots and leaves the slot of the workspace’s name', () => {
+	it('deletes library slots and leaves the reminder history and the workspace’s name', () => {
+		const wake = 'd'.repeat(43);
 		const recordIds = {
 			'library-item:star': 'env-1',
 			'library-item:kept': 'env-2',
-			[PROFILE_META_KEY]: 'env-3'
+			[PROFILE_META_KEY]: 'env-3',
+			[`reminder-history:gone:${wake}`]: 'env-4',
+			[`reminder-history:kept:${wake}`]: 'env-5'
 		};
 		const planned = planDeletableKeys({
 			recordIds,
 			snapshot: syncSnapshot({
+				notes: [note('kept')],
+				tombstones: { gone: 2 },
 				libraryItems: [
 					{ id: 'kept', updatedAt: 1, item: { id: 'kept', created: 1, elements: [] } }
 				],

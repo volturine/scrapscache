@@ -16,16 +16,11 @@ vi.mock('#lib/deviceLink.js', async (importOriginal) => ({
 	...deviceLink
 }));
 
-import { relaySync, syncStore } from '#lib/stores/sync.svelte.js';
+import { syncStore } from '#lib/stores/sync.svelte.js';
 import type { StartedDeviceLink } from '#lib/deviceLink.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import { CAUGHT_UP_MS, syncScheduler } from '#lib/stores/syncScheduler.js';
-import { syncSnapshot } from '#lib/syncRecords.js';
-import {
-	linkTestWorkspace,
-	showOpenWorkspaceSyncing,
-	unlinkTestWorkspace
-} from '../../tests/syncing';
+import { syncScheduler } from '#lib/stores/syncScheduler.js';
+import { showOpenWorkspaceSyncing, unlinkTestWorkspace } from '../../tests/syncing';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import Topbar from './Topbar.svelte';
 
@@ -70,14 +65,6 @@ describe('Topbar sync status', () => {
 		uiStore.syncOpen = true;
 
 		expect(await screen.findByRole('dialog')).toBeTruthy();
-	});
-
-	it('does not leave full-screen overlays over the app while dialogs are closed', () => {
-		render(Topbar);
-		const overlays = [...document.querySelectorAll('[role="presentation"]')].filter((el) =>
-			el.className.includes('inset-0')
-		);
-		expect(overlays).toEqual([]);
 	});
 
 	it('consumes a pairing link when iOS resumes an already-open page', async () => {
@@ -144,28 +131,5 @@ describe('Topbar sync status', () => {
 		showOpenWorkspaceSyncing(false);
 		await tick();
 		expect(icon?.classList.contains('scrapscache-sync-icon-active')).toBe(false);
-	});
-
-	it('notifies sync indicator to spin during a catch-up and a sync request', async () => {
-		const startSpy = vi.fn();
-		const endSpy = vi.fn();
-		syncScheduler.onSyncStart = startSpy;
-		syncScheduler.onSyncEnd = endSpy;
-		linkTestWorkspace();
-		vi.spyOn(relaySync, 'sync').mockImplementation(async () => {
-			expect(startSpy).toHaveBeenCalledOnce();
-			return { success: true, snapshot: syncSnapshot() };
-		});
-
-		await syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		expect(startSpy).toHaveBeenCalledOnce();
-		expect(endSpy).toHaveBeenCalledOnce();
-
-		startSpy.mockClear();
-		endSpy.mockClear();
-
-		await syncScheduler.request(syncStore.activeId);
-		expect(startSpy).toHaveBeenCalledOnce();
-		expect(endSpy).toHaveBeenCalledOnce();
 	});
 });

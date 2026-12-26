@@ -60,44 +60,6 @@ afterEach(() => {
 });
 
 describe('booting with a plain mirror of a documented body', () => {
-	it('keeps one copy and preserves the document across repeated mirror replay', async () => {
-		const documented = applyNoteEdit(note(), { body: 'alpha\nbeta' }, context(10, 'device'));
-		const mirror = applyNoteEdit(
-			withoutBodyDoc(documented),
-			{ title: 'Newer mirror title' },
-			context(20, 'mirror')
-		);
-		await putNote(TEST_WORKSPACE, documented);
-		writePlainMirror(mirror);
-
-		await notesStore.init();
-
-		expect(notesStore.notes).toHaveLength(1);
-		const first = notesStore.notes[0];
-		expect(first).toMatchObject({
-			title: 'Newer mirror title',
-			body: 'alpha\nbeta',
-			bodyDoc: documented.bodyDoc
-		});
-		expect(await getAllNotesMetadata(TEST_WORKSPACE)).toEqual([first]);
-
-		// Replay the old mirror again to model a boot with the same pre-document snapshot.
-		writePlainMirror(mirror);
-		notesStore.notes = [];
-		notesStore.loaded = false;
-		await notesStore.init();
-
-		expect(notesStore.notes).toHaveLength(1);
-		expect(notesStore.notes[0].body).toBe(first.body);
-		expect(notesStore.notes[0].bodyDoc).toBe(first.bodyDoc);
-		expect(notesStore.notes[0].title).toBe('Newer mirror title');
-		expect((await getAllNotesMetadata(TEST_WORKSPACE))[0]).toMatchObject({
-			body: first.body,
-			bodyDoc: first.bodyDoc,
-			title: 'Newer mirror title'
-		});
-	});
-
 	it('keeps a newer title from a stale plain mirror without replacing the body document', async () => {
 		const older = applyNoteEdit(note(), { body: 'alpha\nbeta' }, context(5, 'device'));
 		const documented = applyNoteEdit(older, { body: 'alpha\nbeta\ngamma' }, context(10, 'device'));

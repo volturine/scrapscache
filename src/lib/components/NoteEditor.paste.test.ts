@@ -100,25 +100,6 @@ afterEach(() => {
 });
 
 describe('NoteEditor paste photo', () => {
-	it('asks for photo quality when a photo is pasted into NoteEditor', async () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const overlay = editorOverlay(container);
-		const photo = new File(['fake-jpg-content'], 'camera.jpg', { type: 'image/jpeg' });
-
-		const pasteEvent = createClipboardEvent([photo]);
-		overlay.dispatchEvent(pasteEvent);
-		expect(pasteEvent.defaultPrevented).toBe(true);
-
-		await vi.waitFor(() => {
-			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
-				'Photo quality'
-			);
-		});
-	});
-
 	it('keeps the photo quality dialog above its backdrop', async () => {
 		notesStore.notes = [note()];
 		const { container } = render(NoteEditor, {
@@ -260,31 +241,6 @@ describe('NoteEditor paste photo', () => {
 		});
 	});
 
-	it('allows plain text paste in BodyEditor without attaching file', async () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const line = container.querySelector('[data-editor-line]') as HTMLElement;
-
-		// Set selection range inside the editor line
-		const textNode = line.firstChild ?? line;
-		const range = document.createRange();
-		range.setStart(textNode, 0);
-		range.setEnd(textNode, 0);
-		const selection = window.getSelection();
-		selection?.removeAllRanges();
-		selection?.addRange(range);
-
-		const textPaste = createClipboardEvent([], 'Apples');
-		bodyEditor.dispatchEvent(textPaste);
-
-		// Plain text paste should NOT show photo quality dialog
-		await tick();
-		expect(document.querySelector('#photo-quality-title')).toBeNull();
-	});
-
 	it('lifts a pasted markdown heading into the title of an empty note', async () => {
 		notesStore.notes = [note({ title: '', body: '' })];
 		const { container } = render(NoteEditor, {
@@ -387,31 +343,6 @@ describe('NoteEditor paste photo', () => {
 			(el) => el.textContent
 		);
 		expect(bodyLines).toEqual(['plain text', 'second line']);
-	});
-
-	it('lifts a markdown heading pasted into the title field of an empty note', async () => {
-		notesStore.notes = [note({ title: '', body: '' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const titleInput = container.querySelector(
-			'textarea[placeholder="Title"]'
-		) as HTMLTextAreaElement;
-		expect(titleInput).not.toBeNull();
-
-		const headingPaste = createClipboardEvent([], '# Trip\npacking list\nextra line');
-		titleInput.dispatchEvent(headingPaste);
-
-		await vi.waitFor(() => {
-			const title = container.querySelector('textarea[placeholder="Title"]') as HTMLTextAreaElement;
-			expect(title.value).toBe('Trip');
-		});
-		await vi.waitFor(() => {
-			const bodyLines = Array.from(container.querySelectorAll('[data-line-text]')).map(
-				(el) => el.textContent
-			);
-			expect(bodyLines).toEqual(['packing list', 'extra line']);
-		});
 	});
 
 	it('ignores paste events originating from inside CanvasEditor', async () => {

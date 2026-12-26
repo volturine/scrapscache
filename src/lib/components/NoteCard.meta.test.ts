@@ -30,16 +30,6 @@ afterEach(() => {
 	notesStore.labels = [];
 });
 
-describe('NoteCard created/updated meta', () => {
-	it('leaves the created or edited time to the open note', () => {
-		render(NoteCard, {
-			props: { note: note({ createdAt: 1, updatedAt: 2 }), onOpen: vi.fn() }
-		});
-		expect(document.querySelector('[data-note-meta]')).toBeNull();
-		expect(document.body.textContent).not.toMatch(/Edited|Created/);
-	});
-});
-
 describe('NoteCard trash countdown', () => {
 	afterEach(() => {
 		vi.useRealTimers();

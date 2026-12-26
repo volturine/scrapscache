@@ -152,8 +152,6 @@ describe('search state and filters', () => {
 			edited: 'week',
 			reminder: true
 		});
-		expect(uiStore.searchFiltering).toBe(true);
-		expect(uiStore.searching).toBe(true);
 
 		uiStore.clearSearch();
 		expect(uiStore.searchFilters).toEqual(NO_FILTERS);

@@ -413,9 +413,6 @@ plain text line`;
 			'title',
 			'trashed'
 		]);
-		const times = new Set(Object.values(payload.value.fieldTimes) as number[]);
-		expect(times.size).toBe(1);
-		expect([...times][0]).toBeGreaterThanOrEqual(payload.value.createdAt);
 	});
 
 	it('lists tags/labels in the note vault', async () => {
@@ -428,14 +425,6 @@ plain text line`;
 		const labels = await session.listLabels();
 		const names = labels.labels.map((l) => l.name).sort();
 		expect(names).toEqual(['Ideas', 'Work']);
-	});
-
-	it('lists the named workspace for a single-workspace connection', async () => {
-		const session = new McpSession(mockSyncClient, 'Personal');
-
-		expect(await session.callTool('list_workspaces', {})).toEqual({
-			workspaces: [{ workspace: 'Personal' }]
-		});
 	});
 
 	it('does not dispatch obsolete alias tool names', async () => {

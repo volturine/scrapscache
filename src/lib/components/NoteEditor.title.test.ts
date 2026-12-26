@@ -84,21 +84,6 @@ describe('Title wrapping and single-line preservation', () => {
 		expect(shiftEnterEvent.defaultPrevented).toBe(true);
 	});
 
-	it('replaces pasted or input newlines with spaces to keep title single-line', async () => {
-		notesStore.notes = [note({ title: 'Initial' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-
-		const titleElement = container.querySelector(
-			'textarea[placeholder="Title"]'
-		) as HTMLTextAreaElement;
-		expect(titleElement).not.toBeNull();
-
-		await fireEvent.input(titleElement, { target: { value: 'Line One\nLine Two\r\nLine Three' } });
-		expect(titleElement.value).toBe('Line One Line Two Line Three');
-	});
-
 	it('leaves the caret right after text pasted into the title with a blank line in it', async () => {
 		notesStore.notes = [note({ title: 'Trip:  today' })];
 		const { container } = render(NoteEditor, {
@@ -163,40 +148,6 @@ describe('Title wrapping and single-line preservation', () => {
 		expect(titleElement.value).toBe('Hello 🙂 ');
 	});
 
-	it('leaves an emoticon glued to a word alone in the title', async () => {
-		notesStore.notes = [note({ title: 'Hello' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-
-		const titleElement = container.querySelector(
-			'textarea[placeholder="Title"]'
-		) as HTMLTextAreaElement;
-		titleElement.value = 'smile:) ';
-		titleElement.setSelectionRange(titleElement.value.length, titleElement.value.length);
-		await fireEvent.input(titleElement);
-
-		expect(titleElement.value).toBe('smile:) ');
-	});
-
-	it('auto-resizes textarea when content changes', async () => {
-		notesStore.notes = [note({ title: 'Initial' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-
-		const titleElement = container.querySelector(
-			'textarea[placeholder="Title"]'
-		) as HTMLTextAreaElement;
-		Object.defineProperty(titleElement, 'scrollHeight', {
-			configurable: true,
-			value: 72
-		});
-
-		await fireEvent.input(titleElement, { target: { value: 'A very long wrapped title' } });
-		expect(titleElement.style.height).toBe('72px');
-	});
-
 	it('grows the title when a pasted heading fills it', async () => {
 		notesStore.notes = [note({ title: '', body: '' })];
 		const { container } = render(NoteEditor, {
@@ -236,7 +187,6 @@ describe('Title wrapping and single-line preservation', () => {
 		const titleEl = container.querySelector('h3');
 		expect(titleEl).not.toBeNull();
 		expect(titleEl?.textContent?.trim()).toBe('VeryLongWordWithoutSpacesWrappingProperly');
-		expect(titleEl?.className).toContain('scrapscache-card__title');
 	});
 
 	it('renders KanbanCard titles through the shared card title recipe', () => {

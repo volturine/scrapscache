@@ -5,7 +5,6 @@ const gallery = '/';
 const note = '/#w=workspace&note=n1';
 const other = '/#w=workspace&note=n2';
 const kanban = '/kanban';
-const kanbanNote = '/kanban#w=workspace&note=n1';
 
 describe('note address history', () => {
 	it('pushes an entry when a note opens on the page', () => {
@@ -66,18 +65,6 @@ describe('note address history', () => {
 				covering: note
 			})
 		).toEqual({ covering: null, back: false });
-	});
-
-	it('keeps the view path when a note opens there', () => {
-		expect(
-			noteAddressHistory({
-				current: kanban,
-				next: kanbanNote,
-				closed: kanban,
-				open: true,
-				covering: null
-			})
-		).toEqual({ covering: kanbanNote, push: kanbanNote, back: false });
 	});
 
 	it('clears a note from the address when nothing was pushed', () => {

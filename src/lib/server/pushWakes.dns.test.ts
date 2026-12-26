@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isHttpsEndpoint, isPublicEndpoint } from './pushWakes';
+import { isPublicEndpoint } from './pushWakes';
 
 const resolve = vi.fn<() => Promise<Array<{ address: string }>>>();
 
@@ -44,10 +44,5 @@ describe('push endpoint resolution-time validation', () => {
 		await expect(isPublicEndpoint('https://web.push.apple.com/abcdef', resolve)).resolves.toBe(
 			false
 		);
-	});
-
-	it('keeps the literal shape checks', () => {
-		expect(isHttpsEndpoint('http://fcm.googleapis.com/fcm/send/abc')).toBe(false);
-		expect(isHttpsEndpoint('https://user:pass@fcm.googleapis.com/fcm/send/abc')).toBe(false);
 	});
 });

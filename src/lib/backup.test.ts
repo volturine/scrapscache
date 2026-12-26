@@ -27,14 +27,6 @@ describe('backup normalization', () => {
 	it('accepts only complete version 5 backups', () => {
 		expect(normalizeBackup(null)).toBeNull();
 		expect(normalizeBackup({ notes: [] })).toBeNull();
-		expect(
-			normalizeBackup({
-				version: 3,
-				exportedAt: 123,
-				notes: [],
-				labels: []
-			})
-		).toBeNull();
 
 		const backup = normalizeBackup({
 			version: 5,

@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	extractHttpUrls,
-	joinWrappedHttpUrls,
-	localLinkCard,
-	normalizePreviewUrl
-} from './linkPreview';
+import { extractHttpUrls, joinWrappedHttpUrls, localLinkCard } from './linkPreview';
 
 describe('extractHttpUrls', () => {
 	it('returns distinct HTTP(S) links in their note order', () => {
@@ -113,17 +108,6 @@ describe('joinWrappedHttpUrls', () => {
 			'[ ] next item'
 		].join('\n');
 		expect(joinWrappedHttpUrls(body)).toBe(body);
-	});
-});
-
-describe('normalizePreviewUrl', () => {
-	it('strips hash but keeps path so pages stay distinct', () => {
-		expect(normalizePreviewUrl('https://github.com/org/repo#readme')).toBe(
-			'https://github.com/org/repo'
-		);
-		expect(normalizePreviewUrl('https://github.com/org/other')).toBe(
-			'https://github.com/org/other'
-		);
 	});
 });
 

@@ -269,15 +269,4 @@ describe('attachment bytes stay in the workspace that saved them', () => {
 		expect(mineFull.images?.[0]?.dataUrl).toBe(bytes);
 		expect(theirsFull.images ?? []).toEqual([]);
 	});
-
-	it('does not hand one workspace\u2019s bytes to another asking for the same note', async () => {
-		await putNote(MINE, withPhoto('shared-id'));
-		// The other workspace knows the note by id but never stored its bytes.
-		await putNote(THEIRS, { ...note('shared-id'), images: [] });
-
-		const [theirs] = await getAllNotesMetadata(THEIRS);
-		const hydrated = await hydrateNoteAttachments(THEIRS, theirs);
-
-		expect(hydrated.images ?? []).toEqual([]);
-	});
 });

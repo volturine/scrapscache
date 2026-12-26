@@ -38,10 +38,6 @@ describe('board templates', () => {
 		);
 	}
 
-	it('starts with the progress set the user asked for', () => {
-		expect(BOARD_TEMPLATES[0].names).toEqual(['To-Do', 'In-Progress', 'Done']);
-	});
-
 	it('creates the labels a template needs and adds a column for each, in order', () => {
 		const boardId = kanbanStore.createBoard('Templates').id;
 

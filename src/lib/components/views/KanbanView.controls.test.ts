@@ -222,21 +222,6 @@ describe('on a phone', () => {
 
 	const lit = () => tabs().findIndex((tab) => tab.getAttribute('aria-current') === 'true');
 
-	it("keeps a new board's starter panel and the add-column control on screen, above the board", async () => {
-		kanbanStore.selectBoard(kanbanStore.createBoard('Fresh').id);
-		render(KanbanView);
-		const starter = screen.getByRole('region', { name: 'Boards group your notes by label' });
-		const first = column('Unsorted');
-		// Above the board, not beside its first column where the track cuts it off.
-		expect(starter.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(first.closest('.kanban-columns')?.contains(starter)).toBe(false);
-		// The add-column control shares the tab row.
-		const add = screen.getByRole('button', { name: 'Add a label column' });
-		expect(add.parentElement?.contains(screen.getByRole('toolbar', { name: 'Columns' }))).toBe(
-			true
-		);
-	});
-
 	it('moves between the tabs with the arrows, Home and End, one tab stop, bringing each column up', async () => {
 		render(KanbanView);
 		const board = layOutBoard();

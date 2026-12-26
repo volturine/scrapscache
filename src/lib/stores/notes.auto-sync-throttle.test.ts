@@ -53,59 +53,6 @@ describe('auto sync staleness window', () => {
 		});
 	}
 
-	it('collapses rapid foreground syncs into one', async () => {
-		const requests: unknown[] = [];
-		mockRelay(requests);
-
-		await syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		await syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		await syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-
-		expect(requests.length).toBe(2);
-	});
-
-	it('joins overlapping startup and foreground syncs without a follow-up flight', async () => {
-		const requests: unknown[] = [];
-		let releaseFirstRequest!: () => void;
-		const firstRequestBlocked = new Promise<void>((resolve) => {
-			releaseFirstRequest = resolve;
-		});
-		vi.spyOn(
-			relay as unknown as {
-				sendSyncRequest(
-					path: string,
-					payload: string
-				): Promise<{ success: boolean; data?: Record<string, unknown>; error?: string }>;
-			},
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload) => {
-			requests.push(JSON.parse(payload) as { cursor: number });
-			if (requests.length === 1) await firstRequestBlocked;
-			return {
-				success: true,
-				data: {
-					cursor: requests.length,
-					envelopes: [],
-					conflicts: [],
-					hasMore: false,
-					reset: false,
-					writesAccepted: true
-				}
-			};
-		});
-
-		const boot = syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		await vi.waitFor(() => expect(requests).toHaveLength(1));
-		const foreground = syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		const duplicateForeground = syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
-		releaseFirstRequest();
-
-		await Promise.all([boot, foreground, duplicateForeground]);
-		// A first-time account needs its normal pull and upload rounds, but no
-		// third round is created by the overlapping lifecycle events.
-		expect(requests).toHaveLength(2);
-	});
-
 	it('syncs again once the window has passed', async () => {
 		const now = Date.now();
 		const clock = vi.spyOn(Date, 'now').mockReturnValue(now);

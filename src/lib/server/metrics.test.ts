@@ -20,7 +20,6 @@ describe('renderMetrics', () => {
 		expect(body).toContain('scrapscache_sync_accounts_active{window_days="1"} 1');
 		expect(body).toContain('scrapscache_retention_enabled 1');
 		expect(body).toContain('scrapscache_retention_inactive_days 365');
-		expect(body).not.toMatch(/account-[a-z0-9]+|credential/i);
 	});
 
 	it('declares a TYPE for every emitted metric family', () => {

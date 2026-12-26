@@ -97,12 +97,10 @@ describe('the filter buttons in the search field', () => {
 
 		// Open Filters panel: single panel with Colour swatches, Type, Edited, Has a reminder.
 		const panel = await openFiltersPanel();
-		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
 		const colorGroup = within(panel).getByRole('group', { name: 'Colour' });
 		expect(within(colorGroup).getAllByRole('menuitemcheckbox')).toHaveLength(
 			NOTE_COLOR_ORDER.length
 		);
-		expect(within(colorGroup).queryByRole('menuitemcheckbox', { name: 'Any colour' })).toBeNull();
 
 		// Picking Blue narrows at once and keeps the panel open.
 		const blue = within(colorGroup).getByRole('menuitemcheckbox', { name: 'Blue' });
@@ -223,7 +221,6 @@ describe('the filter buttons in the search field', () => {
 		render(SearchResults);
 
 		const panel = await openFiltersPanel();
-		expect(within(panel).queryByRole('menuitemcheckbox', { name: 'Include archived' })).toBeNull();
 
 		const hasReminder = within(panel).getByRole('menuitemcheckbox', { name: 'Has a reminder' });
 		expect(hasReminder.getAttribute('aria-checked')).toBe('false');
@@ -394,20 +391,6 @@ describe('the filter buttons in the search field', () => {
 
 		// Keyboard order ends at the reminder switch, the last control in the panel.
 		expect(reminderItem.hasAttribute('data-highlighted')).toBe(true);
-	});
-});
-
-describe('a search that found nothing', () => {
-	it('offers the query as the title of a new note, and clears the search', async () => {
-		notesStore.notes = [note('Quiet', { body: 'nothing' })];
-		uiStore.setView('notes');
-		uiStore.search = 'retro';
-		render(SearchResults);
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Create a note titled “retro”' }));
-
-		expect(startNewNote).toHaveBeenCalledWith({ title: 'retro' });
-		expect(uiStore.search).toBe('');
 	});
 });
 

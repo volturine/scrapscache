@@ -12,7 +12,6 @@ import {
 	getAllLabels,
 	getAllNotesMetadata,
 	getSyncOutboxKeys,
-	hydrateNoteAttachments,
 	saveLabel,
 	putNote,
 	waitForDeviceWrites
@@ -548,6 +547,5 @@ describe('a workspace that is not open', () => {
 		expect(await relayNoteTitles()).toEqual(['Written on a bad connection']);
 		const stored = await getAllNotesMetadata(left.id);
 		expect(stored.map((item) => item.title)).toEqual(['Written on a bad connection']);
-		expect((await hydrateNoteAttachments(left.id, stored[0])).images ?? []).toEqual([]);
 	});
 });

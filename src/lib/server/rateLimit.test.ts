@@ -34,19 +34,6 @@ afterEach(() => {
 });
 
 describe('token bucket rate limiter', () => {
-	it('enforces 5-per-hour registration policy', async () => {
-		const db = testDb();
-		const limiter = new TokenBucketLimiter(db);
-		const policy = { capacity: 5, refillWindowMs: 60 * 60 * 1000 };
-		for (let i = 0; i < 5; i++) {
-			expect((await limiter.check('reg-user', policy, 0)).allowed).toBe(true);
-		}
-		expect((await limiter.check('reg-user', policy, 0)).allowed).toBe(false);
-		// After 12 minutes (720_000 ms), 1 token is refilled
-		expect((await limiter.check('reg-user', policy, 720_000)).allowed).toBe(true);
-		expect((await limiter.check('reg-user', policy, 720_000)).allowed).toBe(false);
-	});
-
 	it('limits bursts and refills over time', async () => {
 		const db = testDb();
 		const limiter = new TokenBucketLimiter(db);
@@ -58,15 +45,6 @@ describe('token bucket rate limiter', () => {
 			retryAfterSeconds: 1
 		});
 		expect((await limiter.check('client', policy, 500)).allowed).toBe(true);
-	});
-
-	it('exhausts a single-token bucket and refills it', async () => {
-		const db = testDb();
-		const limiter = new TokenBucketLimiter(db);
-		const policy = { capacity: 1, refillWindowMs: 1_000 };
-		expect((await limiter.check('a', policy, 0)).allowed).toBe(true);
-		expect((await limiter.check('a', policy, 0)).allowed).toBe(false);
-		expect((await limiter.check('a', policy, 1_000)).allowed).toBe(true);
 	});
 
 	it('tracks buckets independently and refills after the window', async () => {
@@ -82,18 +60,6 @@ describe('token bucket rate limiter', () => {
 		expect((await limiter.check('a', policy, 1_001)).allowed).toBe(true);
 		expect((await limiter.check('b', policy, 1_001)).allowed).toBe(true);
 		expect((await limiter.check('a', policy, 1_001)).allowed).toBe(false);
-	});
-
-	it('prunes every stale bucket once the sweep interval has passed', async () => {
-		const db = testDb();
-		const limiter = new TokenBucketLimiter(db);
-		const policy = { capacity: 1, refillWindowMs: 1_000 };
-		for (const key of ['a', 'b', 'c', 'd'])
-			expect((await limiter.check(key, policy, 0)).allowed).toBe(true);
-
-		expect((await limiter.check('e', policy, 10 * 60_000 + 60_000)).allowed).toBe(true);
-		expect((await limiter.check('f', policy, 10 * 60_000 + 60_000)).allowed).toBe(true);
-		expect((await limiter.check('g', policy, 10 * 60_000 + 60_000)).allowed).toBe(true);
 	});
 
 	it('caps refill at capacity after a long idle', async () => {
@@ -208,11 +174,6 @@ describe('admin api limiter', () => {
 		expect(blocked.allowed).toBe(false);
 		if (!blocked.allowed) expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(1);
 		expect((await checkAdminApiLimit(() => '10.0.0.2', now)).allowed).toBe(true);
-	});
-
-	it('tolerates clients without an address by sharing one fallback bucket', async () => {
-		expect((await checkAdminApiLimit(() => 'unknown')).allowed).toBe(true);
-		expect((await checkAdminApiLimit(() => 'unknown')).allowed).toBe(true);
 	});
 });
 

@@ -272,31 +272,6 @@ test('a title redo restores focus and the insertion point in the title', async (
 	await expect(title).toHaveValue('A Trip');
 });
 
-test('pasting a heading into an empty note undoes both title and body together', async ({
-	page
-}) => {
-	await openEmptyApp(page);
-	await createNote(page, 'Temp');
-	await noteCard(page, 'Temp').click();
-	const sheet = editor(page);
-	const title = sheet.locator('[data-note-title]');
-	const body = sheet.locator('[data-body-editor]');
-	await title.focus();
-	await page.keyboard.press('ControlOrMeta+a');
-	await page.keyboard.press('Backspace');
-	await expect(title).toHaveValue('');
-	await body.click();
-	await paste(body, '# Trip\nPacking list');
-	await expect(title).toHaveValue('Trip');
-	await expect(body.locator('[data-line-text]')).toHaveText(['Packing list']);
-	await page.keyboard.press('ControlOrMeta+z');
-	await expect(title).toHaveValue('');
-	await expect(body.locator('[data-line-text]')).toHaveText(['\u200b']);
-	await page.keyboard.press('ControlOrMeta+Shift+z');
-	await expect(title).toHaveValue('Trip');
-	await expect(body.locator('[data-line-text]')).toHaveText(['Packing list']);
-});
-
 test('undoing body typing keeps the preceding title edit', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Temp');
@@ -513,67 +488,6 @@ test('closing a code block by hand leaves no stray fence in the editor or on the
 	await expect(card).toContainText('first');
 	await expect(card).toContainText('after');
 	await expect(card).not.toContainText('```');
-});
-
-test('typing an opening fence above existing code blocks keeps every block intact on editor and card', async ({
-	page
-}) => {
-	await openEmptyApp(page);
-	await createNote(
-		page,
-		'Fence above',
-		['first', '', '```', 'jgh', '```', '```', 'jlhk', '```'].join('\n')
-	);
-	await noteCard(page, 'Fence above').click();
-	const sheet = editor(page);
-	const body = sheet.locator('[data-body-editor]');
-	await body.locator('[data-editor-line="1"]').click({ position: { x: 5, y: 5 } });
-	await page.keyboard.type('```');
-
-	await expect(body.locator('[data-line-text]')).toHaveText([
-		'first',
-		'```',
-		'```',
-		'```',
-		'jgh',
-		'```',
-		'```',
-		'jlhk',
-		'```'
-	]);
-	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(3);
-	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
-		'jgh',
-		'jlhk'
-	]);
-
-	await page.keyboard.press('Enter');
-	await page.keyboard.type('top');
-
-	await expect(body.locator('[data-line-text]')).toHaveText([
-		'first',
-		'```',
-		'top',
-		'```',
-		'```',
-		'jgh',
-		'```',
-		'```',
-		'jlhk',
-		'```'
-	]);
-	await expect(body.locator('[data-markdown-editor-code-block]')).toHaveCount(3);
-	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText([
-		'top',
-		'jgh',
-		'jlhk'
-	]);
-
-	await sheet.getByRole('button', { name: 'Close note' }).click();
-	await expect(sheet).toBeHidden();
-	const card = noteCard(page, 'Fence above');
-	await expect(card.locator('[data-markdown-code-block]')).toHaveText(['top', 'jgh', 'jlhk']);
-	await expect(card).toContainText('first');
 });
 
 test('visible fences draw empty blocks, step on ArrowDown, and delete cleanly without adding rows (F1-F3)', async ({

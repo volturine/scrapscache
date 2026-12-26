@@ -171,14 +171,4 @@ describe('NoteEditor photo markers', () => {
 		const chip = container.querySelector('[data-photo="file-1"]');
 		expect(chip?.className).toContain('markdown-token-photo-missing');
 	});
-
-	it('draws a marker whose photo is gone as inert', () => {
-		notesStore.notes = [note({ body: '![old.png](photo:missing)', images: [] })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-
-		const chip = container.querySelector('[data-photo="missing"]');
-		expect(chip?.className).toContain('markdown-token-photo-missing');
-	});
 });

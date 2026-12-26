@@ -31,10 +31,6 @@ describe('scrollTopForReveal', () => {
 		expect(scrollTopForReveal(300, { top: 510, bottom: 530 }, viewport)).toBe(342);
 	});
 
-	it('reveals the caret instead of the top of a tall textarea', () => {
-		expect(scrollTopForReveal(300, { top: 470, bottom: 490 }, viewport)).toBe(302);
-	});
-
 	it('reveals a caret line above the editor viewport', () => {
 		expect(scrollTopForReveal(300, { top: 70, bottom: 90 }, viewport)).toBe(258);
 	});

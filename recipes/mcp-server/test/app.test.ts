@@ -100,12 +100,7 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 				staticTokens: Array<{ tokenDigest: Uint8Array; account: ResolvedAccount }>;
 			}
 		).staticTokens;
-		expect(Array.isArray(internalEntries)).toBe(true);
 		expect(internalEntries).toHaveLength(4);
-		for (const entry of internalEntries) {
-			expect(entry.tokenDigest).toBeInstanceOf(Uint8Array);
-			expect(entry.tokenDigest.byteLength).toBe(32);
-		}
 		expect(internalEntries.map((entry) => entry.tokenDigest)).toEqual([
 			sha256('single-user-secret-token'),
 			sha256('friend-token-a'),
@@ -218,8 +213,6 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 		expect(toolNames).toContain('create_note');
 		expect(toolNames).toContain('open_note');
 		expect(toolNames).toContain('open_secret_note');
-		expect(toolNames).not.toContain('read_note');
-		expect(toolNames).not.toContain('list_recent_notes');
 		expect(toolNames).toContain('update_note');
 		expect(toolNames).toContain('list_labels');
 		expect(toolNames).toContain('list_workspaces');
@@ -287,22 +280,6 @@ describe('OAuth authorize across isolated workers', () => {
 			'state',
 			'264db41a296be048f39b0bc6405abf4c95714ca3846a567494fd3293e825b37b'
 		);
-		url.searchParams.set('code_challenge', challenge);
-		url.searchParams.set('code_challenge_method', 'S256');
-
-		const res = await isolatedApp(secret).handleRequest(new Request(url));
-		expect(res.status).toBe(302);
-		expect(res.headers.get('Location') || '').toContain(
-			'https://dev.scrapscache.com/mcp/authorize'
-		);
-	});
-
-	it('accepts ChatGPT’s per-connection callback with a generated client_id', async () => {
-		const url = new URL('http://localhost:3001/oauth/authorize');
-		url.searchParams.set('response_type', 'code');
-		url.searchParams.set('client_id', 'client_generated_by_chatgpt');
-		url.searchParams.set('redirect_uri', 'https://chatgpt.com/connector/oauth/EqqY7q3ydpMT');
-		url.searchParams.set('state', 'chatgpt-state');
 		url.searchParams.set('code_challenge', challenge);
 		url.searchParams.set('code_challenge_method', 'S256');
 

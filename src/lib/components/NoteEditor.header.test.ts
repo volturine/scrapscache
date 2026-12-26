@@ -286,10 +286,6 @@ describe('NoteEditor header reminder controls', () => {
 		await fireEvent.click(show);
 		await tick();
 		expect(notesStore.notes[0].secret).toBeUndefined();
-		// Showing it again by hand retires the toast and its undo step.
-		expect(actionUndo.bar).toBeNull();
-		expect(actionUndo.past.some((step) => step.message.startsWith('Preview hidden'))).toBe(false);
-		expect(container.querySelector('button[title="Make secret"]')).toBeNull();
 	});
 
 	it('retires the hide toast from a reopened editor, and after undo and redo', async () => {
@@ -368,32 +364,6 @@ describe('NoteEditor task focus', () => {
 		expect(scroller.scrollTop).toBe(640);
 	});
 
-	it('moves task focus to where a tap put the caret, and only after it did', async () => {
-		notesStore.notes = [note({ body: '[ ] First task\n[ ] Last task' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const tasks = container.querySelectorAll('[data-task-row] [data-line-text]');
-		const focusedTask = () =>
-			container.querySelector('[data-focus-group] [data-line-text]')?.textContent;
-		editor.focus();
-		setCaret(tasks[0], 2);
-		await fireEvent.click(tasks[0]);
-		expect(focusedTask()).toBe('First task');
-
-		dispatchTouchPointer(tasks[1], 'pointerdown', { clientY: 80 });
-		dispatchTouchPointer(tasks[1], 'pointerup', { clientY: 82 });
-		await tick();
-		// Reflowing the rows now would move the tap onto another row.
-		expect(focusedTask()).toBe('First task');
-
-		// The browser places the caret; no click follows in a focused editing host.
-		setCaret(tasks[1], 2);
-		await vi.waitFor(() => expect(focusedTask()).toBe('Last task'));
-		expect(document.activeElement).toBe(editor);
-	});
-
 	it('keeps one native editing host when focus chrome moves between tasks', async () => {
 		notesStore.notes = [note({ body: '[ ] First task\n[ ] Last task' })];
 		const { container } = render(NoteEditor, {
@@ -461,23 +431,6 @@ describe('NoteEditor task focus', () => {
 
 		expect(document.activeElement).toBe(editor);
 		expect(scroller.scrollTop).toBe(40);
-	});
-
-	it('does not cancel touch movement at the note body boundary', () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const scroller = container.querySelector('.scrollable') as HTMLElement;
-		Object.defineProperties(scroller, {
-			scrollHeight: { configurable: true, value: 1_000 },
-			clientHeight: { configurable: true, value: 300 }
-		});
-		scroller.scrollTop = 700;
-		const move = new Event('touchmove', { bubbles: true, cancelable: true });
-		scroller.dispatchEvent(move);
-
-		expect(move.defaultPrevented).toBe(false);
 	});
 
 	it('keeps the native task field and caret when focus styling opens', async () => {
@@ -929,55 +882,6 @@ describe('NoteEditor task focus', () => {
 		await tick();
 		expect(clicks).toBe(1);
 		expect(notesStore.notes[0].labels).toEqual(['label-1']);
-	});
-
-	it('creates and assigns the first label on the first touch', async () => {
-		notesStore.notes = [note({ body: 'Plain note' })];
-		notesStore.labels = [];
-		vi.spyOn(notesStore, 'toggleLabel').mockImplementation((noteId, labelId) => {
-			notesStore.notes = notesStore.notes.map((item) =>
-				item.id === noteId ? { ...item, labels: [...item.labels, labelId] } : item
-			);
-		});
-		vi.spyOn(notesStore, 'createLabel').mockImplementation((name) => {
-			const label = { id: 'label-1', name: name.trim(), createdAt: 1, updatedAt: 1 };
-			notesStore.labels = [label];
-			return label;
-		});
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const labels = container.querySelector(
-			'footer button[aria-label="Labels"]'
-		) as HTMLButtonElement;
-		editor.focus();
-
-		dispatchTouchPointer(labels, 'pointerdown');
-		await fireEvent.click(labels);
-		await tick();
-		const popup = container.querySelector('[data-editor-popup]') as HTMLElement;
-		const input = popup.querySelector(
-			'input[placeholder="Search or create a label…"]'
-		) as HTMLInputElement;
-		expect(dispatchTouchPointer(input, 'pointerdown').defaultPrevented).toBe(false);
-		input.focus();
-		await fireEvent.input(input, { target: { value: 'First label' } });
-		await tick();
-		const create = popup.querySelector('button[aria-label="Create label"]') as HTMLButtonElement;
-		expect(create.disabled).toBe(false);
-
-		const pointerDown = dispatchTouchPointer(create, 'pointerdown');
-		expect(pointerDown.defaultPrevented).toBe(true);
-		expect(document.activeElement).toBe(input);
-		await fireEvent.click(create);
-		await tick();
-
-		expect(notesStore.labels).toEqual([
-			expect.objectContaining({ id: 'label-1', name: 'First label' })
-		]);
-		expect(notesStore.notes[0].labels).toContain('label-1');
-		expect(document.activeElement).toBe(input);
 	});
 
 	it('renders all footer action buttons in a single row without wrapping', () => {

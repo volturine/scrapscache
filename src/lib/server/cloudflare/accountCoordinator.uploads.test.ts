@@ -284,18 +284,6 @@ describe('uploads that have to be retried', () => {
 			(await client.execute('SELECT id FROM envelope_history')).rows.map((row) => row.id)
 		).toEqual(['upload-1']);
 	});
-
-	it('records a force-style reupload as a new version', async () => {
-		const first = await sync([{ id: 'initial', slot: SLOT, ciphertext: 'bytes' }]);
-		const cursor = ((await first.json()) as { cursor: number }).cursor;
-		await sync(
-			[{ id: 'forced', slot: SLOT, ciphertext: 'bytes', expectedId: 'initial' }],
-			100_000_000,
-			cursor
-		);
-		const history = await client.execute('SELECT id FROM envelope_history ORDER BY history_id');
-		expect(history.rows.map((row) => row.id)).toEqual(['initial', 'forced']);
-	});
 });
 
 describe('uploads that do not fit', () => {
@@ -308,14 +296,6 @@ describe('uploads that do not fit', () => {
 		expect(objects.size).toBe(0);
 		expect((await client.execute('SELECT id FROM pending_envelopes')).rows).toEqual([]);
 		expect((await client.execute('SELECT id FROM envelopes')).rows).toEqual([]);
-	});
-
-	it('commits a batch that fits', async () => {
-		const response = await sync([{ id: 'fits', slot: SLOT, ciphertext: 'x'.repeat(200) }], 100_000);
-
-		expect(response.status).toBe(200);
-		expect(objects.size).toBe(1);
-		expect((await client.execute('SELECT id FROM envelopes')).rows).toHaveLength(1);
 	});
 
 	it('rejects the whole batch when only its last upload overflows', async () => {

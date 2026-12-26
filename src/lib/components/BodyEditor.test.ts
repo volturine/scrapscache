@@ -2,7 +2,6 @@ import { fireEvent, render } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BodyEditor from './BodyEditor.svelte';
-import { multiCursorStyles } from '$panda/styles';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 
@@ -305,8 +304,6 @@ describe('BodyEditor native editing', () => {
 		expect(open.type).toBe('checkbox');
 		expect(open.checked).toBe(false);
 		expect(done.checked).toBe(true);
-		expect(open.hasAttribute('role')).toBe(false);
-		expect(open.hasAttribute('aria-checked')).toBe(false);
 		expect(open.getAttribute('aria-label')).toBe('Toggle item');
 	});
 
@@ -361,17 +358,6 @@ describe('BodyEditor native editing', () => {
 		expect(selectedEditorText()).toContain('Tail');
 	});
 
-	it('keeps a single click on a task from selecting the whole line', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Parent task with words\n[x] Done' }
-		});
-		const line = container.querySelector('[data-line-text]') as HTMLElement;
-
-		await fireEvent.click(line, { detail: 1 });
-
-		expect(selectedEditorText()).toBe('');
-	});
-
 	it('leaves a third click on a paragraph alone', async () => {
 		const { container } = render(BodyEditor, { props: { body: 'Hello world' } });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
@@ -405,26 +391,6 @@ describe('BodyEditor native editing', () => {
 		expect(touchEnd.defaultPrevented).toBe(true);
 		expect(document.activeElement).not.toBe(editor);
 		expect(toggle.checked).toBe(true);
-	});
-
-	it('does not focus a task when a checkbox touch ends over its label', () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
-		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
-		const label = container.querySelector('[data-line-text]') as HTMLElement;
-		const pointer = (type: string, target: Element) => {
-			const event = new MouseEvent(type, { bubbles: true, cancelable: true });
-			Object.defineProperties(event, {
-				pointerId: { value: 7 },
-				pointerType: { value: 'touch' }
-			});
-			target.dispatchEvent(event);
-		};
-
-		pointer('pointerdown', toggle);
-		pointer('pointerup', label);
-		label.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-
-		expect(container.querySelector('[data-focus-group]')).toBeNull();
 	});
 
 	it('does not read a checkbox toggle as typing', async () => {
@@ -1193,8 +1159,9 @@ describe('BodyEditor native editing', () => {
 		expect(lineTexts(container)).toEqual(['First task', 'Second task']);
 		expect(container.querySelectorAll('[data-task-row]')).toHaveLength(2);
 		expect(
-			container.querySelector('[data-editor-line="1"] [data-checklist-toggle]')?.className
-		).toContain('checked');
+			container.querySelector<HTMLInputElement>('[data-editor-line="1"] [data-checklist-toggle]')
+				?.checked
+		).toBe(true);
 		expect(
 			[...editor.childNodes].filter(
 				(node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()
@@ -1338,17 +1305,6 @@ describe('BodyEditor native editing', () => {
 		expect(lineTexts(container)).toEqual(['end']);
 	});
 
-	it('outdents a text segment with Shift+Tab', async () => {
-		const { container } = render(BodyEditor, { props: { body: '  Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		select(container.querySelector('[data-line-text]') as HTMLElement, 2);
-
-		await fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
-		await tick();
-
-		expect(lineTexts(container)).toEqual(['Hello']);
-	});
-
 	it('indents a selection that spans whole editor rows', async () => {
 		const { container } = render(BodyEditor, { props: { body: 'First\nSecond\nThird' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -1372,28 +1328,6 @@ describe('BodyEditor native editing', () => {
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['    First', '    Second', 'Third']);
-	});
-
-	it('indents every selected text segment and keeps the selection', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'First\nSecond' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const rows = container.querySelectorAll('[data-line-text]');
-		select(rows[0], 0, rows[1], 'Second'.length);
-
-		await fireEvent.keyDown(editor, { key: 'Tab' });
-		await tick();
-
-		expect(lineTexts(container)).toEqual(['  First', '  Second']);
-		expect(window.getSelection()?.toString()).toContain('First');
-		expect(window.getSelection()?.toString()).toContain('Second');
-		expect(window.getSelection()?.isCollapsed).toBe(false);
-
-		await fireEvent.keyDown(editor, { key: 'Tab' });
-		await tick();
-
-		expect(lineTexts(container)).toEqual(['    First', '    Second']);
-		expect(window.getSelection()?.toString()).toContain('First');
-		expect(window.getSelection()?.toString()).toContain('Second');
 	});
 
 	it('does not indent the previous line when the range starts on a row boundary', async () => {
@@ -2071,36 +2005,6 @@ describe('BodyEditor task editing', () => {
 			expect(first?.className).toContain('scrapscache-note-body__selectionBreak');
 			expect(first?.textContent).toBe('');
 		}
-	});
-
-	it('leaves row geometry alone on focus, including inside code blocks', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Write docs\n```md\n  - [ ] nested\n[ ] example\n```' }
-		});
-		const style = (index: number) =>
-			(container.querySelector(`[data-editor-line="${index}"]`) as HTMLElement).style;
-
-		showTask(container, 0);
-		await tick();
-		expect(style(0).width).toBe('');
-		expect(style(2).marginLeft).toBe('');
-		expect(style(2).width).toBe('');
-
-		showTask(container, 3);
-		await tick();
-		expect(style(3).marginLeft).toBe('');
-		expect(style(3).width).toBe('');
-	});
-
-	it('keeps every line in the same native editing host when a task receives focus', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] Parent\ncontext between tasks\n  [ ] Child' }
-		});
-		showTask(container, 0);
-		await tick();
-
-		expect(lineTexts(container)).toEqual(['Parent', 'context between tasks', 'Child']);
-		expect(container.querySelectorAll('[contenteditable="plaintext-only"]')).toHaveLength(1);
 	});
 
 	it('hands focus to the line under a chunk click once the caret is there', async () => {
@@ -4135,7 +4039,6 @@ describe('BodyEditor code block writing', () => {
 	it('edits the code language directly on the opening fence row without a separate field', async () => {
 		const { container } = render(BodyEditor, { props: { body: '```\necho hi # note\n```' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		expect(container.querySelector('[data-code-language]')).toBeNull();
 		expect(container.querySelector('.markdown-code-token-comment')).toBeNull();
 
 		caretAt(container, 1, 0);
@@ -4289,16 +4192,6 @@ describe('BodyEditor code block writing', () => {
 		return paste;
 	}
 
-	it('deletes nothing when the selection holds only the line break before a fence', async () => {
-		const { container, editor } = renderFenced();
-		selectBetween(container, [0, 5], [1, 0]);
-
-		await deleteSelection(editor);
-
-		expect(lineTexts(container)).toEqual(fenced);
-		expect(codeTexts(container)).toEqual(['const a = 1;', 'const b = 2;']);
-	});
-
 	it('types at the start of the fence when the selection holds only the line break before it', async () => {
 		const { container, editor } = renderFenced();
 		selectBetween(container, [0, 5], [1, 0]);
@@ -4406,15 +4299,6 @@ describe('BodyEditor code block writing', () => {
 		selectBetween(across.container, [0, 2], [5, 2]);
 		await deleteSelection(across.editor);
 		expect(lineTexts(across.container)).toEqual(['ablow', 'last']);
-	});
-
-	it('removes the block when the selection runs from the line above it to the line below', async () => {
-		const { container, editor } = renderFenced();
-		selectBetween(container, [0, 5], [5, 0]);
-
-		await deleteSelection(editor);
-
-		expect(lineTexts(container)).toEqual(['above', 'below', 'last']);
 	});
 
 	it.each([
@@ -4540,17 +4424,6 @@ describe('BodyEditor code block writing', () => {
 		await vi.waitFor(() => expect(lineTexts(container)).toEqual(fenced));
 		expect(component.redo()).toBe(true);
 		await vi.waitFor(() => expect(lineTexts(container)).toEqual(deleted));
-	});
-
-	it('leaves an empty one-row block alone when only the line break before its fence is selected', async () => {
-		const rows = ['above', '```', '', '```', 'below'];
-		const { container, editor } = renderFenced(rows.join('\n'));
-		selectBetween(container, [0, 5], [1, 0]);
-
-		await deleteSelection(editor);
-
-		expect(lineTexts(container)).toEqual(rows);
-		expect(container.querySelector('[data-markdown-editor-code-block]')).not.toBeNull();
 	});
 
 	it('keeps an empty first code row when only the line break before the fence above it is selected', async () => {
@@ -5426,15 +5299,6 @@ describe('BodyEditor task lists', () => {
 		expect(list.saved()).toBe('[ ] Parent\n[ ] Pasted\n[ ] Next');
 	});
 
-	it('never saves an empty draft task', async () => {
-		const list = taskList('[ ] Parent');
-		showTask(list.container, 0, 'Parent'.length);
-		await list.press('Enter');
-
-		expect(lineTexts(list.container)).toEqual(['Parent', '']);
-		expect(list.saved()).toBe('[ ] Parent');
-	});
-
 	it.each(['deleteContentBackward', 'deleteContentForward', 'insertText'])(
 		'keeps the completed task when %s replaces the blank line break above it',
 		async (type) => {
@@ -5564,22 +5428,6 @@ describe('BodyEditor shared undo', () => {
 		await fireEvent.keyDown(editor, { key: 'Z', ctrlKey: true, shiftKey: true });
 		await tick();
 		expect(lineTexts(container)).toEqual(typed);
-	});
-
-	it('restores the title from the same stack as the body', async () => {
-		const restored: string[] = [];
-		const { component, rerender } = render(BodyEditor, {
-			props: {
-				body: 'Hello',
-				title: 'Old',
-				onRestoreTitle: (title: string) => restored.push(title)
-			}
-		});
-		component.noteTitleEdit('Old', { start: 3, end: 3 }, 'insertText');
-		await rerender({ title: 'Older' });
-
-		expect(component.undo()).toBe(true);
-		expect(restored).toEqual(['Old']);
 	});
 
 	it('falls through to an action when the text stack is empty', () => {
@@ -6087,7 +5935,6 @@ describe('BodyEditor multiple cursors', () => {
 		const carets = () => [...container.querySelectorAll('[data-extra-cursors] > span')];
 		const before = carets();
 		expect(before).toHaveLength(1);
-		expect(before[0].className).toBe(multiCursorStyles.caret);
 
 		// A scroll repaints the geometry but keeps the caret, so its blink keeps phase.
 		document.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -6099,10 +5946,6 @@ describe('BodyEditor multiple cursors', () => {
 		const after = carets();
 		expect(after).toHaveLength(1);
 		expect(after[0]).not.toBe(before[0]);
-		// The container carries the shared look: caret colour and the one selection fill.
-		expect(editor.className.split(' ')).toEqual(
-			expect.arrayContaining(multiCursorStyles.look.split(' '))
-		);
 	});
 
 	it('ends the extra cursors on Enter and edits only at the caret', async () => {

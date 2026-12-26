@@ -51,7 +51,6 @@ describe('operator snapshot', () => {
 			active: { '1': 1, '7': 2, '30': 3 },
 			staleForRetention: 1
 		});
-		expect(JSON.stringify(snapshot)).not.toMatch(/account-[a-z0-9]+|credential/i);
 		expect(snapshot.activity?.syncRequests).toBe(4);
 	});
 

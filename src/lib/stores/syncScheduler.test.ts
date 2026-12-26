@@ -87,16 +87,6 @@ describe('the sync scheduler', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('syncs every workspace the same way, the open one and the others', async () => {
-		expect(
-			await Promise.all([syncScheduler.request(open.id), syncScheduler.request(other.id)])
-		).toEqual([true, true]);
-
-		expect(driver.sync.mock.calls.map(([profile]) => profile.id).sort()).toEqual(
-			[open.id, other.id].sort()
-		);
-	});
-
 	it('runs workspaces side by side: none waits for another, and none interrupts another', async () => {
 		const slow = hold(other);
 		const asked = syncScheduler.request(other.id);

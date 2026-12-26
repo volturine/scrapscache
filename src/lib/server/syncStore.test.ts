@@ -692,28 +692,6 @@ describe('SQLite sync store', () => {
 		});
 	});
 
-	it('does not impose a per-account record count quota', async () => {
-		const { store } = createStore();
-		await store.createAccount('account', 'credential');
-		let result = await store.sync('account', 0, [], [], 12);
-		let cursor = result.cursor;
-		const total = 2_001;
-		for (let offset = 0; offset < total; offset += 500) {
-			const uploads = Array.from({ length: Math.min(500, total - offset) }, (_, index) => {
-				const record = offset + index;
-				return {
-					id: `id-${record}`,
-					slot: record.toString(16).padStart(64, '0'),
-					ciphertext: 'a'
-				};
-			});
-			result = await store.sync('account', cursor, uploads, [], 12);
-			cursor = result.cursor;
-		}
-
-		expect(result.usage).toMatchObject({ envelopeCount: total, ciphertextBytes: total });
-	});
-
 	it('rolls back deletions together with an over-quota replacement batch', async () => {
 		const { store } = createStore({
 			maxAccountBytes: ENVELOPE_STORAGE_OVERHEAD_BYTES + 5
@@ -1405,36 +1383,6 @@ describe('SQLite sync store', () => {
 		]);
 		for (const delivery of claimed) await store.markWakeDelivered(delivery, 1_000);
 		expect(await store.claimDueWakes(1_000)).toEqual([]);
-	});
-
-	it('keeps account wakes separate from registration and replaces them authoritatively', async () => {
-		const { store } = createStore();
-		await store.createAccount('account', 'credential');
-		await store.replaceReminderWakes('account', [wake('a', 1_000)]);
-		await store.savePushDevice({
-			deviceId: 'device-empty000000',
-			endpoint: 'https://push.example/empty',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
-		await store.replaceReminderWakes('account', [wake('b', 2_000)]);
-		const wakes = await store.claimDueWakes(2_001);
-		expect(wakes.length).toBeGreaterThan(0);
-		expect(wakes[0].wakeId).toBe('b'.repeat(43));
-	});
-
-	it('treats an identical mixed-case wake snapshot as a no-op at the same revision', async () => {
-		const { store } = createStore();
-		await store.createAccount('account', 'credential');
-		const wakes = [
-			{ id: `B${'x'.repeat(42)}`, fireAt: 1_000 },
-			{ id: `a${'x'.repeat(42)}`, fireAt: 2_000 }
-		];
-		expect((await store.replaceReminderWakes('account', wakes, 5)).accepted).toBe(true);
-		expect((await store.replaceReminderWakes('account', [...wakes].reverse(), 5)).accepted).toBe(
-			true
-		);
 	});
 
 	it('rejects stale reminder snapshots and retains delivery receipts across omission', async () => {

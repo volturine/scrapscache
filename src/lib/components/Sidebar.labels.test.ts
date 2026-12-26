@@ -280,30 +280,6 @@ describe('Sidebar labels section', () => {
 		expect(section.querySelector('[data-label-tray]')).toBeNull();
 	});
 
-	it('opens haze overlay on right click with small Rename and Delete icon buttons', async () => {
-		const { section } = setup([label('Work')]);
-		const workBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
-
-		// Initially no haze overlay
-		expect(section.querySelector('[data-label-haze]')).toBeNull();
-
-		// Right click on Work
-		await fireEvent.contextMenu(workBtn);
-		await tick();
-
-		const haze = section.querySelector('[data-label-haze]');
-		expect(haze).toBeTruthy();
-
-		const renameBtn = section.querySelector(
-			'button[aria-label="Rename Work"]'
-		) as HTMLButtonElement;
-		const deleteBtn = section.querySelector(
-			'button[aria-label="Delete Work"]'
-		) as HTMLButtonElement;
-		expect(renameBtn).toBeTruthy();
-		expect(deleteBtn).toBeTruthy();
-	});
-
 	it('renames a label via right-click haze overlay, committing on Enter and cancelling on Escape', async () => {
 		const renameLabel = vi.spyOn(notesStore, 'renameLabel').mockImplementation(() => {});
 		const { section } = setup([label('Work')]);

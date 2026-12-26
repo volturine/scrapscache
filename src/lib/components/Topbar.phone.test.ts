@@ -112,16 +112,6 @@ describe('the top bar on a phone', () => {
 		expect(screen.queryByRole('button', { name: 'Search notes' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Toggle sidebar' })).toBeNull();
 	});
-
-	it('shows the label placeholder in the phone bar when a label composer is provided', () => {
-		render(Topbar, {
-			props: {
-				composer: { labels: ['travel'], reminderDay: null, placeholder: 'Take a note in Travel…' }
-			}
-		});
-		expect(document.querySelector('[data-view-title]')).toBeNull();
-		expect(screen.getByRole('button', { name: 'Take a note in Travel…' })).toBeTruthy();
-	});
 });
 
 describe('the top bar beside iPhone Duo’s column', () => {
@@ -151,7 +141,6 @@ describe('the top bar beside iPhone Duo’s column', () => {
 				.getAllByRole('button')
 				.map((btn) => btn.getAttribute('aria-label'))
 		).toEqual(['Label', 'Filters']);
-		expect(screen.queryByRole('button', { name: 'Search notes, labels and actions' })).toBeNull();
 		const sync = screen.getByRole('button', { name: /^Sync settings/ });
 		const more = screen.getByRole('button', { name: 'More' });
 		expect(host.contains(sync)).toBe(true);

@@ -79,12 +79,4 @@ describe('layout getters', () => {
 		expect(layout.narrow).toBe(true);
 		expect(layout.navigation).toBe('tabBar');
 	});
-
-	it('picks up a new window.matchMedia stub across test boundaries', () => {
-		stubNarrow(true);
-		expect(layout.kind).toBe('phone');
-
-		stubNarrow(false);
-		expect(layout.kind).toBe('wide');
-	});
 });

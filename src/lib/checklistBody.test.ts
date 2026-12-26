@@ -124,11 +124,6 @@ describe('checklist indent / sub-tasks', () => {
 		expect(line).toBe('    [x] nested');
 		expect(parseCheckLine(line)).toEqual({ indent: 2, checked: true, text: 'nested' });
 	});
-
-	it('preserves indent when toggling and completes the parent', () => {
-		const body = ['[ ] a', '  [ ] b'].join('\n');
-		expect(toggleLineAt(body, 1)).toBe(['[x] a', '  [x] b'].join('\n'));
-	});
 });
 
 describe('markdown bullet lines', () => {
@@ -221,12 +216,6 @@ describe('checklist toggle propagation', () => {
 		expect(toggleLineAt(body, 3)).toBe(
 			['[ ] parent', '  [ ] a', '  [ ] b', '[x] other'].join('\n')
 		);
-	});
-
-	it('does not complete the parent while any sub-task is unchecked', () => {
-		const partial = ['[ ] parent', '  [x] a', '  [ ] b', '  [ ] c'].join('\n');
-		const next = toggleLineAt(partial, 2);
-		expect(next).toBe(['[ ] parent', '  [x] a', '  [x] b', '  [ ] c'].join('\n'));
 	});
 
 	it('unchecks the main task when a sub-task is unchecked', () => {

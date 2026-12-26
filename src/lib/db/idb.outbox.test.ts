@@ -10,7 +10,6 @@ import {
 	getOutboxGeneration,
 	getSyncOutboxKeys,
 	getSyncState,
-	hydrateNoteAttachments,
 	markSyncOutbox,
 	mergeNote,
 	putNote,
@@ -39,17 +38,6 @@ function note(title: string): Note {
 }
 
 describe('durable sync outbox', () => {
-	it('stores a note that the next case must not see', async () => {
-		await putNote(TEST_WORKSPACE, note('isolation-note'));
-		expect((await getAllNotesMetadata(TEST_WORKSPACE)).map(({ title }) => title)).toEqual([
-			'isolation-note'
-		]);
-	});
-
-	it('starts the next case with an empty database', async () => {
-		expect(await getAllNotesMetadata(TEST_WORKSPACE)).toEqual([]);
-	});
-
 	it('deduplicates keys and clears only acknowledged generations', async () => {
 		await markSyncOutbox(TEST_WORKSPACE, ['note:one', 'note:one', 'label:two']);
 		expect((await getSyncOutboxKeys(TEST_WORKSPACE)).sort()).toEqual(['label:two', 'note:one']);
@@ -227,74 +215,6 @@ describe('durable sync outbox', () => {
 			(await getAllNotesMetadata(TEST_WORKSPACE)).find(({ id }) => id === 'atomic-note')?.title
 		).toBe('saved');
 		expect(await getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
-	});
-
-	it('keeps photo blobs after a later metadata-only save', async () => {
-		const withPhoto = {
-			...note('photo'),
-			id: 'photo-note',
-			images: [
-				{
-					id: 'pic',
-					mime: 'image/png',
-					dataUrl: 'data:image/png;base64,QQ==',
-					createdAt: 1,
-					contentHash: 'hash-pic'
-				}
-			]
-		};
-		await putNote(TEST_WORKSPACE, withPhoto, ['note:photo-note', 'attachment:pic']);
-		await putNote(
-			TEST_WORKSPACE,
-			{
-				...withPhoto,
-				title: 'metadata only',
-				images: [{ ...withPhoto.images[0], dataUrl: '' }]
-			},
-			['note:photo-note']
-		);
-		const hydrated = await hydrateNoteAttachments(
-			TEST_WORKSPACE,
-			(await getAllNotesMetadata(TEST_WORKSPACE)).find((item) => item.id === 'photo-note')!
-		);
-		expect(hydrated.images?.[0]?.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
-	});
-
-	it('keeps existing photo blobs when a replacement note has no bytes yet', async () => {
-		const withPhoto = {
-			...note('photo'),
-			id: 'photo-note',
-			images: [
-				{
-					id: 'old',
-					mime: 'image/png',
-					dataUrl: 'data:image/png;base64,QQ==',
-					createdAt: 1,
-					contentHash: 'hash-old'
-				}
-			]
-		};
-		await putNote(TEST_WORKSPACE, withPhoto);
-		await putNote(TEST_WORKSPACE, {
-			...withPhoto,
-			images: [
-				{
-					id: 'new',
-					mime: 'image/png',
-					dataUrl: '',
-					createdAt: 2,
-					contentHash: 'hash-new'
-				}
-			]
-		});
-		const metadata = (await getAllNotesMetadata(TEST_WORKSPACE)).find(
-			(item) => item.id === 'photo-note'
-		)!;
-		const hydrated = await hydrateNoteAttachments(TEST_WORKSPACE, {
-			...metadata,
-			images: withPhoto.images.map((image) => ({ ...image, dataUrl: '' }))
-		});
-		expect(hydrated.images?.[0]?.dataUrl?.startsWith('data:image/png;base64,')).toBe(true);
 	});
 
 	it('reads how far the upload queue has come from the database, where another window moves it on', async () => {

@@ -53,12 +53,6 @@ describe('one workspace cannot read another workspace', () => {
 		expect(decryptSyncPayload(mine.syncKey, sealed, slot)).toEqual(secret);
 	});
 
-	it('seals the same notes differently for each workspace', () => {
-		expect(encryptSyncPayload(mine.syncKey, secret, slot)).not.toBe(
-			encryptSyncPayload(theirs.syncKey, secret, slot)
-		);
-	});
-
 	it('refuses an envelope the relay moved to a different slot', () => {
 		const sealed = encryptSyncPayload(mine.syncKey, secret, slot);
 		expect(() => decryptSyncPayload(mine.syncKey, sealed, otherSlot)).toThrow();

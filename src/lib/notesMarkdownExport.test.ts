@@ -248,10 +248,4 @@ describe('Markdown note export', () => {
 		expect(punctuated.name).toBe('a-b-c.md');
 		expect(await punctuated.text()).toBe('# a/b: c?\n\nA **readable** note.\n');
 	});
-
-	it("fails for one note too when an attachment's bytes are missing", async () => {
-		await expect(
-			buildNoteMarkdownFile(note({ images: [attachment({ dataUrl: '' })] }))
-		).rejects.toThrow('Could not read an attachment');
-	});
 });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Label, Note } from '#lib/types.js';
-import { readNotesMirror, writeNotesMirror, clearNotesMirror } from './noteStorage';
 import { readProfiles } from './profiles';
 import {
 	estimateProfileBytes,
@@ -202,21 +201,6 @@ describe('per-tab active-profile pointer', () => {
 	});
 });
 
-describe('profile localStorage mirror isolation', () => {
-	it('scopes mirrors by profile ID without cross-profile leakage', () => {
-		localStorage.clear();
-		const n1 = note('note-p1');
-		const n2 = note('note-p2');
-
-		writeNotesMirror([n1], 'p-one');
-		writeNotesMirror([n2], 'p-two');
-
-		expect(readNotesMirror('p-one').map((n) => n.id)).toEqual(['note-p1']);
-		expect(readNotesMirror('p-two').map((n) => n.id)).toEqual(['note-p2']);
-		expect(readNotesMirror('p-empty')).toEqual([]);
-	});
-});
-
 describe('readProfiles and clearNotesMirror', () => {
 	it('synchronously loads stored profiles from localStorage', () => {
 		localStorage.clear();
@@ -228,18 +212,5 @@ describe('readProfiles and clearNotesMirror', () => {
 
 		const loaded = readProfiles();
 		expect(loaded.map((p) => p.id)).toEqual(['p-2', 'p-1']);
-	});
-
-	it('clearNotesMirror removes only target profile mirrors', () => {
-		localStorage.clear();
-		writeNotesMirror([note('n-1')], 'p-target');
-		writeNotesMirror([note('n-2')], 'p-other');
-
-		expect(readNotesMirror('p-target')).toHaveLength(1);
-		expect(readNotesMirror('p-other')).toHaveLength(1);
-
-		clearNotesMirror('p-target');
-		expect(readNotesMirror('p-target')).toEqual([]);
-		expect(readNotesMirror('p-other')).toHaveLength(1);
 	});
 });

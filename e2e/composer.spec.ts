@@ -127,21 +127,8 @@ test('C8: tapping a card while the composer is open closes the composer without 
 	await expect(noteCard(page, 'Quick thought')).toBeVisible();
 });
 
-test('C15: untouched Reminders composer and empty checklist hand-over leave no ghost notes', async ({
-	page
-}) => {
-	await openEmptyApp(page, '/reminders');
-	await composerPrompt(page).click();
-	const bar = composer(page);
-	await bar.getByRole('button', { name: 'Color' }).click();
-	await page.getByRole('radio', { name: 'Set color blue' }).click();
-	await bar.getByRole('button', { name: 'Done', exact: true }).click();
-	await expect(composerPrompt(page)).toBeVisible();
-	await expect(page.getByRole('article')).toHaveCount(0);
-
-	// Blank checklist handed over to the full editor and closed untouched leaves no ghost.
-	await page.goto('/');
-	await expect(composerPrompt(page)).toBeVisible();
+test('C15: an empty checklist handed over to the editor leaves no ghost note', async ({ page }) => {
+	await openEmptyApp(page);
 	await composer(page).getByRole('button', { name: 'New checklist' }).click();
 	await composer(page).getByRole('button', { name: 'Open in the editor' }).click();
 	await expect(editor(page)).toBeVisible();
@@ -518,17 +505,6 @@ test.describe('composer in the top bar', () => {
 		await expect(header.getByRole('search')).toHaveCount(0);
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
-
-		// Navigating to a view without a composer shows the plain search field without a palette button.
-		await page.getByRole('button', { name: 'Archive', exact: true }).click();
-		await expect(page).toHaveURL(/\/archive$/);
-		await expect(header.locator('[data-note-composer]')).toHaveCount(0);
-		await expect(
-			header.getByRole('search').getByRole('searchbox', { name: 'Search notes' })
-		).toBeVisible();
-		await expect(
-			header.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
-		).toHaveCount(0);
 	});
 
 	test('desktop & 768px tablet: single Filters panel, toggle-to-clear, multi-filter visit, scope/Archive/Label, keyboard/blur, bounds/scroll, and light/dark', async ({

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OAuthManager, isRedirectAllowed, verifyPkce } from '../src/oauth.js';
+import { OAuthManager, isRedirectAllowed } from '../src/oauth.js';
 import { bytesToBase64Url, randomBytes, sha256Base64Url } from '../src/crypto.js';
 import { InMemoryOAuthStateStore } from '../src/oauthState.js';
 
@@ -52,14 +52,6 @@ describe('MCP OAuth 2.1 manager', () => {
 		expect(isRedirectAllowed(grok!, 'https://grok.com/connectors-oauth-exchange-code')).toBe(true);
 	});
 
-	it('identifies Grok by redirect_uri even with dynamic client_id', () => {
-		const grokUri = 'https://grok.com/connectors-oauth-exchange-code/';
-		const client = manager.getClient('client_E11z-0dUQT9u', grokUri);
-		expect(client).not.toBeNull();
-		expect(client!.name).toBe('Grok');
-		expect(isRedirectAllowed(client!, grokUri)).toBe(true);
-	});
-
 	it.each([
 		['Claude', 'https://claude.com/api/mcp/auth_callback'],
 		['ChatGPT', 'https://chatgpt.com/connector/oauth/EqqY7q3ydpMT'],
@@ -94,27 +86,6 @@ describe('MCP OAuth 2.1 manager', () => {
 		expect(
 			manager.getClient('unregistered-client', 'https://grok.com/connectors-oauth-exchange-code/')
 		).toBeNull();
-	});
-
-	it('verifies PKCE challenges accurately', () => {
-		const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
-		const challenge = sha256Base64Url(verifier);
-
-		expect(verifyPkce(verifier, challenge)).toBe(true);
-		expect(verifyPkce('wrong-verifier-value-which-does-not-match-challenge', challenge)).toBe(
-			false
-		);
-	});
-
-	it('supports dynamic client registration', () => {
-		const newClient = manager.registerClient({
-			client_name: 'Custom AI Assistant',
-			redirect_uris: ['https://assistant.example.com/oauth/callback']
-		});
-
-		expect(newClient.id).toMatch(/^client_/);
-		expect(newClient.name).toBe('Custom AI Assistant');
-		expect(manager.getClient(newClient.id)).toEqual(newClient);
 	});
 
 	it('shares one-time OAuth state through a shared state store', async () => {

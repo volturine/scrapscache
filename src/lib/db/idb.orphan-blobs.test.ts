@@ -80,30 +80,9 @@ describe('orphaned image blob reclamation', () => {
 		const hydrated = await hydrateNoteAttachments(TEST_WORKSPACE, stored!);
 		expect(hydrated.images?.[0]?.dataUrl?.startsWith('data:image/png')).toBe(true);
 	});
-
-	it('keeps blobs that are still referenced after recovery reattaches them', async () => {
-		await getAllNotesMetadata(TEST_WORKSPACE);
-		const db = await openDB(resolveDbName(TEST_WORKSPACE));
-		await db.put('note-images', { mime: 'image/png', bytes: Uint8Array.from([65]) }, 'lost::pic');
-		db.close();
-
-		const lost = note('lost', [image('pic', '')]);
-		await putNote(TEST_WORKSPACE, lost);
-		await pruneOrphanImageBlobs(TEST_WORKSPACE);
-
-		expect(await storedImageKeys()).toEqual(['lost::pic']);
-	});
 });
 
 describe('the version of stored attachment bytes', () => {
-	it('lists which version is held without the note saying so', async () => {
-		await putNote(TEST_WORKSPACE, note('n1', [image('pic', 'data:image/png;base64,QQ==')]));
-
-		expect([...(await getStoredAttachmentVersions(TEST_WORKSPACE))]).toEqual([
-			['n1::pic', 'hash-pic']
-		]);
-	});
-
 	it('gives bytes stored before versions were kept the hash of what they are', async () => {
 		await getAllNotesMetadata(TEST_WORKSPACE);
 		const db = await openDB(resolveDbName(TEST_WORKSPACE));

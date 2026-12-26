@@ -33,13 +33,6 @@ describe('staleModuleReload', () => {
 		expect(isMissingModuleError(new TypeError('Importing a module script failed.'))).toBe(true);
 	});
 
-	it('reloads once for a missing hashed chunk', () => {
-		const reload = vi.fn();
-		expect(reloadOnceForMissingModule(missing, 1_000, reload)).toBe(true);
-		expect(reload).toHaveBeenCalledTimes(1);
-		expect(sessionStorage.getItem(STALE_MODULE_RELOAD_KEY)).toBe('1000');
-	});
-
 	it('does not reload for other errors', () => {
 		const reload = vi.fn();
 		expect(

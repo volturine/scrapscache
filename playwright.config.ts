@@ -16,7 +16,8 @@ const remote = process.env.PLAYWRIGHT_BASE_URL;
 
 export default defineConfig({
 	testDir: 'e2e',
-	fullyParallel: false,
+	// Still one test at a time (`workers`); this lets `--shard` split a long file.
+	fullyParallel: true,
 	forbidOnly: Boolean(process.env.CI),
 	retries: process.env.CI ? 1 : 0,
 	workers: 1,

@@ -444,8 +444,8 @@ local sqld processes above (or whatever `SCRAPSCACHE_RELAY_DB_URL` and
 relay limits to five per hour, so restart sqld between many runs. Install the
 browser once with `npx playwright install chromium`.
 Each test starts from an empty workspace through `openEmptyApp`, and
-`createNote` waits for the editor to settle before typing. CI runs the suite in the
-`validate` job after the production build, with sqld as service containers.
+`createNote` waits for the editor to settle before typing. CI splits the suite over
+the four `browser` jobs (`--shard`), each with its own build and sqld containers.
 
 When developing sync features, use two browser profiles (or a normal window +
 a private window) against the same origin and exercise pairing in the Sync UI.
@@ -656,9 +656,12 @@ Prefer tests for:
 
 GitHub Actions workflow: `.github/workflows/ci-cd.yaml`.
 
-- **validate** job: typecheck + Prettier + Vitest + Node and Cloudflare builds,
-  including dry-run validation of all four Worker configs (app, reminders, cron
-  and the MCP recipe) in both prod and dev variants (required PR check)
+- **checks** job: typecheck, lint, dead code, formal proofs, Prettier and the
+  Cloudflare build, including dry-run validation of the Worker configs (app,
+  reminders, cron, admin and the MCP recipe) in both prod and dev variants
+- **unit** jobs: Vitest in three shards
+- **browser** jobs: the production build and the browser smoke tests in four shards
+- **validate** job: passes when all of the above did (required PR check)
 - **deploy-cloudflare-dev**, **ios-dev** and **testflight-dev** jobs: the
   development Workers and the dev iPhone app for the PR labelled `deploy-dev`;
   production has its own workflow (see

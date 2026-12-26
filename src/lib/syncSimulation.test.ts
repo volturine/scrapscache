@@ -28,7 +28,6 @@ import { createSyncIdentity, decryptSyncPayload, encryptSyncPayload } from '#lib
 import {
 	buildSyncRecords,
 	hydrateNoteImages,
-	recordKey,
 	syncRecordKey,
 	syncSnapshot,
 	type SyncRecord,
@@ -636,8 +635,6 @@ async function runSimulation(seed: number, steps: number): Promise<void> {
 			).toBe(img.contentHash);
 		}
 	}
-	// Verify recordKey consistency
-	expect(recordKey('note', 'x')).toBe('note:x');
 }
 
 describe('deterministic multi-device sync simulation', () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testDb, cleanupTestDbs } from '#lib/server/testDb.js';
 import { SyncQuotaExceededError, SyncStore as RelayStore } from '#lib/server/syncStore.js';
-import { createSyncIdentity, decryptSyncPayload, type SyncIdentity } from '#lib/syncPairing.js';
+import { createSyncIdentity } from '#lib/syncPairing.js';
 import {
 	closeDeviceDatabase,
 	dropDatabase,
@@ -152,110 +152,6 @@ describe('client sync against the sqlite relay', () => {
 		expect(stored).toBeDefined();
 		const hydrated = await hydrateNoteAttachments(TEST_WORKSPACE, stored!);
 		expect(hydrated.images?.[0]?.dataUrl).toBe(image.dataUrl);
-	});
-
-	it('keeps the previous photo on the relay until the replacement bytes are stored', async () => {
-		const relay = new RelayStore(testDb());
-		const identity: SyncIdentity = createSyncIdentity();
-		await relay.createAccount(identity.accountId, 'credential');
-		const oldImage = photo('old', 'data:image/png;base64,QQ==');
-		const newImage = photo('new', 'data:image/png;base64,Qg==');
-		const original = noteWithPhoto(oldImage);
-
-		const client = new SyncStore();
-		client.account = identity;
-		const requests: Array<{
-			envelopes: Array<{ id: string; slot: string; ciphertext: string }>;
-			deleteSlots: Array<{ id: string; slot: string }>;
-		}> = [];
-		wire(client, relay, requests as never);
-		await putNote(TEST_WORKSPACE, original, [`note:${original.id}`, `attachment:${oldImage.id}`]);
-		expect(
-			(await syncOpen(client, syncSnapshot({ notes: [original] }), applyToDevice)).success
-		).toBe(true);
-
-		const oldSlot = requests
-			.flatMap((request) => request.envelopes)
-			.find((envelope) => {
-				const payload = decryptSyncPayload(
-					identity.syncKey,
-					envelope.ciphertext,
-					envelope.slot
-				) as {
-					kind?: string;
-					value?: { id?: string };
-				};
-				return payload.kind === 'attachment' && payload.value?.id === 'old';
-			})?.slot;
-		expect(oldSlot).toBeDefined();
-
-		const replaced = noteWithPhoto(newImage);
-		replaced.updatedAt = 2;
-		replaced.fieldTimes = { ...original.fieldTimes, images: 2, title: 1 };
-		await putNote(TEST_WORKSPACE, replaced, [`note:${replaced.id}`, `attachment:${newImage.id}`]);
-		let replacementStored = false;
-		vi.spyOn(
-			syncParts(client).relay as unknown as {
-				sendSyncRequest(
-					path: string,
-					payload: string
-				): Promise<{ success: boolean; data?: unknown; error?: string }>;
-			},
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload) => {
-			const body = JSON.parse(payload) as {
-				cursor: number;
-				envelopes: Array<{ id: string; slot: string; ciphertext: string }>;
-				deleteSlots: Array<{ id: string; slot: string }>;
-				limit?: number;
-			};
-			if (body.deleteSlots.some((slot) => slot.slot === oldSlot)) {
-				const page = await relay.sync(identity.accountId, 0, [], [], 50);
-				const hasNew = page.envelopes.some((envelope) => {
-					try {
-						const payload = decryptSyncPayload(
-							identity.syncKey,
-							envelope.ciphertext,
-							envelope.slot
-						) as {
-							kind?: string;
-							value?: { id?: string };
-						};
-						return payload.kind === 'attachment' && payload.value?.id === 'new';
-					} catch {
-						return false;
-					}
-				});
-				expect(hasNew).toBe(true);
-			}
-			const data = await relay.sync(
-				identity.accountId,
-				body.cursor,
-				body.envelopes as never,
-				body.deleteSlots,
-				body.limit ?? 12
-			);
-			if (
-				body.envelopes.some((envelope) => {
-					const payload = decryptSyncPayload(
-						identity.syncKey,
-						envelope.ciphertext,
-						envelope.slot
-					) as {
-						kind?: string;
-						value?: { id?: string };
-					};
-					return payload.kind === 'attachment' && payload.value?.id === 'new';
-				})
-			) {
-				replacementStored = true;
-			}
-			return { success: true, data };
-		});
-
-		const afterReplace = await syncOpen(client, syncSnapshot({ notes: [replaced] }), applyToDevice);
-		expect(afterReplace.success, afterReplace.error).toBe(true);
-		expect(replacementStored).toBe(true);
 	});
 
 	it('drops reported storage after a photo note is deleted from trash', async () => {

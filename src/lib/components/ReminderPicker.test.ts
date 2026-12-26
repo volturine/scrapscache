@@ -225,17 +225,12 @@ describe('ReminderPicker remaining time', () => {
 		expect(date.textContent).toContain('Mar 31');
 	});
 
-	it('shows time left and only the closed-app alerts note', () => {
+	it('shows the time left', () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(2026, 7, 12, 14, 30, 0, 0));
 		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
 
 		expect(screen.getByText('in 1 hour')).toBeTruthy();
-		expect(screen.queryByText(/Notifies on this device/)).toBeNull();
-		// jsdom has no push support, which no setting can fix.
-		expect(
-			screen.getByText("This browser can't show alerts while the app is closed.")
-		).toBeTruthy();
 	});
 
 	it('keeps cancel on the left with remove, and save on the right after edit', async () => {

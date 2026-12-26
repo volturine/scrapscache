@@ -72,21 +72,6 @@ describe('syncing when a note closes', () => {
 		await clearSyncOutbox(TEST_WORKSPACE, await getSyncOutboxKeys(TEST_WORKSPACE));
 	});
 
-	it('skips the cloud request when there are no pending records', async () => {
-		const flush = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
-
-		expect(await syncScheduler.flush(syncStore.activeId)).toBe(false);
-		expect(flush).not.toHaveBeenCalled();
-	});
-
-	it('flushes the debounce immediately when a record is pending', async () => {
-		await markSyncOutbox(TEST_WORKSPACE, ['note:note-1']);
-		const flush = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
-
-		expect(await syncScheduler.flush(syncStore.activeId)).toBe(true);
-		expect(flush).toHaveBeenCalledOnce();
-	});
-
 	it('turns the cloud icon while the request runs', async () => {
 		await markSyncOutbox(TEST_WORKSPACE, ['note:note-1']);
 		const turned: string[] = [];

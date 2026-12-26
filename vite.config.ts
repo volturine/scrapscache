@@ -149,6 +149,14 @@ function cloudflareAdapter() {
 	};
 }
 
+const nodeTests = [
+	'src/lib/model/**/*.test.ts',
+	'src/lib/server/**/*.test.ts',
+	'src/routes/api/**/*.test.ts',
+	'src/tests/**/*.test.ts',
+	'recipes/**/*.test.ts'
+];
+
 export default defineConfig({
 	define: {
 		__DEFAULT_SERVER_ORIGIN__: JSON.stringify(iosDefaultServer()),
@@ -273,16 +281,34 @@ export default defineConfig({
 		]
 	},
 	test: {
-		include: ['src/**/*.{test,spec}.{js,ts}', 'recipes/**/*.{test,spec}.{js,ts}'],
-		environment: 'jsdom',
 		globals: true,
 		setupFiles: ['src/tests/setup.ts'],
+		// A hang still fails; a busy machine does not. Five seconds, the default, was
+		// short enough that the slowest renders timed out whenever other work ran.
+		testTimeout: 20_000,
 		alias: {
 			// The Workers runtime module exists only inside workerd; the Cloudflare
 			// modules under test read their bindings through mocks instead.
 			'cloudflare:workers': fileURLToPath(
 				new URL('./src/tests/cloudflareWorkers.ts', import.meta.url)
 			)
-		}
+		},
+		// Server and tooling tests touch no DOM, and starting jsdom costs each file
+		// more than most of them take to run.
+		projects: [
+			{
+				extends: true,
+				test: { name: 'node', environment: 'node', include: nodeTests }
+			},
+			{
+				extends: true,
+				test: {
+					name: 'dom',
+					environment: 'jsdom',
+					include: ['src/**/*.test.ts'],
+					exclude: nodeTests
+				}
+			}
+		]
 	}
 });

@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * What each kind of relay request costs in D1's billed units, measured against
  * Miniflare's D1, which reports `rows_read` and `rows_written` the way production

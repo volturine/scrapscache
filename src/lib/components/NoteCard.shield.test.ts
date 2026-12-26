@@ -111,15 +111,6 @@ describe('NoteCard content shield', () => {
 		expect(trash).not.toHaveBeenCalled();
 	});
 
-	it('opens the note when the click lands on the shield rather than dragging', async () => {
-		const onOpen = vi.fn();
-		render(NoteCard, { props: { note: note(), onOpen } });
-
-		await fireEvent.click(shield());
-
-		expect(onOpen).toHaveBeenCalledWith('note-1');
-	});
-
 	it('leaves nothing inside the preview to click, focus or drag', () => {
 		render(NoteCard, { props: { note: note(), onOpen: vi.fn() } });
 

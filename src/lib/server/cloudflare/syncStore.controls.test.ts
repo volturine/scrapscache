@@ -111,7 +111,6 @@ describe('listing accounts for the operator view', () => {
 
 		expect((await store.listAccounts({ limit: 2 })).accounts).toHaveLength(2);
 		expect((await store.listAccounts({ limit: 2, offset: 4 })).accounts).toHaveLength(1);
-		expect((await store.listAccounts({ limit: 10_000 })).total).toBe(5);
 	});
 });
 

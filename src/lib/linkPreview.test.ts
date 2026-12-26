@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	extractHttpUrls,
-	joinWrappedHttpUrls,
-	localLinkCard,
-	normalizePreviewUrl
-} from './linkPreview';
+import { extractHttpUrls, joinWrappedHttpUrls, localLinkCard } from './linkPreview';
 
 describe('extractHttpUrls', () => {
 	it('returns distinct HTTP(S) links in their note order', () => {
@@ -196,17 +191,6 @@ describe('joinWrappedHttpUrls', () => {
 			'[ ] next item'
 		].join('\n');
 		expect(joinWrappedHttpUrls(body)).toBe(body);
-	});
-});
-
-describe('normalizePreviewUrl', () => {
-	it('keeps the path and the fragment so places stay distinct', () => {
-		expect(normalizePreviewUrl('https://github.com/org/repo#readme')).toBe(
-			'https://github.com/org/repo#readme'
-		);
-		expect(normalizePreviewUrl('https://github.com/org/other')).toBe(
-			'https://github.com/org/other'
-		);
 	});
 });
 

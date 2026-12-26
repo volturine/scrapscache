@@ -1,4 +1,3 @@
-// @vitest-environment node
 import {
 	createServer,
 	type Http2Server,

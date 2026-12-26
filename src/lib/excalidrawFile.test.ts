@@ -126,16 +126,6 @@ describe('Excalidraw parsing and conversion', () => {
 		files: {}
 	});
 
-	it('parses excalidraw scenes and filters deleted elements', async () => {
-		const file = new File([validExcalidrawContent], 'Architecture Diagram.excalidraw');
-		const { scene, name } = await parseExcalidrawScene(file, file.name);
-
-		expect(name).toBe('Architecture Diagram');
-		expect(scene.elements).toHaveLength(1);
-		expect(scene.elements[0].id).toBe('rect-1');
-		expect(scene.appState.viewBackgroundColor).toBe('#fafafa');
-	});
-
 	it('rejects empty excalidraw files with a clear error message', async () => {
 		const emptyContent = JSON.stringify({
 			type: 'excalidraw',

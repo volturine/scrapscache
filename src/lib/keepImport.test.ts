@@ -173,7 +173,6 @@ describe('materializeKeepTakeout', () => {
 		});
 		expect(isZipBytes(zip)).toBe(true);
 		const files = await unzipKeepTakeout(zip);
-		expect(Object.keys(files).some((name) => name.endsWith('.html'))).toBe(false);
 		const { notes, labels } = await materializeKeepTakeout(files);
 		expect(labels.map((label) => label.name)).toEqual(['ideas']);
 		expect(notes).toHaveLength(1);

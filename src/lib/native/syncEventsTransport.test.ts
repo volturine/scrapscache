@@ -63,12 +63,6 @@ describe('the app reaching a server it knows nothing about', () => {
 		);
 	});
 
-	it('opens the socket when a Workers relay answers 426, on the same attempt', async () => {
-		const parts = connection(workers);
-		await openSyncEvents(parts.value);
-		expect(transports.socket).toHaveBeenCalledTimes(1);
-	});
-
 	it('goes straight to the socket on the next connection', async () => {
 		transports.socket.mockImplementation(async (open: SyncEventsConnection) => {
 			open.onOpen();

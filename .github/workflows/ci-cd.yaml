@@ -19,12 +19,103 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Required PR status check: typecheck + Prettier + full Vitest suite + production build + browser smoke tests.
-  validate:
-    name: Validate application
+  # Static checks and the Cloudflare build. `checks`, `unit` and `browser` run side by
+  # side; `validate` below reports them as one required status check.
+  checks:
+    name: Static checks and Workers build
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Keep CI, Docker, and local tooling on the same major (see .nvmrc / engines).
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run check
+
+      - name: Static analysis and boundaries
+        run: npm run lint
+
+      - name: Dead code and unused exports
+        run: npm run lint:dead
+
+      # Only Ubuntu's own package lists: an outage of another repository the runner
+      # lists (packages.microsoft.com) fails a plain `apt-get update`.
+      - name: Install Z3
+        run: |
+          sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-
+          sudo apt-get install -y --no-install-recommends z3
+
+      - name: Formal protocol verification
+        run: npm run verify:formal
+
+      - name: Format
+        run: npm run format:check
+
+      - name: Test Cloudflare helper scripts
+        run: python3 -m unittest scripts/migrate_sqlite_to_cloudflare_test.py scripts/reset_cloudflare_dev_test.py
+
+      - name: Cloudflare Workers build
+        run: npm run build:cloudflare
+
+      - name: Validate Cloudflare deployments
+        run: |
+          npx wrangler deploy --dry-run --config cf/wrangler.reminders.jsonc --env=""
+          npx wrangler deploy --dry-run --env=""
+          npx wrangler deploy --dry-run --config cf/wrangler.cron.jsonc --env=""
+          npx wrangler deploy --dry-run --config cf/wrangler.admin.jsonc --env=""
+          npx wrangler deploy --dry-run --config cf/wrangler.reminders.jsonc --env dev
+          npx wrangler deploy --dry-run --env dev
+          npx wrangler deploy --dry-run --config cf/wrangler.cron.jsonc --env dev
+          npx wrangler deploy --dry-run --config cf/wrangler.admin.jsonc --env dev
+          npx wrangler deploy --dry-run --config recipes/mcp-server/cloudflare/wrangler.jsonc --env=""
+          npx wrangler deploy --dry-run --config recipes/mcp-server/cloudflare/wrangler.jsonc --env dev
+
+  unit:
+    name: Unit tests (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Keep CI, Docker, and local tooling on the same major (see .nvmrc / engines).
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test -- --shard=${{ matrix.shard }}/3
+
+  browser:
+    name: Browser tests (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     # The browser smoke tests run the production server against the same sqld
     # image docs/development.md uses locally, on the ports the server defaults to.
     services:
@@ -50,62 +141,39 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run check
-
-      - name: Static analysis and boundaries
-        run: npm run lint
-
-      - name: Dead code and unused exports
-        run: npm run lint:dead
-
-      - name: Install Z3
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
-
-      - name: Formal protocol verification
-        run: npm run verify:formal
-
-      - name: Format
-        run: npm run format:check
-
-      - name: Test
-        run: npm test
-
-      - name: Test Cloudflare helper scripts
-        run: python3 -m unittest scripts/migrate_sqlite_to_cloudflare_test.py scripts/reset_cloudflare_dev_test.py
-
       - name: Production build
         run: npm run build
 
+      # The runner image has Chromium's system libraries, so no `--with-deps`: it
+      # would run `apt-get update` against repositories that can be down.
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --only-shell chromium
 
       - name: Browser smoke tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
 
       - name: Upload browser test report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 7
 
-      - name: Cloudflare Workers build
-        run: npm run build:cloudflare
-
-      - name: Validate Cloudflare deployments
-        run: |
-          npx wrangler deploy --dry-run --config cf/wrangler.reminders.jsonc --env=""
-          npx wrangler deploy --dry-run --env=""
-          npx wrangler deploy --dry-run --config cf/wrangler.cron.jsonc --env=""
-          npx wrangler deploy --dry-run --config cf/wrangler.admin.jsonc --env=""
-          npx wrangler deploy --dry-run --config cf/wrangler.reminders.jsonc --env dev
-          npx wrangler deploy --dry-run --env dev
-          npx wrangler deploy --dry-run --config cf/wrangler.cron.jsonc --env dev
-          npx wrangler deploy --dry-run --config cf/wrangler.admin.jsonc --env dev
-          npx wrangler deploy --dry-run --config recipes/mcp-server/cloudflare/wrangler.jsonc --env=""
-          npx wrangler deploy --dry-run --config recipes/mcp-server/cloudflare/wrangler.jsonc --env dev
+  # Required PR status check. It always runs: a skipped required check counts as passed.
+  validate:
+    name: Validate application
+    if: always()
+    needs:
+      - checks
+      - unit
+      - browser
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
 
   deploy-cloudflare-dev:
     name: Deploy Cloudflare development
@@ -198,7 +266,7 @@ jobs:
       # The release rehearsal: the same browser smoke tests, against the deployed
       # Workers. Registration stays out because Turnstile is on there.
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --only-shell chromium
 
       - name: Browser smoke tests against development
         run: npm run test:e2e

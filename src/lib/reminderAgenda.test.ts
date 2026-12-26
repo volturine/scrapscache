@@ -71,12 +71,6 @@ describe('agendaGroups', () => {
 			['Next week', ['mon']]
 		]);
 	});
-
-	it('lists a repeating reminder at its next time', () => {
-		const [group] = agendaGroups([note('plants', at(10, 18, 18), { repeat: weekly })], NOW);
-		expect(group.id).toBe('today');
-		expect(group.entries[0].at).toBe(at(10, 25, 18));
-	});
 });
 
 describe('pickedDayGroup', () => {

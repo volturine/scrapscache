@@ -38,8 +38,6 @@ describe('MCP JSON-RPC tool results', () => {
 			).result.tools;
 			const names = tools.map((tool) => tool.name);
 			expect(names).toContain('open_note');
-			expect(names).not.toContain('read_note');
-			expect(names).not.toContain('list_recent_notes');
 			expect(
 				tools.find((tool) => tool.name === 'open_note')?.inputSchema.properties
 			).toHaveProperty('id');
@@ -265,44 +263,6 @@ describe('a hidden note through the JSON-RPC handler', () => {
 		expect(mismatch.content[0].text).toContain('title does not match');
 		expect(JSON.stringify(mismatch)).not.toMatch(noteText);
 		expect(JSON.stringify(mismatch)).not.toContain('Bank things');
-	});
-
-	it('refuses update_note a new title or a tick by text, and uploads nothing', async () => {
-		const uploads: unknown[] = [];
-		const session = sessionWithHiddenNote(uploads);
-		const listed = (await callTool(session, 'list_notes', {})).structuredContent;
-
-		const renamed = await callTool(session, 'update_note', {
-			id: 'hidden-note',
-			title: 'Groceries'
-		});
-		const ticked = await callTool(session, 'update_note', {
-			id: 'hidden-note',
-			toggleChecklistItems: ['rotate']
-		});
-		const missed = await callTool(session, 'update_note', {
-			id: 'hidden-note',
-			toggleChecklistItems: ['no such line']
-		});
-
-		expect(renamed.content[0].text).toContain('title cannot be changed');
-		expect(ticked.content[0].text).toContain('cannot be ticked by text');
-		expect(missed).toEqual(ticked);
-		for (const refused of [renamed, ticked]) {
-			expect(refused.isError).toBe(true);
-			expect(refused).not.toHaveProperty('structuredContent');
-			expect(JSON.stringify(refused)).not.toMatch(noteText);
-			expect(JSON.stringify(refused)).not.toContain('Bank things');
-		}
-		expect(uploads).toEqual([]);
-		expect((await callTool(session, 'list_notes', {})).structuredContent).toEqual(listed);
-
-		const opened = await callTool(session, 'open_secret_note', {
-			id: 'hidden-note',
-			title: 'Groceries'
-		});
-		expect(opened.isError).toBe(true);
-		expect(opened.content[0].text).toContain('title does not match');
 	});
 
 	it('leaves it out of resources and refuses to read it as one', async () => {

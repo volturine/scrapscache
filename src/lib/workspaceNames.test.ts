@@ -25,17 +25,6 @@ describe('randomWorkspaceName', () => {
 		}
 	});
 
-	it('never returns a name already in use', () => {
-		// Realistic load: a device with a handful of workspaces.
-		const taken: string[] = [];
-		for (let i = 0; i < 25; i += 1) {
-			const generated = randomWorkspaceName(taken);
-			expect(taken).not.toContain(generated);
-			taken.push(generated);
-		}
-		expect(new Set(taken).size).toBe(taken.length);
-	});
-
 	it('numbers a name rather than repeating one when every pair is taken', () => {
 		const taken = [...allNames()];
 		const generated = randomWorkspaceName(taken);

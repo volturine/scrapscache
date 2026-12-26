@@ -110,10 +110,15 @@ function photo(): NoteImage {
 
 async function typeTitle(text: string) {
 	const box = titleBox();
-	box.value = text;
-	await fireEvent.input(box);
-	// The bar saves 300 ms after the first key it has not saved.
-	await new Promise((done) => setTimeout(done, 400));
+	// The bar saves 300 ms after the first key it has not saved; only that timer is faked, so the save itself runs.
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	try {
+		box.value = text;
+		await fireEvent.input(box);
+		await vi.advanceTimersByTimeAsync(400);
+	} finally {
+		vi.useRealTimers();
+	}
 }
 
 /** Type at the end of the body's first line. */

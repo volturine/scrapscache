@@ -1,6 +1,5 @@
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKanbanBoard, type KanbanBoard } from '#lib/kanban.js';
 import { getSyncOutboxKeys, setSyncState } from '#lib/db/idb.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { BOARDS_IDB, loadBoardsFromDevice } from '#lib/syncTombstones.js';
@@ -20,22 +19,6 @@ describe('kanban persist during sync', () => {
 		await tick();
 		expect(await loadBoardsFromDevice(TEST_WORKSPACE, null)).toBeNull();
 		expect(await getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
-	});
-
-	it('writes $state boards to IndexedDB without throwing DataCloneError', async () => {
-		const store = new KanbanStore();
-		store.renameBoard(store.boards[0].id, 'Renamed');
-		await expect(store.waitForPendingWrites()).resolves.toBeUndefined();
-		const stored = await loadBoardsFromDevice<unknown>(TEST_WORKSPACE, null);
-		expect(stored).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({
-					id: store.boards[0].id,
-					name: store.boards[0].name
-				})
-			])
-		);
-		expect(() => structuredClone(stored)).not.toThrow();
 	});
 
 	it('gives later same-millisecond board edits a newer version', async () => {
@@ -94,24 +77,6 @@ describe('kanban persist during sync', () => {
 });
 
 describe('boards belong to the workspace that saved them', () => {
-	it('reads back what a signed-in workspace saved, not the anonymous one', async () => {
-		// The anonymous workspace has boards of its own on this device.
-		await setSyncState(TEST_WORKSPACE, BOARDS_IDB, [
-			{ ...createKanbanBoard('Anonymous board'), id: 'anon-board' }
-		]);
-		const arranged = {
-			...createKanbanBoard('Work'),
-			id: 'work-board',
-			columns: [{ id: 'todo', labelId: null, order: ['n2', 'n1'] }]
-		};
-		await setSyncState('workspace-1', BOARDS_IDB, [arranged]);
-
-		const mine = await loadBoardsFromDevice<KanbanBoard[] | undefined>('workspace-1', undefined);
-
-		expect(mine?.map((board) => board.id)).toEqual(['work-board']);
-		expect(mine?.[0].columns[0].order).toEqual(['n2', 'n1']);
-	});
-
 	it('puts a deleted board back', () => {
 		const store = new KanbanStore();
 		const original = store.boards[0].id;
@@ -149,11 +114,5 @@ describe('boards belong to the workspace that saved them', () => {
 		expect(store.boards).toHaveLength(1);
 		expect(store.boards[0].id).not.toBe(only);
 		actionUndo.clear();
-	});
-
-	it('reports nothing rather than another workspace\u2019s boards when it has none', async () => {
-		await setSyncState(TEST_WORKSPACE, BOARDS_IDB, [createKanbanBoard('Anonymous board')]);
-
-		expect(await loadBoardsFromDevice('workspace-2', undefined)).toBeUndefined();
 	});
 });

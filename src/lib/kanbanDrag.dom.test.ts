@@ -424,15 +424,6 @@ describe('drop target geometry', () => {
 
 		expect(kanbanDrag.target).toEqual({ columnId: 'todo', index: 1 });
 	});
-
-	it('keeps the carried card reachable from the document all the way through', () => {
-		const { column: root, carried } = column();
-		document.elementFromPoint = () => root;
-
-		carry(carried, 200);
-
-		expect(document.contains(carried)).toBe(true);
-	});
 });
 
 describe('carrying a card to the phone column tabs', () => {

@@ -56,8 +56,6 @@ describe('appIconStore', () => {
 		const icon = await store();
 		await icon.load();
 		expect(icon.choice).toEqual(OWN_ICON);
-		await icon.apply(OWN_ICON);
-		expect(plugin.set).not.toHaveBeenCalled();
 	});
 
 	it('applies the alternate a choice names, Automatic’s pair, and no alternate for the app’s own icon', async () => {

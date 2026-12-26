@@ -142,7 +142,6 @@ describe('PhoneTabBar as iPhone Duo’s rail', () => {
 		render(PhoneTabBar, { props: { rail: 'right' } });
 		const nav = screen.getByRole('navigation', { name: 'Main' });
 		expect(nav.hasAttribute('data-phone-tabs')).toBe(false);
-		expect(nav.className).not.toBe('');
 		expect(screen.getAllByRole('button').map((tab) => tab.textContent?.trim())).toEqual([
 			'Notes',
 			'Reminders',

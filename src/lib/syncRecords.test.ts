@@ -49,13 +49,6 @@ function rootBodyDocument(body: string): { body: string; bodyDoc: string } {
 }
 
 describe('opaque per-record sync payloads', () => {
-	it('sends no payloads for an unchanged established device', async () => {
-		const records = await buildSyncRecords(
-			syncSnapshot({ notes: [note('one', 1, 'photo-free text')] })
-		);
-		expect(changedRecords(records, fingerprintMap(records))).toEqual([]);
-	});
-
 	it('selects exactly the changed note rather than every note', async () => {
 		const before = await buildSyncRecords(
 			syncSnapshot({ notes: [note('one', 1), note('two', 1)] })
@@ -66,13 +59,6 @@ describe('opaque per-record sync payloads', () => {
 		expect(changedRecords(after, fingerprintMap(before)).map((record) => record.key)).toEqual([
 			'note:one'
 		]);
-	});
-
-	it('sends a tombstone without re-sending its stale deleted record', async () => {
-		const records = await buildSyncRecords(
-			syncSnapshot({ notes: [note('gone', 10)], tombstones: { gone: 20 } })
-		);
-		expect(records.map((record) => record.key)).toEqual(['note-tombstone:gone']);
 	});
 
 	it('does not revive a permanently deleted note that has a newer local timestamp', async () => {

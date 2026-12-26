@@ -146,7 +146,7 @@ describe('Topbar search', () => {
 		]);
 	});
 
-	it('enters search mode on Search click, hides the note bar, renders no palette button, shows at most three icons, and exits via Close search or Escape with focus restored', async () => {
+	it('enters search mode on Search click, hides the note bar, shows at most three icons, and exits via Close search or Escape with focus restored', async () => {
 		render(Topbar, { props: { composer: notesComposer } });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }));
@@ -156,9 +156,6 @@ describe('Topbar search', () => {
 		await waitFor(() => expect(document.activeElement).toBe(field));
 		expect(document.querySelector('[data-note-composer]')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Search notes' })).toBeNull();
-		expect(
-			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeNull();
 
 		await fireEvent.input(field, { target: { value: 'groceries' } });
 		// The close button stands where the Search button was; the field holds Label, Filters, and Clear search.

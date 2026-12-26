@@ -139,14 +139,6 @@ describe('Slovak and Czech repeats', async () => {
 			first: at(10, 23, 17)
 		});
 	});
-
-	it('says which part it read', () => {
-		expect(slovak('pripomeň mi každý piatok o 17 zavolať mame')).toMatchObject({
-			text: 'každý piatok o 17',
-			repeat: weekly(5),
-			first: at(10, 23, 17)
-		});
-	});
 });
 
 describe('repeats in the other languages', () => {

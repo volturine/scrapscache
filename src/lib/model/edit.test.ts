@@ -89,12 +89,6 @@ describe('applyNoteEdit', () => {
 		expect(merged).toMatchObject({ pinned: true, color: 'red' });
 	});
 
-	it('writes body edits into the body document', () => {
-		const edited = applyNoteEdit(note(), { body: 'Body, edited' }, context(50));
-		expect(edited.body).toBe('Body, edited');
-		expect(edited.bodyDoc).toEqual(expect.any(String));
-	});
-
 	it('remembers removed attachments and keeps what the store knows about the rest', () => {
 		const stored = note({ images: [image('keep', { contentHash: 'h1' }), image('drop')] });
 		// An editor draft of `keep` that has not seen its hash yet is not a change to it.

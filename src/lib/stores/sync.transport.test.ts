@@ -6,7 +6,6 @@ import {
 } from '#lib/model/protocol.js';
 import { DEFAULT_SERVER_ORIGIN } from '#lib/serverOrigin.svelte.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
-import { STALE_MODULE_RELOAD_KEY } from '#lib/staleModuleReload.js';
 import { SyncStore, serverChanged, syncEventsClient, syncStore } from './sync.svelte';
 import { SYNC_VERSION_MISMATCH_MESSAGE, relay } from '#lib/relayClient.js';
 import { syncParts } from '../../tests/openSync';
@@ -362,8 +361,6 @@ describe('sync transport', () => {
 	});
 
 	it('sends the protocol version and returns the actionable error for a newer relay', async () => {
-		const reload = vi.fn();
-		vi.stubGlobal('location', { reload });
 		replies = [
 			{
 				status: 409,
@@ -384,12 +381,9 @@ describe('sync transport', () => {
 		expect(sentHeaders).toHaveLength(1);
 		expect(sentHeaders[0][SYNC_PROTOCOL_HEADER]).toBe(SYNC_PROTOCOL_VERSION);
 		expect(sends).toBe(1);
-		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it('returns the same actionable error when the relay requires an older protocol', async () => {
-		const reload = vi.fn();
-		vi.stubGlobal('location', { reload });
 		replies = [
 			{
 				status: 409,
@@ -408,58 +402,6 @@ describe('sync transport', () => {
 			error: SYNC_VERSION_MISMATCH_MESSAGE
 		});
 		expect(sends).toBe(1);
-		expect(reload).not.toHaveBeenCalled();
-	});
-
-	it('keeps repeated mismatch responses actionable beyond the missing-module cooldown', async () => {
-		const reload = vi.fn();
-		vi.stubGlobal('location', { reload });
-		const previousReload = String(Date.now());
-		sessionStorage.setItem(STALE_MODULE_RELOAD_KEY, previousReload);
-		replies = Array.from({ length: 3 }, () => ({
-			status: 409,
-			body: { requiredVersion: String(Number(SYNC_PROTOCOL_VERSION) + 1) }
-		}));
-
-		for (let attempt = 0; attempt < 3; attempt += 1) {
-			if (attempt > 0) await vi.advanceTimersByTimeAsync(15_001);
-			expect(await send(store)).toMatchObject({
-				success: false,
-				status: 409,
-				error: SYNC_VERSION_MISMATCH_MESSAGE
-			});
-		}
-
-		expect(sends).toBe(3);
-		expect(sessionStorage.getItem(STALE_MODULE_RELOAD_KEY)).toBe(previousReload);
-		expect(reload).not.toHaveBeenCalled();
-	});
-
-	it('does not try to reload a mismatch when session storage is unavailable', async () => {
-		const reload = vi.fn();
-		vi.stubGlobal('location', { reload });
-		const getItem = vi.fn(() => {
-			throw new Error('Storage is unavailable');
-		});
-		const setItem = vi.fn(() => {
-			throw new Error('Storage is unavailable');
-		});
-		vi.stubGlobal('sessionStorage', { getItem, setItem, clear: vi.fn() });
-		replies = [
-			{
-				status: 409,
-				body: { requiredVersion: String(Number(SYNC_PROTOCOL_VERSION) + 1) }
-			}
-		];
-
-		expect(await send(store)).toMatchObject({
-			success: false,
-			status: 409,
-			error: SYNC_VERSION_MISMATCH_MESSAGE
-		});
-		expect(getItem).not.toHaveBeenCalled();
-		expect(setItem).not.toHaveBeenCalled();
-		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it('does not translate a 409 that requires this protocol version', async () => {

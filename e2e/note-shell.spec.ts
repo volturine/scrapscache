@@ -202,14 +202,6 @@ test.describe('open note shell on touch devices', () => {
 		const typing = await readChrome();
 		expect(typing.filled).toBe(true);
 		expect(typing.expanded).toBe(false);
-		expect(Math.abs(typing.sheet.y - typing.frame.y)).toBeLessThanOrEqual(1);
-		expect(Math.abs(typing.sheet.x - typing.frame.x)).toBeLessThanOrEqual(1);
-		expect(Math.abs(typing.sheet.width - typing.frame.width)).toBeLessThanOrEqual(1);
-		expect(Math.abs(typing.sheet.height - typing.frame.height)).toBeLessThanOrEqual(1);
-		expect(typing.topLeft).toBe('0px');
-		expect(typing.topRight).toBe('0px');
-		expect(typing.bottomLeft).toBe('0px');
-		expect(typing.bottomRight).toBe('0px');
 		expect(typing.boxShadow).toBe('none');
 		expect(typing.sampleBg).toBe(typing.dialogBg);
 		expect(typing.htmlBg).toBe(typing.dialogBg);

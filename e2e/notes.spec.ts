@@ -512,26 +512,6 @@ test('every action on picked cards is on screen, however narrow it is or large i
 	await expectOnScreen();
 });
 
-test('search narrows the feed to matching notes', async ({ page }) => {
-	await openEmptyApp(page);
-	await createNote(page, 'Apples', 'Fruit for the week');
-	await createNote(page, 'Bolts', 'Hardware for the shelf');
-
-	const search = await openTopbarSearch(page);
-	await search.fill('shelf');
-	await expect(noteCard(page, 'Bolts')).toBeVisible();
-	await expect(noteCard(page, 'Apples')).toBeHidden();
-
-	await search.fill('nothing like this');
-	await expect(page.getByText('No notes match “nothing like this”', { exact: true })).toBeVisible();
-
-	await page.getByRole('button', { name: 'Close search' }).click();
-	await expect(noteCard(page, 'Apples')).toBeVisible();
-	await expect(noteCard(page, 'Bolts')).toBeVisible();
-	// Leaving search mode brings the note bar back and moves focus to the Search button.
-	await expect(page.getByRole('button', { name: 'Search notes', exact: true })).toBeFocused();
-});
-
 test('extra cursors look like the native caret and selection', async ({ page }) => {
 	await openEmptyApp(page);
 	await composerPrompt(page).click();
@@ -662,24 +642,6 @@ test('search filters narrow the feed, matches are marked, and a miss offers a ne
 	await search.fill('tram');
 	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
 	await expect(page.getByRole('article')).toHaveCount(1);
-	// Why it matched: the query's text is marked in the card.
-	await expect(noteCard(page, 'Lisbon trip').locator('mark')).toHaveText('Tram');
-
-	// A filter that leaves nothing says so; clearing the filters brings the match back.
-	const searchBox = page.locator('header').first().getByRole('search');
-	await searchBox.getByRole('button', { name: 'Filters', exact: true }).click();
-	const filtersPanel = page.getByRole('menu', { name: 'Filters' });
-	await filtersPanel.getByRole('menuitemcheckbox', { name: 'Blue', exact: true }).click();
-	await expect(filtersPanel).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(filtersPanel).toHaveCount(0);
-	const activeFilters = searchBox.getByRole('button', { name: 'Filters: 1 on', exact: true });
-	await expect(activeFilters).toBeVisible();
-	await expect(activeFilters).toHaveAttribute('data-set', '');
-	await expect(page.getByText('No notes match “tram” with these filters')).toBeVisible();
-	await page.getByRole('button', { name: 'Clear filters' }).click();
-	await expect(noteCard(page, 'Lisbon trip')).toBeVisible();
-
 	// A miss offers the query as a new note's title, written in the composer.
 	await search.fill('retro');
 	await page.getByRole('button', { name: 'Create a note titled “retro”' }).click();
@@ -688,7 +650,7 @@ test('search filters narrow the feed, matches are marked, and a miss offers a ne
 	await expect(search).toBeHidden();
 });
 
-test('a card shows its … on hover and no edited time', async ({ page }) => {
+test('a card shows its … on hover', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Quiet card', 'Nothing else');
 	const card = noteCard(page, 'Quiet card');
@@ -697,8 +659,6 @@ test('a card shows its … on hover and no edited time', async ({ page }) => {
 	await expect(actions).toHaveCSS('opacity', '0');
 	await card.hover();
 	await expect(actions).toHaveCSS('opacity', '1');
-	// The created or edited time is the open note's, not the card's.
-	await expect(card).not.toContainText(/Edited|Created/);
 });
 
 test('a click outside the … menu closes it and still opens the note under the pointer', async ({

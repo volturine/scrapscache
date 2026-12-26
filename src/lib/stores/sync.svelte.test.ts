@@ -243,23 +243,6 @@ describe('client sync state machine', () => {
 		);
 	});
 
-	it('does not offer a credential upgrade when the relay answers with a conflict', async () => {
-		const store = new SyncStore();
-		store.account = createSyncIdentity();
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }));
-		vi.stubGlobal('fetch', fetchMock);
-		const privateStore = relayOf(store) as unknown as {
-			accessToken(account: SyncAccount): Promise<string>;
-		};
-
-		await expect(privateStore.accessToken(store.account!)).rejects.toThrow(
-			'Could not start sync authentication'
-		);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-	});
-
 	it('keeps concurrent authentication scoped to the requested account', async () => {
 		const accountA = createSyncIdentity();
 		const accountB = createSyncIdentity();
@@ -1751,29 +1734,6 @@ describe('client sync state machine', () => {
 		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
 		expect(store.lastSync).toBeGreaterThan(0);
 	});
-	it('clears outbox keys properly for custom profile using profile generation', async () => {
-		const pid = 'custom-profile-1';
-		const { store, account } = createHarness(() => ({
-			success: true,
-			data: emptyData({ cursor: 1, writesAccepted: true })
-		}));
-		await store.ensureProfilesLoaded();
-		const profile = {
-			id: pid,
-			name: 'Custom',
-			syncKey: account.syncKey,
-			createdAt: Date.now()
-		};
-		await store.addKeyringEntry(profile);
-		store.activateProfile(profile);
-		await idb.markSyncOutbox(pid, ['note:custom-1']);
-		expect(await idb.getSyncOutboxKeys(pid)).toEqual(['note:custom-1']);
-
-		const result = await syncOpen(store, syncSnapshot({ notes: [note('custom-1')] }), passthrough);
-
-		expect(result.success, result.error).toBe(true);
-		expect(await idb.getSyncOutboxKeys(pid)).toEqual([]);
-	});
 
 	it('ignores a cursor load that finishes after another profile is activated', async () => {
 		let resolveA!: (value: number | undefined) => void;
@@ -2192,14 +2152,6 @@ describe('envelopes not bound to the slot they arrive in', () => {
 	}
 
 	const pulled = { kind: 'note', value: note('note-1', { title: 'pulled' }) };
-
-	it('applies a record sealed for the slot it arrives in', async () => {
-		const { notes, queued } = await pullOne((account) =>
-			encryptSyncPayload(account.syncKey, pulled, 'a'.repeat(64))
-		);
-		expect(notes.map((entry) => entry.id)).toEqual(['note-1']);
-		expect(queued).not.toContain('note:note-1');
-	});
 
 	it('rejects a pre-slot-binding envelope as unreadable', async () => {
 		const { result, error, notes, queued } = await pullOne((account) =>

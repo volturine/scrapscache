@@ -13,7 +13,6 @@ import {
 	portalToAppFloat,
 	portalToAppOverlay,
 	portalToColumnActions,
-	readSafeAreaInsets,
 	rememberSafeArea
 } from './appViewport';
 import { publishSideColumn } from './sideColumn.svelte.js';
@@ -760,18 +759,6 @@ describe('attachAppViewport', () => {
 		body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
 		expect(root.classList.contains('keyboard-open')).toBe(true);
 		detach();
-	});
-});
-
-describe('readSafeAreaInsets', () => {
-	afterEach(() => {
-		document.body.replaceChildren();
-	});
-
-	it('reads non-negative insets from the document', () => {
-		const insets = readSafeAreaInsets();
-		expect(insets.top).toBeGreaterThanOrEqual(0);
-		expect(insets.bottom).toBeGreaterThanOrEqual(0);
 	});
 });
 

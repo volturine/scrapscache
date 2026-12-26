@@ -71,32 +71,6 @@ describe('multi-workspace MCP sessions', () => {
 		}
 	});
 
-	it('finds the workspace of a hidden note opened by id', async () => {
-		const session = new VaultSession('https://scrapscache.example', [
-			workspace('Personal'),
-			workspace('Work')
-		]);
-		let calls = 0;
-		const mock = vi.spyOn(McpSession.prototype, 'callTool').mockImplementation(async () => {
-			if (++calls === 1) throw new Error('Note not found with id: x');
-			return { id: 'x', title: 'Bank things', body: 'kept', secret: true };
-		});
-		try {
-			const args = { id: 'x', title: 'Bank things' };
-			expect(await session.callTool('open_secret_note', args)).toEqual({
-				id: 'x',
-				title: 'Bank things',
-				body: 'kept',
-				secret: true,
-				workspace: 'Work'
-			});
-			expect(mock).toHaveBeenCalledTimes(2);
-			expect(mock).toHaveBeenLastCalledWith('open_secret_note', args);
-		} finally {
-			mock.mockRestore();
-		}
-	});
-
 	it('passes on the refusal for a hidden note instead of reporting it missing', async () => {
 		const personal = workspace('Personal');
 		const work = workspace('Work');

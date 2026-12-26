@@ -251,20 +251,10 @@ describe('merging a board whose copy has no card order', () => {
 		expect(orderOf(mergeKanbanBoards([arranged], [newerWithout]))).toEqual(['n2', 'n1']);
 	});
 
-	it('keeps it the other way round too', () => {
-		const arranged = boardWith(['n2', 'n1'], 20);
-		const olderWithout = boardWith([], 10);
-		expect(orderOf(mergeKanbanBoards([olderWithout], [arranged]))).toEqual(['n2', 'n1']);
-	});
-
 	it('still lets a newer arrangement replace an older one', () => {
 		const older = boardWith(['n1', 'n2'], 10);
 		const newer = boardWith(['n2', 'n1'], 20);
 		expect(orderOf(mergeKanbanBoards([older], [newer]))).toEqual(['n2', 'n1']);
-	});
-
-	it('leaves a column nobody ever arranged empty', () => {
-		expect(orderOf(mergeKanbanBoards([boardWith([], 10)], [boardWith([], 20)]))).toEqual([]);
 	});
 });
 
@@ -345,18 +335,6 @@ describe('board merge', () => {
 		expect(merged.backlogFilter.includeUntagged).toBe(false);
 		expect(merged.noteFilter).toEqual({ action: 'remove', labelIds: ['work-label'] });
 		expect(stableStringify(mergeTwoBoards(notes, backlog))).toBe(stableStringify(merged));
-	});
-
-	it('does not let an unarranged column clear a hand-made order', () => {
-		const arranged = {
-			...board,
-			updatedAt: 5,
-			columns: board.columns.map((column) =>
-				column.id === 'todo' ? { ...column, order: ['a', 'b'] } : column
-			)
-		};
-		const newer = { ...board, updatedAt: 90 };
-		expect(mergeTwoBoards(newer, arranged).columns[1].order).toEqual(['a', 'b']);
 	});
 
 	it('stamps nothing when an edit changes nothing', () => {

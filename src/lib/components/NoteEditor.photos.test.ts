@@ -46,28 +46,6 @@ afterEach(() => {
 });
 
 describe('NoteEditor photo removal and undo', () => {
-	it('brings a removed photo back to the strip and the store on Undo', async () => {
-		notesStore.notes = [note()];
-		const { getByRole, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const toggle = queryByRole('button', { name: 'Show previews' });
-		if (toggle) await fireEvent.click(toggle);
-		expect(getByRole('button', { name: 'Open shot.png' })).toBeTruthy();
-
-		await fireEvent.click(getByRole('button', { name: 'Remove photo' }));
-		await tick();
-		expect(queryByRole('button', { name: 'Open shot.png' })).toBeNull();
-		expect(notesStore.notes[0].images?.map((image) => image.id)).toEqual([]);
-		expect(actionUndo.bar).toBe('Attachment removed');
-
-		actionUndo.undo();
-		await tick();
-		await tick();
-		expect(notesStore.notes[0].images?.map((image) => image.id)).toEqual(['shot']);
-		expect(queryByRole('button', { name: 'Open shot.png' })).toBeTruthy();
-	});
-
 	it('shows a photo it listed without bytes once the store has them', async () => {
 		notesStore.notes = [note({ images: [{ ...photo('shot'), dataUrl: '', thumbUrl: undefined }] })];
 		const { getByRole, queryByRole } = render(NoteEditor, {

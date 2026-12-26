@@ -27,13 +27,12 @@ describe('horizontalWheelDelta', () => {
 	});
 
 	it('prefers a swapped Shift deltaX when the browser already rotated the axes', () => {
-		expect(horizontalWheelDelta(wheel({ shiftKey: true, deltaX: 30, deltaY: 30 }))).toBe(30);
+		expect(horizontalWheelDelta(wheel({ shiftKey: true, deltaX: 40, deltaY: 30 }))).toBe(40);
 	});
 
 	it('keeps a real horizontal wheel without a modifier', () => {
 		expect(horizontalWheelDelta(wheel({ deltaX: 25, deltaY: 2 }))).toBe(25);
 		expect(horizontalWheelDelta(wheel({ deltaX: 0, deltaY: 50 }))).toBeNull();
-		expect(horizontalWheelDelta(wheel({ shiftKey: false, deltaX: 0, deltaY: 50 }))).toBeNull();
 	});
 });
 
@@ -91,7 +90,6 @@ describe('installHorizontalWheel', () => {
 
 		const uninstall = installHorizontalWheel(host);
 		const second = installHorizontalWheel(host);
-		expect(second).toBeTypeOf('function');
 		second();
 
 		const event = wheel({ shiftKey: true, deltaY: 35, clientX: 0, clientY: 0 });

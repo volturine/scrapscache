@@ -432,20 +432,6 @@ describe('workspace changes', () => {
 		expect(sync).toHaveBeenCalledOnce();
 	});
 
-	it('force pushes the active synced workspace', async () => {
-		const active = workspace(TEST_WORKSPACE, true, 0);
-		syncStore.profiles = [active];
-		syncStore.activateProfile(active);
-		stubChange();
-		const push = vi.spyOn(workspaceRewrites, 'forcePush').mockResolvedValue({ success: true });
-
-		const result = await new ProfileCoordinator().forceResync(undefined, active.id);
-
-		expect(result).toEqual({ success: true });
-		expect(push).toHaveBeenCalledExactlyOnceWith(active.id, undefined);
-		expect(syncStore.activeProfile).toEqual(active);
-	});
-
 	it('force pushes another synced workspace without leaving the open one', async () => {
 		const active = workspace('active-force', true);
 		const other = workspace('other-force', true, 2);

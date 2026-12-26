@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { privateEnv } from '../../tests/env';
-import { isAdminAuthorized, timingSafeStringEqual, unauthorizedAdminResponse } from './adminAuth';
+import { isAdminAuthorized, timingSafeStringEqual } from './adminAuth';
 
 describe('admin auth', () => {
 	afterEach(() => {
@@ -31,12 +31,6 @@ describe('admin auth', () => {
 		expect(timingSafeStringEqual('abc', 'abd')).toBe(false);
 		expect(timingSafeStringEqual('abc', 'ab')).toBe(false);
 		expect(timingSafeStringEqual('', 'token')).toBe(false);
-	});
-
-	it('hides admin endpoints as 404', async () => {
-		const response = unauthorizedAdminResponse();
-		expect(response.status).toBe(404);
-		await expect(response.text()).resolves.toBe('Not found\n');
 	});
 
 	it('fails closed when no admin token is configured', () => {

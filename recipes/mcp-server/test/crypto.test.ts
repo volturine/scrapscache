@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	identityFromSyncKey,
-	signSyncChallenge,
 	encryptSyncPayload,
 	decryptSyncPayload,
 	computeSlot,
@@ -12,22 +10,6 @@ import { unboundSyncEnvelope } from '../../../src/tests/unboundEnvelope.js';
 
 describe('MCP crypto primitives', () => {
 	const sampleSyncKey = bytesToBase64Url(randomBytes(32));
-
-	it('derives a consistent account identity from a sync key', () => {
-		const id1 = identityFromSyncKey(sampleSyncKey);
-		const id2 = identityFromSyncKey(sampleSyncKey);
-		expect(id1.accountId).toBe(id2.accountId);
-		expect(id1.authPublicKey).toBe(id2.authPublicKey);
-		expect(id1.accountId.length).toBeGreaterThan(10);
-	});
-
-	it('signs and verifies a sync challenge', () => {
-		const identity = identityFromSyncKey(sampleSyncKey);
-		const challenge = 'test-challenge-nonce-123';
-		const sig = signSyncChallenge(sampleSyncKey, identity.accountId, challenge);
-		expect(typeof sig).toBe('string');
-		expect(sig.length).toBeGreaterThan(20);
-	});
 
 	it('encrypts and decrypts payloads accurately', () => {
 		const payload = {

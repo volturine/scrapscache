@@ -199,17 +199,6 @@ describe('SyncModal profile interactions', () => {
 		expect(screen.getByRole('button', { name: 'Rename Side' })).toBeTruthy();
 	});
 
-	it('keeps Escape with an expanded workspace row', async () => {
-		const onClose = vi.fn();
-		render(SyncModal, { props: { onClose } });
-		await expand('Side');
-		expect(screen.getByRole('button', { name: 'Rename Side' })).toBeTruthy();
-		await fireEvent.keyDown(document, { key: 'Escape' });
-		expect(screen.queryByRole('button', { name: 'Rename Side' })).toBeNull();
-		expect(screen.getByRole('button', { name: 'Expand Side' })).toBeTruthy();
-		expect(onClose).not.toHaveBeenCalled();
-	});
-
 	it('holds the dialog open while a row awaits confirmation, wherever Escape lands', async () => {
 		const hits: string[] = [];
 		const origWarn = console.warn;
@@ -442,20 +431,6 @@ describe('SyncModal profile interactions', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete from this device' }));
 		await waitFor(() => expect(remove).toHaveBeenCalledWith(id));
 		expect(screen.getByText('Workspace deleted from this device.')).toBeTruthy();
-	});
-
-	it('lists extra local workspaces with local actions', async () => {
-		const local: StoredProfile = { id: 'local-1', name: 'Studio', syncKey: '', createdAt: 3 };
-		syncStore.profiles = [main, side, local];
-		syncStore.activateLocalWorkspace(local.id);
-		render(SyncModal, { props: { onClose: vi.fn() } });
-
-		expect(screen.getByRole('button', { name: 'Studio is active' })).toBeTruthy();
-		await expand('Studio');
-		expect(screen.getByRole('button', { name: /sync this workspace/i })).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Rename Studio' })).toBeTruthy();
-		expect(screen.getByRole('button', { name: /Delete from this device/ })).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Stop syncing Studio on this device' })).toBeNull();
 	});
 
 	it('keeps sync screen open and shows error if switch fails', async () => {

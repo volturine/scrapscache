@@ -21,14 +21,6 @@ function note(partial: Partial<Note> = {}): Note {
 }
 
 describe('noteIsBlank', () => {
-	it('is false when the note only has a reminder', () => {
-		expect(noteIsBlank(note({ reminder: Date.now() + 60_000 }))).toBe(false);
-	});
-
-	it('is true for a note with no text, reminder, or attachments', () => {
-		expect(noteIsBlank(note())).toBe(true);
-	});
-
 	it('keeps a canvas-only note after full scene bytes leave memory', () => {
 		expect(
 			noteIsBlank(

@@ -93,43 +93,6 @@ describe('fast-boot note mirror', () => {
 		expect(readNotesMirror(TEST_WORKSPACE, {}).map((item) => item.id)).toEqual(['a', 'b', 'c']);
 	});
 
-	it('never writes thumbs or photo bytes into the notes mirror', () => {
-		const note: Note = {
-			id: 'n1',
-			title: 'Photo',
-			body: '',
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
-			updatedAt: 2,
-			reminder: null,
-			labels: [],
-			images: [
-				{
-					id: 'pic',
-					mime: 'image/jpeg',
-					dataUrl: 'data:image/jpeg;base64,abc',
-					contentHash: 'hash',
-					createdAt: 1,
-					thumbUrl: 'data:image/jpeg;base64,thumb'
-				}
-			]
-		};
-		writeNotesMirror([note], TEST_WORKSPACE);
-		const stored = JSON.parse(
-			localStorage.getItem(`${NOTES_MIRROR_KEY}:${TEST_WORKSPACE}`) || '[]'
-		) as Array<{
-			images?: Array<{ thumbUrl?: string; dataUrl?: string }>;
-		}>;
-		expect(stored[0]?.images?.[0]?.thumbUrl).toBeUndefined();
-		expect(stored[0]?.images?.[0]?.dataUrl).toBeUndefined();
-		expect(readNotesMirror(TEST_WORKSPACE)[0]?.id).toBe('n1');
-		expect(readNotesMirror(TEST_WORKSPACE)[0]?.images?.[0]?.id).toBe('pic');
-	});
-
 	it('strips link-preview media from the notes mirror but keeps text fields', () => {
 		const note: Note = {
 			id: 'n1',

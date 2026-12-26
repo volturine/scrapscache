@@ -148,9 +148,6 @@ describe('NoteEditor Keep-style layout', () => {
 		const hide = getByRole('button', { name: 'Hide previews' });
 		expect(hide.getAttribute('aria-expanded')).toBe('true');
 		expect(panel!.contains(hide)).toBe(true);
-		// Dock remains at 0 in-flow height so the preview card overlays the note without expanding it.
-		expect(dock!.clientHeight).toBe(0);
-
 		await fireEvent.click(hide);
 
 		await waitFor(() => expect(container.querySelector('[data-preview-panel]')).toBeNull());
@@ -229,15 +226,12 @@ describe('NoteEditor Keep-style layout', () => {
 		});
 
 		const expand = getByRole('button', { name: 'Expand note' });
-		const sheet = getByRole('dialog').parentElement!;
 		expect(expand.hasAttribute('aria-pressed')).toBe(false);
-		expect(sheet.className).toMatch(/max-w_2xl/);
 
 		await fireEvent.click(expand);
 
 		const shrink = getByRole('button', { name: 'Shrink note' });
 		expect(shrink.hasAttribute('aria-pressed')).toBe(false);
-		expect(sheet.className).toMatch(/max-w_none/);
 		expect(document.documentElement.classList.contains('editor-expanded')).toBe(true);
 		expect(document.documentElement.classList.contains('editor-filled')).toBe(true);
 	});

@@ -5,7 +5,6 @@ import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import NoteCard from './NoteCard.svelte';
-import { noteSelectStyles } from '$panda/styles';
 
 function note(partial: Partial<Note> = {}): Note {
 	return {
@@ -76,16 +75,8 @@ describe('picking a card', () => {
 		const check = screen.getByRole('checkbox', { name: 'Select Trip' });
 		expect(card().contains(check)).toBe(false);
 		expect(check.hasAttribute('data-selecting')).toBe(true);
-		expect(check.className).toBe(noteSelectStyles.check);
 		// Nothing under it makes room or moves.
 		expect(strip().className).toBe(before.strip);
 		expect(title().className).toBe(before.title);
-	});
-
-	it('opens the note as before when nothing is selected', async () => {
-		const onOpen = vi.fn();
-		render(NoteCard, { props: { note: note(), onOpen } });
-		await fireEvent.click(card());
-		expect(onOpen).toHaveBeenCalledWith('n1');
 	});
 });

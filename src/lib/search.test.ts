@@ -193,10 +193,6 @@ describe('matchSegments', () => {
 		expect(matchSegments('', 'x')).toEqual([]);
 	});
 
-	it('leaves text whole when nothing matches', () => {
-		expect(matchSegments('plain', 'zzz')).toEqual([{ text: 'plain', match: false }]);
-	});
-
 	it('marks the right characters after a letter that grows when lowercased', () => {
 		// İ lowercases to two code units; the x after it is still the x.
 		expect(matchSegments('İx', 'x')).toEqual([

@@ -253,6 +253,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 		console.error('Protocol model-check failed:\n' + mc.violations.join('\n'));
 		process.exit(1);
 	}
+	// A check that explored next to nothing proves nothing.
+	if (mc.exploredStates <= 100) {
+		console.error(`Protocol model-check explored only ${mc.exploredStates} states.`);
+		process.exit(1);
+	}
 	console.log(
 		`Protocol model-check passed: ${mc.exploredStates} reachable states, ${mc.transitions} transitions verified.`
 	);

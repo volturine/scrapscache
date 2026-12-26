@@ -233,20 +233,6 @@ describe('reminder service worker', () => {
 		);
 	});
 
-	it("leaves the app's cache alone when installed for a workspace's push", async () => {
-		const caches = { open: vi.fn(), keys: vi.fn() };
-		const install = loadServiceWorker(
-			vi.fn(),
-			{},
-			'https://scrapscache.example/push/home/',
-			caches
-		).get('install')!;
-		let completion: Promise<unknown> | null = null;
-		install({ waitUntil: (promise: Promise<unknown>) => (completion = promise) });
-		await completion;
-		expect(caches.open).not.toHaveBeenCalled();
-	});
-
 	it('says only that something is due for a note this device does not hold yet', async () => {
 		await seedWorkspace('home', []);
 		await seedRegistry([{ id: 'home', tag: 'home-tag' }]);

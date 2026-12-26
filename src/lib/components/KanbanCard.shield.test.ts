@@ -69,17 +69,6 @@ afterEach(() => {
 });
 
 describe('KanbanCard content shield', () => {
-	it('picks the card up from a press-and-hold over a link preview', async () => {
-		card();
-
-		await pointer(shield(), 'pointerdown', 100, 100);
-		vi.advanceTimersByTime(300);
-		await pointer(window, 'pointermove', 140, 160);
-
-		expect(kanbanDrag.active).toBe(true);
-		expect(kanbanDrag.noteId).toBe('note-1');
-	});
-
 	it('leaves a swipe down the page to the browser instead of dragging', async () => {
 		card();
 

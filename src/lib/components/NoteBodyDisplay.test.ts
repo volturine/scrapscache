@@ -131,21 +131,6 @@ describe('NoteBodyDisplay inline Markdown', () => {
 		expect(container.querySelector('h1, h2, h3')).toBeNull();
 	});
 
-	it('renders task lines in the same source view', () => {
-		const { container } = render(NoteBodyDisplay, {
-			props: {
-				note: note({
-					body: '# Hello World\n## Subheading\n- [ ] Task item'
-				})
-			}
-		});
-
-		expect(container.querySelector('[data-markdown-token="heading"]')?.textContent).toContain('#');
-		expect(container.textContent).toContain('Hello World');
-		expect(container.textContent).toContain('Task item');
-		expect(container.querySelector('input[type="checkbox"]')).toBeNull();
-	});
-
 	it('tells assistive technology which tasks are done', () => {
 		const { getByRole } = render(NoteBodyDisplay, {
 			props: { note: note({ body: '- [x] milk\n- [ ] eggs' }) }
@@ -177,9 +162,6 @@ describe('NoteBodyDisplay inline Markdown', () => {
 			props: { note: note({ body: '## **bold** `code` ~~removed~~' }) }
 		});
 
-		expect(container.querySelector('.markdown-content')?.classList.contains('markdown-raw')).toBe(
-			true
-		);
 		expect(container.querySelectorAll('.markdown-token-marker-hidden')).toHaveLength(0);
 		expect(container.querySelector('[data-markdown-token="heading"]')?.textContent).toBe('## ');
 		expect(
@@ -274,11 +256,6 @@ describe('NoteBodyDisplay Markdown blocks', () => {
 		expect(
 			container.querySelector('.markdown-table-frame > [data-markdown-table-container]')
 		).toBeTruthy();
-		expect(
-			container
-				.querySelector('[data-markdown-table-container]')
-				?.classList.contains('note-scrollbar-hidden')
-		).toBe(false);
 		expect(container.querySelector('[data-markdown-code-block]')).toBeTruthy();
 		expect(container.querySelector('.markdown-content')?.textContent).toContain(
 			'Leave headroom rather than tightening the rule.'

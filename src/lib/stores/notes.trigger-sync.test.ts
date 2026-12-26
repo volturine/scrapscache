@@ -52,9 +52,6 @@ describe('heuristic sync triggers and coalescing', () => {
 		});
 	}
 
-	// On a connection that does not reach the relay, whoever asks for a sync while
-	// one is running is answered when that one fails, not a whole round later.
-
 	it('posts local-sync-complete message to BroadcastChannel on successful sync', async () => {
 		const requests: unknown[] = [];
 		mockRelay(requests, 0);

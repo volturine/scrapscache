@@ -2938,6 +2938,32 @@
 	}
 
 	/**
+	 * Text the browser wrote at the caret in a photo's row, by the chip instead of in its name
+	 * or its hidden syntax. `caret` is behind that text; `separatePhotos` gives it its own row.
+	 */
+	function besidePhoto(
+		line: number,
+		after: string,
+		caret: number
+	): { text: string; caret: number } {
+		const before = lines[line].text;
+		const start = caret - (after.length - before.length);
+		if (
+			start >= caret ||
+			!isPhotoMarkerLine(before) ||
+			markdownBlockAt(line) ||
+			after.slice(0, start) + after.slice(caret) !== before
+		)
+			return { text: after, caret };
+		const written = after.slice(start, caret);
+		const { offset } = photoEdge({ line, offset: start });
+		return {
+			text: before.slice(0, offset) + written + before.slice(offset),
+			caret: offset + written.length
+		};
+	}
+
+	/**
 	 * Adopt text the browser wrote into the DOM itself (IME composition, or an
 	 * input we could not intercept). Changed rows are rebuilt from the model so
 	 * browser-made nodes never linger next to Svelte-owned ones.
@@ -2963,6 +2989,8 @@
 			let text = writtenText(line.text, domText(element));
 			if (cell?.line === index) text = afterCellSpace(line.text, text, cell.offset);
 			if (text === line.text) continue;
+			if (index === caretLine && caretIsPostMutation)
+				({ text, caret } = besidePhoto(index, text, caret));
 			changedCount++;
 			changedIndex = index;
 			// The input path reads the caret after the browser already wrote the
@@ -2982,11 +3010,98 @@
 			const repaired = repairCodeFences(changedIndex, fencesBefore);
 			if (targetLine === changedIndex) targetLine = repaired;
 		}
+		if (targetLine !== null)
+			({ line: targetLine, offset: caret } = separatePhotos({ line: targetLine, offset: caret }));
 		if (entry) pushEdit(entry);
 		syncBody();
 		if (targetLine === null) return;
 		const line = Math.min(targetLine, lines.length - 1);
 		focusAt(line, Math.max(0, Math.min(caret, lines[line]?.text.length ?? 0)), lines[line]?.id);
+	}
+
+	/** An insert the browser is about to write over rows; see `watchNativeReplace`. */
+	let nativeReplace: {
+		range: EditorRange;
+		/** Take back what the browser did, and tell the text it wrote. */
+		finish: () => string;
+		drop: () => void;
+	} | null = null;
+
+	/**
+	 * Replacing a selection, the browser takes out rows and hidden syntax behind the model. It
+	 * has to write all the same, as only that tells what the text is: what it did is then
+	 * taken back, and the edit made here instead. Setting a caret first is no way around it,
+	 * since WebKit writes over the selection it had before the event.
+	 */
+	function watchNativeReplace(range: EditorRange) {
+		const selection = window.getSelection();
+		if (!container || !selection?.rangeCount) return;
+		const root = container;
+		const drawn = selection.getRangeAt(0);
+		const plain = (text: string | null) =>
+			(text ?? '').replaceAll(CARET_HOLDER, '').replaceAll('\u00a0', ' ');
+		/** The text with hidden syntax, and the drawn text alone. */
+		const readings = (copy: DocumentFragment | HTMLElement) => {
+			const whole = plain(copy.textContent);
+			for (const hidden of copy.querySelectorAll('.markdown-token-marker-hidden')) hidden.remove();
+			return [whole, plain(copy.textContent)];
+		};
+		const outside = document.createRange();
+		outside.selectNodeContents(root);
+		outside.setEnd(drawn.startContainer, drawn.startOffset);
+		const before = readings(outside.cloneContents());
+		outside.selectNodeContents(root);
+		outside.setStart(drawn.endContainer, drawn.endOffset);
+		const after = readings(outside.cloneContents());
+		/** What stands between the text there was before the selection and the text after it. */
+		const between = (text: string, before: string, after: string) => {
+			let start = 0;
+			while (start < before.length && text[start] === before[start]) start++;
+			let end = text.length;
+			while (end > start && text[end - 1] === after[after.length - 1 - (text.length - end)]) end--;
+			return text.slice(start, end);
+		};
+		const changes: MutationRecord[] = [];
+		const observer = new MutationObserver((records) => changes.push(...records));
+		observer.observe(root, {
+			childList: true,
+			characterData: true,
+			characterDataOldValue: true,
+			// Merging rows, the browser colours what it moved as it was drawn before.
+			attributeFilter: ['style'],
+			attributeOldValue: true,
+			subtree: true
+		});
+		nativeReplace = {
+			range,
+			drop: () => observer.disconnect(),
+			finish: () => {
+				changes.push(...observer.takeRecords());
+				observer.disconnect();
+				// Merging rows, the browser may take hidden syntax with the selection, or leave it
+				// as drawn text. One of the readings then has some of the note's own text in it.
+				const [text = ''] = readings(root.cloneNode(true) as HTMLElement)
+					.map((reading, index) => between(reading, before[index], after[index]))
+					.filter(Boolean)
+					.sort((a, b) => a.length - b.length);
+				for (const change of changes.reverse()) {
+					if (change.type === 'characterData') {
+						(change.target as CharacterData).data = change.oldValue ?? '';
+						continue;
+					}
+					if (change.type === 'attributes') {
+						const element = change.target as HTMLElement;
+						if (change.oldValue === null) element.removeAttribute('style');
+						else element.setAttribute('style', change.oldValue);
+						continue;
+					}
+					for (const node of change.addedNodes) (node as ChildNode).remove();
+					for (const node of change.removedNodes)
+						change.target.insertBefore(node, change.nextSibling);
+				}
+				return text;
+			}
+		};
 	}
 
 	function handleInput(rawEvent: Event) {
@@ -3011,6 +3126,23 @@
 			return;
 		}
 		if (event.isComposing) return;
+		if (nativeReplace) {
+			const { range, finish } = nativeReplace;
+			nativeReplace = null;
+			nativeHistory = null;
+			const text = finish();
+			editAt(range, () => {
+				if (text) insertText(range, text);
+				else finishEdit(range.collapsed ? range.start : deleteSelectedRange(range));
+			});
+			// WebKit would write the next insert where this one began, outside every row, unless
+			// the caret is set anew.
+			const selection = window.getSelection();
+			const { focusNode, focusOffset } = selection ?? {};
+			selection?.removeAllRanges();
+			if (focusNode) selection?.collapse(focusNode, focusOffset);
+			return;
+		}
 		// The browser already wrote the change, so this caret is the final one. It is read
 		// as it stands: the rows still hold the text from before, and are no measure for it.
 		const caret = selectionEnds()?.focus;
@@ -3604,6 +3736,8 @@
 	 */
 	function handleBeforeInput(rawEvent: Event) {
 		cancelCaretLock();
+		nativeReplace?.drop();
+		nativeReplace = null;
 		const event = rawEvent as InputEvent;
 		if (applyingEdit) {
 			event.preventDefault();
@@ -3642,6 +3776,9 @@
 			!payload;
 		if (!range || emptyInsert || deletedByKeyboard(type, range)) {
 			nativeHistory = historyEntry(range);
+			// The drawn selection decides: a whole row and its line break come as a range in one row.
+			if (range && type === 'insertText' && !window.getSelection()?.isCollapsed)
+				watchNativeReplace(range);
 			return;
 		}
 		event.preventDefault();

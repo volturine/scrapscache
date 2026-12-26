@@ -325,7 +325,11 @@
 		const releaseAddress = readNoteLink(new URL(window.location.href)) ? backLayers.hold() : null;
 		uiStore.viewChangeHandler = restoreFeedScroll;
 		attachSyncCloudIndicator(syncScheduler);
-		notesStore.onAfterSync = () => reminderStore.publish(notesStore.notes);
+		notesStore.onAfterSync = () => reminderStore.sync(syncStore.activePid, notesStore.notes);
+		// Whichever workspace it was: its reminders are due with the workspace closed too.
+		const stopPublishing = syncScheduler.whenCommitted((pid, notes) =>
+			reminderStore.publish(pid, notes)
+		);
 		notesStore.onProfileReload = (pid, notes) => reminderStore.activateProfile(pid, notes);
 		void notesStore.init().then(async () => {
 			await notesStore.refreshProfileEffects();
@@ -402,6 +406,7 @@
 			stopSyncEvents();
 			notesStore.onProfileReload = null;
 			notesStore.onAfterSync = null;
+			stopPublishing();
 			uiStore.viewChangeHandler = null;
 			stopViewport();
 			stopDoublePressGuard();

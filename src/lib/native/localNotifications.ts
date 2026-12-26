@@ -47,7 +47,7 @@ export function scheduleSignature(planned: LocalNotificationSchema[]): string {
 }
 
 /** The signature of what the system holds; null while that is not known. */
-let scheduled: string | null = '';
+let scheduled: string | null = null;
 let changing: Promise<void> = Promise.resolve();
 
 /** One change at a time: one overtaking another would leave older titles in the system. */
@@ -57,7 +57,10 @@ function inTurn(change: () => Promise<void>): Promise<void> {
 	return turn;
 }
 
-/** Replace the system's pending reminders with what is upcoming now. */
+/**
+ * Replace the system's pending reminders with what is upcoming now. With nothing upcoming,
+ * use `withdrawReminders`: the list is also empty before any notes are read.
+ */
 export function scheduleReminderNotifications(upcoming: UpcomingReminder[]): Promise<void> {
 	return inTurn(async () => {
 		const planned = notificationsFor(upcoming);
@@ -72,14 +75,15 @@ export function scheduleReminderNotifications(upcoming: UpcomingReminder[]): Pro
 		if (stale.length > 0) {
 			await LocalNotifications.cancel({ notifications: stale.map((item) => ({ id: item.id })) });
 		}
-		if (planned.length > 0) await LocalNotifications.schedule({ notifications: planned });
+		await LocalNotifications.schedule({ notifications: planned });
 		scheduled = signature;
 	});
 }
 
 /**
- * While notifications are blocked the system takes no new ones, but it may still hold
- * those from before and fire them once they are allowed again, before the app is opened.
+ * Take off reminders the system holds from before, with none to put in their place. While
+ * notifications are blocked it takes no new ones, but it may still fire those it holds once
+ * they are allowed again, before the app is opened.
  * Each it holds is asked about by what it carries: its reminder may be moved or gone,
  * so it cannot be looked up among those still to come.
  */

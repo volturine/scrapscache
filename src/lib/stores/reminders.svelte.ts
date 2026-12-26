@@ -23,7 +23,8 @@ import {
 import {
 	fetchReminderWakes,
 	publishReminderWakes,
-	registerAllReminderDevices
+	registerAllReminderDevices,
+	registerReminderDevice
 } from '#lib/reminderWake.js';
 import { readReminderHistory, type ReminderHistoryEntry } from '#lib/reminderHistory.js';
 import { reminderHistoryStore, type ReminderHistoryStore } from '#lib/stores/reminderHistory.js';
@@ -36,6 +37,8 @@ const FIRED_REMINDERS_MIRROR_KEY = 'scrapscache-fired-reminders-mirror';
  * the cloud first.
  */
 const ON_TIME_MS = 2 * 60_000;
+/** How long a due reminder is left to the push before this window shows it itself. */
+const PUSH_GRACE_MS = 15_000;
 const SYNC_CHANNEL = 'scrapscache-sync-channel';
 
 /** What reminders need from the app shell. Every workspace on the device takes part. */
@@ -85,10 +88,12 @@ type WorkspaceReminders = {
 	recorded: Set<string>;
 	/** Found due by this window; the scan does not look at them twice. */
 	seen: Set<string>;
-	/** The relay will push these to this device, so the scan leaves them to the push. */
+	/** The relay will push these to this device, so the scan gives the push time to come first. */
 	armed: Set<string>;
 	/** Active wakes known from the relay, including those whose notes are not synced yet. */
 	remoteWakes: Map<string, ReminderWake>;
+	/** Wakes of notes held here, now or before: only the notes say whether they still stand. */
+	known: Set<string>;
 	/** The relay has answered, so a wake it did not name is gone. */
 	remoteWakesRead: boolean;
 	/** When a receipt exchange last finished, whether or not it reached the cloud. */
@@ -145,6 +150,7 @@ function emptyWorkspace(pid: string): WorkspaceReminders {
 		seen: new Set(),
 		armed: new Set(),
 		remoteWakes: new Map(),
+		known: new Set(),
 		remoteWakesRead: false,
 		reconciledAt: 0,
 		reconcileRequested: false
@@ -298,15 +304,9 @@ export class ReminderStore {
 		await Promise.all(linked.map((workspace) => this.syncRemoteWakes(workspace.id)));
 	}
 
-	/** Publish only state that has completed cloud reconciliation. */
-	publish(notes: ReminderNote[]): void {
-		const pid = this.activePid;
-		this.sync(pid, notes);
-		const registration =
-			notificationPermission() === 'granted'
-				? registerAllReminderDevices()
-				: Promise.resolve(false);
-		void Promise.all([publishReminderWakes(notes), registration])
+	/** Hand the relay the wakes of a workspace, from the notes its last sync committed. */
+	publish(pid: string, notes: ReminderNote[]): void {
+		void Promise.all([publishReminderWakes(pid, notes), registerReminderDevice(pid)])
 			.then(([wakes, registered]) => {
 				const workspace = this.workspaces.get(pid);
 				if (!workspace) return;
@@ -359,6 +359,7 @@ export class ReminderStore {
 			}
 			for (const wake of workspace.remoteWakes.values()) {
 				if (wake.fireAt < now || wake.fireAt > until || done(wake.id)) continue;
+				if (workspace.known.has(wake.id)) continue;
 				if (noteForWake(workspace.notes, wake.id, wake.fireAt)) continue;
 				const name = this.host?.workspaces().find((item) => item.id === workspace.pid)?.name;
 				list.push({
@@ -425,9 +426,8 @@ export class ReminderStore {
 		else void this.host?.openWorkspace(workspaceId);
 	}
 
-	/** The push is not coming: the scan looks again at what it left to the push. */
+	/** The push is not coming: the scan no longer waits for it. */
 	private resetArmed(workspace: WorkspaceReminders): void {
-		for (const id of workspace.armed) workspace.seen.delete(id);
 		workspace.armed = new Set();
 		this.scan();
 	}
@@ -435,6 +435,7 @@ export class ReminderStore {
 	private setNotes(workspace: WorkspaceReminders, notes: ReminderNote[]): void {
 		workspace.notes = notes;
 		const current = new Set(relayReminderWakes(notes, Date.now()).map((wake) => wake.id));
+		for (const wakeId of current) workspace.known.add(wakeId);
 		for (const wakeId of workspace.remoteWakes.keys()) current.add(wakeId);
 		workspace.seen = new Set([...workspace.seen].filter((id) => current.has(id)));
 		workspace.armed = new Set([...workspace.armed].filter((id) => current.has(id)));
@@ -472,7 +473,8 @@ export class ReminderStore {
 			...previous,
 			seen: new Set(previous.seen),
 			armed: new Set(previous.armed),
-			remoteWakes: new Map(previous.remoteWakes)
+			remoteWakes: new Map(previous.remoteWakes),
+			known: new Set(previous.known)
 		};
 		const fired = new Set([...previous.fired, ...readFiredReminderMirror(pid)]);
 		const recorded = new Set(previous.recorded);
@@ -632,8 +634,8 @@ export class ReminderStore {
 				waiting = true;
 				continue;
 			}
+			if (this.leftToPush(workspace, wakeId, reminder, now)) continue;
 			workspace.seen.add(wakeId);
-			if (workspace.armed.has(wakeId)) continue;
 			const alert: ReminderAlert = {
 				workspaceId: workspace.pid,
 				wakeId,
@@ -652,9 +654,10 @@ export class ReminderStore {
 			if (wake.fireAt > now) continue;
 			if (workspace.fired.has(wake.id) || workspace.seen.has(wake.id)) continue;
 			// A note held here, even archived or trashed, owns its wake: the scan above decides.
+			if (workspace.known.has(wake.id)) continue;
 			if (noteForWake(workspace.notes, wake.id, wake.fireAt)) continue;
+			if (this.leftToPush(workspace, wake.id, wake.fireAt, now)) continue;
 			workspace.seen.add(wake.id);
-			if (workspace.armed.has(wake.id)) continue;
 			const name = this.host?.workspaces().find((item) => item.id === workspace.pid)?.name;
 			const alert: ReminderAlert = {
 				workspaceId: workspace.pid,
@@ -680,6 +683,16 @@ export class ReminderStore {
 		return !!this.host?.workspaces().some((workspace) => workspace.id === pid && workspace.syncKey);
 	}
 
+	/** A push that is late, or cannot come at all, must not leave the reminder unseen. */
+	private leftToPush(
+		workspace: WorkspaceReminders,
+		wakeId: string,
+		at: number,
+		now: number
+	): boolean {
+		return workspace.armed.has(wakeId) && navigator.onLine !== false && now < at + PUSH_GRACE_MS;
+	}
+
 	private awaitsCloud(workspace: WorkspaceReminders, reminder: number, now: number): boolean {
 		return (
 			reminder < now - ON_TIME_MS && workspace.reconciledAt < reminder && this.linked(workspace.pid)
@@ -694,6 +707,12 @@ export class ReminderStore {
 		const held = () =>
 			this.workspaces.get(found.workspaceId)?.notes.find((note) => note.id === found.noteId);
 		const wasSecret = held()?.secret;
+		// A push or another window may have shown it, which only storage tells.
+		const fired = await getFiredReminderKeys(found.workspaceId).catch((): string[] => []);
+		if (fired.includes(found.wakeId)) {
+			this.workspaces.get(found.workspaceId)?.fired.add(found.wakeId);
+			return;
+		}
 		const alert = await this.current(found);
 		if (!alert || this.handled(alert)) return;
 		const shown = await showReminderNotification(alert, () => this.openFromNotification(alert));

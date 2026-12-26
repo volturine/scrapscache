@@ -229,7 +229,11 @@ export async function finishAttachment(
 	}
 	holdWindowLock();
 	atWork.set(key, item.noteId);
-	localStorage.setItem(converting, String(stops + 1));
+	try {
+		localStorage.setItem(converting, String(stops + 1));
+	} catch {
+		// No room to count in is no reason to keep the photo out of its note.
+	}
 	try {
 		await put(pid, key, { ...item, owner: windowId });
 		if (item.kind === 'canvas') {

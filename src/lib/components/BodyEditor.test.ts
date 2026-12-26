@@ -5751,6 +5751,64 @@ describe('BodyEditor typing around a photo', () => {
 		expect(composed.saved()).toBe(`${chip}\nに`);
 	});
 
+	it.each([
+		['behind the name', 2 + 'a.webp'.length, `one\n${chip}\n😊`],
+		['behind the hidden syntax', chip.length, `one\n${chip}\n😊`],
+		['in the name', 4, `one\n${chip}\n😊`],
+		['before the name', 2, `one\n😊\n${chip}`]
+	])('gives an emoji the browser wrote %s a row of its own', async (_name, offset, body) => {
+		const { container, editor, saved } = mount(`one\n${chip}`);
+		caretAt(container, 1, offset);
+		expect(input(editor, 'insertText').defaultPrevented).toBe(false);
+		const { focusNode, focusOffset } = window.getSelection()!;
+		(focusNode as Text).insertData(focusOffset, '😊');
+		select(focusNode!, focusOffset + 2);
+		await fireEvent.input(editor, { inputType: 'insertText' });
+		await tick();
+		expect(saved()).toBe(body);
+		await typeText(editor, '!');
+		expect(saved()).toBe(body.replace('😊', '😊!'));
+		expect(container.querySelector('[data-photo]')?.textContent).toBe('a.webp');
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		expect(saved()).toBe(`one\n${chip}`);
+	});
+
+	it.each([
+		['rows', 'one\ntwo\nthree', [0, 1], [2, 2], 'o😊ree'],
+		['a photo and the row below', `one\n${chip}\ntwo`, [1, 0], [2, 1], 'one\n😊wo'],
+		['a photo', `one\n${chip}\ntwo`, [1, 0], [1, chip.length], 'one\n😊\ntwo'],
+		['a row and its line break', 'one\ntwo\nthree', [1, 0], [2, 0], 'one\n😊\nthree'],
+		[
+			'cells',
+			'| a | b |\n| --- | --- |\n| c | d |',
+			[0, 2],
+			[0, 7],
+			'| 😊 |  |\n| --- | --- |\n| c | d |'
+		]
+	])('takes out %s an emoji without a payload replaces', async (_name, body, from, to, after) => {
+		const { container, editor, saved } = mount(body);
+		caretAt(container, from[0], from[1]);
+		const { focusNode: start, focusOffset: startOffset } = window.getSelection()!;
+		caretAt(container, to[0], to[1]);
+		const { focusNode: end, focusOffset: endOffset } = window.getSelection()!;
+		select(start!, startOffset, end!, endOffset);
+		expect(input(editor, 'insertText').defaultPrevented).toBe(false);
+		// As a browser does it: the rows go, and what is left of them ends up in one.
+		const written = window.getSelection()!.getRangeAt(0);
+		written.deleteContents();
+		written.insertNode(new Text('😊'));
+		for (const hidden of editor.querySelectorAll(
+			'[data-photo] .markdown-token-marker-hidden, .markdown-token-marker-hidden:empty'
+		))
+			hidden.remove();
+		await fireEvent.input(editor, { inputType: 'insertText' });
+		await tick();
+		expect(saved()).toBe(after);
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		expect(saved()).toBe(body);
+	});
+
 	it('pastes a chip into text on a row of its own', () => {
 		const { container, component, saved } = mount('hello');
 		caretAt(container, 0, 0);

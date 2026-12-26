@@ -43,6 +43,7 @@
 	import { useEditorActions } from '#lib/editorContext.js';
 	import { pwaInstallStore } from '#lib/stores/pwaInstall.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
+	import { syncScheduler } from '#lib/stores/syncScheduler.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { dayKey, formatReminderCountdown } from '#lib/utils.js';
 	import { layout } from '#lib/layout.svelte.js';
@@ -432,7 +433,14 @@
 		// once, whatever is answered and whenever, and a prompt left open cannot lose it.
 		const asked = requestReminderPermission();
 		apply(draft.first, draft.repeat);
-		void asked.then(() => registerAllReminderDevices()).catch(() => undefined);
+		void asked
+			.then(async () => {
+				const registered = await registerAllReminderDevices();
+				// Allowed only now, the sync of this change may have run before the answer and
+				// counted on no push. After one more, this window leaves the reminders to it.
+				if (registered && permission !== 'granted') void syncScheduler.request(syncStore.activePid);
+			})
+			.catch(() => undefined);
 	}
 	function clear() {
 		apply(null);

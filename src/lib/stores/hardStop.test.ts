@@ -12,7 +12,12 @@ import { clearSyncOutbox, getSyncOutboxKeys, setSyncState } from '#lib/db/idb.js
 import { createCanvasAttachment, decodeCanvasAttachment } from '#lib/canvasAttachment.js';
 import * as canvasFile from '#lib/excalidrawFile.js';
 import * as noteImages from '#lib/noteImages.js';
-import { attachmentIdOf, keepDrawing, keepFiles } from '#lib/unfinishedAttachments.js';
+import {
+	attachmentIdOf,
+	isAwaitingAttachment,
+	keepDrawing,
+	keepFiles
+} from '#lib/unfinishedAttachments.js';
 import type { Note, NoteImage } from '#lib/types.js';
 import { photoMarker } from '#lib/photoMarker.js';
 import { sha256 } from '#lib/syncHash.js';
@@ -627,6 +632,24 @@ describe('an attachment on its way into a note', () => {
 		await vi.waitFor(async () => expect(await kept()).toEqual([]));
 		await vi.waitFor(() => expect(notesStore.notes.map(({ id }) => id)).toEqual([note.id]));
 		expect(noteImages.fileToNoteImage).toHaveBeenCalledTimes(3);
+	});
+
+	it('goes in with no room left to count its starts in', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd');
+		await stopTheApp();
+		const setItem = Storage.prototype.setItem;
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+			if (key.startsWith('scrapscache-converting:'))
+				throw new DOMException('full', 'QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+		await notesStore.reloadForProfile();
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+		);
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
+		expect(isAwaitingAttachment(note.id)).toBe(false);
 	});
 
 	it('keeps the blank note it failed to get into, which has it at the next start', async () => {

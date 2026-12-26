@@ -393,6 +393,36 @@ describe('NoteEditorFooter attachment work', () => {
 		actionUndo.clear();
 	});
 
+	it('does a crop again after the photo it was undone to only got its hash', async () => {
+		const before = { ...image('photo-1', ''), contentHash: undefined, width: 800, height: 600 };
+		layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
+		const cropped = { ...before, dataUrl: 'data:image/webp;base64,Yw==', contentHash: 'mine' };
+		conversion.cropNoteImage.mockReset().mockResolvedValue(cropped);
+		const note = notesStore.createNote({ title: 'Trip', images: [before] });
+		const stored = () => notesStore.notes.find(({ id }) => id === note.id)?.images?.[0];
+		const { component } = render(NoteEditorFooter, {
+			props: { noteId: note.id, images: [before] }
+		});
+		await component.openPhoto('photo-1');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply crop' }));
+		await waitFor(() => expect(stored()?.contentHash).toBe('mine'));
+		await notesStore.waitForPendingProfileWrites();
+
+		actionUndo.undo();
+		// A sync settles the photo, as `settleAttachments` does.
+		const contentHash = await sha256(DATA_URL);
+		notesStore.notes = notesStore.notes.map((held) =>
+			held.id === note.id
+				? { ...held, images: held.images?.map((photo) => ({ ...photo, contentHash })) }
+				: held
+		);
+		actionUndo.redo();
+		expect(stored()?.contentHash).toBe('mine');
+		expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+		actionUndo.clear();
+	});
+
 	it('does not add a removed photo again whose first save had failed', async () => {
 		conversion.fileToNoteImage.mockImplementation(async () => image('converted', 'hash'));
 		const onImagesChange = vi.fn();

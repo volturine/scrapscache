@@ -30,6 +30,8 @@ import { PROFILE_META_KEY } from '#lib/syncRecords.js';
 import { relay as appRelay, type SyncAccount } from '#lib/relayClient.js';
 import { kanbanStore } from './kanban.svelte';
 import { createKanbanBoard } from '#lib/kanban.js';
+import { publishReminderWakes } from '#lib/reminderWake.js';
+import { reminderWakeId } from '#lib/model/index.js';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 
 // A workspace left with changes still to send is not open any more, and may never
@@ -219,6 +221,67 @@ describe('a workspace that is not open', () => {
 		await notesStore.reloadForProfile();
 		await syncScheduler.reset();
 		await cleanupTestDbs();
+	});
+
+	describe('the reminders the relay wakes devices for', () => {
+		const reminder = Date.now() + 3_600_000;
+		const wakes = [{ id: reminderWakeId('chore', reminder), fireAt: reminder }];
+		let published: Array<Promise<unknown>>;
+		let stop: () => void;
+
+		beforeEach(() => {
+			vi.mocked(appRelay.authorizedFetch).mockImplementation(async (_path, init, account) => {
+				const body = JSON.parse(String(init?.body)) as {
+					revision: number;
+					wakes: Array<{ id: string; fireAt: number }>;
+				};
+				const { accepted } = await relay.replaceReminderWakes(
+					account!.accountId,
+					body.wakes,
+					body.revision
+				);
+				return Response.json({}, { status: accepted ? 200 : 409 });
+			});
+			published = [];
+			stop = syncScheduler.whenCommitted((pid, notes) =>
+				published.push(publishReminderWakes(pid, notes))
+			);
+		});
+		afterEach(() => stop());
+
+		const sync = async () => {
+			const synced = await syncScheduler.request(left.id);
+			await Promise.all(published);
+			return synced;
+		};
+		const setReminder = () =>
+			putNote(left.id, { ...note('chore', 'chore', 2), reminder }, ['note:chore']);
+
+		it('include one set after a sync that changed nothing', async () => {
+			await putNote(left.id, note('chore'), ['note:chore']);
+			await sync();
+			await sync();
+			await setReminder();
+			expect(await sync()).toBe(true);
+			expect((await relay.getReminderWakes(identity.accountId)).wakes).toEqual(wakes);
+		});
+
+		it('include one set while another note no longer fits the account', async () => {
+			const send = vi.mocked((appRelay as unknown as { sendSyncRequest: Send }).sendSyncRequest);
+			const answer = send.getMockImplementation()!;
+			send.mockImplementation(async (...request) =>
+				request[1].length > 20_000
+					? ({ success: false, status: 507, error: 'Full' } as never)
+					: answer(...request)
+			);
+			await putNote(left.id, { ...note('big'), body: randomOpaqueId().repeat(2_000) }, [
+				'note:big'
+			]);
+			await sync();
+			await setReminder();
+			expect(await sync()).toBe(false);
+			expect((await relay.getReminderWakes(identity.accountId)).wakes).toEqual(wakes);
+		});
 	});
 
 	it('sends what it still owes the relay without being opened', async () => {

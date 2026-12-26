@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const wakeMocks = vi.hoisted(() => ({
 	publish: vi.fn(),
 	register: vi.fn(),
+	registerAll: vi.fn(),
 	fetch: vi.fn()
 }));
 
 vi.mock('#lib/reminderWake.js', () => ({
 	publishReminderWakes: wakeMocks.publish,
-	registerAllReminderDevices: wakeMocks.register,
+	registerAllReminderDevices: wakeMocks.registerAll,
+	registerReminderDevice: wakeMocks.register,
 	fetchReminderWakes: wakeMocks.fetch
 }));
 
@@ -17,7 +19,12 @@ import { ReminderHistoryStore } from './reminderHistory';
 import { reminderWakeId } from '#lib/model/index.js';
 import type { ReminderNote } from '#lib/reminderNotify.js';
 import { readReminderHistory } from '#lib/reminderHistory.js';
-import { deleteSyncState, getFiredReminderKeys, getSyncOutboxKeys } from '#lib/db/idb.js';
+import {
+	claimFiredReminderKey,
+	deleteSyncState,
+	getFiredReminderKeys,
+	getSyncOutboxKeys
+} from '#lib/db/idb.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
 
 const OTHER = 'reminders-other';
@@ -79,6 +86,7 @@ beforeEach(() => {
 	localStorage.clear();
 	wakeMocks.publish.mockReset().mockResolvedValue([]);
 	wakeMocks.register.mockReset().mockResolvedValue(false);
+	wakeMocks.registerAll.mockReset().mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -134,11 +142,61 @@ describe('ReminderStore', () => {
 		const { store } = newStore();
 		await store.activateProfile(TEST_WORKSPACE, []);
 
-		store.publish([due]);
+		store.sync(TEST_WORKSPACE, [due]);
+		store.publish(TEST_WORKSPACE, [due]);
 
 		await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
-		expect(wakeMocks.publish).toHaveBeenCalledWith([due]);
+		expect(wakeMocks.publish).toHaveBeenCalledWith(TEST_WORKSPACE, [due]);
 		expect(wakeMocks.register).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		['is late', true, 20_000],
+		['cannot come, as the device is offline', false, 1_000]
+	])('shows a reminder itself when its push %s', async (_name, online, after) => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+		const up = notificationsUp();
+		const soon = note({ id: `late-${online}`, reminder: Date.now() + 500 });
+		const wakeId = reminderWakeId(soon.id, soon.reminder as number);
+		wakeMocks.publish.mockResolvedValue([{ id: wakeId, fireAt: soon.reminder }]);
+		wakeMocks.register.mockResolvedValue(true);
+		const { store } = newStore();
+		await store.activateProfile(TEST_WORKSPACE, [soon]);
+		store.publish(TEST_WORKSPACE, [soon]);
+		await settle();
+
+		vi.setSystemTime(Date.now() + 1_000);
+		store.sync(TEST_WORKSPACE, [soon]);
+		await settle();
+		expect(up).toEqual([]);
+
+		vi.stubGlobal('navigator', { ...navigator, onLine: online });
+		vi.setSystemTime(Date.now() + after);
+		store.sync(TEST_WORKSPACE, [soon]);
+		await vi.waitFor(() => expect(up).toHaveLength(1));
+	});
+
+	it('shows an alert in every window when the system may show none', async () => {
+		const due = note({ id: 'two-windows', reminder: Date.now() - 1 });
+		const windows = [newStore().store, newStore().store];
+		for (const store of windows) await store.activateProfile(TEST_WORKSPACE, []);
+		for (const store of windows) {
+			store.sync(TEST_WORKSPACE, [due]);
+			await settle();
+			expect(store.alerts).toHaveLength(1);
+		}
+	});
+
+	it('leaves a reminder alone that its push showed', async () => {
+		const up = notificationsUp();
+		const { store } = newStore();
+		await store.activateProfile(TEST_WORKSPACE, []);
+		const due = note({ id: 'pushed', reminder: Date.now() - 1 });
+		await claimFiredReminderKey(TEST_WORKSPACE, reminderWakeId(due.id, due.reminder as number));
+		store.sync(TEST_WORKSPACE, [due]);
+		await settle();
+		expect(up).toEqual([]);
+		expect(store.alerts).toEqual([]);
 	});
 
 	it('does not re-alert a reminder the user already dismissed', async () => {
@@ -625,6 +683,52 @@ describe('ReminderStore', () => {
 				stop();
 			}
 		);
+
+		it.each([
+			['moved', [note({ id: 'held-note', reminder: Date.now() + 3_600_000 })]],
+			['taken off', [note({ id: 'held-note', reminder: null })]],
+			['deleted', []]
+		])('says nothing at the old time of a reminder %s here', async (_name, now) => {
+			const { store } = newStore();
+			const host = testHost({ linked: [TEST_WORKSPACE] });
+			const stop = store.attach(host);
+			const fireAt = Date.now() + 100;
+			const held = note({ id: 'held-note', reminder: fireAt });
+			const wake = { id: reminderWakeId(held.id, fireAt), fireAt };
+			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [wake] });
+			await store.activateProfile(TEST_WORKSPACE, [held]);
+			await store.syncRemoteWakes(TEST_WORKSPACE);
+			store.sync(TEST_WORKSPACE, now);
+			expect(store.upcoming().map((item) => item.wakeId)).not.toContain(wake.id);
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			await store.syncRemoteWakes(TEST_WORKSPACE);
+			await settle();
+			expect(store.alerts).toEqual([]);
+			expect(host.triggerSync).not.toHaveBeenCalled();
+			stop();
+		});
+
+		it('gives the push of a note not here yet its time as well', async () => {
+			vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+			const { store } = newStore();
+			const fireAt = Date.now() - 1_000;
+			const wake = { id: reminderWakeId('unsynced-note', fireAt), fireAt };
+			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [wake] });
+			wakeMocks.publish.mockResolvedValue([wake]);
+			wakeMocks.register.mockResolvedValue(true);
+			await store.activateProfile(TEST_WORKSPACE, []);
+			store.publish(TEST_WORKSPACE, []);
+			await settle();
+			const stop = store.attach(testHost({ linked: [TEST_WORKSPACE] }));
+			await store.syncRemoteWakes(TEST_WORKSPACE);
+			await settle();
+			expect(store.alerts).toEqual([]);
+
+			vi.setSystemTime(Date.now() + 20_000);
+			await store.syncRemoteWakes(TEST_WORKSPACE);
+			await vi.waitFor(() => expect(store.alerts).toHaveLength(1));
+			stop();
+		});
 
 		it('joins a fetch already in flight', async () => {
 			const { store } = newStore();

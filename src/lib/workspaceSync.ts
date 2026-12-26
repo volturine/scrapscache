@@ -219,16 +219,20 @@ async function saveToWorkspace(
 
 /**
  * Sync a workspace from its database. Unless it settled with the relay, what it
- * owes is still queued. `saved` hears what was saved, each time something is.
+ * owes is still queued. `saved` hears what was saved, each time something is, and
+ * `committed` the notes this device's cursor covers in the end, also after a sync
+ * that got that far and then failed.
  */
 export async function syncWorkspace(
 	profile: StoredProfile,
 	signal: AbortSignal,
-	saved: SyncSaved = async () => undefined
+	saved: SyncSaved = async () => undefined,
+	committed: (notes: Note[]) => void = () => undefined
 ): Promise<SyncOutcome> {
 	const pid = profile.id;
 	const account = identityFromSyncKey(profile.syncKey);
 	const unreadable = new Set<string>();
+	let notes: Note[] | null = null;
 	// A relay that was reset asks for this device's whole copy: one more pass sends it.
 	for (let pass = 0; pass < 2; pass += 1) {
 		await localWritesLanded(pid);
@@ -253,9 +257,13 @@ export async function syncWorkspace(
 			profile,
 			local,
 			(snapshot, _pid, pulled) =>
-				saveToWorkspace(snapshot, pid, account, pulled, signal, unreadable, saved),
+				saveToWorkspace(snapshot, pid, account, pulled, signal, unreadable, async (...result) => {
+					notes = result[0].notes;
+					await saved(...result);
+				}),
 			signal
 		);
+		if (result.committed && notes) committed(notes);
 		if (!result.success) return syncOutcome(result);
 		if (result.bootstrap) continue;
 		syncStore.attachmentsUnreadable(pid, unreadable.size > 0);

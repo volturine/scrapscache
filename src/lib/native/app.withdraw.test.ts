@@ -37,6 +37,7 @@ vi.mock('./remotePush.js', () => ({
 	registerRemotePush: async () => undefined
 }));
 
+import { reminderWakeId, wakeNotificationId } from '#lib/model/index.js';
 import { notificationPermission, type ReminderNote } from '#lib/reminderNotify.js';
 import { reminderStore } from '#lib/stores/reminders.svelte.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
@@ -53,6 +54,53 @@ function show(state: DocumentVisibilityState) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+// First: only as the app starts has nothing been scheduled yet.
+it('with nothing left to schedule, takes off what an earlier run left once it is known to be gone', async () => {
+	const at = Date.now() + HOUR;
+	const leftOver = (workspaceId: string, noteId: string) => {
+		const wakeId = reminderWakeId(noteId, at);
+		const extra = { workspaceId, noteId, wakeId, reminder: at };
+		const id = wakeNotificationId(wakeId);
+		ios.pending.set(id, { id, title: noteId, body: '', schedule: { at: new Date(at) }, extra });
+	};
+	leftOver(TEST_WORKSPACE, 'Removed');
+	leftOver(OTHER, 'Elsewhere');
+	const note: ReminderNote = {
+		id: 'Elsewhere',
+		title: 'Elsewhere',
+		body: '',
+		reminder: at,
+		archived: false,
+		trashed: false
+	};
+	let read = (_: ReminderNote[]) => {};
+	const others = new Promise<ReminderNote[]>((resolve) => (read = resolve));
+	const stopStore = reminderStore.attach({
+		workspaces: () => [TEST_WORKSPACE, OTHER].map((id) => ({ id, name: id, syncKey: null })),
+		loadNotes: () => others,
+		notesRead: () => true,
+		reconcile: () => undefined,
+		triggerSync: () => undefined,
+		openNote: () => undefined,
+		openWorkspace: async () => true
+	});
+	const stop = attachNativeApp();
+	await vi.waitFor(() => expect(notificationPermission()).toBe('granted'));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	// No workspace is read yet: nothing is known of either.
+	expect(held()).toEqual(['Elsewhere', 'Removed']);
+
+	await reminderStore.activateProfile(TEST_WORKSPACE, [
+		{ ...note, id: 'Removed', title: 'Removed', reminder: null }
+	]);
+	await vi.waitFor(() => expect(held()).toEqual(['Elsewhere']));
+
+	read([{ ...note, reminder: null }]);
+	await vi.waitFor(() => expect(held()).toEqual([]));
+	stop();
+	stopStore();
+});
 
 it('while notifications are blocked, takes off reminders moved or gone, in every workspace', async () => {
 	const at = Date.now() + HOUR;

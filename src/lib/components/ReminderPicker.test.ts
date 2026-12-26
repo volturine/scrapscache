@@ -5,6 +5,7 @@ import { backLayers } from '#lib/backLayers.svelte.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { useNotificationBackend } from '#lib/reminderNotify.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
+import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import ReminderPicker from './ReminderPicker.svelte';
 import { forgetSyncStates } from '../../tests/syncing';
@@ -17,6 +18,11 @@ const editorActions = vi.hoisted(() => ({
 vi.mock('#lib/editorContext.js', () => ({ useEditorActions: () => editorActions }));
 const shell = vi.hoisted(() => ({ native: false }));
 vi.mock('#lib/native.js', () => ({ isNativeApp: () => shell.native }));
+const wake = vi.hoisted(() => ({ register: vi.fn(async () => false) }));
+vi.mock('#lib/reminderWake.js', async (original) => ({
+	...(await original<typeof import('#lib/reminderWake.js')>()),
+	registerAllReminderDevices: wake.register
+}));
 
 const reminder = new Date(2026, 7, 12, 15, 30, 0, 0).getTime();
 
@@ -417,6 +423,30 @@ describe('ReminderPicker closed-app alerts', () => {
 			expect(screen.getByText(/Blocked for this app/)).toBeTruthy();
 			expect(screen.queryByRole('button', { name: 'Open Sync settings' })).toBeNull();
 		});
+	});
+
+	it('has the workspace publish again when notifications are allowed after its sync ran', async () => {
+		let answer = (_: NotificationPermission) => {};
+		supportPush();
+		vi.stubGlobal('Notification', {
+			permission: 'default',
+			requestPermission: () => new Promise<NotificationPermission>((resolve) => (answer = resolve))
+		});
+		const profile = syncedWorkspace();
+		syncStore.activateProfile(profile);
+		wake.register.mockResolvedValueOnce(true);
+		const request = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
+		try {
+			render(ReminderPicker, { props: { reminder: null, onClose: () => {}, onApply: () => {} } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+			await tick();
+			expect(request).not.toHaveBeenCalled();
+
+			answer('granted');
+			await vi.waitFor(() => expect(request).toHaveBeenCalledExactlyOnceWith(profile.id));
+		} finally {
+			request.mockRestore();
+		}
 	});
 
 	it('says when the browser cannot alert a closed app, where Sync would not help', () => {

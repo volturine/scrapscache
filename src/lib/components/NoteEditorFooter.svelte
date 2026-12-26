@@ -614,8 +614,9 @@
 		// only arrived meanwhile are the same photo.
 		const latest = note?.images?.find((image) => image.id === cropped.id) ?? found;
 		if (latest?.contentHash && latest.contentHash !== cutHash) throw new Error(PHOTO_CHANGED);
-		// The crop takes the place of the only full copy, so the undo step keeps that.
-		const source = found ? { ...found } : null;
+		// The crop takes the place of the only full copy, so the undo step keeps that. With its
+		// hash: put back without one it may get it from a sync, and a redo would not know it.
+		const source = found ? { ...found, contentHash: found.contentHash || cutHash } : null;
 		const next = images.map((image) => (image.id === cropped.id ? cropped : image));
 		images = next;
 		onImagesChange?.(next);

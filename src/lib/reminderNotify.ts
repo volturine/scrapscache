@@ -138,6 +138,9 @@ async function allShown(): Promise<void> {
 	while (showing.size) await Promise.all(showing);
 }
 
+/** What this page showed without a worker: no registration lists those. */
+const shownByPage = new Set<{ notification: Notification; alert: ReminderAlert }>();
+
 export async function showReminderNotification(
 	alert: ReminderAlert,
 	onClick?: () => void
@@ -164,6 +167,9 @@ export async function showReminderNotification(
 			return true;
 		}
 		const notification = new Notification(alert.title, payload);
+		const shown = { notification, alert };
+		shownByPage.add(shown);
+		notification.onclose = () => shownByPage.delete(shown);
 		notification.onclick = () => {
 			onClick?.();
 			notification.close();
@@ -202,6 +208,9 @@ async function shownNotifications(): Promise<
 export async function closeReminderNotifications(wakeIds: ReadonlySet<string>): Promise<void> {
 	if (!wakeIds.size) return;
 	if (backend) return backend.close(wakeIds).catch(() => undefined);
+	for (const { notification, alert } of shownByPage) {
+		if (wakeIds.has(alert.wakeId)) notification.close();
+	}
 	try {
 		for (const { notification, data } of await shownNotifications()) {
 			if (typeof data.wakeId === 'string' && wakeIds.has(data.wakeId)) notification.close();
@@ -213,13 +222,18 @@ export async function closeReminderNotifications(wakeIds: ReadonlySet<string>): 
 
 /**
  * A notification that went up before its note's preview was hidden still shows the
- * text: one that names the note as it may be named now takes its place.
+ * text: one that names the note as it may be named now takes its place. One the page
+ * showed without a worker only goes.
  */
 export async function removeHiddenText(workspaceId: string, notes: ReminderNote[]): Promise<void> {
 	const titles = new Map(
 		notes.filter((note) => note.secret).map((note) => [note.id, reminderPreview(note)])
 	);
 	if (!titles.size) return;
+	for (const { notification, alert } of shownByPage) {
+		const title = alert.workspaceId === workspaceId && titles.get(alert.noteId);
+		if (title && title !== alert.title) notification.close();
+	}
 	try {
 		if (backend) return await backend.removeHiddenText(workspaceId, titles);
 		for (const { registration, notification, data } of await shownNotifications()) {

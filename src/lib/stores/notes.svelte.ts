@@ -193,7 +193,7 @@ export class NotesStore {
 	private visibleAttachmentQueue = new AttachmentHydrationQueue((noteId) =>
 		this.ensureNoteAttachments(noteId)
 	);
-	/** Called after cloud notes replace local state. Used to refresh reminder wakes. */
+	/** Called once this window shows what a sync or another window saved. */
 	onAfterSync: (() => void) | null = null;
 	/** Refreshes profile-dependent services after local state changes namespace. */
 	onProfileReload: ((pid: string, notes: Note[]) => void | Promise<void>) | null = null;

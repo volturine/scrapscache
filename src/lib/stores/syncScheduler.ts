@@ -27,6 +27,7 @@ import { localWritesLanded } from '#lib/localWrites.js';
 import type { StoredProfile } from '#lib/profiles.js';
 import { backoffDelay, type Backoff } from '#lib/syncRetry.js';
 import type { SyncSnapshot } from '#lib/syncRecords.js';
+import type { Note } from '#lib/types.js';
 import { withLock } from '#lib/webLock.js';
 import { syncWorkspace } from '#lib/workspaceSync.js';
 import type { SyncOutcome } from '#lib/relaySync.js';
@@ -65,6 +66,8 @@ type SyncedListener = (
 	pid: string,
 	saved?: { snapshot: SyncSnapshot; decisions: AttachmentDecisions }
 ) => unknown;
+
+type CommittedListener = (pid: string, notes: Note[]) => unknown;
 
 type Flight = {
 	promise: Promise<boolean>;
@@ -111,6 +114,7 @@ export class SyncScheduler {
 	private untold = new Map<string, ReturnType<typeof setTimeout>>();
 
 	private syncedListeners = new Set<SyncedListener>();
+	private committedListeners = new Set<CommittedListener>();
 	private savedListeners = new Set<(pid: string) => unknown>();
 	private rewrittenListeners = new Set<(pid: string) => unknown>();
 
@@ -126,6 +130,16 @@ export class SyncScheduler {
 	whenSynced(listener: SyncedListener): () => void {
 		this.syncedListeners.add(listener);
 		return () => this.syncedListeners.delete(listener);
+	}
+
+	/**
+	 * Hear when a sync that ran in this window has ended, with the notes this device's
+	 * cursor covers now: `whenSynced` is told before it does. One that left something
+	 * out, or failed after that, counts too. Returns how to stop listening.
+	 */
+	whenCommitted(listener: CommittedListener): () => void {
+		this.committedListeners.add(listener);
+		return () => this.committedListeners.delete(listener);
 	}
 
 	/**
@@ -463,6 +477,7 @@ export class SyncScheduler {
 		if (!flight) return;
 		let before: string[] = [];
 		let end: RoundEnd;
+		let committed: Note[] | null = null;
 		const round = new AbortController();
 		lane.round = round;
 		lane.triedAt = Date.now();
@@ -475,11 +490,16 @@ export class SyncScheduler {
 				const profile = this.profile(pid);
 				if (!profile) return 'gone';
 				before = await this.queued(pid);
-				const outcome = await syncWorkspace(profile, round.signal, async (snapshot, decisions) => {
-					await Promise.all(
-						[...this.syncedListeners].map((heard) => heard(pid, { snapshot, decisions }))
-					);
-				});
+				const outcome = await syncWorkspace(
+					profile,
+					round.signal,
+					async (snapshot, decisions) => {
+						await Promise.all(
+							[...this.syncedListeners].map((heard) => heard(pid, { snapshot, decisions }))
+						);
+					},
+					(notes) => (committed = notes)
+				);
 				return round.signal.aborted ? 'interrupted' : outcome;
 			});
 		} catch (err) {
@@ -496,6 +516,7 @@ export class SyncScheduler {
 			lane.asked = true;
 			return;
 		}
+		if (committed) for (const heard of this.committedListeners) void heard(pid, committed);
 		if (end === 'synced') {
 			lane.syncedAt = Date.now();
 			lane.failures = 0;

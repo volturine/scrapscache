@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	closeReminderNotifications,
 	dueReminders,
 	nextReminderAt,
 	reminderPreview,
+	removeHiddenText,
 	requestReminderPermission,
 	showReminderNotification,
 	unfiredDueReminders
@@ -16,6 +18,7 @@ function note(
 		body: string;
 		reminder: number | null;
 		repeat: ReminderRepeat;
+		secret: boolean;
 		archived: boolean;
 		trashed: boolean;
 	}> = {}
@@ -200,7 +203,6 @@ describe('system notifications', () => {
 
 describe('closing reminders across workspace subscriptions', () => {
 	it('closes matching notifications in the root and workspace registrations', async () => {
-		const { closeReminderNotifications } = await import('./reminderNotify');
 		const root = { data: { type: 'reminder', wakeId: 'handled' }, close: vi.fn() };
 		const workspace = { data: { type: 'reminder', wakeId: 'handled' }, close: vi.fn() };
 		const other = { data: { type: 'reminder', wakeId: 'unhandled' }, close: vi.fn() };
@@ -223,8 +225,6 @@ describe('closing reminders across workspace subscriptions', () => {
 	});
 
 	it('lists nothing while a notification is still going up, which Chrome would forget', async () => {
-		const { closeReminderNotifications, showReminderNotification } =
-			await import('./reminderNotify');
 		let up = () => {};
 		const getNotifications = vi.fn(async () => []);
 		const registration = {
@@ -259,7 +259,7 @@ describe('closing reminders across workspace subscriptions', () => {
 	});
 
 	it('leaves it to the iPhone app, which shows reminders without a service worker', async () => {
-		const { closeReminderNotifications, useNotificationBackend } = await import('./reminderNotify');
+		const { useNotificationBackend } = await import('./reminderNotify');
 		const close = vi.fn(async () => undefined);
 		useNotificationBackend({
 			permission: () => 'granted',
@@ -279,5 +279,78 @@ describe('closing reminders across workspace subscriptions', () => {
 		} finally {
 			useNotificationBackend(null);
 		}
+	});
+});
+
+describe('a notification the page shows itself, without an active worker', () => {
+	let up: PageNotification[] = [];
+	class PageNotification {
+		static permission = 'granted';
+		onclick: (() => void) | null = null;
+		onclose: (() => void) | null = null;
+		readonly tag: string;
+		constructor(
+			readonly title: string,
+			{ tag = '' }: NotificationOptions
+		) {
+			this.tag = tag;
+			const replaced = up.find((item) => item.tag === tag);
+			up.push(this);
+			// A browser says so only once the new one is made.
+			if (replaced) queueMicrotask(() => replaced.close());
+		}
+		close() {
+			up = up.filter((item) => item !== this);
+			this.onclose?.();
+		}
+	}
+
+	async function showPin(noteId: string, workspaceId = 'home') {
+		await showReminderNotification({
+			workspaceId,
+			wakeId: `wake-${noteId}`,
+			noteId,
+			reminder: 1,
+			title: 'PIN 1234'
+		});
+	}
+
+	beforeEach(() => {
+		up = [];
+		vi.stubGlobal('Notification', PageNotification);
+		vi.stubGlobal('navigator', {
+			serviceWorker: { getRegistration: async () => undefined, getRegistrations: async () => [] }
+		});
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('goes once the preview of its note is hidden', async () => {
+		await showPin('n1');
+		await showPin('n2');
+		const hidden = note({ id: 'n1', title: '', body: 'PIN 1234', secret: true });
+		await removeHiddenText('another', [hidden]);
+		expect(up).toHaveLength(2);
+		await removeHiddenText('home', [hidden]);
+		expect(up).toHaveLength(1);
+		// One named without its text stays.
+		await removeHiddenText('home', [note({ id: 'n2', title: 'PIN 1234', secret: true })]);
+		expect(up).toHaveLength(1);
+	});
+
+	it('goes too when it took the place of the same note in another workspace', async () => {
+		await showPin('n1', 'copy');
+		await showPin('n1');
+		expect(up).toHaveLength(1);
+		await removeHiddenText('home', [note({ id: 'n1', title: '', body: 'PIN 1234', secret: true })]);
+		expect(up).toEqual([]);
+	});
+
+	it('goes once its reminder was answered elsewhere', async () => {
+		await showPin('n1');
+		await showPin('n2');
+		await closeReminderNotifications(new Set(['wake-n1']));
+		expect(up).toHaveLength(1);
+		await closeReminderNotifications(new Set(['wake-n2']));
+		expect(up).toEqual([]);
 	});
 });

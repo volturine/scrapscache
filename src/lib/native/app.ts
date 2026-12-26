@@ -26,19 +26,18 @@ import { attachReservedRegions } from './reservedRegions.js';
 export function attachNativeApp(): () => void {
 	const stopStatusBar = attachNativeStatusBar();
 	const stopReservedRegions = attachReservedRegions();
+	const withdraw = () => withdrawReminders((held, title) => reminderStore.outdated(held, title));
 	const schedule = () => {
 		if (currentPermission() !== 'granted') {
 			// Nothing to schedule, and nowhere to register; a workspace unlinked
 			// since the phone registered is still one to take it off.
 			void registerRemotePush(null);
-			if (currentPermission() === 'denied')
-				void withdrawReminders((held, title) => reminderStore.outdated(held, title)).catch(
-					() => undefined
-				);
+			if (currentPermission() === 'denied') void withdraw().catch(() => undefined);
 			return;
 		}
 		const upcoming = reminderStore.upcoming();
-		void scheduleReminderNotifications(upcoming)
+		// Nothing upcoming may only mean that no notes are read yet.
+		void (upcoming.length ? scheduleReminderNotifications(upcoming) : withdraw())
 			.then(() => registerRemotePush(upcoming))
 			.catch(() => undefined);
 	};

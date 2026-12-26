@@ -4351,6 +4351,14 @@
 		}
 	}
 
+	/**
+	 * iOS snaps a tap that lands beside a control onto it. The touch then belongs to
+	 * the note, so only the mouse events that follow can stop the note taking focus.
+	 */
+	function keepSnappedTapUnfocused(event: MouseEvent) {
+		event.preventDefault();
+	}
+
 	function finishPointer(event: PointerEvent) {
 		if (event.pointerId === checklistPointerId) {
 			queueMicrotask(() => {
@@ -5146,6 +5154,7 @@
 				onpointerdown={keepEditorFocus}
 				onpointerup={(event) => toggleCheckOnRelease(line.id, event)}
 				ontouchend={(event) => event.cancelable && event.preventDefault()}
+				onmousedown={keepSnappedTapUnfocused}
 				onclick={(event) => toggleCheck(line.id, event)}
 				aria-label={line.indent > 0 ? 'Toggle sub-task' : 'Toggle item'}
 			/>

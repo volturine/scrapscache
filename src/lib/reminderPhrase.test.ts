@@ -393,7 +393,14 @@ describe('time-of-day words in every language', () => {
 		['en', 'tomorrow night 2:30', at(10, 23, 2, 30)],
 		['en', 'tomorrow night at 2pm', at(10, 22, 14)],
 		['en', 'tomorrow night at 14:30', at(10, 22, 14, 30)],
+		['en', 'tomorrow night at 12:30pm', at(10, 22, 12, 30)],
 		['en', 'tomorrow night at 12', at(10, 23, 0)],
+		// "am" says no more than the night does.
+		['en', 'friday night at 2am', at(10, 24, 2)],
+		['en', 'tonight at 12am', at(10, 22, 0)],
+		['es', 'viernes por la noche a las 2am', at(10, 24, 2)],
+		['en', 'friday at 2am', at(10, 23, 2)],
+		['en', 'tomorrow at 5 at night', at(10, 22, 5)],
 		['en', 'tonight 12', at(10, 22, 0)],
 		['en', 'friday night at midnight', at(10, 24, 0)],
 		// The 5 is the day, not the hour.
@@ -414,6 +421,24 @@ describe('time-of-day words in every language', () => {
 	] as const)('%s reads the night hour in "%s"', async (language, text, expected) => {
 		expect((await reader(language))(text)).toEqual({ text, at: expected });
 	});
+
+	// chrono moves the day on when the afternoon hour it makes of the night's is gone.
+	it.each([
+		['en', 'friday night at 2:30', at(10, 24, 2, 30)],
+		['en', 'friday night at 2am', at(10, 24, 2)],
+		['en', 'oct 23 night at 2:30', at(10, 24, 2, 30)],
+		['es', 'viernes por la noche a las 9', at(10, 23, 21)],
+		['en', 'next friday night at 2:30', at(10, 31, 2, 30)],
+		['en', 'friday night at 2pm', at(10, 30, 14)],
+		['en', 'friday night at 7', at(10, 30, 19)]
+	] as const)(
+		'%s takes the coming night for "%s" on its evening',
+		async (language, text, expected) => {
+			const friday = new Date(2026, 9, 23, 19, 15);
+			const phrase = readReminderPhrase(text, await loadPhraseReaders([language]), friday, WHEELS);
+			expect(new Date(phrase!.at)).toEqual(expected);
+		}
+	);
 
 	it('keeps the day of a small hour that is itself at night', async () => {
 		const read = await reader('es');

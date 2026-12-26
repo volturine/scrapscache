@@ -813,12 +813,12 @@ export class SyncStore {
 				sql: 'DELETE FROM accounts WHERE account_id = ? RETURNING account_id',
 				args: [accountId]
 			});
-			if (result.rows.length === 0) return false;
+			// Queued even with no account: an earlier delete may have left sign-ins behind.
 			await tx.execute({
 				sql: 'INSERT OR IGNORE INTO pending_ops_deletions(account_id, queued_at) VALUES (?, ?)',
 				args: [accountId, Date.now()]
 			});
-			return true;
+			return result.rows.length > 0;
 		});
 		syncEventEmitter.endAccount(accountId);
 		try {

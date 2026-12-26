@@ -1620,6 +1620,8 @@ describe('SQLite sync store', () => {
 
 		failOpsCleanup = false;
 		await store.reclaimStorage();
+		await new SyncAuth(db).createSyncSession('account');
+		expect(await store.deleteAccount('account')).toBe(false);
 		expect(await store.countPushDevices()).toBe(0);
 		expect((await db.ops.execute('SELECT 1 FROM auth_sessions')).rows).toHaveLength(0);
 		expect(

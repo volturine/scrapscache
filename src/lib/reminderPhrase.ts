@@ -177,7 +177,7 @@ function dateOf(start: ParsedComponents): Date {
 
 /** The night, not midnight, in the languages where chrono takes it for the evening: "friday night", "domani notte". */
 const NIGHT =
-	/(?<!mid)night|(?<!mezza)notte|(?<!meia[-\s])noite|(?<!media)noche|(?<!mitter)nachts?|(?<!keski)yö(?:llä|nä)?|(?<!tengah\s)malam|(?<!منتصف ال)ليل[اة]?|晚上?|[今明]夜|晩/iu;
+	/(?<!mid)night|(?<!mezza)notte|(?<!meia[-\s])noite|(?<!media)noche|(?<!mitter)nachts?|(?<!keski)yö(?:llä|nä)?|(?<!tengah\s)malam|(?<!منتصف ال)ليل[اة]?|(?<!傍)晚上?|[今明]夜|晩/iu;
 
 /** The part of the day chrono read without an hour of its own. */
 function chronoVague(result: ParsedResult): Vague | undefined {
@@ -190,30 +190,28 @@ function dayNamed({ start }: ParsedResult): boolean {
 	return (['day', 'weekday', 'month'] as const).some((part) => start.isCertain(part));
 }
 
-/** Whether the night is named before the time, as the day's own: "night at 2", not "2 at night". */
-function nightLeads(text: string): boolean {
-	const night = NIGHT.exec(text);
-	return !!night && !!text.slice(night.index + night[0].length).trim();
-}
+/** "pm" typed with the hour, as chrono takes it. */
+const PM = /\d\s*(?:pm?|م)(?!\p{L})/iu;
 
 /**
- * The hour typed with the night when chrono made an afternoon one of it: "tomorrow night at 2"
- * is no 14:00.
+ * The hour typed before or after the night: chrono makes `read`, an afternoon hour, of
+ * "tomorrow night at 2". `leads` when the night is the day's own: "night at 2", not "2 at night".
  */
 function nightHour(
 	parse: (text: string) => ParsedResult[],
-	{ text, start }: ParsedResult
-): number | null {
-	const night = NIGHT.exec(text);
-	const read = start.get('hour') ?? 0;
-	if (!night || read < 12 || read > 16) return null;
-	const before = text.slice(0, night.index);
-	const after = text.slice(night.index + night[0].length);
-	const typed = parse(`${before} ${after}`).find((result) => result.start.isCertain('hour'));
-	if (typed) return dateOf(typed.start).getHours();
+	before: string,
+	after: string,
+	read: number
+): { hour: number; leads: boolean } {
+	const timeIn = (text: string) => parse(text).find(({ start }) => start.isCertain('hour'));
+	if (read < 12 || read > 16) return { hour: read, leads: !!timeIn(after) };
+	const typed = timeIn(`${before} ${after}`);
 	// With the night gone a lone number is no time: "tonight 12". In "nov 5 night 12" the 5 is the day.
 	const numbers = `${after} ${before}`.match(/(?<!\d)\d{1,2}(?!\d)/g) ?? [];
-	return numbers.map(Number).find((number) => number % 12 === read % 12) ?? read;
+	const hour = typed
+		? dateOf(typed.start).getHours()
+		: numbers.map(Number).find((number) => number % 12 === read % 12);
+	return { hour: hour ?? read, leads: !!after.trim() };
 }
 
 /** What chrono read, as far as it goes in the text; `day` when that was read apart from the time. */
@@ -332,26 +330,24 @@ export function chronoReader(
 			date.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
 		}
 		/**
-		 * `hour` as the part of the day has it, on the day named or the next one it comes on.
-		 * `nightOfDay` when the night is the named day's own: its 2:00 is on the morning after.
+		 * The time on the day named, or the next one it comes on. `nightOfDay` when the night is
+		 * the named day's own: its 2:00 is on the morning after.
 		 */
-		const setHour = (
-			hour: number,
-			minute: number,
-			part: Vague | undefined,
-			nightOfDay: boolean
-		) => {
-			date.setHours(hourIn(part, hour), minute, 0, 0);
-			// chrono put "9" on tomorrow because this morning's is gone; tonight's may still come.
-			if (!dayGiven) {
-				date.setFullYear(now.getFullYear(), now.getMonth(), now.getDate());
-				if (date <= now) date.setDate(date.getDate() + 1);
-			}
+		const setTime = (hour: number, minute: number, part: Vague, nightOfDay: boolean) => {
+			const small = part === 'night' && hour < 5;
+			const isToday = (day: Date) => day.toDateString() === now.toDateString();
+			const on = (day: Date, later: boolean) =>
+				new Date(day.getFullYear(), day.getMonth(), day.getDate() + Number(later), hour, minute);
 			// Today's "2 at night" is the coming one.
-			const laterDay = dayGiven && date.toDateString() !== now.toDateString();
-			if (part === 'night' && date.getHours() < 5 && (date <= now || (nightOfDay && laterDay))) {
-				date.setDate(date.getDate() + 1);
-			}
+			const moment = (day: Date) =>
+				on(day, small && nightOfDay && !(isToday(day) && on(day, false) > now));
+			// chrono moves "friday" a week on when the hour it read is gone. The one meant may not be.
+			const named = read?.day ?? result;
+			const nearest = dayGiven && named && chrono.parse(named.text, now)[0];
+			let at = moment(nearest ? dateOf(nearest.start) : dayGiven ? date : now);
+			if (at <= now) at = dayGiven ? moment(date) : on(now, true);
+			if (at <= now && small && isToday(at)) at = on(at, true);
+			date.setTime(at.getTime());
 		};
 
 		if (read && result?.start.isCertain('hour')) {
@@ -368,16 +364,21 @@ export function chronoReader(
 					? !dayGiven || joins(text.slice(at.end, index))
 					: at.index < end || joins(text.slice(end, at.index))
 			);
-			const part = found?.part ?? word?.part;
-			const night = nightHour(parse, result);
-			let nightOfDay = nightLeads(result.text);
-			if (night !== null) setHour(night, date.getMinutes(), 'night', nightOfDay);
-			// Chinese has "12点" for a certain noon, whatever part of the day it is in.
-			else if (part && (!result.start.isCertain('meridiem') || date.getHours() === 12)) {
-				// "mañana por la noche a las 2", not "mañana a las 2 de la noche".
-				const next = word && /\d+/.exec(text.slice(word.end, end))?.[0];
-				nightOfDay = part === 'night' && Number(next ?? NaN) === date.getHours();
-				setHour(date.getHours(), date.getMinutes(), part, nightOfDay);
+			const phrase = text.slice(Math.min(index, word?.index ?? index), end);
+			const night = NIGHT.exec(phrase) ?? vague.night?.exec(phrase);
+			const part = night ? 'night' : (found?.part ?? word?.part);
+			let nightOfDay = false;
+			if (part) {
+				const [before, after] = night
+					? [phrase.slice(0, night.index), phrase.slice(night.index + night[0].length)]
+					: [phrase, ''];
+				const hour = date.getHours();
+				const typed = nightHour(parse, before, after, hour);
+				nightOfDay = part === 'night' && typed.leads;
+				// What was said stands: "2pm", "5 at night". A certain afternoon hour alone may be
+				// chrono's own doing, and Chinese has "12点" for a certain noon in any part of the day.
+				const said = result.start.isCertain('meridiem') && (hour < 12 || PM.test(phrase));
+				setTime(said ? hour : hourIn(part, typed.hour), date.getMinutes(), part, nightOfDay);
 			}
 			return {
 				text: input.slice(read.index, read.end),
@@ -397,8 +398,8 @@ export function chronoReader(
 		const part = named ?? found?.part;
 		const seen = index < end ? { index, end } : found;
 		const lone = part && seen ? loneHour(text, seen.index, seen.end) : null;
-		if (lone) {
-			setHour(lone.hour, 0, part, named === 'night');
+		if (part && lone) {
+			setTime(hourIn(part, lone.hour), 0, part, named === 'night');
 			const phrase = input.slice(Math.min(index, lone.index), Math.max(end, lone.end));
 			const morningAfter = named === 'night' && date.getHours() < 5;
 			return { text: phrase, date, timeGiven: true, part: named, morningAfter };

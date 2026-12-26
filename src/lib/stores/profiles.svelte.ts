@@ -22,6 +22,7 @@ import {
 	nextProfileName,
 	LS_PROFILES,
 	profileForSyncKey,
+	readProfiles,
 	type StoredProfile
 } from '#lib/profiles.js';
 import { randomOpaqueId, identityFromSyncKey } from '#lib/syncPairing.js';
@@ -218,12 +219,14 @@ export class ProfileCoordinator {
 		if (blocked) return { success: false, error: blocked };
 		this.switching = true;
 		try {
+			let deletedKey: string | null = null;
 			if (deleteCloud) {
 				const asked = this.find(profileId);
 				if (isLocalWorkspace(asked)) return { success: true };
 				// The relay is asked before anything is held, like registering a new key.
 				const deleted = await relay.deleteAccount(identityFromSyncKey(asked.syncKey));
 				if (!deleted.success) return deleted;
+				deletedKey = asked.syncKey;
 			}
 			return await withWorkspaceLock(async () => {
 				await notesStore.waitForPendingProfileWrites();
@@ -231,6 +234,15 @@ export class ProfileCoordinator {
 				return syncScheduler.rewrite(profileId, async () => {
 					const profile = this.find(profileId);
 					if (isLocalWorkspace(profile)) return { success: true };
+					// The keyring, not this window's list: another window may only just have
+					// given the workspace a new key, and this could be its one copy.
+					const kept = readProfiles().find((entry) => entry.id === profileId) ?? profile;
+					if (deletedKey !== null && kept.syncKey !== deletedKey)
+						return {
+							success: false,
+							error:
+								'The old cloud copy was deleted. The workspace has a new sync key and keeps syncing.'
+						};
 					await syncStore.unlinkProfile(profile);
 					// Its push subscription goes either way. Best effort: an unreachable relay
 					// (or one that already deleted the account) must not surface as an

@@ -263,6 +263,8 @@ describe('repeats in the other languages', () => {
 		['en', 'every friday night at 2', weekly(6), at(10, 24, 2)],
 		['en', 'every friday night 2', weekly(6), at(10, 24, 2)],
 		['en', 'every friday night at 2am', weekly(6), at(10, 24, 2)],
+		['en', 'every friday night at 12:30pm', weekly(5), at(10, 23, 12, 30)],
+		['ja', '毎週金曜夜2:30', weekly(6), at(10, 24, 2, 30)],
 		['en', 'every friday night at midnight', weekly(6), at(10, 24, 0)],
 		['en', 'every saturday night at 1', weekly(0), at(10, 25, 1)],
 		['en', 'every weekday night at 2', weekly(2, 3, 4, 5, 6), at(10, 22, 2)],

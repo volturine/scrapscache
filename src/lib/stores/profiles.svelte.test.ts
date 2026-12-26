@@ -321,6 +321,23 @@ describe('workspace changes', () => {
 		expect(await noteIds(active.id)).toEqual(['kept-note']);
 	});
 
+	it('keeps the key another window gave the workspace while its old cloud copy was deleted', async () => {
+		const active = workspace('rekeyed', true);
+		const rekeyed = { ...active, syncKey: createSyncIdentity().syncKey };
+		syncStore.profiles = [active];
+		syncStore.activateProfile(active);
+		stubChange();
+		vi.spyOn(relay, 'authorizedFetch').mockImplementation(async () => {
+			localStorage.setItem(LS_PROFILES, JSON.stringify([rekeyed]));
+			return new Response(null, { status: 204 });
+		});
+
+		const result = await new ProfileCoordinator().unlink(active.id, true);
+
+		expect(result.success).toBe(false);
+		expect(JSON.parse(localStorage.getItem(LS_PROFILES)!)).toEqual([rekeyed]);
+	});
+
 	it('keeps the workspace synced when cloud deletion fails', async () => {
 		const active = workspace('delete-cloud-fails', true);
 		syncStore.profiles = [active];

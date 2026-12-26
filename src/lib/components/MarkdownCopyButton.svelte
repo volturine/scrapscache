@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Check, Copy } from '@lucide/svelte';
 	import { onDestroy } from 'svelte';
+	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { writeClipboardText } from '#lib/utils.js';
 
 	let { text, label }: { text: () => string; label: 'table' | 'code' } = $props();
@@ -10,6 +11,11 @@
 	function keepEditorFocus(event: PointerEvent) {
 		event.preventDefault();
 		event.stopPropagation();
+	}
+
+	/** iOS can snap a tap beside the button onto it; only its mouse events arrive here. */
+	function keepSnappedTapUnfocused(event: MouseEvent) {
+		event.preventDefault();
 	}
 
 	async function copyBlock(event: MouseEvent) {
@@ -34,7 +40,9 @@
 	class="markdown-block-copy"
 	aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
 	title={copied ? 'Copied' : `Copy ${label}`}
+	{@attach pressOnTouchRelease}
 	onpointerdown={keepEditorFocus}
+	onmousedown={keepSnappedTapUnfocused}
 	onclick={copyBlock}
 >
 	{#if copied}

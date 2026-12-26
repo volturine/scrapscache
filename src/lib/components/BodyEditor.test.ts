@@ -1933,6 +1933,34 @@ describe('BodyEditor markdown bullets', () => {
 		expect(copy.getAttribute('aria-label')).toBe('Copied table');
 	});
 
+	it('copies on a touch release and cancels the events that raise the keyboard', async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+		const { container } = render(BodyEditor, { props: { body: '```sh\nls\n```' } });
+		const copy = container.querySelector('[aria-label="Copy code"]') as HTMLButtonElement;
+
+		const release = new Event('touchend', { bubbles: true, cancelable: true });
+		Object.defineProperty(release, 'changedTouches', { value: [{ clientX: 0, clientY: 0 }] });
+		copy.dispatchEvent(release);
+
+		// iOS focuses the note from the mouse events that follow an uncancelled touchend.
+		expect(release.defaultPrevented).toBe(true);
+		expect(writeText).toHaveBeenCalledExactlyOnceWith('ls');
+	});
+
+	it.each(['[data-checklist-toggle]', '[aria-label="Copy code"]'])(
+		'does not focus the note from a click iOS snaps onto %s',
+		(selector) => {
+			const { container } = render(BodyEditor, {
+				props: { body: '[ ] Task\n```sh\nls\n```' }
+			});
+			// The touch itself landed beside the control, so only mouse events reach it.
+			const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+			container.querySelector(selector)!.dispatchEvent(press);
+			expect(press.defaultPrevented).toBe(true);
+		}
+	);
+
 	it('copies only the contents of a fenced code block', async () => {
 		const source = '```sh\n# comment\nwrangler d1 --remote\n```';
 		const writeText = vi.fn().mockResolvedValue(undefined);

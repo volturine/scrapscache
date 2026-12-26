@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { reminderPickerStyles as styles } from '$panda/styles';
+	import { tick, untrack } from 'svelte';
 	import { createSubscriber, MediaQuery } from 'svelte/reactivity';
 	import { composing } from '#lib/imeEnter.js';
-	import { CalendarDate } from '@internationalized/date';
-	import { DatePicker, type DatePickerValueChangeDetails } from '@ark-ui/svelte/date-picker';
+	import { CalendarDate, type DateValue } from '@internationalized/date';
+	import { DatePicker } from '@ark-ui/svelte/date-picker';
 	import { Menu } from '@ark-ui/svelte/menu';
+	import MenuBackLayer from './MenuBackLayer.svelte';
 	import WheelPicker from './WheelPicker.svelte';
 	import DatePickerViews from './DatePickerViews.svelte';
 	import {
@@ -24,7 +26,9 @@
 		reminderShownAt,
 		repeatChoiceId,
 		repeatChoices,
+		repeatDay,
 		sameRepeat,
+		startRepeat,
 		MAX_REPEAT_EVERY,
 		type ReminderRepeat,
 		type RepeatUnit
@@ -40,7 +44,7 @@
 	import { pwaInstallStore } from '#lib/stores/pwaInstall.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
-	import { formatReminderCountdown } from '#lib/utils.js';
+	import { dayKey, formatReminderCountdown } from '#lib/utils.js';
 	import { layout } from '#lib/layout.svelte.js';
 	import {
 		REMINDER_LANGUAGES,
@@ -52,7 +56,7 @@
 	import { css, cx } from 'styled-system/css';
 	import { badge, button, dialog, iconButton, input, menuItem } from 'styled-system/recipes';
 	import { popover } from '$panda/styles';
-	import { hstack, flex } from 'styled-system/patterns';
+	import { hstack } from 'styled-system/patterns';
 
 	let {
 		reminder,
@@ -69,6 +73,9 @@
 		onApply?: (value: number | null, repeat: ReminderRepeat | null) => void;
 		forceMode?: 'mobile' | 'desktop';
 	} = $props();
+
+	/** A repeat being picked; the zone it is kept in is settled with the date. */
+	type RepeatDraft = Omit<ReminderRepeat, 'zone'>;
 
 	const MONTH_ITEMS = Array.from({ length: 12 }, (_, month) => ({
 		value: month,
@@ -104,13 +111,23 @@
 	let selected = $state(initDate(opened));
 	/** How the draft repeats; its zone is set on save, from where it is picked. */
 	// svelte-ignore state_referenced_locally -- snapshot the repeat at open time on purpose
-	let repeatDraft = $state<Omit<ReminderRepeat, 'zone'> | null>(repeat && withoutZone(repeat));
+	let repeatDraft = $state<RepeatDraft | null>(repeat && draftOf(repeat));
+	/**
+	 * A repeat on the 31st opens on 28 February when that is its next time. While that day
+	 * is the one picked it stays a repeat on the 31st; picking another day sets that one.
+	 */
+	// svelte-ignore state_referenced_locally -- snapshot the reminder at open time on purpose
+	const openedDay =
+		reminder != null && opened != null && (repeat?.unit === 'month' || repeat?.unit === 'year')
+			? { unit: repeat.unit, on: dayKey(opened), day: repeatDay(reminder, repeat) }
+			: null;
 	let monthYearOpen = $state(false);
 	/** A touch screen, where focusing a field brings up the on-screen keyboard. */
 	const touch = new MediaQuery('(pointer: coarse)', false);
 	const isMobile = $derived(forceMode ? forceMode === 'mobile' : layout.narrow);
+	const calendarOpen = $derived(monthYearOpen && !isMobile);
 
-	function withoutZone({ zone: _zone, ...rest }: ReminderRepeat): Omit<ReminderRepeat, 'zone'> {
+	function draftOf({ zone: _zone, day: _day, ...rest }: ReminderRepeat): RepeatDraft {
 		return rest;
 	}
 
@@ -134,12 +151,19 @@
 		pick(d);
 	}
 
+	/**
+	 * The day asked for with the date last set here. The month wheel sets each month it is
+	 * turned to, and going past February must not make the 31st the 28th.
+	 */
+	let asked: { at: number; day: number } | null = null;
+
 	function setDateParts(parts: { year?: number; month?: number; day?: number }) {
 		const d = new Date(selected);
 		const year = parts.year ?? d.getFullYear();
 		const month = parts.month ?? d.getMonth();
-		const day = parts.day ?? d.getDate();
+		const day = parts.day ?? (asked?.at === d.getTime() ? asked.day : d.getDate());
 		d.setFullYear(year, month, Math.min(day, daysInMonth(year, month)));
+		asked = { at: d.getTime(), day };
 		pick(d);
 	}
 
@@ -159,21 +183,29 @@
 	const draftMs = $derived(selected.getTime());
 	/** An unchanged repeat keeps the zone it was set in; a new or changed one takes this device's. */
 	const repeatUnchanged = $derived(
-		!!repeat && !!repeatDraft && sameRepeat({ ...repeatDraft, zone: repeat.zone }, repeat)
+		!!repeat &&
+			!!repeatDraft &&
+			sameRepeat({ ...repeatDraft, day: repeat.day, zone: repeat.zone }, repeat)
 	);
-	const draftRepeat = $derived<ReminderRepeat | null>(
-		repeatDraft && { ...repeatDraft, zone: repeatUnchanged ? repeat!.zone : localTimeZone() }
-	);
-	/** When the draft first comes: a repeat picked for a time gone comes at its next time. */
-	const draftFirst = $derived.by(() => {
-		if (!draftRepeat) return draftMs;
+	const draftRepeat = $derived.by((): ReminderRepeat | null => {
+		if (!repeatDraft) return null;
+		const zone = repeatUnchanged ? repeat!.zone : localTimeZone();
+		const keepsDay =
+			!reading?.repeat &&
+			openedDay?.unit === repeatDraft.unit &&
+			openedDay.on === dayKey(selected.getTime());
+		return { ...repeatDraft, ...(keepsDay ? { day: openedDay.day } : {}), zone };
+	});
+	/** What Save stores. A repeat picked for a time gone first comes at its next time. */
+	const draft = $derived.by((): { first: number; repeat: ReminderRepeat | null } => {
+		if (!draftRepeat) return { first: draftMs, repeat: null };
 		subscribeNow();
-		return firstRepeatTime(draftMs, draftRepeat, Date.now());
+		return startRepeat(draftMs, draftRepeat, Date.now());
 	});
 	const remainingLabel = $derived.by(() => {
 		subscribeNow();
-		const left = formatReminderCountdown(draftFirst);
-		return draftRepeat ? `${left}, then ${describeRepeat(draftFirst, draftRepeat)}` : left;
+		const left = formatReminderCountdown(draft.first);
+		return draft.repeat ? `${left}, then ${describeRepeat(draft.first, draft.repeat)}` : left;
 	});
 
 	/** off = no reminder on note; active = saved & unchanged; unsaved = edits or new before Save */
@@ -184,12 +216,12 @@
 	});
 
 	// Repeat. A ready-made choice is named for the picked day; anything else is custom.
-	const choices = $derived(repeatChoices(draftMs, localTimeZone()));
+	const choices = $derived(repeatChoices(draftMs, localTimeZone(), draftRepeat));
 	let customOpen = $state(false);
 	const choiceId = $derived(customOpen ? 'custom' : repeatChoiceId(draftMs, draftRepeat));
 	const repeatLabel = $derived.by(() => {
-		if (!draftRepeat) return 'Does not repeat';
-		const words = describeRepeat(draftFirst, draftRepeat);
+		if (!draft.repeat) return 'Does not repeat';
+		const words = describeRepeat(draft.first, draft.repeat);
 		return words[0].toUpperCase() + words.slice(1);
 	});
 	const UNITS: { value: RepeatUnit; one: string; many: string }[] = [
@@ -205,33 +237,45 @@
 		name: new Date(2026, 0, 4 + day).toLocaleDateString('en-US', { weekday: 'long' })
 	}));
 
+	/** A repeat picked with the controls stays when a typed time is corrected or cleared. */
+	function setRepeat(next: RepeatDraft | null) {
+		repeatDraft = next;
+		if (repeatBeforeTyping !== undefined) repeatBeforeTyping = next;
+	}
+
 	function chooseRepeat(id: string) {
 		if (id === 'custom') {
 			// Custom starts from what is picked: a weekly repeat names its day.
 			const base = repeatDraft ?? { unit: 'week' as const, every: 1 };
-			repeatDraft =
+			setRepeat(
 				base.unit === 'week' && !base.weekdays?.length
 					? { ...base, weekdays: [selected.getDay()] }
-					: base;
+					: base
+			);
 			customOpen = true;
 			return;
 		}
 		customOpen = false;
 		const choice = choices.find((item) => item.id === id);
-		repeatDraft = choice?.repeat ? withoutZone(choice.repeat) : null;
+		setRepeat(choice?.repeat ? draftOf(choice.repeat) : null);
 	}
 
 	function setEvery(value: number) {
 		if (!repeatDraft || !Number.isInteger(value)) return;
-		repeatDraft = { ...repeatDraft, every: Math.min(MAX_REPEAT_EVERY, Math.max(1, value)) };
+		setRepeat({ ...repeatDraft, every: Math.min(MAX_REPEAT_EVERY, Math.max(1, value)) });
 	}
 
+	/** The days of a weekly repeat, for coming back to Week after a look at another unit. */
+	let lastWeekdays: number[] | undefined;
+
 	function setUnit(unit: RepeatUnit) {
-		if (!repeatDraft) return;
-		repeatDraft =
+		if (!repeatDraft || repeatDraft.unit === unit) return;
+		lastWeekdays = repeatDraft.weekdays ?? lastWeekdays;
+		setRepeat(
 			unit === 'week'
-				? { unit, every: repeatDraft.every, weekdays: [selected.getDay()] }
-				: { unit, every: repeatDraft.every };
+				? { unit, every: repeatDraft.every, weekdays: lastWeekdays ?? [selected.getDay()] }
+				: { unit, every: repeatDraft.every }
+		);
 	}
 
 	function toggleWeekday(day: number) {
@@ -240,13 +284,11 @@
 		const next = days.includes(day) ? days.filter((item) => item !== day) : [...days, day];
 		// A weekly repeat comes on one day at least.
 		if (!next.length) return;
-		repeatDraft = { ...repeatDraft, weekdays: next.sort((left, right) => left - right) };
+		setRepeat({ ...repeatDraft, weekdays: next.sort((left, right) => left - right) });
 	}
 
 	const showRemove = $derived(reminder != null);
 	const primaryIsSave = $derived(uiStatus !== 'active');
-	/** Waiting on the notification permission prompt: the browser's, or iOS's in the iPhone app. */
-	let awaitingPermission = $state(false);
 
 	const hours24 = $derived(selected.getHours());
 	const minutes = $derived(selected.getMinutes());
@@ -272,17 +314,18 @@
 		return items;
 	});
 
-	const pickerValue = $derived([
+	const calendarDay = $derived(
 		new CalendarDate(selected.getFullYear(), selected.getMonth() + 1, selected.getDate())
-	]);
+	);
 
-	function onDateChange(details: DatePickerValueChangeDetails) {
-		const next = details.value[0];
-		if (!next) return;
-		const d = new Date(selected);
-		d.setFullYear(next.year, next.month - 1, next.day);
-		pick(d);
+	/** Picking a day closes the calendar, the day already picked too: it is the way back to the time. */
+	function pickDay(day: DateValue) {
+		if (day.compare(calendarDay) !== 0) {
+			setDateParts({ year: day.year, month: day.month - 1, day: day.day });
+		}
 		monthYearOpen = false;
+		// The day that had focus is gone.
+		void tick().then(() => dateButton?.focus());
 	}
 
 	function setHour(hour: number) {
@@ -303,7 +346,7 @@
 	let readers = $state.raw<PhraseReader[] | null>(null);
 	/** What the controls showed before typing began; an unread or cleared text returns to it. */
 	let beforeTyping: Date | null = null;
-	let repeatBeforeTyping: Omit<ReminderRepeat, 'zone'> | null | undefined;
+	let repeatBeforeTyping: RepeatDraft | null | undefined;
 	let phraseInput = $state<HTMLInputElement | null>(null);
 	const pickerId = $props.id();
 	const resultId = `${pickerId}-read`;
@@ -325,6 +368,12 @@
 			?.example ?? 'tomorrow 9am'
 	);
 
+	/** The day the controls go to: for "every monday" typed on a Thursday, the Monday. */
+	function shownAt({ at, repeat: typed }: ReminderPhrase): number {
+		if (typed?.unit !== 'week') return at;
+		return firstRepeatTime(at, { ...typed, zone: localTimeZone() }, Date.now());
+	}
+
 	function readPhrase(text: string) {
 		phrase = text;
 		if (!text.trim()) {
@@ -340,7 +389,7 @@
 		// A day typed without a time keeps the time the wheels showed before typing.
 		const time = { hour: beforeTyping.getHours(), minute: beforeTyping.getMinutes() };
 		reading = readers ? readReminderPhrase(text, readers, new Date(), time) : null;
-		selected = reading ? new Date(reading.at) : beforeTyping;
+		selected = reading ? new Date(shownAt(reading)) : beforeTyping;
 		// "every monday at 9" sets the repeat; a plain time keeps the one picked before.
 		repeatDraft = reading?.repeat ?? repeatBeforeTyping;
 		customOpen = false;
@@ -349,7 +398,7 @@
 	function onPhraseKeydown(event: KeyboardEvent) {
 		if (event.key !== 'Enter' || composing(event) || !reading) return;
 		event.preventDefault();
-		void save();
+		save();
 	}
 
 	function clearPhrase() {
@@ -360,7 +409,7 @@
 	const readingLabel = $derived.by(() => {
 		if (!reading) return '';
 		// A typed repeat starts at its first time, which may come after the one typed.
-		const at = new Date(reading.repeat ? draftFirst : reading.at);
+		const at = new Date(reading.repeat ? draft.first : reading.at);
 		const when = at.toLocaleString([], {
 			weekday: 'short',
 			month: 'short',
@@ -369,8 +418,8 @@
 			hour: 'numeric',
 			minute: '2-digit'
 		});
-		return reading.repeat && draftRepeat
-			? `${when}, then ${describeRepeat(draftFirst, draftRepeat)}`
+		return reading.repeat && draft.repeat
+			? `${when}, then ${describeRepeat(draft.first, draft.repeat)}`
 			: when;
 	});
 	/** Part of a sentence was read: say which part, so a missed word is not a surprise. */
@@ -378,25 +427,19 @@
 		reading && reading.text.toLowerCase() !== phrase.trim().toLowerCase() ? reading.text : null
 	);
 
-	async function save() {
-		// A first save triggers the browser's permission prompt, which stays open
-		// until the user answers it. Save must show that wait, not sit silent.
-		if (awaitingPermission) return;
-		awaitingPermission = true;
-		try {
-			permission = await requestReminderPermission();
-		} finally {
-			awaitingPermission = false;
-		}
-		void registerAllReminderDevices();
-		apply(draftFirst, draftRepeat);
+	function save() {
+		// The browser asks only during the click, so ask first; but the reminder is set at
+		// once, whatever is answered and whenever, and a prompt left open cannot lose it.
+		const asked = requestReminderPermission();
+		apply(draft.first, draft.repeat);
+		void asked.then(() => registerAllReminderDevices()).catch(() => undefined);
 	}
 	function clear() {
 		apply(null);
 	}
 
 	const { closeNote } = useEditorActions();
-	let permission = $state(notificationPermission());
+	const permission = notificationPermission();
 
 	/**
 	 * What keeps this device from alerting while the app is closed, if anything.
@@ -435,6 +478,17 @@
 	}
 
 	let schedulePanel = $state<HTMLElement | null>(null);
+	let dateButton = $state<HTMLButtonElement | null>(null);
+
+	// Folding, unfolding or turning the device swaps the calendar and the date wheels.
+	// Focus that was in the one taken away goes to the button that opened it.
+	$effect.pre(() => {
+		void isMobile;
+		if (!untrack(() => schedulePanel?.contains(document.activeElement))) return;
+		void tick().then(() => {
+			if (document.activeElement === document.body) dateButton?.focus();
+		});
+	});
 
 	/**
 	 * Where a host dialog puts focus on open: the typed field with a mouse or trackpad,
@@ -508,19 +562,19 @@
 				</button>
 			{/if}
 		</div>
-		<div id={resultId} aria-live="polite">
+		<div id={resultId} class={styles.phraseResult} aria-live="polite">
 			{#if reading}
 				<p class={styles.phraseRead}>
 					<Check class={styles.phraseReadIcon} aria-hidden="true" />
-					<span>{readingLabel}</span>
+					<span class={styles.phraseText}>{readingLabel}</span>
 					{#if readingPart}
-						<span class={styles.phraseMuted}>· from “{readingPart}”</span>
+						<span class={styles.phraseFrom}>· from “{readingPart}”</span>
 					{/if}
 				</p>
 			{:else if phrase.trim() && readers}
 				<p class={styles.phraseUnread}>
 					<TriangleAlert class={styles.phraseUnreadIcon} aria-hidden="true" />
-					<span>No date or time in that. Try “{example}”, or pick one below.</span>
+					<span class={styles.phraseText}>No date or time in that. Try “{example}”.</span>
 				</p>
 			{/if}
 		</div>
@@ -588,254 +642,203 @@
 		{/if}
 	</div>
 
-	<div class={styles.section}>
+	<div class={styles.schedule}>
 		<div class={styles.sectionHeading}>Pick date & time</div>
 
 		<div data-schedule-panel bind:this={schedulePanel}>
-			{#if isMobile}
-				<div class={hstack({ mb: 'md' })}>
-					<button
-						type="button"
-						class={calNavBtn}
-						onclick={() => shiftDay(-1)}
-						aria-label="Previous day"
-					>
-						<ChevronLeft size={20} aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						class={cx(
-							button({ variant: 'ghost', size: 'sm' }),
-							css({
-								mx: '2xs',
-								minW: 0,
-								flex: '1',
-								rounded: 'card',
-								px: 'sm',
-								py: 'xs',
-								textStyle: 'button',
-								color: 'scrapscache.text'
-							}),
-							monthYearOpen ? css({ bg: 'scrapscache.bg' }) : undefined
-						)}
-						onclick={() => (monthYearOpen = !monthYearOpen)}
-						aria-label="Choose date"
-						aria-expanded={monthYearOpen}
-					>
-						<span class={styles.ellipsis}>{dateLabel}</span>
-					</button>
-					<button type="button" class={calNavBtn} onclick={() => shiftDay(1)} aria-label="Next day">
-						<ChevronRight size={20} aria-hidden="true" />
-					</button>
-				</div>
+			<div class={hstack({ mb: 'md' })}>
+				<button
+					type="button"
+					class={calNavBtn}
+					onclick={() => shiftDay(-1)}
+					aria-label="Previous day"
+				>
+					<ChevronLeft size={20} aria-hidden="true" />
+				</button>
+				<button
+					bind:this={dateButton}
+					type="button"
+					class={cx(
+						button({ variant: 'ghost', size: 'sm' }),
+						css({
+							mx: '2xs',
+							minW: 0,
+							flex: '1',
+							rounded: 'card',
+							px: 'sm',
+							py: 'xs',
+							textStyle: 'button',
+							color: 'scrapscache.text'
+						}),
+						monthYearOpen ? css({ bg: 'scrapscache.bg' }) : undefined
+					)}
+					onclick={() => (monthYearOpen = !monthYearOpen)}
+					aria-label="Choose date"
+					aria-expanded={monthYearOpen}
+				>
+					<span class={styles.ellipsis}>{dateLabel}</span>
+				</button>
+				<button type="button" class={calNavBtn} onclick={() => shiftDay(1)} aria-label="Next day">
+					<ChevronRight size={20} aria-hidden="true" />
+				</button>
+			</div>
 
-				{#if monthYearOpen}
-					<div class={cx(hstack({ justify: 'center', gap: 'sm' }), styles.wheelDeck)}>
-						<WheelPicker
-							class={css({ w: '3rem' })}
-							items={dayItems}
-							value={selectedDay}
-							onChange={(day) => setDateParts({ day })}
-							ariaLabel="Day"
-						/>
-						<WheelPicker
-							class={css({ w: '7.75rem' })}
-							items={MONTH_ITEMS}
-							value={selectedMonth}
-							onChange={(month) => setDateParts({ month })}
-							ariaLabel="Month"
-						/>
-						<WheelPicker
-							class={css({ w: '4.5rem' })}
-							items={yearItems}
-							value={selectedYear}
-							onChange={(year) => setDateParts({ year })}
-							ariaLabel="Year"
-						/>
-					</div>
-				{:else}
-					<div class={cx(hstack({ justify: 'center', gap: '2xs' }), styles.wheelDeck)}>
-						<WheelPicker
-							class={styles.timeWheel}
-							items={HOUR_ITEMS}
-							value={hours24}
-							onChange={setHour}
-							ariaLabel="Hour"
-						/>
-						<div class={styles.colon} aria-hidden="true">:</div>
-						<WheelPicker
-							class={styles.timeWheel}
-							items={MINUTE_ITEMS}
-							value={minutes}
-							onChange={setMinute}
-							ariaLabel="Minute"
-						/>
-					</div>
-				{/if}
-			{:else if monthYearOpen}
-				<div class={cx(styles.wheelDeck, css({ h: 'full', overflow: 'hidden', py: 'sm' }))}>
-					<DatePicker.Root
-						inline
-						startOfWeek={1}
-						fixedWeeks
-						value={pickerValue}
-						onValueChange={onDateChange}
-					>
-						<DatePickerViews />
-					</DatePicker.Root>
-				</div>
-			{:else}
-				<div class={flex({ h: 'full', direction: 'column' })}>
-					<div class={hstack({ mb: 'md' })}>
-						<button
-							type="button"
-							class={calNavBtn}
-							onclick={() => shiftDay(-1)}
-							aria-label="Previous day"
-						>
-							<ChevronLeft size={20} aria-hidden="true" />
-						</button>
-						<button
-							type="button"
-							class={cx(
-								button({ variant: 'ghost', size: 'sm' }),
-								css({
-									mx: '2xs',
-									minW: 0,
-									flex: '1',
-									rounded: 'card',
-									px: 'sm',
-									py: 'xs',
-									textStyle: 'button',
-									color: 'scrapscache.text'
-								})
-							)}
-							onclick={() => (monthYearOpen = true)}
-							aria-label="Choose date"
-							aria-expanded="false"
-						>
-							<span class={styles.ellipsis}>{dateLabel}</span>
-						</button>
-						<button
-							type="button"
-							class={calNavBtn}
-							onclick={() => shiftDay(1)}
-							aria-label="Next day"
-						>
-							<ChevronRight size={20} aria-hidden="true" />
-						</button>
-					</div>
-					<div
-						class={cx(
-							flex({
-								minH: 0,
-								flex: '1',
-								align: 'center',
-								justify: 'center',
-								gap: '2xs'
-							}),
-							styles.wheelDeck
-						)}
-					>
-						<WheelPicker
-							class={styles.timeWheel}
-							items={HOUR_ITEMS}
-							value={hours24}
-							onChange={setHour}
-							ariaLabel="Hour"
-						/>
-						<div class={styles.colon} aria-hidden="true">:</div>
-						<WheelPicker
-							class={styles.timeWheel}
-							items={MINUTE_ITEMS}
-							value={minutes}
-							onChange={setMinute}
-							ariaLabel="Minute"
-						/>
-					</div>
-				</div>
-			{/if}
-		</div>
-	</div>
+			<!-- The calendar is taller than the time wheels. It takes the room of the repeat below
+			     them as well, so opening it neither moves nor grows the dialog. -->
+			<div class={styles.scheduleStack}>
+				<div
+					class={cx(styles.scheduleLayer, calendarOpen ? styles.scheduleCovered : undefined)}
+					aria-hidden={calendarOpen || undefined}
+				>
+					{#if monthYearOpen && isMobile}
+						<div class={cx(hstack({ justify: 'center', gap: 'sm' }), styles.wheelDeck)}>
+							<WheelPicker
+								class={css({ w: '3rem' })}
+								items={dayItems}
+								value={selectedDay}
+								onChange={(day) => setDateParts({ day })}
+								ariaLabel="Day"
+							/>
+							<WheelPicker
+								class={css({ w: '7.75rem' })}
+								items={MONTH_ITEMS}
+								value={selectedMonth}
+								onChange={(month) => setDateParts({ month })}
+								ariaLabel="Month"
+							/>
+							<WheelPicker
+								class={css({ w: '4.5rem' })}
+								items={yearItems}
+								value={selectedYear}
+								onChange={(year) => setDateParts({ year })}
+								ariaLabel="Year"
+							/>
+						</div>
+					{:else}
+						<div class={cx(hstack({ justify: 'center', gap: '2xs' }), styles.wheelDeck)}>
+							<WheelPicker
+								class={styles.timeWheel}
+								items={HOUR_ITEMS}
+								value={hours24}
+								onChange={setHour}
+								ariaLabel="Hour"
+							/>
+							<div class={styles.colon} aria-hidden="true">:</div>
+							<WheelPicker
+								class={styles.timeWheel}
+								items={MINUTE_ITEMS}
+								value={minutes}
+								onChange={setMinute}
+								ariaLabel="Minute"
+							/>
+						</div>
+					{/if}
 
-	<div class={styles.section}>
-		<div class={styles.sectionHeading} id={`${pickerId}-repeat`}>Repeat</div>
-		<Menu.Root
-			positioning={{ placement: 'bottom-start', sameWidth: true, strategy: 'fixed' }}
-			lazyMount
-			unmountOnExit
-		>
-			<Menu.Trigger
-				class={cx(button({ variant: 'secondary', size: 'md' }), styles.repeatTrigger)}
-				aria-describedby={`${pickerId}-repeat`}
-			>
-				<Repeat class={styles.repeatGlyph} aria-hidden="true" />
-				<span class={styles.ellipsis}>{repeatLabel}</span>
-				<ChevronDown class={styles.repeatGlyph} aria-hidden="true" />
-			</Menu.Trigger>
-			<Menu.Positioner class={styles.repeatPositioner}>
-				<Menu.Content class={cx(popover, styles.repeatMenu)} aria-label="Repeat">
-					<Menu.RadioItemGroup
-						value={choiceId}
-						onValueChange={(details) => chooseRepeat(details.value)}
-					>
-						{#each choices as choice (choice.id)}
-							<Menu.RadioItem value={choice.id} class={repeatItemClass}>
-								<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
-								<Menu.ItemText>{choice.label}</Menu.ItemText>
-							</Menu.RadioItem>
-						{/each}
-						<Menu.RadioItem value="custom" class={repeatItemClass}>
-							<Menu.ItemIndicator><Check size={14} aria-hidden="true" /></Menu.ItemIndicator>
-							<Menu.ItemText>Custom…</Menu.ItemText>
-						</Menu.RadioItem>
-					</Menu.RadioItemGroup>
-				</Menu.Content>
-			</Menu.Positioner>
-		</Menu.Root>
-		{#if choiceId === 'custom' && repeatDraft}
-			<div class={styles.custom} role="group" aria-label="Custom repeat">
-				<label class={styles.every}>
-					<span>Every</span>
-					<input
-						type="number"
-						inputmode="numeric"
-						min="1"
-						max={MAX_REPEAT_EVERY}
-						value={repeatDraft.every}
-						oninput={(event) => setEvery(event.currentTarget.valueAsNumber)}
-						class={cx(input({ variant: 'outline', size: 'sm' }), styles.everyInput)}
-					/>
-				</label>
-				<div class={styles.units} role="group" aria-label="Repeat unit">
-					{#each UNITS as unit (unit.value)}
-						<button
-							type="button"
-							aria-pressed={repeatDraft.unit === unit.value}
-							class={styles.option}
-							onclick={() => setUnit(unit.value)}
+					<div class={styles.section}>
+						<div class={styles.sectionHeading} id={`${pickerId}-repeat`}>Repeat</div>
+						<Menu.Root
+							positioning={{ placement: 'bottom-start', sameWidth: true, strategy: 'fixed' }}
+							lazyMount
+							unmountOnExit
 						>
-							{repeatDraft.every === 1 ? unit.one : unit.many}
-						</button>
-					{/each}
-				</div>
-				{#if repeatDraft.unit === 'week'}
-					<div class={styles.weekdays} role="group" aria-label="On these days">
-						{#each WEEKDAYS as day (day.value)}
-							<button
-								type="button"
-								aria-pressed={(repeatDraft.weekdays ?? [selected.getDay()]).includes(day.value)}
-								aria-label={day.name}
-								class={styles.option}
-								onclick={() => toggleWeekday(day.value)}
+							<MenuBackLayer />
+							<Menu.Trigger
+								class={cx(button({ variant: 'secondary', size: 'md' }), styles.repeatTrigger)}
+								aria-describedby={`${pickerId}-repeat`}
 							>
-								{day.short}
-							</button>
-						{/each}
+								<Repeat class={styles.repeatGlyph} aria-hidden="true" />
+								<span class={styles.ellipsis}>{repeatLabel}</span>
+								<ChevronDown class={styles.repeatGlyph} aria-hidden="true" />
+							</Menu.Trigger>
+							<Menu.Positioner class={styles.repeatPositioner}>
+								<Menu.Content class={cx(popover, styles.repeatMenu)} aria-label="Repeat">
+									<Menu.RadioItemGroup
+										value={choiceId}
+										onValueChange={(details) => chooseRepeat(details.value)}
+									>
+										{#each choices as choice (choice.id)}
+											<Menu.RadioItem value={choice.id} class={repeatItemClass}>
+												<span class={styles.repeatTick}>
+													<Menu.ItemIndicator>
+														<Check size={14} aria-hidden="true" />
+													</Menu.ItemIndicator>
+												</span>
+												<Menu.ItemText>{choice.label}</Menu.ItemText>
+											</Menu.RadioItem>
+										{/each}
+										<Menu.RadioItem value="custom" class={repeatItemClass}>
+											<span class={styles.repeatTick}>
+												<Menu.ItemIndicator>
+													<Check size={14} aria-hidden="true" />
+												</Menu.ItemIndicator>
+											</span>
+											<Menu.ItemText>Custom…</Menu.ItemText>
+										</Menu.RadioItem>
+									</Menu.RadioItemGroup>
+								</Menu.Content>
+							</Menu.Positioner>
+						</Menu.Root>
+						{#if choiceId === 'custom' && repeatDraft}
+							<div class={styles.custom} role="group" aria-label="Custom repeat">
+								<label class={styles.every}>
+									<span>Every</span>
+									<input
+										type="number"
+										inputmode="numeric"
+										min="1"
+										max={MAX_REPEAT_EVERY}
+										value={repeatDraft.every}
+										oninput={(event) => setEvery(event.currentTarget.valueAsNumber)}
+										onchange={(event) => {
+											// Once done typing, show the number used: 0, 1.5 or nothing is not one.
+											if (repeatDraft) event.currentTarget.value = String(repeatDraft.every);
+										}}
+										class={cx(input({ variant: 'outline', size: 'sm' }), styles.everyInput)}
+									/>
+								</label>
+								<div class={styles.units} role="group" aria-label="Repeat unit">
+									{#each UNITS as unit (unit.value)}
+										<button
+											type="button"
+											aria-pressed={repeatDraft.unit === unit.value}
+											class={styles.option}
+											onclick={() => setUnit(unit.value)}
+										>
+											{repeatDraft.every === 1 ? unit.one : unit.many}
+										</button>
+									{/each}
+								</div>
+								{#if repeatDraft.unit === 'week'}
+									<div class={styles.weekdays} role="group" aria-label="On these days">
+										{#each WEEKDAYS as day (day.value)}
+											<button
+												type="button"
+												aria-pressed={(repeatDraft.weekdays ?? [selected.getDay()]).includes(
+													day.value
+												)}
+												aria-label={day.name}
+												class={styles.option}
+												onclick={() => toggleWeekday(day.value)}
+											>
+												{day.short}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				</div>
+				{#if calendarOpen}
+					<div class={cx(styles.scheduleLayer, styles.wheelDeck, styles.calendar)}>
+						<DatePicker.Root inline startOfWeek={1} fixedWeeks value={[calendarDay]}>
+							<!-- A date picked or typed outside the calendar brings its month up. -->
+							<DatePickerViews at={calendarDay} onDayClick={pickDay} />
+						</DatePicker.Root>
 					</div>
 				{/if}
 			</div>
-		{/if}
+		</div>
 	</div>
 
 	<div
@@ -872,14 +875,9 @@
 			<button
 				type="button"
 				onclick={save}
-				disabled={awaitingPermission}
 				class={cx(button({ variant: 'primary', size: 'md' }), css({ minW: '5.5rem', ml: 'auto' }))}
 			>
-				{awaitingPermission
-					? isNativeApp()
-						? 'Allow in the prompt…'
-						: 'Allow in the browser prompt…'
-					: 'Save'}
+				Save
 			</button>
 		{/if}
 	</div>

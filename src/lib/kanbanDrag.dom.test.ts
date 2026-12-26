@@ -140,6 +140,134 @@ describe('scrolling the list under a carried card', () => {
 
 		expect(held.scrollTop()).toBeLessThan(500);
 	});
+
+	it('holds the list still for a card picked up at the edge until the finger goes on towards it', () => {
+		const held = tallColumn();
+		document.elementFromPoint = () => held.root;
+
+		// Pressed near the bottom, and still but for a tremble.
+		drag(held.carried, 580, 584);
+		expect(held.scrollTop()).toBe(0);
+		window.dispatchEvent(pointerEvent('pointermove', 590));
+		vi.advanceTimersByTime(100);
+		expect(held.scrollTop()).toBeGreaterThan(0);
+
+		kanbanDrag.cancel();
+		held.feed.scrollTop = 0;
+		// Away from the edge and back to where it was pressed counts as meant.
+		drag(held.carried, 580, 300);
+		window.dispatchEvent(pointerEvent('pointermove', 580));
+		vi.advanceTimersByTime(100);
+		expect(held.scrollTop()).toBeGreaterThan(0);
+	});
+});
+
+describe('a card over the board but over no column', () => {
+	/** To-Do is short and Done is empty, side by side on a board 600 px wide. */
+	function board(): HTMLElement {
+		const el = document.createElement('div');
+		el.className = 'kanban-columns';
+		el.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400);
+		const { column: todo, carried } = column();
+		todo.getBoundingClientRect = () => new DOMRect(0, 100, 290, 250);
+		const done = document.createElement('section');
+		done.dataset.kanbanColumn = 'done';
+		done.getBoundingClientRect = () => new DOMRect(300, 100, 290, 60);
+		const list = document.createElement('div');
+		list.dataset.kanbanList = '';
+		done.append(list);
+		el.append(todo, done);
+		document.body.append(el);
+		carried.getBoundingClientRect = () => new DOMRect(0, 0, 280, 150);
+		// Nothing under the card but the page.
+		document.elementFromPoint = () => document.body;
+		return carried;
+	}
+
+	/** Held 10 px in from its corner, so its middle is 130 px right of and 53 px below the finger. */
+	function carryTo(x: number, y: number) {
+		kanbanDrag.press(pointerEvent('pointerdown', 10, 10), {
+			noteId: 'carried',
+			columnId: 'todo',
+			card: board(),
+			index: 0,
+			onDrop: vi.fn()
+		});
+		vi.advanceTimersByTime(300);
+		window.dispatchEvent(pointerEvent('pointermove', y, x));
+		return kanbanDrag.target;
+	}
+
+	it('aims at the column above it, at its end', () => {
+		expect(carryTo(310, 450)).toEqual({ columnId: 'done', index: 0 });
+		kanbanDrag.cancel();
+		document.body.innerHTML = '';
+		expect(carryTo(10, 450)).toEqual({ columnId: 'todo', index: 2 });
+	});
+
+	it('keeps the last preview past the side of the board and between two columns', () => {
+		expect(carryTo(480, 450)).toEqual({ columnId: 'todo', index: 0 });
+		kanbanDrag.cancel();
+		document.body.innerHTML = '';
+		expect(carryTo(165, 450)).toEqual({ columnId: 'todo', index: 0 });
+	});
+});
+
+describe('ending a drag', () => {
+	const release = () => window.dispatchEvent(pointerEvent('pointerup', 200));
+
+	it('drops nothing after Escape, and swallows the click of the release', () => {
+		const { column: root, carried } = column();
+		document.elementFromPoint = () => root;
+		const onDrop = vi.fn();
+		const onEscape = vi.fn();
+		window.addEventListener('keydown', onEscape);
+		kanbanDrag.press(pointerEvent('pointerdown', 10), {
+			noteId: 'carried',
+			columnId: 'todo',
+			card: carried,
+			index: 0,
+			onDrop
+		});
+		vi.advanceTimersByTime(300);
+		expect(kanbanDrag.active).toBe(true);
+
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		expect(kanbanDrag.active).toBe(false);
+		// The drag's own key: nothing behind it closes as well.
+		expect(onEscape).not.toHaveBeenCalled();
+		// However long the button is still held.
+		vi.advanceTimersByTime(5000);
+		expect(kanbanDrag.suppressedClick).toBe(true);
+		release();
+		expect(onDrop).not.toHaveBeenCalled();
+		expect(kanbanDrag.suppressedClick).toBe(true);
+		vi.advanceTimersByTime(1000);
+		expect(kanbanDrag.suppressedClick).toBe(false);
+
+		// With nothing carried, Escape is everyone's again.
+		document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		expect(onEscape).toHaveBeenCalledOnce();
+		window.removeEventListener('keydown', onEscape);
+	});
+
+	it('swallows the click of a drop, but not of the next press', () => {
+		const { column: root, carried } = column();
+		document.elementFromPoint = () => root;
+		carry(carried, 200);
+		release();
+		expect(kanbanDrag.suppressedClick).toBe(true);
+
+		kanbanDrag.press(pointerEvent('pointerdown', 50), {
+			noteId: 'b',
+			columnId: 'todo',
+			card: carried,
+			index: 0,
+			onDrop: vi.fn()
+		});
+		release();
+		expect(kanbanDrag.suppressedClick).toBe(false);
+	});
 });
 
 describe('what the drop aims by', () => {

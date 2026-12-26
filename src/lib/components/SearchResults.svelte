@@ -2,9 +2,10 @@
 	// What a search shows, whichever view it started on: every note it finds, under the
 	// place each one lives in. AppViews puts this in the view's place while a search is on.
 	import { SearchX } from '@lucide/svelte';
-	import { css } from 'styled-system/css';
+	import { css, cx } from 'styled-system/css';
 	import { button } from 'styled-system/recipes';
-	import { viewHeading, viewPage } from '$panda/styles';
+	import { emptyStateStyles, viewHeading, viewPage } from '$panda/styles';
+	import { skipCardEntrance } from '#lib/cardEntrance.js';
 	import { useEditorActions } from '#lib/editorContext.js';
 	import {
 		noMatchTitle,
@@ -19,6 +20,7 @@
 	import SectionHeader from './SectionHeader.svelte';
 
 	const { openNote, startNewNote } = useEditorActions();
+	skipCardEntrance();
 
 	const query = $derived(uiStore.search.trim());
 	const filters = $derived(uiStore.searchFilters);
@@ -43,7 +45,11 @@
 		</button>
 	{/if}
 	{#if query}
-		<button type="button" class={button({ variant: 'secondary', size: 'sm' })} onclick={create}>
+		<button
+			type="button"
+			class={cx(button({ variant: 'secondary', size: 'sm' }), emptyStateStyles.longAction)}
+			onclick={create}
+		>
 			Create a note titled “{shownQuery(query)}”
 		</button>
 	{/if}
@@ -55,7 +61,12 @@
 		{#each results as { place, notes } (place)}
 			<section aria-label={place}>
 				<SectionHeader label={place} count={notes.length} />
-				<NotesFeed {notes} onOpen={openNote} class={css({ mb: '2xl' })} />
+				<NotesFeed
+					{notes}
+					onOpen={openNote}
+					resetKey={JSON.stringify([query, filters])}
+					class={css({ mb: '2xl' })}
+				/>
 			</section>
 		{:else}
 			<EmptyState

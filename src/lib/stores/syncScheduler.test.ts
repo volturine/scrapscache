@@ -243,6 +243,22 @@ describe('the sync scheduler', () => {
 		expect(heard).toEqual(['first', 'second', 'second']);
 	});
 
+	it('tells of a save apart from a sync: the relay has nothing new after one', async () => {
+		const heard: string[] = [];
+		listening.push(
+			syncScheduler.whenSynced(() => void heard.push('synced')),
+			syncScheduler.whenSaved((pid) => void heard.push(`saved ${name(pid)}`))
+		);
+		const { channel } = syncScheduler as unknown as { channel: BroadcastChannel };
+		channel.onmessage?.({ data: { type: 'saved', pid: open.id } } as MessageEvent);
+		expect(heard).toEqual(['saved open']);
+
+		const post = vi.spyOn(channel, 'postMessage');
+		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		syncScheduler.landed(open.id);
+		expect(post).toHaveBeenCalledExactlyOnceWith({ type: 'saved', pid: open.id });
+	});
+
 	it('is busy while any workspace syncs, whichever one a window shows', async () => {
 		expect(syncScheduler.busy).toBe(false);
 		const held = hold(other);

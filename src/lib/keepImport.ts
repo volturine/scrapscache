@@ -80,6 +80,16 @@ function indexKeepFiles(files: Record<string, Uint8Array>): Map<string, Uint8Arr
 	return indexed;
 }
 
+/** A note can name its photo `.jpeg` where the archive holds it as `.jpg`, or the other way round. */
+function findKeepFile(indexed: Map<string, Uint8Array>, name: string): Uint8Array | undefined {
+	const lower = name.toLowerCase();
+	return (
+		indexed.get(name) ??
+		indexed.get(lower) ??
+		indexed.get(lower.replace(/\.(jpe?g)$/, (_, kind) => (kind === 'jpg' ? '.jpeg' : '.jpg')))
+	);
+}
+
 export function readKeepTakeout(files: Record<string, Uint8Array>): KeepTakeoutParsed {
 	const labelNames: string[] = [];
 	const seenLabels = new Set<string>();
@@ -129,8 +139,7 @@ export async function materializeKeepTakeout(
 	for (const source of parsed.notes) {
 		const images: NoteImage[] = [];
 		for (const attachment of source.attachments) {
-			const bytes =
-				indexed.get(attachment.fileName) ?? indexed.get(attachment.fileName.toLowerCase());
+			const bytes = findKeepFile(indexed, attachment.fileName);
 			if (!bytes) continue;
 			const copy = bytes.slice();
 			const mime = attachment.mime || 'application/octet-stream';
@@ -148,7 +157,9 @@ export async function materializeKeepTakeout(
 			pinned: source.pinned,
 			archived: source.archived,
 			trashed: source.trashed,
-			trashedAt: source.trashed ? source.updatedAt : null,
+			// Takeout does not say when a note was trashed. Counted from its last edit, an old
+			// note's days in Trash would be over on arrival, so they start at the import.
+			trashedAt: source.trashed ? now : null,
 			createdAt: source.createdAt,
 			updatedAt: source.updatedAt,
 			reminder: null,

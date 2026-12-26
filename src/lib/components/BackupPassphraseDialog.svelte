@@ -11,6 +11,7 @@
 		mode,
 		busy = false,
 		error = '',
+		notice = '',
 		onSubmit,
 		onClose
 	}: {
@@ -18,6 +19,8 @@
 		mode: BackupOperation;
 		busy?: boolean;
 		error?: string;
+		/** What the person has to know about the backup just made. */
+		notice?: string;
 		onSubmit: (passphrase: string) => void | Promise<void>;
 		onClose: () => void;
 	} = $props();
@@ -28,11 +31,25 @@
 	let passphraseInput: HTMLInputElement | null = $state(null);
 	const exporting = $derived(mode === BackupOperation.Export);
 
+	// The dialog itself stays mounted, so nothing typed may outlive its closing.
+	$effect(() => {
+		if (open) return;
+		passphrase = '';
+		confirmation = '';
+		localError = '';
+	});
+
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
+		// The fields stay enabled while it works, so Enter still submits from them.
+		if (busy) return;
 		localError = '';
-		if (passphrase.length < 12) {
+		if (exporting && passphrase.length < 12) {
 			localError = 'Use at least 12 characters.';
+			return;
+		}
+		if (!passphrase) {
+			localError = 'Enter the passphrase.';
 			return;
 		}
 		if (exporting && passphrase !== confirmation) {
@@ -81,7 +98,7 @@
 				autocomplete={exporting ? 'new-password' : 'current-password'}
 				bind:value={passphrase}
 				bind:this={passphraseInput}
-				disabled={busy}
+				readonly={busy}
 				aria-invalid={Boolean(localError || error)}
 				class={passphraseField}
 			/>
@@ -94,7 +111,7 @@
 					type="password"
 					autocomplete="new-password"
 					bind:value={confirmation}
-					disabled={busy}
+					readonly={busy}
 					aria-invalid={Boolean(localError || error)}
 					class={passphraseField}
 				/>
@@ -105,6 +122,8 @@
 			<p class={d.error} role="alert">
 				{localError || error}
 			</p>
+		{:else if notice}
+			<p class={d.description} role="alert">{notice}</p>
 		{/if}
 
 		<div class={cx(d.footer, backupStyles.footer)}>
@@ -114,7 +133,7 @@
 				disabled={busy}
 				class={button({ variant: 'quiet', size: 'md' })}
 			>
-				Cancel
+				{notice ? 'Close' : 'Cancel'}
 			</button>
 			<button type="submit" disabled={busy} class={button({ variant: 'primary', size: 'md' })}>
 				{exporting ? 'Export backup' : 'Unlock and import'}

@@ -1,18 +1,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PhotoFullscreen from './PhotoFullscreen.svelte';
-import { cropperHarness } from './PhotoFullscreen.cropperMock.js';
+import { cropperHarness, layCropper } from './PhotoFullscreen.cropperMock.js';
 
 const saved = vi.hoisted(() => ({
 	saveAttachment: vi.fn(async () => {}),
-	noteImageFromCroppedDataUrl: vi.fn()
+	cropNoteImage: vi.fn()
 }));
 vi.mock('#lib/noteImages.js', async (importOriginal) => {
 	const original = await importOriginal<typeof import('#lib/noteImages.js')>();
 	return {
 		...original,
 		saveAttachment: saved.saveAttachment,
-		noteImageFromCroppedDataUrl: saved.noteImageFromCroppedDataUrl
+		cropNoteImage: saved.cropNoteImage
 	};
 });
 vi.mock('@ark-ui/svelte/image-cropper', async (importOriginal) => {
@@ -25,8 +25,8 @@ import type { NoteImage } from '#lib/types.js';
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-function photo(id: string, name: string): NoteImage {
-	return { id, mime: 'image/png', dataUrl: PNG, name, createdAt: 1 };
+function photo(id: string, name: string, size = { width: 1200, height: 600 }): NoteImage {
+	return { id, mime: 'image/png', dataUrl: PNG, name, createdAt: 1, ...size };
 }
 
 function deferred<T>() {
@@ -40,8 +40,11 @@ function deferred<T>() {
 describe('PhotoFullscreen', () => {
 	beforeEach(() => {
 		saved.saveAttachment.mockReset().mockResolvedValue(undefined);
-		saved.noteImageFromCroppedDataUrl.mockReset();
-		cropperHarness.getCroppedImage = async () => 'data:image/webp;base64,YWJj';
+		saved.cropNoteImage.mockReset();
+		cropperHarness.setCrop.mockClear();
+		cropperHarness.setZoom.mockClear();
+		// The left half of a wide photo is selected.
+		layCropper({ width: 700, height: 350 }, { x: 0, y: 0, width: 350, height: 350 });
 	});
 
 	it('shows a close control and the photo without a thumbnail strip for one image', () => {
@@ -89,10 +92,74 @@ describe('PhotoFullscreen', () => {
 		expect(document.body.querySelector('[aria-label="Crop photo"]')).toBeNull();
 	});
 
+	it('does not offer to crop a picture that moves, which would make it a still one', () => {
+		render(PhotoFullscreen, {
+			props: {
+				images: [{ ...photo('a', 'wave.gif'), mime: 'image/gif' }],
+				activeIndex: 0,
+				onCrop: vi.fn()
+			}
+		});
+		expect(screen.queryByRole('button', { name: 'Crop photo' })).toBeNull();
+	});
+
+	it('stays open on the photo before while the last one of the strip is deleted', async () => {
+		const pending = deferred<boolean>();
+		const photos = [photo('a', 'one.png'), photo('b', 'two.png'), photo('c', 'three.png')];
+		const view = render(PhotoFullscreen, {
+			props: {
+				images: photos,
+				activeIndex: 2,
+				onDelete: async () => {
+					// The note is short of the photo before the delete is through.
+					await view.rerender({ images: photos.slice(0, 2) });
+					return pending.promise;
+				}
+			}
+		});
+		const viewer = document.body.querySelector('[aria-label="Photo"]')!;
+		const remove = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete photo' });
+		await fireEvent.click(remove);
+		await waitFor(() => expect(viewer.textContent).toContain('(2 of 2)'));
+		// Busy, but still able to hold the focus.
+		expect(remove.getAttribute('aria-disabled')).toBe('true');
+		expect(remove.disabled).toBe(false);
+		expect(viewer.isConnected).toBe(true);
+		expect(viewer.querySelector('img[alt="two.png"]')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'two.png' }).getAttribute('aria-current')).toBe(
+			'true'
+		);
+
+		pending.resolve(true);
+		await waitFor(() => expect(remove.getAttribute('aria-disabled')).toBe('false'));
+		expect(viewer.isConnected).toBe(true);
+		expect(viewer.textContent).toContain('(2 of 2)');
+	});
+
+	it('deletes one photo for one press, however long the key is held', () => {
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'one.png')], activeIndex: 0, onDelete: vi.fn() }
+		});
+		const remove = screen.getByRole('button', { name: 'Delete photo' });
+		const press = (repeat: boolean) => {
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				repeat,
+				bubbles: true,
+				cancelable: true
+			});
+			remove.dispatchEvent(event);
+			return event;
+		};
+		// The browser clicks the button on every Enter it is let through.
+		expect(press(false).defaultPrevented).toBe(false);
+		expect(press(true).defaultPrevented).toBe(true);
+	});
+
 	it('keeps the cropped photo selected when saving reorders attachments', async () => {
 		const first = photo('z', 'first.png');
 		const second = photo('a', 'second.png');
-		saved.noteImageFromCroppedDataUrl.mockResolvedValue(first);
+		saved.cropNoteImage.mockResolvedValue(first);
 		const view = render(PhotoFullscreen, {
 			props: {
 				images: [first, second],
@@ -210,20 +277,16 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('does not save a crop after Escape cancels its pending conversion', async () => {
-		const cropResult = deferred<unknown>();
 		const croppedImage = deferred<NoteImage>();
 		const onCrop = vi.fn();
-		cropperHarness.getCroppedImage = vi.fn(() => cropResult.promise);
-		saved.noteImageFromCroppedDataUrl.mockReturnValue(croppedImage.promise);
+		saved.cropNoteImage.mockReturnValue(croppedImage.promise);
 		render(PhotoFullscreen, {
 			props: { images: [photo('a', 'one.png')], activeIndex: 0, onCrop }
 		});
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
-		await waitFor(() => expect(cropperHarness.getCroppedImage).toHaveBeenCalled());
-		cropResult.resolve('data:image/webp;base64,YWJj');
-		await waitFor(() => expect(saved.noteImageFromCroppedDataUrl).toHaveBeenCalled());
+		await waitFor(() => expect(saved.cropNoteImage).toHaveBeenCalled());
 
 		await fireEvent.keyDown(window, { key: 'Escape' });
 		croppedImage.resolve(photo('a', 'one.webp'));
@@ -231,6 +294,174 @@ describe('PhotoFullscreen', () => {
 
 		expect(onCrop).not.toHaveBeenCalled();
 		expect(document.body.querySelector('[aria-label="Crop photo"]')).toBeTruthy();
+	});
+
+	function frame(): { width: number; height: number } {
+		const viewport = document.body.querySelector<HTMLElement>(
+			'[data-scope="image-cropper"][data-part="viewport"]'
+		)!;
+		return {
+			width: parseFloat(viewport.style.width),
+			height: parseFloat(viewport.style.height)
+		};
+	}
+
+	it('gives a turned photo a frame of its own shape and keeps all of it', async () => {
+		const onCrop = vi.fn();
+		saved.cropNoteImage.mockImplementation(async (source: NoteImage) => source);
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'wide.png')], activeIndex: 0, onCrop }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		const lying = frame();
+		expect(lying.width / lying.height).toBeCloseTo(2, 1);
+		layCropper(lying, { x: 0, y: 0, ...lying });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Rotate 90 degrees' }));
+		const standing = frame();
+		expect(standing.height / standing.width).toBeCloseTo(2, 1);
+		const image = document.body.querySelector<HTMLElement>(
+			'[data-scope="image-cropper"][data-part="image"]'
+		)!;
+		// Unturned, the picture still lies: it is as wide as the frame is tall.
+		expect(parseFloat(image.style.width)).toBe(standing.height);
+		expect(parseFloat(image.style.height)).toBe(standing.width);
+
+		layCropper(standing, { x: 0, y: 0, ...standing });
+		await fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
+		await waitFor(() => expect(onCrop).toHaveBeenCalled());
+		expect(saved.cropNoteImage).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), {
+			turns: 1,
+			region: { x: 0, y: 0, width: 1, height: 1 }
+		});
+	});
+
+	it('turns twice as asked when the frame has not been measured in between', async () => {
+		saved.cropNoteImage.mockImplementation(async (source: NoteImage) => source);
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'wide.png')], activeIndex: 0, onCrop: () => {} }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		const { width, height } = frame();
+		layCropper({ width, height }, { x: 0, y: 0, width: width / 2, height });
+		await fireEvent.click(screen.getByRole('button', { name: 'Rotate 90 degrees' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Rotate 90 degrees' }));
+		// The left half ends up on the right.
+		await waitFor(() =>
+			expect(cropperHarness.setCrop).toHaveBeenLastCalledWith({
+				x: width / 2,
+				y: 0,
+				width: width / 2,
+				height
+			})
+		);
+	});
+
+	it('shapes the crop for the photo it opens on, not the one cropped before', async () => {
+		render(PhotoFullscreen, {
+			props: {
+				images: [photo('a', 'wide.png'), photo('b', 'tall.png', { width: 600, height: 1200 })],
+				activeIndex: 0,
+				onCrop: () => {}
+			}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		// The browser reports the size of the picture it has loaded.
+		const image = document.body.querySelector<HTMLImageElement>(
+			'[data-scope="image-cropper"][data-part="image"]'
+		)!;
+		Object.defineProperties(image, {
+			naturalWidth: { value: 1200 },
+			naturalHeight: { value: 600 }
+		});
+		await fireEvent.load(image);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel crop' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next photo' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		const { width, height } = frame();
+		expect(height / width).toBeCloseTo(2, 1);
+	});
+
+	it('leaves a photo alone when nothing of it was cut or turned', async () => {
+		const onCrop = vi.fn();
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'one.png')], activeIndex: 0, onCrop }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		layCropper(frame(), { x: 0, y: 0, ...frame() });
+		await fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Crop photo' })).toBeTruthy());
+		expect(saved.cropNoteImage).not.toHaveBeenCalled();
+		expect(onCrop).not.toHaveBeenCalled();
+	});
+
+	it('undoes a chosen ratio, back to the crop there was', async () => {
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'one.png')], activeIndex: 0, onCrop: () => {} }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		const { width, height } = frame();
+		layCropper({ width, height }, { x: 0, y: 0, width: width / 2, height });
+		const undo = screen.getByRole<HTMLButtonElement>('button', { name: 'Undo crop adjustment' });
+		expect(undo.disabled).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: '1:1' }));
+		expect(undo.disabled).toBe(false);
+		await fireEvent.click(undo);
+		expect(undo.disabled).toBe(true);
+		expect(cropperHarness.setCrop).toHaveBeenLastCalledWith({
+			x: 0,
+			y: 0,
+			width: width / 2,
+			height
+		});
+	});
+
+	it('gives focus back to the crop button after a crop is cancelled', async () => {
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'one.png')], activeIndex: 0, onCrop: () => {} }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel crop' }));
+		await waitFor(() =>
+			expect(document.activeElement?.getAttribute('aria-label')).toBe('Crop photo')
+		);
+	});
+
+	describe('swiping between photos', () => {
+		const finger = (clientX: number, clientY: number) => ({ clientX, clientY });
+		function open() {
+			render(PhotoFullscreen, {
+				props: { images: [photo('a', 'one.png'), photo('b', 'two.png')], activeIndex: 0 }
+			});
+			return document.body.querySelector<HTMLElement>('img[alt="one.png"]')!;
+		}
+		const shows = (name: string) => !!document.body.querySelector(`img[alt="${name}"]`);
+
+		it('goes to the next photo on a sideways swipe of one finger', async () => {
+			const image = open();
+			await fireEvent.touchStart(image, { touches: [finger(200, 300)] });
+			await fireEvent.touchEnd(image, { touches: [], changedTouches: [finger(100, 310)] });
+			expect(shows('two.png')).toBe(true);
+		});
+
+		it('stays on the photo through a pinch, whichever finger lifts first', async () => {
+			const image = open();
+			await fireEvent.touchStart(image, { touches: [finger(180, 420)] });
+			await fireEvent.touchStart(image, { touches: [finger(180, 420), finger(240, 470)] });
+			await fireEvent.touchEnd(image, {
+				touches: [finger(100, 370)],
+				changedTouches: [finger(320, 520)]
+			});
+			await fireEvent.touchEnd(image, { touches: [], changedTouches: [finger(100, 370)] });
+			expect(shows('one.png')).toBe(true);
+		});
+
+		it('stays on the photo when the finger moves mostly up or down', async () => {
+			const image = open();
+			await fireEvent.touchStart(image, { touches: [finger(200, 500)] });
+			await fireEvent.touchEnd(image, { touches: [], changedTouches: [finger(140, 200)] });
+			expect(shows('one.png')).toBe(true);
+		});
 	});
 
 	it('saves the full photo through the device’s save path, and waits while it loads', async () => {

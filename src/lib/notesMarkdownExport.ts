@@ -5,29 +5,54 @@ import { isClosingCodeFence, matchOpeningCodeFence } from '#lib/markdown.js';
 import { parsePhotoMarker } from '#lib/photoMarker.js';
 import type { Note, NoteImage } from '#lib/types.js';
 
-function safeSegment(value: string, fallback: string): string {
+/**
+ * Disks allow 255 bytes for a file name. A note's name and an attachment's own each get
+ * this much, so the two joined, with a number to tell them apart, still fit.
+ */
+const MAX_STEM_BYTES = 100;
+/** Past this a dot in the name is part of it, not the start of its extension. */
+const MAX_EXTENSION_LENGTH = 12;
+
+/** `value` as part of a file name: letters and digits of every script stay. */
+export function safeSegment(value: string, fallback: string): string {
 	const safe = value
-		.normalize('NFKD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.replace(/[\\/]+/g, '-')
-		.replace(/[^A-Za-z0-9._-]+/g, '-')
+		.normalize('NFC')
+		.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, '-')
 		.replace(/^-+|-+$/g, '')
 		.replace(/^\.+/, '');
 	return safe || fallback;
 }
 
-function uniqueName(name: string, used: Set<string>): string {
-	if (!used.has(name)) {
-		used.add(name);
-		return name;
+/** Cut a name to what a disk takes, on whole characters. */
+function shorten(name: string): string {
+	let bytes = 0;
+	let end = 0;
+	for (const char of name) {
+		bytes += strToU8(char).length;
+		if (bytes > MAX_STEM_BYTES) {
+			const cut = name.slice(0, end);
+			return cut.replace(/[-.]+$/, '') || cut;
+		}
+		end += char.length;
 	}
+	return name;
+}
+
+function splitExtension(name: string): [stem: string, extension: string] {
 	const dot = name.lastIndexOf('.');
-	const stem = dot > 0 ? name.slice(0, dot) : name;
-	const extension = dot > 0 ? name.slice(dot) : '';
-	let suffix = 2;
-	while (used.has(`${stem}-${suffix}${extension}`)) suffix++;
-	const unique = `${stem}-${suffix}${extension}`;
-	used.add(unique);
+	return dot > 0 && name.length - dot <= MAX_EXTENSION_LENGTH
+		? [name.slice(0, dot), name.slice(dot)]
+		: [name, ''];
+}
+
+/** Names that differ only in case are one file on a Mac or Windows disk. */
+function uniqueName(name: string, used: Set<string>): string {
+	const [stem, extension] = splitExtension(name);
+	let unique = name;
+	for (let suffix = 2; used.has(unique.toLowerCase()); suffix++) {
+		unique = `${stem}-${suffix}${extension}`;
+	}
+	used.add(unique.toLowerCase());
 	return unique;
 }
 
@@ -48,7 +73,10 @@ function attachmentName(image: NoteImage, index: number): string {
 					'text/plain': 'txt'
 				}[image.mime.toLowerCase()] ?? 'bin'
 			}`;
-	return safeSegment(withExtension, `attachment-${index + 1}.bin`);
+	const [stem, extension] = splitExtension(
+		safeSegment(withExtension, `attachment-${index + 1}.bin`)
+	);
+	return `${shorten(stem)}${extension}`;
 }
 
 function markdownLabel(value: string): string {
@@ -208,7 +236,7 @@ export async function buildNotesMarkdownZip(notes: Note[]): Promise<Uint8Array> 
 
 	for (const [noteIndex, note] of notes.entries()) {
 		const title = note.title.trim() || `Untitled ${noteIndex + 1}`;
-		const noteStem = safeSegment(title, `note-${noteIndex + 1}`);
+		const noteStem = shorten(safeSegment(title, `note-${noteIndex + 1}`));
 		const noteFileName = uniqueName(`${noteStem}.md`, usedNoteNames);
 		const exported = await noteFiles(note, title, noteFileName.slice(0, -3), usedAttachmentNames);
 		files[`notes/${noteFileName}`] = strToU8(exported.markdown);
@@ -226,7 +254,7 @@ export async function buildNotesMarkdownZip(notes: Note[]): Promise<Uint8Array> 
  */
 export async function buildNoteMarkdownFile(note: Note): Promise<File> {
 	const title = note.title.trim();
-	const stem = safeSegment(title, 'Untitled');
+	const stem = shorten(safeSegment(title, 'Untitled'));
 	const exported = await noteFiles(note, title, stem, new Set());
 	if (exported.attachments.length === 0) {
 		return new File([exported.markdown], `${stem}.md`, { type: 'text/markdown' });

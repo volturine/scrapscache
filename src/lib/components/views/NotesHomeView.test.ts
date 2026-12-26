@@ -38,4 +38,28 @@ describe('NotesHomeView', () => {
 		await fireEvent.click(cta);
 		expect(startNewNote).toHaveBeenCalledTimes(1);
 	});
+
+	it('starts the next page at its first note, not at the old offset', async () => {
+		const scrolled = vi.fn();
+		Element.prototype.scrollIntoView = scrolled;
+		notesStore.notes = Array.from({ length: 201 }, (_, index) => ({
+			id: `note-${index}`,
+			title: `Note ${index}`,
+			body: '',
+			color: 'default' as const,
+			pinned: false,
+			archived: false,
+			trashed: false,
+			trashedAt: null,
+			createdAt: index,
+			updatedAt: index,
+			reminder: null,
+			labels: []
+		}));
+		render(NotesHomeView);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+		await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith({ block: 'start' }));
+	});
 });

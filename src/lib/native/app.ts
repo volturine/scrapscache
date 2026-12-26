@@ -1,4 +1,4 @@
-import { useNotificationBackend } from '#lib/reminderNotify.js';
+import { NOTIFICATION_BACKEND_EVENT, useNotificationBackend } from '#lib/reminderNotify.js';
 import { reminderStore } from '#lib/stores/reminders.svelte.js';
 import { onAppLink } from './appLinks.js';
 import {
@@ -6,8 +6,10 @@ import {
 	onNotificationTap,
 	refreshPermission,
 	removeDeliveredReminders,
+	removeHiddenText,
 	requestPermission,
-	scheduleReminderNotifications
+	scheduleReminderNotifications,
+	withdrawReminders
 } from './localNotifications.js';
 import { onRemotePush, registerRemotePush } from './remotePush.js';
 import { attachNativeStatusBar } from './statusBar.js';
@@ -29,6 +31,10 @@ export function attachNativeApp(): () => void {
 			// Nothing to schedule, and nowhere to register; a workspace unlinked
 			// since the phone registered is still one to take it off.
 			void registerRemotePush(null);
+			if (currentPermission() === 'denied')
+				void withdrawReminders((held, title) => reminderStore.outdated(held, title)).catch(
+					() => undefined
+				);
 			return;
 		}
 		const upcoming = reminderStore.upcoming();
@@ -43,9 +49,25 @@ export function attachNativeApp(): () => void {
 			schedule();
 			return granted;
 		},
-		close: removeDeliveredReminders
+		close: removeDeliveredReminders,
+		removeHiddenText
 	});
-	void refreshPermission().then(schedule);
+	// iOS says nothing when notifications are allowed or blocked in its Settings app,
+	// so the answer is asked for again each time the app comes back.
+	const refresh = async () => {
+		const before = currentPermission();
+		if ((await refreshPermission()) !== before) {
+			window.dispatchEvent(new Event(NOTIFICATION_BACKEND_EVENT));
+		}
+		schedule();
+	};
+	const onVisibility = () => {
+		// On the way out, a title typed since the last schedule goes with its reminder.
+		if (document.visibilityState === 'hidden') schedule();
+		else void refresh().catch(() => undefined);
+	};
+	document.addEventListener('visibilitychange', onVisibility);
+	void refresh().catch(() => undefined);
 	const stopUpcoming = reminderStore.watchUpcoming(schedule);
 	const tap = onNotificationTap((extra) => reminderStore.openFromSystem(extra));
 	const link = onAppLink();
@@ -54,6 +76,7 @@ export function attachNativeApp(): () => void {
 		stopStatusBar();
 		stopReservedRegions();
 		stopUpcoming();
+		document.removeEventListener('visibilitychange', onVisibility);
 		useNotificationBackend(null);
 		void tap.then((handle) => handle.remove()).catch(() => undefined);
 		void link.then((handle) => handle.remove()).catch(() => undefined);

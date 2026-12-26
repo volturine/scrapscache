@@ -43,12 +43,16 @@ import {
 } from '#lib/syncRecords.js';
 import { syncControlKeys } from '#lib/syncEngine.js';
 import { photoMarker } from '#lib/photoMarker.js';
+import { createCanvasAttachment } from '#lib/canvasAttachment.js';
+import { keepFiles } from '#lib/unfinishedAttachments.js';
 import type { Note, NoteImage } from '#lib/types.js';
 import { sha256 } from '#lib/syncHash.js';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
 import { relay as appRelay } from '#lib/relayClient.js';
 import { linkTestWorkspace, unlinkTestWorkspace } from '../../tests/syncing';
+import { BackupImportMode } from '#lib/backup.js';
+import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
 import * as settling from '#lib/attachmentSettling.js';
 
 const OTHER_DEVICE = 'device-a';
@@ -227,15 +231,24 @@ function sharedLocks(): LockManager {
 	return {
 		request(name: string, ...rest: unknown[]) {
 			const run = rest.at(-1) as () => unknown;
-			const mode = (rest.length > 1 ? (rest[0] as LockOptions).mode : undefined) ?? 'exclusive';
+			const { mode = 'exclusive', signal } = (rest.length > 1 ? rest[0] : {}) as LockOptions;
 			if (!queues.has(name)) queues.set(name, { holders: [], waiting: [] });
 			return new Promise((resolve, reject) => {
-				queues.get(name)!.waiting.push({
+				const queue = queues.get(name)!;
+				const asked: Request = {
 					mode,
 					start: () =>
 						Promise.resolve()
 							.then(run)
 							.then(resolve as (value: unknown) => void, reject)
+				};
+				queue.waiting.push(asked);
+				// Given up while it waits; once granted, a signal changes nothing.
+				signal?.addEventListener('abort', () => {
+					if (!queue.waiting.includes(asked)) return;
+					queue.waiting.splice(queue.waiting.indexOf(asked), 1);
+					reject(signal.reason);
+					grant(name);
 				});
 				grant(name);
 			});
@@ -799,6 +812,40 @@ describe('attachments across devices', () => {
 			expect((await onTheRelay('trip')).lists).toEqual([]);
 			await expectRelayHoldsWhatItLists();
 		});
+
+		it('goes on listing one the device has yet to finish putting in', async () => {
+			// Listed and journaled, its bytes not stored: another window finishes it at this moment.
+			const shot = await photo('shot', bytes('being finished'), { name: 'shot.png' });
+			const listing = {
+				...note('trip', [{ ...shot, dataUrl: '' }]),
+				body: `before\n${photoMarker(shot)}\nafter`
+			};
+			await putNote(TEST_WORKSPACE, listing, ['note:trip', 'attachment:shot']);
+			notesStore.notes = [listing];
+			const kept = keepFiles(TEST_WORKSPACE, 'trip', [new File(['shot'], 'shot.png')], 'hd');
+			await kept.saved;
+
+			await phoneSync();
+
+			let stored = await phoneStored('trip');
+			expect(photoBytes(stored)).toEqual({ shot: '' });
+			expect(stored?.body).toBe(listing.body);
+			expect((await onTheRelay('trip')).lists).toEqual([]);
+			await expectRelayHoldsWhatItLists();
+
+			await putNote(TEST_WORKSPACE, { ...listing, images: [shot] }, [
+				'note:trip',
+				'attachment:shot'
+			]);
+			await kept.release();
+			await phoneSync();
+			stored = await phoneStored('trip');
+			expect(photoBytes(stored)).toEqual({ shot: shot.dataUrl });
+			expect(await onTheRelay('trip')).toMatchObject({
+				lists: ['shot'],
+				holds: { shot: shot.dataUrl }
+			});
+		});
 	});
 
 	it('keeps a photo no relay holds when the device holds another version of it', async () => {
@@ -821,6 +868,25 @@ describe('attachments across devices', () => {
 			lists: ['shot'],
 			holds: { shot: bytes('first crop') }
 		});
+	});
+
+	it('shows the preview of a canvas that goes back to the version the device holds', async () => {
+		const preview = 'data:image/png;base64,AA==';
+		const shape = { id: 'a', type: 'rectangle', x: 0, y: 0, width: 5, height: 5 };
+		const scene = { elements: [shape], appState: {} };
+		const first = { ...(await createCanvasAttachment(scene, preview)), createdAt: 1 };
+		await putNote(TEST_WORKSPACE, note('trip', [first]));
+		const lost = { ...first, dataUrl: '', thumbUrl: undefined, contentHash: 'lost', editedAt: 20 };
+		const listing = note('trip', [lost], 20);
+		await putNote(TEST_WORKSPACE, listing, ['note:trip']);
+		notesStore.notes = [listing];
+
+		await phoneSync();
+
+		// Without a preview its document itself would be shown, as a broken picture.
+		expect(notesStore.notes[0].images).toMatchObject([
+			{ contentHash: first.contentHash, thumbUrl: preview, dataUrl: '' }
+		]);
 	});
 
 	describe('a workspace that does not sync', () => {
@@ -877,6 +943,28 @@ describe('attachments across devices', () => {
 			await saving;
 
 			expect(photoBytes(await booting)).toEqual({ shot: shot.dataUrl });
+		});
+
+		it('opens while another window keeps failing to save a photo, and settles at the next load', async () => {
+			vi.stubGlobal('navigator', { ...navigator, locks: sharedLocks() });
+			const ghost = await photo('shot', bytes('never saved'));
+			let givenUp!: () => void;
+			void navigator.locks.request(
+				attachmentWritesLock(TEST_WORKSPACE),
+				{ mode: 'shared' },
+				() => new Promise<void>((resolve) => (givenUp = resolve))
+			);
+			notesStore.lastPersistError = null;
+
+			// Nothing is decided about a photo that may still land.
+			const opened = await boot(note('trip', [{ ...ghost, dataUrl: '' }]));
+			expect(notesStore.loaded).toBe(true);
+			expect(opened?.images?.map(({ id }) => id)).toEqual(['shot']);
+			expect(notesStore.lastPersistError).toBeNull();
+
+			givenUp();
+			await notesStore.init();
+			expect((await phoneStored('trip'))?.images).toEqual([]);
 		});
 
 		it('holds the lock before a note listing new bytes can be read by another window', async () => {
@@ -976,6 +1064,50 @@ describe('attachments across devices', () => {
 		phoneCursors.length = 0;
 		await phoneSync();
 		expect(phoneCursors[0]).toBeGreaterThan(0);
+	});
+
+	it('gets a photo a restored backup lists without its bytes from the relay', async () => {
+		const shot = await photo('shot', bytes('the photo'));
+		const other = await otherDevice(relay, identity);
+		await other.save(note('trip', [shot]));
+		await other.sync();
+		// The phone never held it, and its backup was made offline.
+		notesStore.notes = [note('trip', [{ ...shot, dataUrl: '' }])];
+		vi.mocked(appRelay.authorizedFetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		const { backup, missing } = await notesStore.exportBackup();
+		expect(missing).toBe(1);
+
+		const restored = await workspaceRewrites.importBackup(backup, BackupImportMode.Replace);
+		expect(restored).toEqual({ success: true });
+		await phoneSync();
+
+		const [{ id }] = notesStore.notes;
+		expect(photoBytes(await phoneStored(id))).toEqual({ shot: shot.dataUrl });
+		expect(await onTheRelay(id)).toMatchObject({ lists: ['shot'], holds: { shot: shot.dataUrl } });
+		await expectRelayHoldsWhatItLists();
+	});
+
+	it('does not put an older photo it holds over the one a restored backup lists', async () => {
+		const before = await photo('shot', bytes('first crop'));
+		const after = await photo('shot', bytes('second crop'));
+		const other = await otherDevice(relay, identity);
+		await other.save(note('trip', [before]));
+		await other.sync();
+		await phoneSync();
+		await other.save(note('trip', [after], 2));
+		await other.sync();
+		// Made on a device that had heard of the new crop and did not have it yet.
+		notesStore.notes = [note('trip', [{ ...after, dataUrl: '' }], 2)];
+		vi.mocked(appRelay.authorizedFetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+		const { backup } = await notesStore.exportBackup();
+
+		await workspaceRewrites.importBackup(backup, BackupImportMode.Replace);
+		await phoneSync();
+
+		const [{ id }] = notesStore.notes;
+		expect(photoBytes(await phoneStored(id))).toEqual({ shot: after.dataUrl });
+		expect(await onTheRelay(id)).toMatchObject({ holds: { shot: after.dataUrl } });
+		await expectRelayHoldsWhatItLists();
 	});
 
 	it('opens an earlier version of a note with the photo as it was then', async () => {

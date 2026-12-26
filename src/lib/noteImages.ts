@@ -1,15 +1,12 @@
 import { uid } from './model';
 import type { NoteImage } from './types';
+import { isAnimated } from './animatedImage';
 import { extractDngJpeg, isDngFile, jpegName } from './dngCanonical';
 import { dataUrlToBlob } from './imageBlob';
 import { saveFile } from './saveFile';
 import { makeImageThumbDataUrl } from './imageThumb';
-import {
-	loadDrawable,
-	optimizeImageBlob,
-	optimizedImageName,
-	type ImageQuality
-} from './imageOptimize';
+import { optimizeImageBlob, optimizedImageName, type ImageQuality } from './imageOptimize';
+import type { PhotoCut } from './photoCrop';
 import { sha256 } from './syncHash';
 import { canvasThumbnailDataUrl, isCanvasAttachment } from './canvasAttachment';
 import {
@@ -40,12 +37,40 @@ export function looksLikePhoto(file: Pick<File, 'type' | 'name'>): boolean {
 }
 
 /** Extract File objects from clipboardData (supports both files and items). */
-export function getClipboardFiles(clipboardData: DataTransfer | null): File[] {
+function clipboardFiles(clipboardData: DataTransfer | null): File[] {
 	if (!clipboardData) return [];
 	if (clipboardData.files?.length) return Array.from(clipboardData.files);
 	return Array.from(clipboardData.items ?? [])
 		.map((item) => item.getAsFile())
 		.filter((file): file is File => file !== null);
+}
+
+/** A line that is a file's name, path or address, or one word: what a copied file has as its text. */
+const FILE_TEXT_RE = /^(?:\S+|.*\.[a-z0-9]{2,5})$/i;
+
+/**
+ * The files a paste attaches. Spreadsheets and office apps put a picture of what was
+ * copied beside its text; there the text is what was copied, and none attach.
+ */
+export function getClipboardFiles(clipboardData: DataTransfer | null): File[] {
+	const files = clipboardFiles(clipboardData);
+	if (!clipboardData || !files.length || !files.every(looksLikePhoto)) return files;
+	const text = clipboardData.getData('text/plain').trim();
+	if (!text) return files;
+	const html = clipboardData.getData('text/html');
+	if (html) {
+		// Template contents are inert: nothing the HTML names is fetched.
+		const template = document.createElement('template');
+		template.innerHTML = html;
+		for (const el of template.content.querySelectorAll('style, title, script')) el.remove();
+		if (template.content.textContent.trim()) return [];
+		// A picture copied from a page is one image and nothing else.
+		if (template.content.querySelectorAll('img').length === 1) return files;
+	}
+	const namesFile = (line: string) =>
+		// A Mac that hides extensions copies a file's name without its own.
+		FILE_TEXT_RE.test(line) || files.some(({ name }) => name.startsWith(line));
+	return text.split('\n').every((line) => namesFile(line.trim())) ? files : [];
 }
 
 /** A drag that carries files (not text or a link). */
@@ -65,11 +90,11 @@ export function dragLeftElement(event: DragEvent, el: EventTarget | null): boole
 	);
 }
 
-/** Approximate byte size from a data URL (for UI only). */
+/** Byte size of a base64 data URL's content. */
 export function dataUrlByteLength(dataUrl: string): number {
 	const i = dataUrl.indexOf(',');
 	const b64 = i >= 0 ? dataUrl.slice(i + 1) : dataUrl;
-	return Math.floor((b64.length * 3) / 4);
+	return Math.floor((b64.replace(/=+$/, '').length * 3) / 4);
 }
 
 export function formatBytes(bytes: number): string {
@@ -142,8 +167,18 @@ export async function fileToNoteImage(file: File, imageQuality: ImageQuality): P
 		if (ext && byExt[ext]) mime = byExt[ext];
 	}
 	let optimized:
-		{ width: number; height: number; byteSize: number; encodingVersion: number } | undefined;
-	if (isImageMime(mime)) {
+		{ width: number; height: number; byteSize: number; encodingVersion?: number } | undefined;
+	// Drawing a photo keeps one frame of it, so a GIF that moves goes in as it is.
+	const keepsMoving =
+		mime === 'image/gif' && image.size <= MAX_ATTACHMENT_BYTES && (await isAnimated(image));
+	if (keepsMoving) {
+		const size = new DataView(await image.slice(6, 10).arrayBuffer());
+		optimized = {
+			width: size.getUint16(0, true),
+			height: size.getUint16(2, true),
+			byteSize: image.size
+		};
+	} else if (isImageMime(mime)) {
 		try {
 			const result = await optimizeImageBlob(image, imageQuality);
 			image = result.blob;
@@ -177,31 +212,26 @@ export async function fileToNoteImage(file: File, imageQuality: ImageQuality): P
 	};
 }
 
-/** Replace a photo's stored bytes after a crop, keeping the same attachment id. */
-export async function noteImageFromCroppedDataUrl(
-	source: NoteImage,
-	dataUrl: string
-): Promise<NoteImage> {
-	const blob = await dataUrlToBlob(dataUrl);
-	const drawable = await loadDrawable(blob);
-	const { width, height } = drawable;
-	drawable.close?.();
-	// The cropper asks for WebP; a browser without that encoder hands back PNG.
-	const mime = blob.type || 'image/webp';
-	const contentHash = await sha256(dataUrl);
-	const thumbUrl = isImageMime(mime)
-		? ((await makeImageThumbDataUrl(dataUrl)) ?? undefined)
-		: undefined;
+/** Cut and turn a photo, keeping the same attachment id. */
+export async function cropNoteImage(source: NoteImage, cut: PhotoCut): Promise<NoteImage> {
+	const result = await optimizeImageBlob(await dataUrlToBlob(source.dataUrl), 'hd', cut);
+	if (result.byteSize > MAX_ATTACHMENT_BYTES) {
+		throw new Error(
+			`The cropped photo is ${formatBytes(result.byteSize)}; one over ${formatBytes(MAX_ATTACHMENT_BYTES)} cannot sync, so the photo was left as it was.`
+		);
+	}
+	const dataUrl = await readBlobAsDataUrl(result.blob);
 	return {
 		...source,
-		mime,
-		...(source.name ? { name: optimizedImageName(source.name, mime) } : {}),
+		mime: result.mime,
+		...(source.name ? { name: optimizedImageName(source.name, result.mime) } : {}),
 		dataUrl,
-		contentHash,
-		byteSize: blob.size,
-		width,
-		height,
-		...(thumbUrl ? { thumbUrl } : { thumbUrl: undefined })
+		contentHash: await sha256(dataUrl),
+		byteSize: result.byteSize,
+		width: result.width,
+		height: result.height,
+		encodingVersion: result.encodingVersion,
+		thumbUrl: (await makeImageThumbDataUrl(dataUrl)) ?? undefined
 	};
 }
 

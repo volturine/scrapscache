@@ -11,7 +11,13 @@ import {
 import { workspaceKey, writeMirror } from '#lib/localMirror.js';
 import { recordKey } from '#lib/syncRecords.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
-import { loadBoardsFromDevice, sanitizeTombstones, writeKanbanState } from '#lib/syncTombstones.js';
+import {
+	changedTombstones,
+	loadBoardsFromDevice,
+	newestTombstones,
+	sanitizeTombstones,
+	writeKanbanState
+} from '#lib/syncTombstones.js';
 import { uid } from '#lib/model/index.js';
 import { editContext, syncClock } from '#lib/editContext.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
@@ -86,6 +92,8 @@ export class KanbanStore {
 	private unsaved = new UnsavedChanges(pendingBoards, 'boards');
 	/** The workspace whose boards this store holds: the one last loaded, not always the one shown. */
 	private holding = syncStore.activePid;
+	/** Nothing was on the shelf at the start, and the board on show was made up for it. */
+	private madeUp = readBoards(syncStore.activePid).length === 0;
 	#persistable = false;
 
 	get boards() {
@@ -150,6 +158,8 @@ export class KanbanStore {
 		// to the workspace being left.
 		const mirroredBoards = readBoards(pid);
 		const mirroredTombstones = readTombstones(pid);
+		const boardsBefore = new Set(this.boards);
+		const tombstonesBefore = this.boardTombstones;
 		// Board changes whose save never landed: the board as changed, or when it was deleted.
 		const unsaved = this.unsaved.read(pid);
 		const unsavedBoards = normalizeBoards(
@@ -170,8 +180,15 @@ export class KanbanStore {
 		// Whatever is in memory belongs to the workspace being left, so a switch
 		// reads the one being entered off its own shelf. Merging memory in would
 		// carry the last workspace's boards — and its board deletions — across.
+		// Only what was done to these same boards while the device was read is kept.
 		// The shelf can outrun IndexedDB after a crash, so the newer of the two wins.
-		const tombstones = { ...mirroredTombstones, ...remoteTombstones };
+		// On a new device they were made up before its first workspace had an id.
+		const held = !this.holding || this.holding === pid;
+		const changed = held ? this.boards.filter((board) => !boardsBefore.has(board)) : [];
+		const tombstones = newestTombstones(
+			{ ...mirroredTombstones, ...remoteTombstones },
+			held ? changedTombstones(tombstonesBefore, this.boardTombstones) : {}
+		);
 		const unsavedDeletes: string[] = [];
 		for (const [id, change] of Object.entries(unsaved)) {
 			if (change.kind !== 'delete') continue;
@@ -180,14 +197,21 @@ export class KanbanStore {
 			if (change.at > (remoteTombstones[id] || 0))
 				unsavedDeletes.push(recordKey('board-tombstone', id));
 		}
+		// The device has no boards either: the made-up one stays, under the finger already on it.
+		const standIn = held && this.madeUp ? this.boards : [createKanbanBoard()];
+		this.madeUp = false;
 		this.holding = pid;
 		this.boardTombstones = tombstones;
 		this.boards = mergeKanbanBoards(
-			mergeKanbanBoards(mirroredBoards, unsavedBoards, tombstones),
-			fromIdb,
+			mergeKanbanBoards(
+				mergeKanbanBoards(mirroredBoards, unsavedBoards, tombstones),
+				fromIdb,
+				tombstones
+			),
+			changed,
 			tombstones
 		);
-		if (!this.boards.length) this.boards = [createKanbanBoard()];
+		if (!this.boards.length) this.boards = standIn;
 		if (!this.boards.some((board) => board.id === this.activeBoardId))
 			this.activeBoardId = this.boards[0].id;
 		const idbById = new Map(fromIdb.map((board) => [board.id, board]));
@@ -433,6 +457,31 @@ export class KanbanStore {
 		this.changeBoard(boardId, (board) => ({ ...board, noteFilter }));
 	}
 
+	/**
+	 * Point every board at `toId` where it named `fromId`. A deleted label is never
+	 * revived under its own id, so an undone delete leaves the boards on the old one.
+	 * A board that already has a column for `toId` keeps that one: two columns of one
+	 * label are not allowed.
+	 */
+	replaceLabel(fromId: string, toId: string): void {
+		for (const { id } of this.boards) {
+			this.changeBoard(id, (board) => ({
+				...board,
+				columns: board.columns.some((column) => column.labelId === toId)
+					? board.columns.filter((column) => column.labelId !== fromId)
+					: board.columns.map((column) =>
+							column.labelId === fromId ? { ...column, labelId: toId } : column
+						),
+				noteFilter: normalizeBoardNoteFilter({
+					...board.noteFilter,
+					labelIds: board.noteFilter.labelIds.map((labelId) =>
+						labelId === fromId ? toId : labelId
+					)
+				})
+			}));
+		}
+	}
+
 	/** Monotonic version: same-millisecond edits and backward clock jumps must still win. */
 	private nextVersion(previous: number | undefined): number {
 		return Math.max(syncClock.now(), (previous ?? 0) + 1);
@@ -465,6 +514,7 @@ export class KanbanStore {
 		const saved = this.save(pid, marks, replayed).then(
 			() => {
 				this.unsaved.succeeded(pid);
+				syncScheduler.landed(pid);
 				return true;
 			},
 			(err) => {

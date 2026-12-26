@@ -4,8 +4,11 @@ import { tick } from 'svelte';
 
 const navigationMocks = vi.hoisted(() => ({ goto: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('$app/navigation', () => navigationMocks);
+const pageState = vi.hoisted(() => ({ url: new URL('https://notes.example/notes') }));
+vi.mock('$app/state', () => ({ page: pageState }));
 import Sidebar from './Sidebar.svelte';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { uiStore } from '#lib/stores/ui.svelte.js';
 import type { Label } from '#lib/types.js';
 
 function label(name: string, id = name.toLowerCase()): Label {
@@ -27,8 +30,10 @@ function setup(labels: Label[]) {
 }
 
 afterEach(() => {
+	uiStore.labelDraft = null;
 	vi.restoreAllMocks();
 	navigationMocks.goto.mockClear();
+	pageState.url = new URL('https://notes.example/notes');
 });
 
 describe('Sidebar labels section', () => {
@@ -162,14 +167,14 @@ describe('Sidebar labels section', () => {
 		expect(createLabel).toHaveBeenCalledWith('Fast');
 	});
 
-	it('cancels the row on Escape before the drawer can hear it', async () => {
+	it('cancels the row on Escape before anything else can hear it', async () => {
 		const { section } = setup([label('Work')]);
 		await fireEvent.click(section.querySelector('button[aria-label="New label"]')!);
 		await tick();
 		const name = section.querySelector('input[aria-label="New label name"]') as HTMLInputElement;
-		// What the phone drawer does: listen on the document in the capture phase.
-		const drawer = vi.fn();
-		document.addEventListener('keydown', drawer, true);
+		// As a dialog or a menu does: listen on the document in the capture phase.
+		const listener = vi.fn();
+		document.addEventListener('keydown', listener, true);
 		try {
 			const escape = new KeyboardEvent('keydown', {
 				key: 'Escape',
@@ -180,10 +185,10 @@ describe('Sidebar labels section', () => {
 			await tick();
 
 			expect(escape.defaultPrevented).toBe(true);
-			expect(drawer).not.toHaveBeenCalled();
+			expect(listener).not.toHaveBeenCalled();
 			expect(section.querySelector('[data-label-create]')).toBeNull();
 		} finally {
-			document.removeEventListener('keydown', drawer, true);
+			document.removeEventListener('keydown', listener, true);
 		}
 	});
 
@@ -305,7 +310,7 @@ describe('Sidebar labels section', () => {
 	});
 
 	it('renames a label via right-click haze overlay, committing on Enter and cancelling on Escape', async () => {
-		const renameLabel = vi.spyOn(notesStore, 'renameLabel').mockImplementation(() => {});
+		const renameLabel = vi.spyOn(notesStore, 'renameLabel').mockReturnValue(true);
 		const { section } = setup([label('Work')]);
 		const workBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
 
@@ -347,6 +352,67 @@ describe('Sidebar labels section', () => {
 		await fireEvent.keyDown(input2, { key: 'Escape' });
 		await tick();
 		expect(renameLabel).not.toHaveBeenCalled();
+	});
+
+	it('says a name is taken and keeps the row open, and drops it when the field is left', async () => {
+		const { section } = setup([label('Work'), label('Home')]);
+		await fireEvent.contextMenu(section.querySelector('button[aria-label="Work"]')!);
+		await fireEvent.click(section.querySelector('button[aria-label="Rename Work"]')!);
+		await tick();
+		const input = section.querySelector<HTMLInputElement>('input[aria-label="Rename Work"]')!;
+
+		await fireEvent.input(input, { target: { value: 'home' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(section.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+			'You already have a label with this name.'
+		);
+		expect(input.isConnected).toBe(true);
+
+		// Typing on takes the message away; the same name again, and out of the field.
+		await fireEvent.input(input, { target: { value: 'homes' } });
+		expect(section.querySelector('[role="alert"]')).toBeNull();
+		await fireEvent.input(input, { target: { value: 'home' } });
+		await fireEvent.blur(input);
+		await tick();
+		expect(section.querySelector('input[aria-label="Rename Work"]')).toBeNull();
+		expect(notesStore.labels.map((item) => item.name)).toEqual(['Work', 'Home']);
+	});
+
+	it.each([
+		[[], 'No notes currently use this label.', false],
+		[[{}], 'This label is on 1 note.', true],
+		[
+			[{}, { archived: true }, { archived: true }],
+			'This label is on 3 notes, 2 of them archived.',
+			true
+		],
+		[[{ archived: true }], 'This label is on 1 archived note.', true],
+		// A note already in Trash is not one the delete moves there.
+		[[{}, { trashed: true }], 'This label is on 1 note.', true]
+	])('counts every note a delete would trash: %j', async (notes, says, offersNotes) => {
+		const { section } = setup([label('Work')]);
+		notesStore.notes = notes.map((partial, index) => ({
+			id: `n${index}`,
+			title: '',
+			body: 'Tagged',
+			color: 'default',
+			pinned: false,
+			archived: false,
+			trashed: false,
+			trashedAt: null,
+			createdAt: 1,
+			updatedAt: 1,
+			reminder: null,
+			labels: ['work'],
+			...partial
+		}));
+		await tick();
+		await fireEvent.contextMenu(section.querySelector('button[aria-label="Work"]')!);
+		await fireEvent.click(section.querySelector('button[aria-label="Delete Work"]')!);
+		await tick();
+		const dialog = document.querySelector('[role="dialog"]')!;
+		expect(dialog.textContent).toContain(says);
+		expect(dialog.textContent!.includes('Delete label and notes')).toBe(offersNotes);
 	});
 
 	it('deletes a label via right-click haze overlay', async () => {
@@ -448,5 +514,94 @@ describe('Sidebar labels section', () => {
 		expect(kanbanBtn).toBeTruthy();
 		await fireEvent.click(kanbanBtn);
 		expect(onNavigate).toHaveBeenCalledTimes(1);
+	});
+
+	it('says which place is open', () => {
+		notesStore.labels = [label('Work'), label('Home')];
+		pageState.url = new URL('https://notes.example/label/work');
+		const { getByRole } = render(Sidebar, { props: {} });
+		expect(getByRole('button', { name: 'Work' }).getAttribute('aria-current')).toBe('page');
+		expect(getByRole('button', { name: 'Home' }).hasAttribute('aria-current')).toBe(false);
+		expect(getByRole('button', { name: 'Notes' }).hasAttribute('aria-current')).toBe(false);
+	});
+});
+
+describe('labels by keyboard', () => {
+	const row = (section: HTMLElement, name: string) =>
+		section.querySelector(`button[aria-label="${name}"]`) as HTMLButtonElement;
+
+	it('renames with F2 and returns to the row', async () => {
+		vi.spyOn(notesStore, 'renameLabel').mockReturnValue(true);
+		const { section } = setup([label('Work'), label('Home')]);
+		row(section, 'Work').focus();
+		await fireEvent.keyDown(row(section, 'Work'), { key: 'F2' });
+		const input = section.querySelector('input[aria-label="Rename Work"]') as HTMLInputElement;
+		input.focus();
+
+		await fireEvent.keyDown(input, { key: 'Enter' });
+
+		await vi.waitFor(() => expect(document.activeElement).toBe(row(section, 'Work')));
+	});
+
+	it('opens Rename and Delete with Shift+F10, on the first of them, and closes them on Escape', async () => {
+		const { section } = setup([label('Work')]);
+		row(section, 'Work').focus();
+		await fireEvent.keyDown(row(section, 'Work'), { key: 'F10', shiftKey: true });
+		const rename = section.querySelector('[data-label-haze] button') as HTMLButtonElement;
+		await vi.waitFor(() => expect(document.activeElement).toBe(rename));
+
+		await fireEvent.keyDown(rename, { key: 'Escape' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(row(section, 'Work')));
+		expect(section.querySelector('[data-label-haze]')).toBeNull();
+	});
+
+	it('asks to delete with Delete, and goes on from the next label', async () => {
+		const { section } = setup([label('Work'), label('Home')]);
+		row(section, 'Work').focus();
+		await fireEvent.keyDown(row(section, 'Work'), { key: 'Delete' });
+		const dialog = await vi.waitFor(() => {
+			const found = document.querySelector('[role="dialog"]') as HTMLElement;
+			expect(found?.contains(document.activeElement)).toBe(true);
+			return found;
+		});
+		const confirm = [...dialog.querySelectorAll('button')].find(
+			(item) => item.textContent?.trim() === 'Delete label only'
+		)!;
+		await fireEvent.click(confirm);
+
+		await vi.waitFor(() => expect(document.activeElement).toBe(row(section, 'Home')));
+	});
+
+	it('stays on the Labels screen when the label under it is deleted', async () => {
+		const wide = window.matchMedia;
+		window.matchMedia = ((query: string) => ({
+			...wide.call(window, query),
+			matches: query.includes('max-width'),
+			addEventListener() {},
+			removeEventListener() {}
+		})) as typeof window.matchMedia;
+		try {
+			pageState.url = new URL('https://notes.example/label/work');
+			notesStore.notes = [];
+			notesStore.labels = [label('Work')];
+			uiStore.labelsOpen = true;
+			uiStore.labelDraft = 'Half ty';
+			expect(uiStore.labelsOpen).toBe(true);
+			const { container } = render(Sidebar, {
+				// As the Labels screen does: choosing a place puts the screen away.
+				props: { labelsOnly: true, onNavigate: () => (uiStore.labelsOpen = false) }
+			});
+			await fireEvent.keyDown(row(container as HTMLElement, 'Work'), { key: 'Delete' });
+			await tick();
+			const confirm = [...document.querySelectorAll('[role="dialog"] button')].find(
+				(item) => item.textContent?.trim() === 'Delete label only'
+			)!;
+			await fireEvent.click(confirm);
+			expect(uiStore.labelsOpen).toBe(true);
+			expect(uiStore.labelDraft).toBe('Half ty');
+		} finally {
+			uiStore.labelsOpen = false;
+			window.matchMedia = wide;
+		}
 	});
 });

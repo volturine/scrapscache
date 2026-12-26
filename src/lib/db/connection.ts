@@ -155,12 +155,15 @@ export function getDB(pid: string): Promise<IDBPDatabase> {
 		return Promise.reject(new Error('That workspace is no longer on this device.'));
 	}
 	const dbName = resolveDbName(pid);
-	let promise = dbPromises.get(dbName);
-	if (!promise) {
-		promise = openWorkspaceDB(pid, dbName);
-		dbPromises.set(dbName, promise);
-	}
-	return promise;
+	const open = dbPromises.get(dbName);
+	if (open) return open;
+	const opening = openWorkspaceDB(pid, dbName);
+	dbPromises.set(dbName, opening);
+	// However the open failed, by a throw the moment it was asked for too, it is not kept.
+	opening.catch(() => {
+		if (dbPromises.get(dbName) === opening) dbPromises.delete(dbName);
+	});
+	return opening;
 }
 
 /**
@@ -184,7 +187,6 @@ function openWorkspaceDB(pid: string, dbName: string): Promise<IDBPDatabase> {
 			blocked() {
 				blockedTimer = setTimeout(() => {
 					abandoned = true;
-					if (cached()) dbPromises.delete(dbName);
 					reject(
 						new Error(
 							'Another window is running an older version of Scraps Cache. Close or reload it, then try again.'
@@ -224,7 +226,6 @@ function openWorkspaceDB(pid: string, dbName: string): Promise<IDBPDatabase> {
 			},
 			(error: unknown) => {
 				if (blockedTimer !== null) clearTimeout(blockedTimer);
-				if (cached()) dbPromises.delete(dbName);
 				reject(error);
 			}
 		);

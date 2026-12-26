@@ -63,6 +63,50 @@ describe('editing a note while the workspace changes', () => {
 		expect(notesStore.notes.map((note) => note.title)).toEqual(['Written during boot']);
 	});
 
+	it('keeps labels made, renamed and deleted after the boot read', async () => {
+		const renamed = notesStore.createLabel('Old name')!;
+		const deleted = notesStore.createLabel('Deleted')!;
+		await notesStore.waitForPendingProfileWrites();
+		vi.spyOn(kanbanStore, 'hydrateFromDevice').mockImplementationOnce(async () => {
+			notesStore.createLabel('Made');
+			notesStore.renameLabel(renamed.id, 'New name');
+			notesStore.removeLabel(deleted.id);
+		});
+		await notesStore.init();
+		expect(notesStore.labels.map((label) => label.name)).toEqual(['Made', 'New name']);
+		expect(notesStore.deletedLabelIds[deleted.id]).toBeGreaterThan(0);
+	});
+
+	it('greets a new device that made a label before its first load was done', async () => {
+		localStorage.removeItem('scrapscache-seeded');
+		vi.spyOn(kanbanStore, 'hydrateFromDevice').mockImplementationOnce(async () => {
+			notesStore.createLabel('To-Do');
+		});
+		await notesStore.init();
+		expect(notesStore.notes.length).toBeGreaterThan(0);
+		expect(notesStore.labels.map((label) => label.name)).toEqual(['To-Do']);
+	});
+
+	it('counts as loaded only once every load under way has ended', async () => {
+		let release: () => void = () => undefined;
+		vi.spyOn(syncStore, 'ensureProfilesLoaded')
+			.mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
+			.mockResolvedValue(undefined);
+		const earlier = notesStore.init();
+		await notesStore.init();
+		expect(notesStore.loading).toBe(true);
+		const { boot } = notesStore as unknown as { boot: Promise<void> };
+		const ended = vi.fn();
+		void boot.then(ended);
+		await new Promise((done) => setTimeout(done));
+		// Settled by now, whenLoaded would ask it again and again without ever letting go.
+		expect(ended).not.toHaveBeenCalled();
+		release();
+		await notesStore.whenLoaded();
+		expect(notesStore.loading).toBe(false);
+		await earlier;
+	});
+
 	it('does not trash a newly tagged note when redoing label deletion', () => {
 		const label = notesStore.createLabel('Work')!;
 		const first = notesStore.createNote({ title: 'First', labels: [label.id] });
@@ -168,13 +212,13 @@ describe('editing a note while the workspace changes', () => {
 
 		await notesStore.appendAttachments(TEST_WORKSPACE, target.id, [photo, doc]);
 		expect(notesStore.notes[0].images?.map((a) => a.id)).toEqual(['photo-1', 'file-1']);
-		expect(notesStore.notes[0].body).toBe('Existing line\n![sunset.webp](photo:photo-1)');
+		expect(notesStore.notes[0].body).toBe('Existing line\n![sunset.webp](photo:photo-1)\n');
 
 		// Duplicate hash is ignored.
 		await notesStore.appendAttachments(TEST_WORKSPACE, target.id, [{ ...photo, id: 'photo-dup' }]);
 		expect(notesStore.notes[0].images?.map((a) => a.id)).toEqual(['photo-1', 'file-1']);
 		const [stored] = await idb.getAllNotesMetadata(TEST_WORKSPACE);
-		expect(stored.body).toBe('Existing line\n![sunset.webp](photo:photo-1)');
+		expect(stored.body).toBe('Existing line\n![sunset.webp](photo:photo-1)\n');
 		const saved = await idb.hydrateNoteAttachments(TEST_WORKSPACE, stored);
 		expect(saved.images?.map((image) => image.dataUrl)).toEqual([photo.dataUrl, doc.dataUrl]);
 	});

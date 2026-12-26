@@ -63,6 +63,8 @@ function noteForegrounds(color: keyof typeof noteColors, mode: Mode) {
 		accent: coloured ? own('accent') : app('accent'),
 		warning: coloured ? own('warning') : app('warning'),
 		success: coloured ? own('success') : app('success'),
+		codeString: coloured ? own('codeString') : app('codeString'),
+		codeComment: coloured ? own('codeComment') : app('codeComment'),
 		focus: coloured ? own('focus') : app('focus')
 	};
 }
@@ -76,7 +78,15 @@ describe('note surface contrast', () => {
 				const background = resolve(noteColors[color].value, mode);
 				const fg = noteForegrounds(color, mode);
 				const badge = over(resolve(scrapscacheColors.badgeBg.value, mode), background);
+				const tint = over(resolve(scrapscacheColors.surfaceSubtle.value, mode), background);
+				const onCode = (color: string) => contrast(color, `rgb(${tint.join(',')})`);
 				const ratios = {
+					codeKeyword: onCode(fg.accent),
+					codeString: onCode(fg.codeString),
+					codeNumber: onCode(fg.warning),
+					codeTitle: onCode(fg.success),
+					codeType: onCode(fg.overdue),
+					codeComment: onCode(fg.codeComment),
 					text: contrast(fg.text, background),
 					muted: contrast(fg.muted, background),
 					overdue: contrast(fg.overdue, background),
@@ -108,11 +118,27 @@ describe('note surface contrast', () => {
 		}
 	});
 
+	// The words on a hidden preview, over the note's paper.
+	it('keeps "Preview hidden" WCAG AA on every note colour', () => {
+		for (const mode of MODES) {
+			for (const color of notes) {
+				const paper = resolve(noteColors[color].value, mode);
+				const veiled = over(resolve(scrapscacheColors.previewVeil.value, mode), paper);
+				expect(
+					contrast(noteForegrounds(color, mode).muted, `rgb(${veiled.join(',')})`),
+					`${color} (${mode})`
+				).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+	});
+
 	it('re-points the app foregrounds on every coloured note', () => {
 		const variants = recipes.noteSurface.variants!.color as Record<string, Record<string, string>>;
 		for (const color of notes.filter((name) => name !== 'default')) {
 			expect(variants[color]).toMatchObject({
 				'--colors-scrapscache-text-muted': 'token(colors.onNote.muted)',
+				'--colors-scrapscache-code-string': 'token(colors.onNote.codeString)',
+				'--colors-scrapscache-code-comment': 'token(colors.onNote.codeComment)',
 				'--colors-scrapscache-badge-text': 'token(colors.onNote.badgeText)',
 				'--colors-scrapscache-overdue': 'token(colors.onNote.overdue)',
 				'--colors-scrapscache-accent': 'token(colors.onNote.accent)',

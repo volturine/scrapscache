@@ -15,6 +15,18 @@ describe('extractHttpUrls', () => {
 		).toEqual(['https://example.com/a', 'http://example.org/b']);
 	});
 
+	it('keeps a bracket that is part of the address, not one around it', () => {
+		expect(
+			extractHttpUrls(
+				'https://en.wikipedia.org/wiki/Mercury_(planet) (see https://example.com/a). (https://example.com/b_(c)).'
+			)
+		).toEqual([
+			'https://en.wikipedia.org/wiki/Mercury_(planet)',
+			'https://example.com/a',
+			'https://example.com/b_(c)'
+		]);
+	});
+
 	it('does not treat checklist syntax or bare domains as previews', () => {
 		expect(extractHttpUrls('[ ] example.com\n[x] https://docs.example.com/guide')).toEqual([
 			'https://docs.example.com/guide'
@@ -24,6 +36,64 @@ describe('extractHttpUrls', () => {
 	it('does not cap the number of distinct links', () => {
 		const body = [1, 2, 3, 4, 5].map((n) => `https://example.com/${n}`).join('\n');
 		expect(extractHttpUrls(body)).toHaveLength(5);
+	});
+});
+
+describe('extractHttpUrls addresses', () => {
+	it('keeps the fragment, so a link to a note or a section opens there', () => {
+		expect(
+			extractHttpUrls('https://notes.example/#w=ab&note=1 https://notes.example/#w=ab&note=2')
+		).toEqual(['https://notes.example/#w=ab&note=1', 'https://notes.example/#w=ab&note=2']);
+		expect(localLinkCard('https://notes.example/#w=ab&note=1')?.url).toBe(
+			'https://notes.example/#w=ab&note=1'
+		);
+	});
+
+	it.each([
+		[
+			'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+			'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+		],
+		[
+			'(https://en.wikipedia.org/wiki/Mercury_(planet)).',
+			'https://en.wikipedia.org/wiki/Mercury_(planet)'
+		],
+		['[docs](https://a.example/b)', 'https://a.example/b'],
+		['(see https://a.example/abc-def.)', 'https://a.example/abc-def'],
+		['**https://a.example/page**', 'https://a.example/page'],
+		['**see https://a.example/page**', 'https://a.example/page'],
+		['~~https://a.example/gone~~', 'https://a.example/gone'],
+		['**_https://a.example/both_**', 'https://a.example/both'],
+		['„https://a.example/three“', 'https://a.example/three'],
+		['https://a.example/more…', 'https://a.example/more'],
+		// A mark nothing opened belongs to the address.
+		['https://youtu.be/dQw4w9WgXc_', 'https://youtu.be/dQw4w9WgXc_'],
+		['_new_ https://youtu.be/dQw4w9WgXc_', 'https://youtu.be/dQw4w9WgXc_'],
+		['snake_case https://youtu.be/dQw4w9WgXc_', 'https://youtu.be/dQw4w9WgXc_'],
+		['**https://youtu.be/dQw4w9WgXc_**', 'https://youtu.be/dQw4w9WgXc_']
+	])('reads the address out of %s', (text, url) => {
+		expect(extractHttpUrls(text)).toEqual([url]);
+	});
+
+	it('follows the marks of a line from one address to the next, and starts anew on the next line', () => {
+		expect(
+			extractHttpUrls(
+				'**https://a.example/1** and **https://a.example/2** https://a.example/3_ then\n**open\nhttps://a.example/4**'
+			)
+		).toEqual([
+			'https://a.example/1',
+			'https://a.example/2',
+			'https://a.example/3_',
+			'https://a.example/4**'
+		]);
+	});
+
+	it('reads a line of many bold links once', () => {
+		const line = Array.from({ length: 5000 }, (_, n) => `**https://example.com/${n}**`).join(' ');
+		const started = performance.now();
+		expect(extractHttpUrls(line)).toHaveLength(5000);
+		// Read again from its start for every link, the line took seconds.
+		expect(performance.now() - started).toBeLessThan(500);
 	});
 });
 
@@ -95,6 +165,19 @@ describe('joinWrappedHttpUrls', () => {
 		);
 	});
 
+	it('leaves a word alone after a link whose id or token ends in a separator', () => {
+		for (const body of [
+			'https://youtu.be/dQw4w9WgXc_\nPancakes',
+			'https://youtu.be/dQw4w9WgXc-\nPancakes',
+			'https://a.example/share?t=\nmilk'
+		]) {
+			expect(joinWrappedHttpUrls(body)).toBe(body);
+		}
+		expect(joinWrappedHttpUrls('https://a.example/share?t=\nab12&x=1')).toBe(
+			'https://a.example/share?t=ab12&x=1'
+		);
+	});
+
 	it('does not join a long token line that merely contains an equals sign', () => {
 		const body = [
 			'https://example.com/done',
@@ -117,9 +200,9 @@ describe('joinWrappedHttpUrls', () => {
 });
 
 describe('normalizePreviewUrl', () => {
-	it('strips hash but keeps path so pages stay distinct', () => {
+	it('keeps the path and the fragment so places stay distinct', () => {
 		expect(normalizePreviewUrl('https://github.com/org/repo#readme')).toBe(
-			'https://github.com/org/repo'
+			'https://github.com/org/repo#readme'
 		);
 		expect(normalizePreviewUrl('https://github.com/org/other')).toBe(
 			'https://github.com/org/other'
@@ -130,7 +213,7 @@ describe('normalizePreviewUrl', () => {
 describe('localLinkCard', () => {
 	it('derives a useful card without fetching remote metadata', () => {
 		expect(localLinkCard('https://www.github.com/org/my-project?tab=readme#top')).toEqual({
-			url: 'https://www.github.com/org/my-project?tab=readme',
+			url: 'https://www.github.com/org/my-project?tab=readme#top',
 			hostname: 'github.com',
 			title: 'My project',
 			address: 'github.com/org/my-project?tab=readme'

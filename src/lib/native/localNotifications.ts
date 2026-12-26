@@ -46,21 +46,56 @@ export function scheduleSignature(planned: LocalNotificationSchema[]): string {
 		.join('\n');
 }
 
-let scheduled = '';
+/** The signature of what the system holds; null while that is not known. */
+let scheduled: string | null = '';
+let changing: Promise<void> = Promise.resolve();
+
+/** One change at a time: one overtaking another would leave older titles in the system. */
+function inTurn(change: () => Promise<void>): Promise<void> {
+	const turn = changing.then(change);
+	changing = turn.catch(() => undefined);
+	return turn;
+}
 
 /** Replace the system's pending reminders with what is upcoming now. */
-export async function scheduleReminderNotifications(upcoming: UpcomingReminder[]): Promise<void> {
-	const planned = notificationsFor(upcoming);
-	const signature = scheduleSignature(planned);
-	if (signature === scheduled) return;
-	const pending = await LocalNotifications.getPending();
-	if (pending.notifications.length > 0) {
-		await LocalNotifications.cancel({
-			notifications: pending.notifications.map((item) => ({ id: item.id }))
+export function scheduleReminderNotifications(upcoming: UpcomingReminder[]): Promise<void> {
+	return inTurn(async () => {
+		const planned = notificationsFor(upcoming);
+		const signature = scheduleSignature(planned);
+		if (signature === scheduled) return;
+		scheduled = null;
+		const kept = new Set(planned.map((item) => item.id));
+		const pending = await LocalNotifications.getPending();
+		// Scheduling replaces one with the same id. Taking those off first would lose them if iOS
+		// stops the app in between, which it may: this also runs as the app is left.
+		const stale = pending.notifications.filter((item) => !kept.has(item.id));
+		if (stale.length > 0) {
+			await LocalNotifications.cancel({ notifications: stale.map((item) => ({ id: item.id })) });
+		}
+		if (planned.length > 0) await LocalNotifications.schedule({ notifications: planned });
+		scheduled = signature;
+	});
+}
+
+/**
+ * While notifications are blocked the system takes no new ones, but it may still hold
+ * those from before and fire them once they are allowed again, before the app is opened.
+ * Each it holds is asked about by what it carries: its reminder may be moved or gone,
+ * so it cannot be looked up among those still to come.
+ */
+export function withdrawReminders(
+	outdated: (held: NotificationExtra, title: string) => boolean
+): Promise<void> {
+	return inTurn(async () => {
+		const { notifications } = await LocalNotifications.getPending();
+		const stale = notifications.filter((item) => {
+			const extra = readExtra(item.extra);
+			return extra !== null && outdated(extra, item.title);
 		});
-	}
-	if (planned.length > 0) await LocalNotifications.schedule({ notifications: planned });
-	scheduled = signature;
+		if (!stale.length) return;
+		scheduled = null;
+		await LocalNotifications.cancel({ notifications: stale.map((item) => ({ id: item.id })) });
+	});
 }
 
 /** Take reminders that were answered, here or on another device, out of Notification Center. */
@@ -69,6 +104,26 @@ export async function removeDeliveredReminders(wakeIds: ReadonlySet<string>): Pr
 	await LocalNotifications.removeDeliveredNotificationsById({
 		ids: [...wakeIds].map(wakeNotificationId)
 	});
+}
+
+/**
+ * Take notifications that show text of a note hidden since out of Notification Center.
+ * None goes up in their place: iOS would announce it as a new one, and the app is open.
+ */
+export async function removeHiddenText(
+	workspaceId: string,
+	titles: ReadonlyMap<string, string>
+): Promise<void> {
+	const { notifications } = await LocalNotifications.getDeliveredNotifications();
+	const ids = notifications
+		.filter((item) => {
+			const extra = readExtra(item.extra);
+			if (extra?.workspaceId !== workspaceId) return false;
+			const title = titles.get(extra.noteId);
+			return title !== undefined && title !== item.title;
+		})
+		.map((item) => item.id);
+	if (ids.length) await LocalNotifications.removeDeliveredNotificationsById({ ids });
 }
 
 function permissionOf(status: PermissionStatus): NotificationPermission {

@@ -52,6 +52,17 @@ async function pickMenuItem(
 }
 
 describe('the top bar while notes are selected', () => {
+	it('gives its buttons one tooltip each, not the browser’s as well', async () => {
+		notesStore.notes = [note('a')];
+		render(Topbar);
+		const doubled = () => document.querySelectorAll('[data-scope="tooltip"] [title]').length;
+		expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
+		expect(doubled()).toBe(0);
+		selectionStore.toggle('a');
+		await screen.findByRole('toolbar', { name: 'Selected notes' });
+		expect(doubled()).toBe(0);
+	});
+
 	it('becomes an action bar that counts the picked notes and works on all of them', async () => {
 		notesStore.notes = [note('a'), note('b'), note('c')];
 		render(Topbar);
@@ -204,5 +215,40 @@ describe('the top bar while notes are selected', () => {
 		selectionStore.toggle('a');
 		await fireEvent.click(await screen.findByRole('button', { name: 'Clear selection' }));
 		expect(selectionStore.active).toBe(false);
+	});
+
+	it('takes back only the delete question on Escape, and keeps the keyboard in the bar', async () => {
+		notesStore.notes = [note('a', { trashed: true, trashedAt: 1 })];
+		uiStore.setView('trash');
+		render(Topbar);
+		selectionStore.toggle('a');
+		const ask = await screen.findByRole('button', { name: 'Delete forever' });
+		ask.focus();
+		await fireEvent.click(ask);
+
+		await waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep' }))
+		);
+		await fireEvent.keyDown(window, { key: 'Escape' });
+
+		expect(selectionStore.ids).toEqual(['a']);
+		expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull();
+		await waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete forever' }))
+		);
+	});
+
+	it('leaves Escape to a note open over the cards', async () => {
+		notesStore.notes = [note('a')];
+		render(Topbar);
+		selectionStore.toggle('a');
+		await screen.findByRole('toolbar', { name: 'Selected notes' });
+		document.documentElement.classList.add('editor-open');
+		try {
+			await fireEvent.keyDown(window, { key: 'Escape' });
+			expect(selectionStore.active).toBe(true);
+		} finally {
+			document.documentElement.classList.remove('editor-open');
+		}
 	});
 });

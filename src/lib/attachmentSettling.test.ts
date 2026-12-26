@@ -40,8 +40,9 @@ describe('settling attachments', () => {
 			signal: round.signal,
 			unreadable: () => undefined
 		});
-		await Promise.resolve();
-		expect(asked).toEqual([{ name: attachmentWritesLock(TEST_WORKSPACE), signal: round.signal }]);
+		await vi.waitFor(() =>
+			expect(asked).toEqual([{ name: attachmentWritesLock(TEST_WORKSPACE), signal: round.signal }])
+		);
 
 		round.abort();
 		await expect(settling).rejects.toMatchObject({ name: 'AbortError' });

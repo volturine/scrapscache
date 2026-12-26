@@ -44,4 +44,54 @@ describe('board note filter persistence', () => {
 			labelIds: ['second']
 		});
 	});
+
+	// Loading reads the database, which takes a cold phone long enough to tap a starter board.
+	it('keeps what was done to the boards while they were being read', async () => {
+		const seeded = new KanbanStore();
+		const edited = seeded.activeBoard.id;
+		const deleted = seeded.createBoard('Deleted').id;
+		await seeded.waitForPendingWrites();
+
+		const store = new KanbanStore();
+		const loading = store.hydrateFromDevice(syncStore.activePid);
+		store.addTagColumn(edited, 'to-do');
+		store.deleteBoard(deleted);
+		const made = store.createBoard('Made').id;
+		await loading;
+
+		expect(store.boards.map((board) => board.id).sort()).toEqual([edited, made].sort());
+		expect(store.activeBoardId).toBe(made);
+		expect(
+			store.boards.find((board) => board.id === edited)?.columns.map((column) => column.labelId)
+		).toEqual([null, 'to-do']);
+		await store.waitForPendingWrites();
+		const restarted = new KanbanStore();
+		await restarted.hydrateFromDevice(syncStore.activePid);
+		expect(restarted.boards.map((board) => board.id).sort()).toEqual([edited, made].sort());
+	});
+
+	it('goes on with the board a new device made up, and what was done to it meanwhile', async () => {
+		localStorage.clear();
+		const pid = syncStore.activePid;
+		await setSyncState(pid, BOARDS_IDB, []);
+		// The store is there before the first workspace has an id.
+		syncStore.activeId = '';
+		const store = new KanbanStore();
+		syncStore.activeId = pid;
+		const shown = store.activeBoard.id;
+		const loading = store.hydrateFromDevice(pid);
+		store.addTagColumn(shown, 'to-do');
+		await loading;
+		expect(store.boards.map((board) => board.id)).toEqual([shown]);
+		expect(store.activeBoard.columns).toHaveLength(2);
+	});
+
+	it('keeps the untouched board on show too', async () => {
+		localStorage.clear();
+		await setSyncState(syncStore.activePid, BOARDS_IDB, []);
+		const store = new KanbanStore();
+		const shown = store.activeBoard.id;
+		await store.hydrateFromDevice(syncStore.activePid);
+		expect(store.boards.map((board) => board.id)).toEqual([shown]);
+	});
 });

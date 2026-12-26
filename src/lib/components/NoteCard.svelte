@@ -15,15 +15,17 @@
 	import { matchSegments } from '#lib/search.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import type { Note } from '#lib/types.js';
-	import { reminderWords, trashCountdown } from '#lib/utils.js';
+	import { trashCountdown } from '#lib/utils.js';
 	import { appClock } from '#lib/appClock.svelte.js';
+	import { cardsRiseIn } from '#lib/cardEntrance.js';
 	import { cardSwipeStyle, createCardSwipe } from '#lib/cardSwipe.js';
+	import { noteName, openNoteLabel } from '#lib/noteName.js';
 	import { overflowingTable } from '#lib/tableScroll.js';
 	import NoteBodyDisplay from './NoteBodyDisplay.svelte';
 	import NoteActionsMenu from './NoteActionsMenu.svelte';
 	import ReminderLabel from './ReminderLabel.svelte';
 	import { Archive, ArchiveRestore, Check, Clock, EyeOff, RotateCcw, Trash2 } from '@lucide/svelte';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 
 	let {
 		note,
@@ -41,6 +43,9 @@
 	function handleContextMenu(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
+		// The press was a hold: moving on to the menu must not swipe the card under it.
+		swipe.cancel();
+		tableGesture = null;
 		actionsOpen = true;
 	}
 
@@ -83,6 +88,8 @@
 		x: number,
 		y: number
 	): HorizontalSurface | null {
+		// What a hidden preview covers cannot be seen to scroll.
+		if (note.secret) return null;
 		const table = overflowingTable(root, x, y);
 		if (table) return { kind: 'pan', el: table };
 		if (typeof document.elementsFromPoint !== 'function') return null;
@@ -311,18 +318,16 @@
 
 	const countdown = $derived(note.trashed ? trashCountdown(note.trashedAt, appClock.now) : null);
 
-	// The open control is what assistive technology lands on, so it says what the card shows.
-	const openLabel = $derived.by(() => {
-		const parts = [`Open ${note.title || 'untitled note'}`];
-		const reminder = reminderWords(note, appClock.now);
-		if (reminder) parts.push(reminder.aria[0].toLowerCase() + reminder.aria.slice(1));
-		if (countdown) parts.push(countdown.label.toLowerCase());
-		return parts.join(', ');
-	});
-
 	let offsetX = $state(0);
 	let dragging = $state(false);
-	let entering = $state(true);
+	let entering = $state(cardsRiseIn());
+	// Safari and Firefox hold the animation of a card that is off the screen until it is
+	// scrolled to, and it would come into view see-through: past its time, it is dropped.
+	onMount(() => {
+		if (!entering) return;
+		const timer = setTimeout(() => (entering = false), 400);
+		return () => clearTimeout(timer);
+	});
 
 	const swipe = createCardSwipe({
 		onSwipeLeft: () => {
@@ -433,7 +438,12 @@
 			onclick={openUnlessDrag}
 			oncontextmenu={handleContextMenu}
 		>
-			<button bind:this={openButton} type="button" class={cardOpenControl} aria-label={openLabel}
+			<button
+				bind:this={openButton}
+				type="button"
+				class={cardOpenControl}
+				aria-label={openNoteLabel(note, appClock.now)}
+				data-note-open={note.id}
 			></button>
 
 			{#if note.reminder != null}
@@ -457,7 +467,7 @@
 							flex: '1',
 							overflowX: 'hidden',
 							overflowY: 'hidden',
-							touchAction: 'pan-y'
+							touchAction: 'pan-y pinch-zoom'
 						}),
 						clipped &&
 							css({
@@ -515,6 +525,8 @@
 											})
 									)}
 								>
+									<!-- Hidden for a screen reader, the keyboard and find in page too: they get
+									     the caption over it. -->
 									<div
 										class={note.secret
 											? css({
@@ -528,6 +540,7 @@
 												})
 											: undefined}
 										data-secret-content={note.secret ? '' : undefined}
+										inert={note.secret}
 									>
 										<NoteBodyDisplay {note} topRoom={!note.title && note.reminder == null} />
 									</div>
@@ -535,14 +548,14 @@
 										<div
 											class={cx(card.hazeOverlay, css({ pointerEvents: 'none', zIndex: 10 }))}
 											data-secret-overlay
-											aria-hidden="true"
 										>
 											<EyeOff
+												aria-hidden="true"
 												class={css({
 													w: '1.5rem',
 													h: '1.5rem',
 													color: 'scrapscache.textMuted',
-													filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))'
+													_dark: { filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.35))' }
 												})}
 											/>
 											<span class={secretPreviewCaption}>Preview hidden</span>
@@ -590,7 +603,7 @@
 		type="button"
 		role="checkbox"
 		aria-checked={selected}
-		aria-label={`Select ${note.title || 'untitled note'}`}
+		aria-label={`Select ${noteName(note)}`}
 		class={noteSelectStyles.check}
 		data-selecting={selectionStore.active ? '' : undefined}
 		data-note-select

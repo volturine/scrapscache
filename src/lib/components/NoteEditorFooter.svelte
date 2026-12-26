@@ -20,7 +20,6 @@
 	import { hstack, grid, flex } from 'styled-system/patterns';
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { Menu } from '@ark-ui/svelte/menu';
-	import { Format } from '@ark-ui/svelte/format';
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -43,12 +42,19 @@
 		looksLikePhoto,
 		MAX_ATTACHMENT_BYTES
 	} from '#lib/noteImages.js';
+	import { isAnimated } from '#lib/animatedImage.js';
+	import { keepFiles, type KeptFiles } from '#lib/unfinishedAttachments.js';
 	import { displayImageSrc } from '#lib/imageThumb.js';
-	import { holdKeyboardFrame } from '#lib/appViewport.js';
+	import { holdKeyboardFrame, isKeyboardField } from '#lib/appViewport.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import type { ImageQuality } from '#lib/imageOptimize.js';
-	import { retitlePhotoMarkers, type PhotoPlacement } from '#lib/photoMarker.js';
+	import {
+		bodyHasPhotoMarker,
+		retitlePhotoMarkers,
+		type PhotoPlacement
+	} from '#lib/photoMarker.js';
 	import { extractHttpUrls, localLinkCard } from '#lib/linkPreview.js';
+	import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { sha256 } from '#lib/syncHash.js';
@@ -86,6 +92,7 @@
 		archived = false,
 		trashed = false,
 		copyFlash = false,
+		saveFailed = false,
 		fillPhotos = false,
 		inlinePreviews = false,
 		color = 'default' as NoteColor,
@@ -113,6 +120,8 @@
 		archived?: boolean;
 		trashed?: boolean;
 		copyFlash?: boolean;
+		/** The note itself could not be stored; it is tried again. */
+		saveFailed?: boolean;
 		/** Grow the photo strip to the editor's free height (for notes with no body text). */
 		fillPhotos?: boolean;
 		/** The short composer reserves space for previews instead of covering its text. */
@@ -151,6 +160,8 @@
 	let attachError = $state('');
 	let filesAwaitingQuality = $state<File[] | null>(null);
 	let placementAwaitingQuality: PhotoPlacement | null = null;
+	let focusBeforeQuality: Element | null = null;
+	let footerEl = $state<HTMLElement | null>(null);
 	let qualityProfileId: string | null = null;
 	let previewsExpanded = $state(false);
 	let disposed = false;
@@ -158,6 +169,8 @@
 	const pickerCleanups = new Set<() => void>();
 	let attachmentQueue: Promise<void> = Promise.resolve();
 	let pendingAttachmentCount = $state(0);
+	/** Picks not in the note yet, for the line that says so; saving them goes on without it. */
+	let arrivingCount = $state(0);
 
 	function ownsProfile(profileId: string): boolean {
 		return !disposed && syncStore.activePid === profileId;
@@ -182,6 +195,18 @@
 			return card ? [card] : [];
 		})
 	);
+	/** Shapes of loaded photos stored before their size was. */
+	let loadedRatios = $state<Record<string, string>>({});
+	/**
+	 * In the filled strip a photo's box takes its width from its height and this. Left to
+	 * the picture, WebKit makes the box as wide as the picture's own pixels.
+	 */
+	function photoRatio(photo: NoteImage): string | undefined {
+		if (!fillPhotos) return undefined;
+		const ratio =
+			photo.width && photo.height ? `${photo.width} / ${photo.height}` : loadedRatios[photo.id];
+		return ratio && `aspect-ratio: ${ratio}`;
+	}
 	const photoIndexById = $derived(new Map(photos.map((p, i) => [p.id, i])));
 	const hasPreviews = $derived(
 		canvases.length + files.length + links.length + photos.length + pendingPhotos.length > 0
@@ -301,11 +326,18 @@
 	// A menu stays open when the same tap opens a dialog (the dialog blocks the
 	// outside press that would dismiss it), so every footer action closes it.
 	let shareOpen = $state(false);
-	// The menu takes focus, which drops the keyboard; the frame stays until it closes.
-	$effect(() => {
-		if (!shareOpen) return;
-		return holdKeyboardFrame();
-	});
+	/**
+	 * The menu takes focus as it opens and gives it to its button as it closes, and either
+	 * would lower a software keyboard. While one is up, the field typed in keeps focus.
+	 */
+	function fieldWithKeyboard(): HTMLElement | null {
+		const active = document.activeElement;
+		return document.documentElement.classList.contains('keyboard-open') &&
+			active instanceof HTMLElement &&
+			isKeyboardField(active)
+			? active
+			: null;
+	}
 	export function closeMenus() {
 		shareOpen = false;
 	}
@@ -327,6 +359,8 @@
 	) {
 		if (!acceptingAttachments || disposed || picked.length === 0 || !ownsProfile(profileId)) return;
 		if (picked.some(looksLikePhoto)) {
+			// Files picked from the closed bar leave the focus nowhere to go back to.
+			focusBeforeQuality = document.activeElement === document.body ? null : document.activeElement;
 			filesAwaitingQuality = picked;
 			placementAwaitingQuality = at;
 			qualityProfileId = profileId;
@@ -345,6 +379,11 @@
 		}
 	}
 
+	/** The note attachments go into; the composer makes its note for the first one. */
+	function ownerNote(): string | null {
+		return noteId ?? onBeforeQueueAttach?.() ?? null;
+	}
+
 	function queueAddFiles(
 		picked: File[],
 		imageQuality: ImageQuality,
@@ -352,10 +391,21 @@
 		profileId: string
 	) {
 		pendingAttachmentCount += 1;
-		const destination = noteId ?? onBeforeQueueAttach?.() ?? null;
+		arrivingCount += 1;
+		let arrived = () => {
+			arrivingCount -= 1;
+			arrived = () => {};
+		};
+		const destination = ownerNote();
+		const kept = destination
+			? keepFiles(profileId, destination, picked.filter(fitsNote), imageQuality)
+			: null;
 		const work = attachmentQueue
-			.then(() => addFiles(picked, imageQuality, at, profileId, destination))
+			.then(() => addFiles(picked, imageQuality, at, profileId, destination, kept, () => arrived()))
+			// Before whoever waits for this asks if a blank note still has something to come.
+			.then((failed) => kept?.release(failed))
 			.finally(() => {
+				arrived();
 				pendingAttachmentCount -= 1;
 			});
 		attachmentQueue = work.then(
@@ -363,6 +413,14 @@
 			() => undefined
 		);
 		notesStore.trackAttachmentWork(work);
+	}
+
+	/**
+	 * A photo shrinks on the way in; anything else goes in as it is, and past the
+	 * cap it could never sync (a video from the camera sheet, most of all).
+	 */
+	function fitsNote(file: File): boolean {
+		return looksLikePhoto(file) || file.size <= MAX_ATTACHMENT_BYTES;
 	}
 
 	export function hasPendingAttachments(): boolean {
@@ -382,20 +440,21 @@
 		} while (waitingFor !== attachmentQueue);
 	}
 
+	/** Resolves to the files that did not get into the note. */
 	async function addFiles(
 		picked: File[],
 		imageQuality: ImageQuality,
 		at: PhotoPlacement | null,
 		profileId: string,
-		destination: string | null | undefined
-	) {
-		if (syncStore.activePid !== profileId || (disposed && !destination)) return;
+		destination: string | null | undefined,
+		kept: KeptFiles | null,
+		arrived: () => void
+	): Promise<File[]> {
+		if (syncStore.activePid !== profileId || (disposed && !destination)) return picked;
 		attachError = '';
 		const notices: string[] = [];
-		// A photo shrinks on the way in; anything else goes in as it is, and past the
-		// cap it could never sync (a video from the camera sheet, most of all).
 		const tooBig = (file: { name: string; size: number }) => file.size > MAX_ATTACHMENT_BYTES;
-		const within = picked.filter((file) => looksLikePhoto(file) || !tooBig(file));
+		const within = picked.filter(fitsNote);
 		for (const file of picked) {
 			if (!within.includes(file))
 				notices.push(
@@ -404,21 +463,32 @@
 		}
 		if (within.length === 0) {
 			attachError = notices.join(' ');
-			return;
+			return [];
 		}
+		const failed: File[] = [];
+		/** False when the note went to the trash meanwhile: its files are then kept for it. */
+		const intoClosedNote = async (added: NoteImage[]) =>
+			!destination || (await notesStore.appendAttachments(profileId, destination, added));
 		try {
+			const animated = await Promise.all(
+				// One that cannot be read fails below, on its own, and says so.
+				within.map((file) => isAnimated(file).catch(() => false))
+			);
 			const converted = await Promise.allSettled(
 				within.map((file) => fileToNoteImage(file, imageQuality))
 			);
-			if (syncStore.activePid !== profileId) return;
+			// No note lists a photo before the device holds what a start would restore it from.
+			await kept?.saved;
+			if (syncStore.activePid !== profileId) return within;
 			const added: NoteImage[] = [];
 			converted.forEach((result, index) => {
 				const file = within[index];
 				if (result.status === 'rejected') {
+					failed.push(file);
 					notices.push(`${file.name} could not be processed: ${formatStorageError(result.reason)}`);
 					return;
 				}
-				const att = result.value;
+				const att = { ...result.value, id: kept?.idOf(file) ?? result.value.id };
 				const convertedBytes = att.byteSize ?? dataUrlByteLength(att.dataUrl);
 				if (tooBig({ name: file.name, size: convertedBytes })) {
 					notices.push(
@@ -436,41 +506,61 @@
 					}
 					notices.push(`${file.name} could not be read as a photo, so it was kept as a file.`);
 				}
+				if (animated[index] && isImageAttachment(att) && att.mime !== 'image/gif')
+					notices.push(`${file.name} was added as a still picture.`);
 				added.push(att);
 			});
 			if (notices.length) attachError = notices.join(' ');
-			if (added.length === 0) return;
+			if (added.length === 0) return failed;
 			// A queued conversion outlives its sheet. Once disposed, use the
 			// destination's current attachments and body, never its old bindings.
 			if (disposed) {
-				if (destination) await notesStore.appendAttachments(profileId, destination, added);
-				return;
+				return (await intoClosedNote(added)) ? failed : within;
 			}
-			const knownHashes = new Set(
-				await Promise.all(images.map((image) => image.contentHash || sha256(image.dataUrl)))
+			const existing = new Map(
+				await Promise.all(
+					images.map(
+						async (image) => [image.contentHash || (await sha256(image.dataUrl)), image] as const
+					)
+				)
 			);
-			if (syncStore.activePid !== profileId) return;
+			const knownHashes = new Set(existing.keys());
+			if (syncStore.activePid !== profileId) return within;
 			const unique: NoteImage[] = [];
+			// Already in the note: a photo whose chip was deleted gets it back, for the rest the
+			// writer is told why nothing was added.
+			const unplaced: NoteImage[] = [];
 			// Store merges sort by creation time, then id. Distinct times preserve
 			// picker order when parallel conversions finish in the same millisecond.
 			let addedAt = images.reduce((time, image) => Math.max(time, image.createdAt + 1), Date.now());
 			for (const att of added) {
 				const hash = att.contentHash || (await sha256(att.dataUrl));
-				if (knownHashes.has(hash)) continue;
+				if (knownHashes.has(hash)) {
+					const image = existing.get(hash);
+					if (!image) continue;
+					existing.delete(hash);
+					if (isImageAttachment(image) && !bodyHasPhotoMarker(body, image.id)) unplaced.push(image);
+					else notices.push(`${image.name || 'This file'} is already in the note.`);
+					continue;
+				}
 				knownHashes.add(hash);
 				unique.push({ ...att, createdAt: addedAt++ });
 			}
-			if (syncStore.activePid !== profileId) return;
+			if (syncStore.activePid !== profileId) return within;
 			if (disposed) {
-				if (destination) await notesStore.appendAttachments(profileId, destination, added);
-				return;
+				return (await intoClosedNote(added)) ? failed : within;
 			}
-			if (unique.length === 0) return;
+			attachError = notices.join(' ');
+			const photos = [...unplaced, ...unique.filter(isImageAttachment)];
+			if (unique.length === 0) {
+				if (photos.length > 0) onPhotosAdded?.(photos, at);
+				return failed;
+			}
 			previewsExpanded = true;
 			const next = [...images, ...unique];
 			images = next;
+			arrived();
 			onImagesChange?.(next);
-			const photos = unique.filter(isImageAttachment);
 			if (photos.length > 0) onPhotosAdded?.(photos, at);
 			if (noteId) {
 				try {
@@ -478,17 +568,54 @@
 				} catch (err) {
 					console.error('[footer] attachment flush:', err);
 					attachError = `Could not save attachment: ${formatStorageError(err)}`;
+					// The rest is in the note already. These stay kept until they are found in it too.
+					const unsaved = new Set(unique.map((att) => att.id));
+					return within.filter(
+						(file) => failed.includes(file) || unsaved.has(kept?.idOf(file) ?? '')
+					);
 				}
 			}
+			return failed;
 		} catch (err) {
-			if (!ownsProfile(profileId)) return;
-			attachError = err instanceof Error ? err.message : 'Could not add file';
+			if (ownsProfile(profileId))
+				attachError = err instanceof Error ? err.message : 'Could not add file';
+			return within;
 		}
 	}
 
-	async function saveCroppedPhoto(cropped: NoteImage) {
+	const PHOTO_CHANGED = 'This photo was changed elsewhere since, so it was left as it is.';
+
+	/**
+	 * Undo of a crop, and its redo: the photo as it was takes its own place again. Only in the
+	 * place of what the step left there: another window or device may have cropped it since.
+	 */
+	function putPhotoBack(id: string, from: NoteImage, to: NoteImage) {
+		const stored = notesStore.notes.find((note) => note.id === id);
+		const current = stored?.images?.find((image) => image.id === to.id);
+		if (!stored?.images || !current) return;
+		if (current.contentHash !== from.contentHash) {
+			attachError = PHOTO_CHANGED;
+			return;
+		}
+		const text = stored.body ?? '';
+		const retitled = retitlePhotoMarkers(text, from, to);
+		notesStore.updateNote(id, {
+			images: stored.images.map((image) => (image.id === to.id ? to : image)),
+			...(retitled !== text ? { body: retitled } : {})
+		});
+	}
+
+	async function saveCroppedPhoto(cropped: NoteImage, cutFrom: NoteImage) {
 		attachError = '';
-		const source = images.find((image) => image.id === cropped.id);
+		const cutHash = cutFrom.contentHash || (await sha256(cutFrom.dataUrl));
+		const note = notesStore.notes.find((note) => note.id === noteId);
+		const found = images.find((image) => image.id === cropped.id);
+		// Another window or device may have cropped it since; bytes, a preview or a hash that
+		// only arrived meanwhile are the same photo.
+		const latest = note?.images?.find((image) => image.id === cropped.id) ?? found;
+		if (latest?.contentHash && latest.contentHash !== cutHash) throw new Error(PHOTO_CHANGED);
+		// The crop takes the place of the only full copy, so the undo step keeps that.
+		const source = found ? { ...found } : null;
 		const next = images.map((image) => (image.id === cropped.id ? cropped : image));
 		images = next;
 		onImagesChange?.(next);
@@ -496,6 +623,15 @@
 			// A crop can change the file type and with it the photo's name; its chip follows.
 			const stored = notesStore.notes.find((note) => note.id === noteId)?.body ?? '';
 			const retitled = source ? retitlePhotoMarkers(stored, source, cropped) : stored;
+			if (source?.dataUrl) {
+				const id = noteId;
+				actionUndo.push({
+					message: 'Photo cropped',
+					noteIds: [id],
+					undo: () => putPhotoBack(id, cropped, source),
+					redo: () => putPhotoBack(id, source, cropped)
+				});
+			}
 			try {
 				await notesStore.flushNote(noteId, {
 					images: next,
@@ -569,6 +705,7 @@
 		attachError = '';
 		if (!attachment) {
 			focusedCanvas = null;
+			triedCanvas = null;
 			canvasEditorOpen = true;
 			return;
 		}
@@ -583,13 +720,29 @@
 			return;
 		}
 		focusedCanvas = { ...source };
+		triedCanvas = null;
 		canvasEditorOpen = true;
 	}
+
+	/** What a Done whose save failed has put in the note already: pressed again, it goes on from that. */
+	let triedCanvas: NoteImage | null = null;
 
 	async function saveCanvas(saved: NoteImage, sourceHash?: string) {
 		const storeNote = noteId ? notesStore.notes.find((note) => note.id === noteId) : undefined;
 		const currentImages = storeNote?.images ?? images;
-		const merged = mergeCanvasEdit(currentImages, saved, sourceHash);
+		const merged = triedCanvas
+			? mergeCanvasEdit(
+					currentImages,
+					{
+						...saved,
+						id: triedCanvas.id,
+						name: triedCanvas.name,
+						createdAt: triedCanvas.createdAt
+					},
+					triedCanvas.contentHash
+				)
+			: mergeCanvasEdit(currentImages, saved, sourceHash);
+		triedCanvas = merged.saved;
 		if (merged.conflict) {
 			attachError = 'The synced canvas changed while you were drawing, so both versions were kept.';
 		}
@@ -723,29 +876,6 @@
 	}
 </script>
 
-{#if pendingAttachmentCount > 0}
-	<p
-		role="status"
-		class={css({ px: 'md', pb: '2xs', textStyle: 'label', color: 'scrapscache.textMuted' })}
-	>
-		Adding attachments…
-	</p>
-{/if}
-
-{#if attachError}
-	<div role="alert" class={noteEditorStyles.attachError}>
-		<p class={noteEditorStyles.attachErrorText}>{attachError}</p>
-		<button
-			type="button"
-			class={iconButton({ variant: 'ghost', size: 'xs' })}
-			aria-label="Dismiss error"
-			onclick={() => (attachError = '')}
-		>
-			<X size={14} aria-hidden="true" />
-		</button>
-	</div>
-{/if}
-
 {#if hasPreviews}
 	<div
 		data-preview-dock
@@ -808,7 +938,7 @@
 										type="button"
 										class={c.btn}
 										onclick={() => void openCanvas(canvas)}
-										aria-label={`Edit ${canvas.name ?? 'canvas'}`}
+										aria-label={`${trashed ? 'View' : 'Edit'} ${canvas.name ?? 'canvas'}`}
 									>
 										{#if displayImageSrc(canvas)}
 											<img
@@ -826,14 +956,16 @@
 											{canvas.name ?? 'Canvas'}
 										</span>
 									</button>
-									<button
-										type="button"
-										class={c.delBtn}
-										onclick={() => removeAttachment(canvas.id)}
-										aria-label="Remove canvas"
-									>
-										<X size={12} aria-hidden="true" />
-									</button>
+									{#if !trashed}
+										<button
+											type="button"
+											class={c.delBtn}
+											onclick={() => removeAttachment(canvas.id)}
+											aria-label="Remove canvas"
+										>
+											<X size={12} aria-hidden="true" />
+										</button>
+									{/if}
 								</div>
 							{/each}
 						</div>
@@ -856,17 +988,19 @@
 											{file.name || 'Attachment'}
 										</div>
 										<div class={f.size}>
-											<Format.Byte value={dataUrlByteLength(file.dataUrl)} unitSystem="binary" />
+											{formatBytes(file.byteSize ?? dataUrlByteLength(file.dataUrl))}
 										</div>
 									</button>
-									<button
-										type="button"
-										class={f.removeBtn}
-										onclick={() => removeAttachment(file.id)}
-										aria-label="Remove file"
-									>
-										<X size={14} aria-hidden="true" />
-									</button>
+									{#if !trashed}
+										<button
+											type="button"
+											class={f.removeBtn}
+											onclick={() => removeAttachment(file.id)}
+											aria-label="Remove file"
+										>
+											<X size={14} aria-hidden="true" />
+										</button>
+									{/if}
 								</li>
 							{/each}
 							{#each links as card (card.url)}
@@ -890,10 +1024,11 @@
 					{#if photos.length > 0 || pendingPhotos.length > 0}
 						<div class={p.strip} aria-label="Photos">
 							{#each photos as img (img.id)}
-								<div class={p.wrap}>
+								<div class={p.wrap} style={photoRatio(img)}>
 									<button
 										type="button"
 										class={p.btn}
+										style={photoRatio(img)}
 										onclick={() => void openPhoto(img.id)}
 										aria-label={`Open ${img.name ?? 'photo'}`}
 									>
@@ -901,19 +1036,29 @@
 											src={fillPhotos ? img.dataUrl || displayImageSrc(img) : displayImageSrc(img)}
 											alt={img.name ?? 'Photo'}
 											class={p.img}
+											width={img.width}
+											height={img.height}
+											onload={(event) => {
+												if (img.width && img.height) return;
+												const { naturalWidth, naturalHeight } =
+													event.currentTarget as HTMLImageElement;
+												loadedRatios[img.id] = `${naturalWidth} / ${naturalHeight}`;
+											}}
 											loading="lazy"
 											decoding="async"
 											draggable="false"
 										/>
 									</button>
-									<button
-										type="button"
-										class={p.delBtn}
-										onclick={() => removeAttachment(img.id)}
-										aria-label="Remove photo"
-									>
-										<X size={14} aria-hidden="true" />
-									</button>
+									{#if !trashed}
+										<button
+											type="button"
+											class={p.delBtn}
+											onclick={() => removeAttachment(img.id)}
+											aria-label="Remove photo"
+										>
+											<X size={14} aria-hidden="true" />
+										</button>
+									{/if}
 								</div>
 							{/each}
 							{#each pendingPhotos as img (img.id)}
@@ -931,15 +1076,49 @@
 	</div>
 {/if}
 
+<!-- Under the previews: the open panel draws over what stands above it. -->
+{#if arrivingCount > 0}
+	<p
+		role="status"
+		class={css({ px: 'md', pb: '2xs', textStyle: 'label', color: 'scrapscache.textMuted' })}
+	>
+		Adding attachments…
+	</p>
+{/if}
+
+{#if saveFailed}
+	<div role="alert" class={noteEditorStyles.attachError}>
+		<p class={noteEditorStyles.attachErrorText}>
+			Could not save this note on your device. Retrying… Keep this window open or copy your text.
+		</p>
+	</div>
+{/if}
+
+{#if attachError}
+	<div role="alert" class={noteEditorStyles.attachError}>
+		<p class={noteEditorStyles.attachErrorText}>{attachError}</p>
+		<button
+			type="button"
+			class={iconButton({ variant: 'ghost', size: 'xs' })}
+			aria-label="Dismiss error"
+			onclick={() => (attachError = '')}
+		>
+			<X size={14} aria-hidden="true" />
+		</button>
+	</div>
+{/if}
+
 <PhotoFullscreen
 	images={photos}
 	bind:activeIndex={focusedImageIndex}
-	onCrop={saveCroppedPhoto}
-	onDelete={removeAttachment}
+	onCrop={trashed ? undefined : saveCroppedPhoto}
+	onDelete={trashed ? undefined : removeAttachment}
 />
 {#if canvasEditorOpen}
 	<CanvasEditor
 		attachment={focusedCanvas}
+		readOnly={trashed}
+		{ownerNote}
 		onSave={saveCanvas}
 		onClose={() => {
 			canvasEditorOpen = false;
@@ -960,6 +1139,10 @@
 	<AppDialog
 		open
 		onClose={() => (filesAwaitingQuality = null)}
+		finalFocusEl={() =>
+			(focusBeforeQuality ??
+				footerEl?.querySelector('[aria-label="Attach"]') ??
+				null) as HTMLElement | null}
 		classes={{
 			portal: pickerDialogStyles.layer,
 			backdrop: d.backdrop,
@@ -1003,10 +1186,15 @@
 				<X size={16} aria-hidden="true" />
 			</Dialog.CloseTrigger>
 		</div>
+		<!-- Larger App text needs more lines than a button is high, so these grow with their words. -->
 		<div class={grid({ columns: 2, gap: 'sm' })}>
 			<button
 				type="button"
-				class={cx(button({ variant: 'primary' }), qualityCompressedCard.root)}
+				class={cx(
+					button({ variant: 'primary' }),
+					qualityCompressedCard.root,
+					css({ h: 'auto', py: 'xs', justifyContent: 'flex-start' })
+				)}
 				onclick={() => chooseImageQuality('compressed')}
 			>
 				<span class={qualityCompressedCard.title}>Compressed</span>
@@ -1014,7 +1202,11 @@
 			</button>
 			<button
 				type="button"
-				class={cx(button({ variant: 'secondary' }), qualityHdCard.root)}
+				class={cx(
+					button({ variant: 'secondary' }),
+					qualityHdCard.root,
+					css({ h: 'auto', py: 'xs', justifyContent: 'flex-start' })
+				)}
 				onclick={() => chooseImageQuality('hd')}
 			>
 				<span class={qualityHdCard.title}>HD</span>
@@ -1089,23 +1281,32 @@
 		class={cx(hstack({ justify: 'flex-end', gap: 'xs' }), noteEditorStyles.footer)}
 	>
 		{@render footerButton('Restore', 'Restore', ArchiveRestore, 'ghost', () => onArchive?.())}
-		{@render footerButton('Delete note', 'Delete note', Trash2, 'danger', () => onDelete?.())}
+		{@render footerButton('Move to trash', 'Move to trash', Trash2, 'danger', () => onDelete?.())}
 	</footer>
 {:else}
 	<footer
+		bind:this={footerEl}
 		{@attach pressOnTouchRelease}
 		class={cx(
 			hstack({
 				justify: 'space-between',
 				gap: { base: 'xs', sm: 'sm' },
-				flexWrap: 'nowrap'
+				// Buttons grow with the app's text and a sheet can be narrow at any window
+				// width: what does not fit beside the rest goes under it, never past the edge.
+				flexWrap: 'wrap'
 			}),
 			noteEditorStyles.footer
 		)}
 	>
 		<div class={hstack({ gap: 'xs', flexShrink: 0 })}>
 			{@render footerButton('Attach', 'Attach', Paperclip, 'ghost', openAttach)}
-			{@render footerButton('New canvas', 'New canvas', PenLine, 'ghost', () => void openCanvas())}
+			{@render footerButton(
+				'New drawing',
+				'New drawing',
+				PenLine,
+				'ghost',
+				() => void openCanvas()
+			)}
 			<Tooltip content="Labels">
 				<button
 					type="button"
@@ -1120,16 +1321,22 @@
 		<div
 			class={hstack({
 				gap: 'xs',
-				flexShrink: 0,
+				flexWrap: 'wrap',
+				ml: 'auto',
 				justify: 'flex-end'
 			})}
 		>
-			{@render footerButton('Color', 'Color', Palette, 'ghost', () => onOpenColor?.())}
+			{@render footerButton('Colour', 'Colour', Palette, 'ghost', () => onOpenColor?.())}
 			{#if trailing}
 				{@render trailing()}
 			{/if}
 			{#if showShare}
-				<Menu.Root bind:open={shareOpen} positioning={{ placement: 'top-end' }}>
+				<Menu.Root
+					bind:open={shareOpen}
+					positioning={{ placement: 'top-end' }}
+					initialFocusEl={fieldWithKeyboard}
+					finalFocusEl={fieldWithKeyboard}
+				>
 					<Tooltip content="Share">
 						<Menu.Trigger
 							class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
@@ -1142,7 +1349,12 @@
 						</Menu.Trigger>
 					</Tooltip>
 					<Menu.Positioner class={noteEditorStyles.shareMenuPositioner}>
-						<Menu.Content class={cx(popover, noteEditorStyles.shareMenu)} aria-label="Share">
+						<!-- Pressing a choice leaves focus where it is, with the keyboard that belongs to it. -->
+						<Menu.Content
+							class={cx(popover, noteEditorStyles.shareMenu)}
+							aria-label="Share"
+							onmousedown={(event) => event.preventDefault()}
+						>
 							<Menu.Item value="copy" class={menuItem()} onSelect={() => onCopy?.()}>
 								<Copy class={iconMd} aria-hidden="true" />Copy note
 							</Menu.Item>
@@ -1170,7 +1382,9 @@
 				)}
 			{/if}
 			{#if showDelete}
-				{@render footerButton('Delete note', 'Delete note', Trash2, 'danger', () => onDelete?.())}
+				{@render footerButton('Move to trash', 'Move to trash', Trash2, 'danger', () =>
+					onDelete?.()
+				)}
 			{/if}
 		</div>
 	</footer>

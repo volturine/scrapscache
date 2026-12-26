@@ -1,10 +1,10 @@
 /**
  * Swipe a sidebar label row to the left to uncover its actions on the right.
  *
- * The row gives up width rather than sliding out of the drawer, so its name
- * stays readable next to the tray. The drawer does not answer to swipes, so a
- * horizontal drag that starts on a row belongs to that row alone; a vertical
- * drag is left to the labels list so it keeps scrolling. One row at a time.
+ * The row gives up width rather than sliding out of the list, so its name stays
+ * readable next to the tray. A horizontal drag that starts on a row belongs to
+ * that row alone; a vertical drag is left to the labels list so it keeps
+ * scrolling. One row at a time.
  */
 
 /** Movement before a gesture counts as a decided horizontal swipe. */
@@ -60,9 +60,11 @@ export function createLabelSwipe(opts: {
 	}
 
 	function onPointerDown(event: PointerEvent, id: string) {
-		if (event.pointerType === 'mouse' && event.button !== 0) return;
 		if (pointerId !== null) return;
 		dragged = false;
+		// A swipe is a finger's gesture; a mouse has the right click. A mouse let go beside
+		// the row never said so here, and the row then followed the pointer around.
+		if (event.pointerType === 'mouse') return;
 		// Touching any row puts the previously open one away. Its own transform
 		// comes from `openId`, so it animates back on its own.
 		if (openId !== null && openId !== id) setOpen(null);

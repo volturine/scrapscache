@@ -8,6 +8,8 @@
 	import { cx } from 'styled-system/css';
 	import { iconButton, input } from 'styled-system/recipes';
 	import { hstack } from 'styled-system/patterns';
+	import { backLayers } from '#lib/backLayers.svelte.js';
+	import { shortcutLetter } from '#lib/shortcutLetter.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { portalToColumnActions } from '#lib/appViewport.js';
 	import { layout } from '#lib/layout.svelte.js';
@@ -34,6 +36,7 @@
 	import { BackupImportMode, BackupOperation } from '#lib/backup.js';
 	import { resolveSyncStatus, SyncStatus } from '#lib/syncStatus.js';
 	import { useEditorActions } from '#lib/editorContext.js';
+	import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 	import { pairingCodeFromUrl } from '#lib/syncPairing.js';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -69,8 +72,10 @@
 	let backupImportError = $state('');
 	let backupDialogMode = $state<BackupOperation | null>(null);
 	let backupBusy = $state(false);
+	let backupNotice = $state('');
 	let pendingEncryptedBackup = $state<EncryptedScrapsCacheBackup | null>(null);
 	let pendingImportData = $state.raw<unknown>(null);
+	let pendingImportMissing = $state(0);
 	let pendingKeepFiles = $state.raw<Record<string, Uint8Array> | null>(null);
 	let choosingImportMode = $state(false);
 	let showingImportGuide = $state(false);
@@ -118,14 +123,6 @@
 	});
 
 	/**
-	 * The Labels screen belongs to the tab navigation: a phone's bar, or iPhone Duo's
-	 * rail at any width. A window widened past it with no rail has the sidebar instead.
-	 */
-	$effect(() => {
-		if (layout.navigation === 'sidebar') untrack(() => (uiStore.labelsOpen = false));
-	});
-
-	/**
 	 * Settings open over the feed. Beside iPhone Duo's column a note can be open when
 	 * they do, and it is saved and put away; the menu opens on a key as well as a tap,
 	 * so this follows the menu, not a press on its button.
@@ -160,6 +157,8 @@
 
 	function onSearchFocusOut(event: FocusEvent) {
 		if (filterMenuOpen) return;
+		// The window or tab was left, not the field: it still has the focus to come back to.
+		if (document.activeElement === event.target) return;
 		const next = event.relatedTarget;
 		// Focus on its way to the close button or a portalled filter menu is still inside search.
 		if (next === closeSearchButton) return;
@@ -193,7 +192,9 @@
 		pairingCode = found;
 		settingsOpen = false;
 		uiStore.syncOpen = true;
-		void goto(resolve(''), { replace: true, reset: false });
+		// The entry with the code in it is replaced before Sync gets one of its own.
+		const release = backLayers.hold();
+		void goto(resolve(''), { replace: true, reset: false }).finally(release);
 	}
 
 	onMount(openPairingLink);
@@ -234,21 +235,29 @@
 	async function submitBackupPassphrase(passphrase: string) {
 		backupBusy = true;
 		backupImportError = '';
+		backupNotice = '';
 		try {
 			if (backupDialogMode === BackupOperation.Export) {
 				const { encryptBackup } = await loadBackupCrypto();
-				const data = await notesStore.exportBackup();
-				const encrypted = await encryptBackup(data, passphrase);
+				const { backup, missing } = await notesStore.exportBackup();
+				const encrypted = await encryptBackup(backup, passphrase);
 				await saveFile(
 					new Blob([JSON.stringify(encrypted, null, 2)], { type: 'application/json' }),
 					`scrapscache-backup-${new Date().toISOString().slice(0, 10)}.scraps-cache-backup`
 				);
-				backupDialogMode = null;
+				// The dialog stays for this: a line that goes by itself could be missed.
+				if (missing === 1)
+					backupNotice =
+						'The backup was made, but 1 attachment is not ready on this device yet and is not in it.';
+				else if (missing > 1)
+					backupNotice = `The backup was made, but ${missing} attachments are not ready on this device yet and are not in it.`;
+				else backupDialogMode = null;
 				return;
 			}
 			if (backupDialogMode === BackupOperation.Import && pendingEncryptedBackup) {
 				const { decryptBackup } = await loadBackupCrypto();
 				const decrypted = await decryptBackup(pendingEncryptedBackup, passphrase);
+				pendingImportMissing = await workspaceRewrites.attachmentsNowhere(decrypted);
 				pendingImportData = decrypted;
 				pendingEncryptedBackup = null;
 				backupDialogMode = null;
@@ -263,6 +272,8 @@
 			importingBackup = false;
 		}
 	}
+
+	const settingsTrigger = () => document.querySelector<HTMLElement>('[data-settings-trigger]');
 
 	async function selectImportMode(mode: BackupImportMode) {
 		if (!pendingKeepFiles && !pendingImportData) return;
@@ -290,6 +301,11 @@
 		if (!problem) {
 			pendingImportData = null;
 			pendingKeepFiles = null;
+			actionUndo.announce(
+				!workspace || syncStore.activeId === workspace.id
+					? 'Notes imported'
+					: `Notes imported into ${workspace.name}`
+			);
 			return;
 		}
 		if (syncStore.activeId === workspace?.id) {
@@ -322,8 +338,13 @@
 				settingsOpen = false;
 				return;
 			}
-			const data = JSON.parse(new TextDecoder().decode(bytes));
 			const { isEncryptedScrapsCacheBackup } = await loadBackupCrypto();
+			let data: unknown = null;
+			try {
+				data = JSON.parse(new TextDecoder().decode(bytes));
+			} catch {
+				// Not JSON, so not a backup: the check below says so in the app's own words.
+			}
 			if (!isEncryptedScrapsCacheBackup(data))
 				throw new Error('This is not a Scraps Cache backup or Google Keep Takeout.');
 			pendingEncryptedBackup = data;
@@ -340,19 +361,22 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (
-			(apple ? e.metaKey : e.ctrlKey) &&
-			!e.altKey &&
-			!e.shiftKey &&
-			e.key.toLowerCase() === 'k'
-		) {
+		if ((apple ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutLetter(e) === 'k') {
 			e.preventDefault();
+			// A dialog keeps the keyboard until it is answered; a menu makes way.
+			const front = backLayers.top;
+			if (front?.name === 'dialog') return;
+			if (front?.name === 'menu') front.close();
 			uiStore.paletteOpen = !uiStore.paletteOpen;
 			return;
 		}
 		// Ctrl+/ focuses composer.
 		if ((e.ctrlKey || e.metaKey) && e.key === '/') {
 			e.preventDefault();
+			// A dialog keeps the keyboard until it is answered. An open note is not one of
+			// these: it is put away for the new one.
+			const front = backLayers.top?.name;
+			if (front === 'dialog' || front === 'palette') return;
 			if (searchMode) {
 				searchOpen = false;
 				flushSync();
@@ -436,7 +460,6 @@
 		<button
 			type="button"
 			class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-			title={syncControlLabel}
 			onclick={() => {
 				pairingCode = '';
 				settingsOpen = false;
@@ -490,7 +513,6 @@
 			<Tooltip content="Toggle sidebar">
 				<button
 					class={iconButton({ variant: 'ghost', size: { base: 'compact', sm: 'standard' } })}
-					title="Toggle sidebar"
 					onclick={() => uiStore.toggleSidebar()}
 					aria-label="Toggle sidebar"
 				>
@@ -564,24 +586,7 @@
 			<span class={styles.searchToggleSpace} aria-hidden="true"></span>
 		{/if}
 
-		{#if plan.actions === 'column'}
-			<!-- Beside iPhone Duo's column: sync and settings stand in the column's stack
-			     (portalToColumnActions). -->
-			<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
-				{@render syncButton()}
-				<SettingsMenu
-					phone={layout.narrow}
-					placement="left-start"
-					bind:open={settingsOpen}
-					onExport={startBackupExport}
-					onImport={startBackupImport}
-					onTextSettings={openTextSettings}
-					onAppIcon={openAppIcon}
-					importing={importingBackup || workspaceRewrites.importing}
-					importError={backupImportError}
-				/>
-			</div>
-		{:else}
+		{#if plan.actions !== 'column'}
 			{@render syncButton()}
 			<SettingsMenu
 				phone={layout.narrow}
@@ -594,6 +599,25 @@
 				importError={backupImportError}
 			/>
 		{/if}
+	{/if}
+
+	{#if plan.actions === 'column'}
+		<!-- Beside iPhone Duo's column: sync and settings stand in the column's stack
+		     (portalToColumnActions), and stay there while notes are selected. -->
+		<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
+			{@render syncButton()}
+			<SettingsMenu
+				phone={layout.narrow}
+				placement="left-start"
+				bind:open={settingsOpen}
+				onExport={startBackupExport}
+				onImport={startBackupImport}
+				onTextSettings={openTextSettings}
+				onAppIcon={openAppIcon}
+				importing={importingBackup || workspaceRewrites.importing}
+				importError={backupImportError}
+			/>
+		</div>
 	{/if}
 </header>
 
@@ -650,6 +674,7 @@
 	keepReady={keepImportReady}
 	onFile={importBackupFile}
 	onSelectMode={selectImportMode}
+	finalFocusEl={() => (backupDialogMode === null ? settingsTrigger() : null)}
 	onClose={() => {
 		if (importingBackup) return;
 		showingImportGuide = false;
@@ -664,7 +689,9 @@
 	busy={importingBackup}
 	error={backupImportError}
 	keepImport={pendingKeepFiles !== null}
+	missing={pendingKeepFiles ? 0 : pendingImportMissing}
 	onSelect={selectImportMode}
+	finalFocusEl={settingsTrigger}
 	onClose={() => {
 		if (importingBackup) return;
 		choosingImportMode = false;
@@ -679,11 +706,13 @@
 	mode={backupDialogMode ?? BackupOperation.Export}
 	busy={backupBusy}
 	error={backupImportError}
+	notice={backupNotice}
 	onSubmit={submitBackupPassphrase}
 	onClose={() => {
 		if (backupBusy) return;
 		backupDialogMode = null;
 		pendingEncryptedBackup = null;
 		backupImportError = '';
+		backupNotice = '';
 	}}
 />

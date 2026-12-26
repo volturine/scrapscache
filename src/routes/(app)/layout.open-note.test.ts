@@ -1,7 +1,7 @@
-import { goto } from '$app/navigation';
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterNavigate, type AfterNavigate } from '$app/navigation';
 import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -10,13 +10,26 @@ import { reminderStore, type ReminderHost } from '#lib/stores/reminders.svelte.j
 import { TEST_WORKSPACE } from '../../tests/workspace';
 import Layout from './+layout.svelte';
 
+// Shallow routing as SvelteKit does it: an entry in the tab's own history, with its state.
 vi.mock('$app/navigation', () => ({
-	goto: vi.fn(),
+	goto: vi.fn(async (url: string, options?: { replace?: boolean; state?: App.PageState }) =>
+		options?.replace
+			? history.replaceState(options.state, '', url)
+			: history.pushState(options?.state ?? {}, '', url)
+	),
 	afterNavigate: vi.fn(),
 	beforeNavigate: vi.fn()
 }));
 vi.mock('$app/state', () => ({
-	page: { url: new URL('https://scrapscache.com/'), state: {}, params: {}, route: { id: '/' } }
+	page: {
+		url: new URL('https://scrapscache.com/'),
+		get state() {
+			return history.state ?? {};
+		},
+		params: {},
+		route: { id: '/' }
+	},
+	navigating: { complete: null }
 }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
@@ -74,47 +87,157 @@ describe('opening a note from a reminder', () => {
 		unmount();
 	});
 
-	it('ignores the popstate from closing a note so a newly opened composer stays open (F11)', async () => {
-		const originalHref = window.location.href;
-		vi.mocked(goto).mockImplementation(async (url, opts) => {
-			if (opts?.replaceState) history.replaceState(null, '', String(url));
-			else history.pushState(null, '', String(url));
+	/** A tab that opens on the app, on a phone, whose earlier entry stands for another site. */
+	async function openPhone(state: App.PageState = {}) {
+		vi.spyOn(window, 'matchMedia').mockImplementation(
+			(query) =>
+				({
+					matches: query.includes('max-width'),
+					media: query,
+					addEventListener: () => {},
+					removeEventListener: () => {}
+				}) as unknown as MediaQueryList
+		);
+		history.pushState({ elsewhere: true }, '', '/');
+		history.pushState(state, '', '/');
+		const rendered = render(Layout, { props: { children: empty } });
+		await waitFor(() => expect(booted).toHaveBeenCalled());
+		return rendered;
+	}
+
+	it('keeps a composer opened while a closed note is still leaving the address (F11)', async () => {
+		const { container, unmount } = await openPhone();
+		const note = notesStore.createNote({ title: 'First', body: '', labels: [], reminder: null });
+		host!.openNote(TEST_WORKSPACE, note.id);
+		await waitFor(() => expect(window.location.hash).toContain(note.id));
+
+		let leaving: (() => void) | undefined;
+		const go = vi.spyOn(history, 'go').mockImplementationOnce((delta) => {
+			leaving = () => history.go(delta);
 		});
-		const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {});
+		await fireEvent.click(container.querySelector('button[aria-label="Close note"]')!);
+		await waitFor(() => expect(leaving).toBeDefined());
+		expect(composerStore.open()).toBe(true);
+		leaving!();
+		await waitFor(() => expect(history.state).toEqual({ layers: ['composer'] }));
+		expect(window.location.hash).toBe('');
+		expect(composerStore.writing).toBe(true);
+
+		// A Back of the person's own closes it, and leaves the app where it was.
+		history.back();
+		await waitFor(() => expect(composerStore.writing).toBe(false));
+		expect(history.state).toEqual({});
+		expect(go).toHaveBeenCalledTimes(2);
+		unmount();
+	});
+
+	it('closes what covers the page with Back before anything under it', async () => {
+		const { unmount } = await openPhone();
+		const layers = (names: string[]) =>
+			waitFor(() => expect(history.state).toEqual(names.length ? { layers: names } : {}));
+		uiStore.labelsOpen = true;
+		await layers(['labels']);
+		uiStore.paletteOpen = true;
+		await layers(['labels', 'palette']);
+
+		history.back();
+		await waitFor(() => expect(uiStore.paletteOpen).toBe(false));
+		expect(uiStore.labelsOpen).toBe(true);
+		history.back();
+		await waitFor(() => expect(uiStore.labelsOpen).toBe(false));
+		await layers([]);
+
+		// Closed by its own button, a layer leaves no Back behind that does nothing.
+		uiStore.paletteOpen = true;
+		await layers(['palette']);
+		uiStore.paletteOpen = false;
+		await layers([]);
+		unmount();
+	});
+
+	it('leaves no dead Back on a page that was left and is shown again as it was', async () => {
+		const { unmount } = await openPhone();
+		uiStore.paletteOpen = true;
+		await waitFor(() => expect(history.state).toEqual({ layers: ['palette'] }));
+		window.dispatchEvent(new Event('beforeunload'));
+		window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		uiStore.paletteOpen = false;
+		await waitFor(() => expect(history.state).toEqual({}));
+		unmount();
+	});
+
+	it('gives the next note its entry after Forward came to one that is gone', async () => {
+		const { container, unmount } = await openPhone();
+		const make = (title: string) =>
+			notesStore.createNote({ title, body: 'text', labels: [], reminder: null });
+		const [gone, next] = [make('Gone'), make('Next')];
+		host!.openNote(TEST_WORKSPACE, gone.id);
+		await waitFor(() => expect(window.location.hash).toContain(gone.id));
+		history.back();
+		await waitFor(() => expect(openTitle(container)?.value).not.toBe('Gone'));
+		await waitFor(() => expect(window.location.hash).toBe(''));
+		notesStore.notes = notesStore.notes.filter((note) => note.id !== gone.id);
+
+		history.forward();
+		await waitFor(() => expect(document.body.textContent).toContain('open this note'));
+		await fireEvent.click(screen.getByText('OK'));
+		await waitFor(() => expect(history.state).toEqual({}));
+		expect(window.location.hash).toBe('');
+
+		host!.openNote(TEST_WORKSPACE, next.id);
+		await waitFor(() => expect(window.location.hash).toContain(next.id));
+		expect(history.state).toEqual({ layers: ['note'] });
+		history.back();
+		await waitFor(() => expect(openTitle(container)?.value).not.toBe('Next'));
+		expect(history.state).toEqual({});
+		unmount();
+	});
+
+	it('takes the keyboard to the next card once a note archived from its editor is gone', async () => {
 		const { container, unmount } = render(Layout, { props: { children: empty } });
-		try {
-			await waitFor(() => expect(host).not.toBeNull());
-			await waitFor(() => expect(booted).toHaveBeenCalled());
-			const note = notesStore.createNote({ title: 'First', body: '', labels: [], reminder: null });
+		await waitFor(() => expect(booted).toHaveBeenCalled());
+		const make = (title: string) =>
+			notesStore.createNote({ title, body: 'text', labels: [], reminder: null });
+		make('Below');
+		make('Above');
+		const card = await screen.findByRole('button', { name: /^Open Above/ });
+		card.focus();
+		await fireEvent.keyDown(card, { key: 'Enter' });
+		await fireEvent.click(card);
+		await waitFor(() => expect(openTitle(container)?.value).toBe('Above'));
+		const archive = container.querySelector<HTMLElement>(
+			'[role="dialog"] button[aria-label="Archive"]'
+		)!;
+		archive.focus();
+		await fireEvent.click(archive);
 
-			host!.openNote(TEST_WORKSPACE, note.id);
-			await waitFor(() => expect(openTitle(container)?.value).toBe('First'));
-			await waitFor(() => expect(window.location.hash).toContain(note.id));
+		await waitFor(() =>
+			expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Open Below/ }))
+		);
+		unmount();
+	});
 
-			// Close the note (triggers history.back() while noteEntryLeaving awaits popstate).
-			const closeBtn = container.querySelector<HTMLButtonElement>(
-				'button[aria-label="Close note"]'
-			);
-			await fireEvent.click(closeBtn!);
-			await waitFor(() => expect(backSpy).toHaveBeenCalled());
+	it('comes back to the Labels screen it was reloaded on', async () => {
+		const { unmount } = await openPhone({ layers: ['labels'] });
+		expect(uiStore.labelsOpen).toBe(true);
+		uiStore.labelsOpen = false;
+		unmount();
+	});
 
-			// Open the composer BEFORE history.back()'s popstate lands.
-			expect(composerStore.open()).toBe(true);
-			await waitFor(() => expect(composerStore.writing).toBe(true));
-
-			// Note-close popstate lands: composer must stay open.
-			window.dispatchEvent(new PopStateEvent('popstate'));
-			await Promise.resolve();
-			expect(composerStore.writing).toBe(true);
-
-			// A subsequent real Back popstate closes the composer.
-			window.dispatchEvent(new PopStateEvent('popstate'));
-			await waitFor(() => expect(composerStore.writing).toBe(false));
-		} finally {
-			unmount();
-			vi.mocked(goto).mockReset();
-			history.replaceState(null, '', originalHref);
-		}
+	it('keeps the next view up while the Labels entry of a reloaded page is taken away', async () => {
+		vi.mocked(afterNavigate).mockClear();
+		const { unmount } = await openPhone({ layers: ['labels'] });
+		const landed = vi.mocked(afterNavigate).mock.calls[0][0];
+		// SvelteKit navigates to an entry from before the reload, to the page under Labels.
+		const onPopState = vi.fn(() =>
+			landed({ to: { url: new URL('https://scrapscache.com/') }, shallow: false } as AfterNavigate)
+		);
+		window.addEventListener('popstate', onPopState);
+		uiStore.setView('kanban');
+		await waitFor(() => expect(onPopState).toHaveBeenCalledOnce());
+		window.removeEventListener('popstate', onPopState);
+		expect(uiStore.view).toBe('kanban');
+		unmount();
 	});
 
 	it('mounts the composer in the top bar (not main), names the label in a label view, and omits it on Archive', async () => {

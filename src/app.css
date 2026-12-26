@@ -113,6 +113,28 @@ html.editor-open:not(.editor-filled):has([data-editor-popup]) [data-status-sampl
 html.editor-filled:has([data-editor-popup]) [data-status-sample] {
 	background-color: color-mix(in srgb, var(--editor-page-bg), black 30%) !important;
 }
+/* A dialog's backdrop covers the screen but not the strip, which stands above everything,
+ * so the strip takes that backdrop's shade as it does the note's above: a picker's here,
+ * then the dialog recipe's own and its two presentations'. */
+html {
+	--dialog-shade: 30%;
+}
+html:has(.scrapscache-dialog-recipe__backdrop) {
+	--dialog-shade: 50%;
+}
+html:has(.scrapscache-dialog-recipe__backdrop--presentation_centeredOverlay) {
+	--dialog-shade: 40%;
+}
+html:has(.scrapscache-dialog-recipe__backdrop--presentation_appOverlay) {
+	--dialog-shade: 45%;
+}
+html:not(.editor-open):has([data-scope='dialog'][data-part='backdrop']) [data-status-sample] {
+	background-color: color-mix(
+		in srgb,
+		var(--colors-scrapscache-bg),
+		black var(--dialog-shade)
+	) !important;
+}
 /* Keep the editor above positioned feed content, including the reminders calendar. */
 html.editor-open .app-float {
 	z-index: 25;
@@ -173,6 +195,29 @@ html {
 	outline: none !important;
 }
 
+/* Forced colours (Windows High Contrast) drop the shadows and fills that show focus, the
+ * highlighted row and the current place everywhere else, so there they are outlines.
+ * A task's tick is a masked fill, which would go as well. */
+@media (forced-colors: active) {
+	:focus-visible,
+	[data-focus-visible],
+	[data-highlighted],
+	[role='option'][aria-selected='true'],
+	[aria-pressed='true'],
+	[aria-current]:not([aria-current='false']) {
+		outline: 2px solid Highlight !important;
+		outline-offset: -2px;
+	}
+	/* A menu marks the parts of its highlighted item as well. */
+	[data-highlighted] [data-highlighted] {
+		outline: none !important;
+	}
+	.scrapscache-checklist__root::after {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
+}
+
 /* Hold transitions off until the new theme has painted. */
 html.theme-switching,
 html.theme-switching *,
@@ -229,7 +274,9 @@ html.editor-open .app-shell {
 	bottom: var(--app-inset-bottom);
 	left: var(--app-inset-left);
 	transform: translate3d(0, var(--app-visual-offset-top), 0);
-	overflow: hidden;
+	/* Not hidden, which still scrolls when something in the frame asks to be seen:
+	 * the scrim below the note would let the whole app slide up. */
+	overflow: clip;
 }
 
 .app-shell {
@@ -247,6 +294,26 @@ html.editor-open .app-shell {
 }
 .app-float > * {
 	pointer-events: auto;
+}
+
+/* iOS slides its keyboard over the page, and the page learns the height it will have
+ * at once: until the keys arrive, and while they leave, the feed showed between them
+ * and an open note. The note's scrim runs on down there, or the note itself where it
+ * fills the frame. */
+html.editor-open .app-float::after {
+	content: '';
+	position: absolute;
+	top: 100%;
+	right: 0;
+	left: 0;
+	height: 100lvh;
+	background-color: var(--colors-scrapscache-backdrop-soft);
+}
+html.editor-filled .app-float::after {
+	background-color: var(--editor-page-bg);
+}
+html.editor-filled:has([data-editor-popup]) .app-float::after {
+	background-color: color-mix(in srgb, var(--editor-page-bg), black 30%);
 }
 
 /* Global dialogs sit outside the transformed app viewport. WebKit can fail to
@@ -329,7 +396,7 @@ body {
 
 /* Allow touch scrolling on elements that opt in. */
 .scrollable {
-	touch-action: pan-y;
+	touch-action: pan-y pinch-zoom;
 	overscroll-behavior: contain;
 }
 
@@ -429,6 +496,11 @@ html.scrapscache-sync-active [data-scrapscache-sync-spinner],
 }
 .scrapscache-canvas .App-bottom-bar .dropdown-menu--mobile {
 	bottom: 47px !important;
+}
+/* The Web Embed tool: a page could not be shown, nor is one saved. Excalidraw
+   gives Mermaid, further down the same menu, the same test id. */
+.scrapscache-canvas [data-testid='toolbar-frame'] + [data-testid='toolbar-embeddable'] {
+	display: none !important;
 }
 .excalidraw-modal-container {
 	top: calc(var(--app-visual-offset-top) + var(--app-frame-top)) !important;

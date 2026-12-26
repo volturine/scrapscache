@@ -32,7 +32,7 @@
 
 	const note = $derived(entry.note);
 	const time = $derived(agendaTime(entry, group, appClock.now, multiDay));
-	/** The title, or the first line standing in for one. */
+	/** The title, or the first line standing in for one unless the note's preview is hidden. */
 	const title = $derived(reminderPreview(note));
 	const preview = $derived(note.title.trim() ? agendaPreview(note) : '');
 	const labels = $derived(

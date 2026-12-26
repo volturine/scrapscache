@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { publishSideColumn } from '#lib/sideColumn.svelte.js';
 import Topbar from './Topbar.svelte';
@@ -223,5 +224,18 @@ describe('the top bar beside iPhone Duo’s column', () => {
 		expect(header.querySelector('[data-note-composer]')).toBeTruthy();
 		expect(host.contains(screen.getByRole('button', { name: /^Sync settings/ }))).toBe(true);
 		expect(host.contains(screen.getByRole('button', { name: 'More' }))).toBe(true);
+	});
+
+	it('keeps sync and More in the column while notes are selected', async () => {
+		render(Topbar);
+		const more = screen.getByRole('button', { name: 'More' });
+		const picked = notesStore.createNote();
+		selectionStore.toggle(picked.id);
+		await screen.findByRole('toolbar', { name: 'Selected notes' });
+		expect(host.contains(more)).toBe(true);
+		expect(host.contains(screen.getByRole('button', { name: /^Sync settings/ }))).toBe(true);
+		selectionStore.clear();
+		await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
+		expect(host.contains(more)).toBe(true);
 	});
 });

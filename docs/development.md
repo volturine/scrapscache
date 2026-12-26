@@ -116,8 +116,8 @@ view. Whatever is rendered into the overlay host (`.app-overlay`,
 layer and positioner are `position: absolute` in it, never `fixed`, which would size
 them from the screen and run the panel under the column, and a menu names the host
 as its Floating UI `boundary` (`getAppOverlayHost`), since nothing clips it there.
-Only a backdrop may be fixed: sync's and the pickers' dim the whole screen, the column
-with it, and a press on the column then closes the dialog.
+Only a backdrop may be fixed: a dialog's dims the whole screen, the column with it, and
+a press on the column then closes the dialog. The palette's alone stays in the frame.
 
 ### iPad
 

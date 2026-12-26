@@ -7,8 +7,12 @@
 	const VISIBLE = 5;
 	const PAD = Math.floor(VISIBLE / 2);
 	const COPIES = 3;
+	/** A flick keeps this much of its speed each frame, until it is as slow as MIN_VEL (px/ms). */
 	const FRICTION = 0.95;
+	const FRAME_MS = 16;
 	const MIN_VEL = 0.03;
+	/** A finger or pointer still for this long before it lets go is not a flick. */
+	const HELD_MS = 80;
 
 	let {
 		items,
@@ -28,6 +32,7 @@
 
 	let offset = $state(0);
 	let scrollIndex = $state<number | null>(null);
+	/** The press under way, or the last one, moved the wheel: the click that ends it picks no row. */
 	let dragging = false;
 	let pointerId: number | null = null;
 	let startY = 0;
@@ -97,15 +102,28 @@
 		scrollIndex = null;
 	}
 
-	function commitIndex(index: number) {
-		const next = items[wrapIndex(index)];
-		if (!next) return;
-		snapTo(middleStart + wrapIndex(index));
-		if (next.value !== value) onChange(next.value);
+	function setValue(next: T) {
+		if (next !== value) onChange(next);
+	}
+
+	/** Rest on the value, which the parent may have set to another than was asked for. */
+	function rest() {
+		snapTo(middleStart + valueIndex);
+	}
+
+	function setIndex(index: number) {
+		const item = items[wrapIndex(index)];
+		if (item) setValue(item.value);
+	}
+
+	/** Take the row nearest the middle. */
+	function take() {
+		setIndex(Math.round(offset / ITEM_H) + PAD);
 	}
 
 	function settle() {
-		commitIndex(Math.round(offset / ITEM_H) + PAD);
+		take();
+		rest();
 	}
 
 	function stopAnim() {
@@ -115,31 +133,44 @@
 		}
 	}
 
-	function inertia() {
+	/** How much of a flick's way is behind it after `frames`. */
+	function covered(frames: number): number {
+		return 1 - FRICTION ** frames;
+	}
+
+	/**
+	 * Turn on as far as the flick carries. The row it lands on is taken at once, so
+	 * Save pressed while the wheel still turns saves what it is turning to.
+	 */
+	function flick() {
 		stopAnim();
-		lastT = 0;
+		const frames = Math.ceil(Math.log(MIN_VEL / Math.abs(velocity)) / Math.log(FRICTION));
+		if (!(frames > 0)) {
+			settle();
+			return;
+		}
+		const travel = (-velocity * FRAME_MS * covered(frames)) / (1 - FRICTION);
+		const from = offset;
+		const landing = Math.round((from + travel) / ITEM_H);
+		const way = landing * ITEM_H - from;
+		setIndex(landing + PAD);
+		let start = 0;
 		const tick = (t: number) => {
-			const dt = lastT ? Math.min(t - lastT, 32) : 16;
-			lastT = t;
-			if (Math.abs(velocity) < MIN_VEL) {
+			start ||= t - FRAME_MS;
+			const passed = (t - start) / FRAME_MS;
+			if (passed >= frames) {
 				anim = 0;
-				settle();
+				rest();
 				return;
 			}
-			applyOffset(offset - velocity * dt);
-			velocity *= FRICTION;
+			applyOffset(from + (way * covered(passed)) / covered(frames));
 			anim = requestAnimationFrame(tick);
 		};
 		anim = requestAnimationFrame(tick);
 	}
 
-	function setValue(next: T) {
-		if (next !== value) onChange(next);
-		snapTo(middleStart + indexOf(next));
-	}
-
 	onMount(() => {
-		snapTo(middleStart + valueIndex);
+		rest();
 		return () => {
 			stopAnim();
 			if (settleTimer) clearTimeout(settleTimer);
@@ -147,30 +178,38 @@
 	});
 
 	$effect(() => {
-		if (!dragging && scrollIndex == null) {
-			snapTo(middleStart + valueIndex);
-		}
+		// Read before the check: while the wheel turns, both must stay dependencies.
+		const target = middleStart + valueIndex;
+		if (scrollIndex == null) snapTo(target);
 	});
+
+	/** A value picked outright, not turned to: whatever the wheel was doing ends on it. */
+	function pickValue(next: T) {
+		stopAnim();
+		if (settleTimer) clearTimeout(settleTimer);
+		setValue(next);
+		rest();
+	}
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
 			e.preventDefault();
-			setValue(stepValue(value, -1));
+			pickValue(stepValue(value, -1));
 		} else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
 			e.preventDefault();
-			setValue(stepValue(value, 1));
+			pickValue(stepValue(value, 1));
 		} else if (e.key === 'Home') {
 			e.preventDefault();
-			setValue(items[0].value);
+			pickValue(items[0].value);
 		} else if (e.key === 'End') {
 			e.preventDefault();
-			setValue(items[items.length - 1].value);
+			pickValue(items[items.length - 1].value);
 		} else if (e.key === 'PageUp') {
 			e.preventDefault();
-			setValue(stepValue(value, -5));
+			pickValue(stepValue(value, -5));
 		} else if (e.key === 'PageDown') {
 			e.preventDefault();
-			setValue(stepValue(value, 5));
+			pickValue(stepValue(value, 5));
 		}
 	}
 
@@ -179,6 +218,7 @@
 			e.preventDefault();
 			stopAnim();
 			applyOffset(offset + e.deltaY);
+			take();
 			if (settleTimer) clearTimeout(settleTimer);
 			settleTimer = setTimeout(settle, 80);
 		};
@@ -191,9 +231,6 @@
 		stopAnim();
 		if (settleTimer) clearTimeout(settleTimer);
 		pointerId = e.pointerId;
-		if (e.currentTarget instanceof HTMLElement) {
-			e.currentTarget.setPointerCapture(e.pointerId);
-		}
 		dragging = false;
 		startY = e.clientY;
 		startOffset = offset;
@@ -202,10 +239,19 @@
 		velocity = 0;
 	}
 
+	/** Follow the pointer off the wheel. Not from the press on: a captured click never reaches its row. */
+	function capture(e: PointerEvent) {
+		if (pointerId !== e.pointerId) return;
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+
 	function handlePointerMove(e: PointerEvent) {
 		if (pointerId !== e.pointerId) return;
 		const dy = e.clientY - startY;
-		if (Math.abs(dy) > 6) dragging = true;
+		if (!dragging && Math.abs(dy) > 6) {
+			dragging = true;
+			capture(e);
+		}
 		const now = performance.now();
 		const dt = now - lastT;
 		if (dt > 0) velocity = (e.clientY - lastY) / dt;
@@ -217,13 +263,14 @@
 	function handlePointerUp(e: PointerEvent) {
 		if (pointerId !== e.pointerId) return;
 		pointerId = null;
-		if (dragging) inertia();
+		if (performance.now() - lastT > HELD_MS) velocity = 0;
+		if (dragging) flick();
 		else settle();
 	}
 
 	function selectItem(item: { value: T }) {
 		if (dragging) return;
-		setValue(item.value);
+		pickValue(item.value);
 	}
 </script>
 
@@ -242,6 +289,7 @@
 		onpointermove={handlePointerMove}
 		onpointerup={handlePointerUp}
 		onpointercancel={handlePointerUp}
+		onpointerleave={capture}
 	>
 		<div class={styles.track} style="transform: translate3d(0, {-offset}px, 0)">
 			{#each looped as row (row.visual)}

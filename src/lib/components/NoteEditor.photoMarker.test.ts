@@ -87,6 +87,10 @@ afterEach(() => {
 });
 
 describe('NoteEditor photo markers', () => {
+	/** The id a photo just added got when it was picked. */
+	const addedId = (name: string) =>
+		notesStore.notes[0].images?.find((image) => image.name === name)?.id;
+
 	it('marks a pasted photo at the caret and leaves the caret on a blank line below', async () => {
 		notesStore.notes = [note()];
 		const { container } = render(NoteEditor, {
@@ -104,12 +108,12 @@ describe('NoteEditor photo markers', () => {
 			expect(lineTexts(container)).toEqual([
 				'Sunscreen',
 				'The cove:',
-				'![cove.png](photo:img-cove.png)',
+				`![cove.png](photo:${addedId('cove.png')})`,
 				'',
 				'Parking'
 			]);
 		});
-		const chip = container.querySelector('[data-photo="img-cove.png"]');
+		const chip = container.querySelector(`[data-photo="${addedId('cove.png')}"]`);
 		expect(chip?.textContent).toBe('cove.png');
 		expect(chip?.className).not.toContain('markdown-token-photo-missing');
 	});
@@ -143,7 +147,7 @@ describe('NoteEditor photo markers', () => {
 				'Sunscreen',
 				'The cove:',
 				'Parking',
-				'![late.png](photo:img-late.png)',
+				`![late.png](photo:${addedId('late.png')})`,
 				''
 			]);
 		});

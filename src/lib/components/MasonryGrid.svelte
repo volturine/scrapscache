@@ -262,17 +262,20 @@
 			if (root.clientWidth === settledWidth) measure();
 		});
 		for (const el of observedCards) cardObserver.observe(el);
-		// A web font arriving after the first measure rewraps every card.
+		// A web font arriving after the first measure rewraps every card. A script the text
+		// needs loads its own file once the cards are laid out; WebKit tells when that
+		// starts, but does not always send the 'loadingdone' that should end it.
 		const fonts = document.fonts;
-		fonts?.addEventListener('loadingdone', relayout);
-		if (fonts?.status === 'loading') void fonts.ready.then(relayout);
+		const onFontsLoading = () => void fonts.ready.then(relayout);
+		fonts?.addEventListener('loading', onFontsLoading);
+		if (fonts?.status === 'loading') onFontsLoading();
 		return () => {
 			relayoutAll = undefined;
 			scheduleMeasure = undefined;
 			observer.disconnect();
 			cardObserver?.disconnect();
 			cardObserver = null;
-			fonts?.removeEventListener('loadingdone', relayout);
+			fonts?.removeEventListener('loading', onFontsLoading);
 			if (relayoutFrame !== undefined) cancelAnimationFrame(relayoutFrame);
 			cancelMeasureFrame();
 		};

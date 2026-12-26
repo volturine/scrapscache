@@ -26,7 +26,7 @@ const interactive = { cursor: 'pointer', touchAction: 'manipulation' } as const;
 const sidewaysScroller = {
 	overflowX: 'auto',
 	overscrollBehaviorX: 'contain',
-	touchAction: 'pan-x pan-y'
+	touchAction: 'pan-x pan-y pinch-zoom'
 } as const;
 const mutedText = { color: 'scrapscache.textMuted' } as const;
 const cardRadius = { rounded: 'card' } as const;
@@ -126,9 +126,6 @@ export const liveStatus = css({ srOnly: true });
 /** Text for assistive technology only, such as a control's longer description. */
 export const visuallyHidden = css({ srOnly: true });
 
-/** One width for the mobile drawer and the safe-area strip that continues it. */
-const DRAWER_WIDTH = '18rem';
-
 /** The closed "Take a note…" bar's height in the top bar: compact on a phone, standard on tablet and desktop. */
 const COMPOSER_BAR_HEIGHT_PHONE = '2.75rem';
 const COMPOSER_BAR_HEIGHT = '3rem';
@@ -177,6 +174,9 @@ const MENU_CONTROL_ROW = {
 	px: 'md',
 	py: '2xs'
 } as const;
+// Forced colours (Windows High Contrast) take fills and shadows away. A control whose fill
+// is its state or its meaning keeps its own colours there; app.css outlines the rest.
+const KEEP_COLORS = { forcedColorAdjust: 'none' } as const;
 const MENU_SEGMENT = {
 	gap: '3xs',
 	p: '3xs',
@@ -194,6 +194,7 @@ const MENU_LINK = {
 } as const;
 const COLOR_SWATCH_GROUP = { px: 'md', pt: 'xs', pb: 'xs' } as const;
 const SWITCH_CONTROL = {
+	...KEEP_COLORS,
 	display: 'inline-flex',
 	alignItems: 'center',
 	flexShrink: 0,
@@ -252,6 +253,7 @@ export const menuControlStyles = {
 		_hoverable: { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
 		_active: { bg: 'scrapscache.interactiveActive' },
 		'&[data-state=checked]': {
+			...KEEP_COLORS,
 			bg: 'scrapscache.surface',
 			color: 'scrapscache.text',
 			fontWeight: 'strong',
@@ -260,7 +262,10 @@ export const menuControlStyles = {
 		// A menu marks the segment the pointer or the arrow keys are on as it marks a row:
 		// with a fill, a stronger one on the chosen segment, which has a fill already.
 		'&[data-highlighted]': { color: 'scrapscache.text', bg: 'scrapscache.interactiveHover' },
-		'&[data-highlighted][data-state=checked]': { bg: 'scrapscache.interactiveActive' },
+		'&[data-highlighted][data-state=checked]': {
+			bg: 'scrapscache.interactiveActive',
+			_highContrast: { bg: 'scrapscache.surface' }
+		},
 		// Keyboard focus is a ring drawn as an outline, so it shows on the chosen
 		// segment as well, whose shadow is its own. A radio's focus is always on the
 		// chosen one.
@@ -285,6 +290,7 @@ export const menuControlStyles = {
 		maxW: 'full'
 	}),
 	swatch: css({
+		...KEEP_COLORS,
 		...gridCenter,
 		w: '1.5rem',
 		h: '1.5rem',
@@ -307,37 +313,6 @@ export const appLayout = {
 		bg: 'scrapscache.bg',
 		color: 'scrapscache.text'
 	}),
-	// Catches taps outside the drawer without tinting the page behind it.
-	backdrop: css({ position: 'fixed', inset: 0, zIndex: 50 }),
-	drawerPositioner: css({
-		position: 'fixed',
-		insetY: 0,
-		left: 0,
-		zIndex: 55,
-		h: 'full',
-		maxW: 'calc(var(--app-frame-width) - 3.5rem)'
-	}),
-	// No edge of its own: the surface is what sets the panel apart from the body,
-	// and a border would stop where the frame does while the surface carries on.
-	drawer: css({
-		h: 'full',
-		w: DRAWER_WIDTH,
-		maxW: 'calc(var(--app-frame-width) - 3.5rem)',
-		bg: 'scrapscache.surface'
-	}),
-	// The app frame stops at the safe rect, so an open drawer stops short of the
-	// home indicator. This carries its surface the rest of the way down, across
-	// the drawer's width only, so the panel reads as one piece.
-	drawerSafeArea: css({
-		position: 'fixed',
-		left: 0,
-		bottom: 0,
-		w: `min(calc(${DRAWER_WIDTH} + var(--app-inset-left)), calc(var(--app-frame-width) - 3.5rem + var(--app-inset-left)))`,
-		h: 'var(--app-inset-bottom)',
-		bg: 'scrapscache.surface',
-		zIndex: 56,
-		pointerEvents: 'none'
-	}),
 	// The phone tab bar ends where the app frame does: above the home indicator, and
 	// short of a status bar down the side (iPhone Duo folded). This carries its surface
 	// and top rule across the whole bottom band so the bar reads as edge to edge, with
@@ -356,7 +331,7 @@ export const appLayout = {
 		zIndex: 0,
 		pointerEvents: 'none'
 	}),
-	// Same panel as the drawer on a phone: its surface is what sets it apart.
+	// No edge of its own: its surface is what sets it apart.
 	sidebar: css({
 		w: '16rem',
 		flexShrink: 0,
@@ -1268,7 +1243,7 @@ const photoPreviewEditorFill = {
 	strip: { alignItems: 'stretch', minH: 0, flex: '1', pb: 'sm' },
 	wrap: { h: 'full' },
 	btn: { h: 'full' },
-	img: { h: 'full', maxW: 'none' },
+	img: { h: 'full', w: 'full', minW: 0, maxW: 'none' },
 	skeleton: { aspectRatio: '1 / 1', h: 'full' }
 } as const;
 const photoPreviewDisplay = {
@@ -1330,11 +1305,11 @@ const fullscreenPhoto = {
 		bg: 'scrapscache.mediaSurface',
 		color: 'scrapscache.mediaText'
 	},
+	// In the flow, so a tall photo ends below it instead of running under it.
 	header: {
-		position: 'absolute',
-		insetX: 0,
-		top: 0,
+		position: 'relative',
 		zIndex: 20,
+		flexShrink: 0,
 		...rowCenter,
 		h: '3.5rem',
 		justifyContent: 'space-between',
@@ -1362,7 +1337,8 @@ const fullscreenPhoto = {
 } as const;
 const fullscreenAttachment = {
 	shell: {
-		position: 'fixed',
+		// Inside its layer, which leaves the safe areas free; fixed would run under them.
+		position: 'absolute',
 		...fullscreenShell,
 		bg: 'scrapscache.bg'
 	},
@@ -1405,7 +1381,13 @@ export const kanbanViewStyles = {
 	// Under the phone bar's own title the board name would sit a whole gap lower;
 	// the board row moves up to the bar there.
 	page: css({ pt: { base: 0, md: 'lg' }, pb: '3xl' }),
-	controls: css({ mb: { base: 'sm', md: 'lg' }, minH: '2.5rem', ...rowCenter, gap: 'sm' }),
+	controls: css({
+		position: 'relative',
+		mb: { base: 'sm', md: 'lg' },
+		minH: '2.5rem',
+		...rowCenter,
+		gap: 'sm'
+	}),
 	boardFilterTrigger: css({ flexShrink: 0 }),
 	filterActive: css({ bg: 'scrapscache.accentSubtle', color: 'scrapscache.accentHover' }),
 	boardFilterGroup: flex({ ...filterPanel, mb: 'lg', w: 'min(24rem, 100%)' }),
@@ -1508,7 +1490,15 @@ export const kanbanViewStyles = {
 		boxShadow:
 			'inset 0 0 0 2px color-mix(in srgb, token(colors.scrapscache.accent) 35%, transparent)'
 	}),
-	colHeader: css({ mb: 'sm', ...rowGapSm, px: '2xs', pt: '2xs' }),
+	// As tall as with the column's menu button, which Unsorted does not have, so the
+	// first cards of all columns line up.
+	colHeader: css({
+		mb: 'sm',
+		...rowGapSm,
+		px: '2xs',
+		pt: '2xs',
+		minH: 'calc(2rem + token(spacing.2xs))'
+	}),
 	colTitleGroup: css({ minW: 0, flex: '1', display: 'flex', flexDirection: 'column', gap: '3xs' }),
 	colTitle: css({ minW: 0, ...truncateText, textStyle: 'bodyStrong' }),
 	// The first run's panel, beside the Backlog where the label columns would be.
@@ -1532,6 +1522,7 @@ export const kanbanViewStyles = {
 		alignItems: 'stretch'
 	}),
 	newLabelInput: css({ w: 'full', mt: 'md' }),
+	renameError: css({ mt: 'sm' }),
 	cardsList: css({ position: 'relative', ...column, gap: 'md' }),
 	dropSlot: css({
 		...cardRadius,
@@ -1550,7 +1541,8 @@ export const kanbanViewStyles = {
 		textAlign: 'center',
 		textStyle: 'caption'
 	}),
-	addColWrap: css({ position: 'relative', ...kanbanColumnSize, pt: '2xs' }),
+	// Not positioned: its menu would then be clipped by the board's own scroll box.
+	addColWrap: css({ ...kanbanColumnSize, pt: '2xs' }),
 	filterHeader: css({ ...rowCenter, justifyContent: 'space-between', gap: 'sm' }),
 	// Show only / Hide: a two-way switch on the panel surface, not a list of options.
 	actionSegment: css({
@@ -1650,21 +1642,21 @@ export const kanbanViewStyles = {
 		},
 		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
 	}),
-	columnTabHint: css({ textStyle: 'caption', ...mutedText, mb: 'sm', px: '2xs' }),
-	menuItem: css({
-		display: 'block',
-		w: 'full',
-		...truncateText,
-		px: 'md',
-		py: 'sm',
-		textAlign: 'left',
-		...subtleHover
+	/** Laid over the board's name row while a card is carried, so nothing under it moves. */
+	columnTabHint: css({
+		...rowCenter,
+		position: 'absolute',
+		inset: 0,
+		bg: 'scrapscache.bg',
+		textStyle: 'caption',
+		...mutedText,
+		pointerEvents: 'none'
 	}),
 	explain: css({ textStyle: 'caption' }),
-	tagPickerPositioner: css({ zIndex: 20, w: 'var(--reference-width)' }),
+	tagPickerPositioner: css({ zIndex: 30, w: 'var(--reference-width)' }),
 	tagPickerContent: css({ maxH: '16rem', overflowY: 'auto', py: '2xs' }),
 	/** The phone's "+" is a 44 px square, too narrow to size its menu: the menu takes its own width. */
-	tagPickerPositionerCompact: css({ zIndex: 20 }),
+	tagPickerPositionerCompact: css({ zIndex: 30 }),
 	tagPickerContentCompact: css({ minW: '13rem', maxW: 'calc(var(--app-frame-width) - 2rem)' }),
 	dragGhost: css({
 		position: 'fixed',
@@ -1839,14 +1831,21 @@ export const trashViewStyles = {
 		bg: 'scrapscache.surfaceSubtle',
 		textStyle: 'body',
 		color: 'scrapscache.text'
-	})
+	}),
+	/** On the narrowest phones it takes up the gap before it, so asking never adds a line and moves the cards. */
+	question: css({ whiteSpace: 'nowrap', ml: '-lg' }),
+	/**
+	 * No answers where "Empty trash" was pressed, as wide as that was: Yes stands clear of
+	 * the spot. Large text on a narrow phone takes that width back, or No would leave the screen.
+	 */
+	keep: css({ w: '6.25rem', flexShrink: 1 })
 };
 
 /** Under the eye on a hidden preview: the blur has a name, so it is not mistaken for a lock. */
 export const secretPreviewCaption = css({
 	textStyle: 'captionStrong',
 	...mutedText,
-	textShadow: '0 1px 2px rgb(0 0 0 / 0.35)'
+	_dark: { textShadow: '0 1px 2px rgb(0 0 0 / 0.35)' }
 });
 
 /** The banner above the feed that speaks up only when sync needs something. */
@@ -2011,8 +2010,9 @@ export const photoStyles = {
 		overflow: 'hidden'
 	}),
 	cropImgWrap: css({ position: 'relative', flexShrink: 0, overflow: 'visible', boxShadow: '2xl' }),
+	/** A zoomed photo stays inside its frame, though the crop's handles reach past it. */
+	cropImgClip: css({ position: 'absolute', inset: 0, overflow: 'hidden' }),
 	cropImg: css({
-		...fullSize,
 		objectFit: 'fill',
 		display: 'block',
 		userSelect: 'none',
@@ -2033,9 +2033,10 @@ export const photoStyles = {
 	viewerStage: css({ position: 'relative', ...flexPane }),
 	viewerCenter: center({
 		pointerEvents: 'none',
-		position: 'relative',
+		// Laid over the stage: the arrows' wrappers before it take a line in the flow.
+		position: 'absolute',
+		inset: 0,
 		zIndex: 1,
-		h: 'full',
 		px: 'lg'
 	}),
 	viewerImage: css({
@@ -2168,7 +2169,21 @@ export const emptyStateStyles = {
 		textWrap: 'balance'
 	}),
 	action: css({ mt: 'md' }),
-	actions: css({ mt: 'md', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'sm' })
+	actions: css({
+		mt: 'md',
+		display: 'flex',
+		flexWrap: 'wrap',
+		justifyContent: 'center',
+		gap: 'sm'
+	}),
+	/** A small button whose words may take a few lines. */
+	longAction: css({
+		h: 'auto',
+		minH: '2rem',
+		maxW: 'full',
+		py: '2xs',
+		overflowWrap: 'anywhere'
+	})
 };
 
 export const reminderAlertStyles = {
@@ -2210,7 +2225,19 @@ const phonePanelBase = {
 	h: 'full',
 	rounded: 0,
 	borderWidth: 0,
-	boxShadow: 'none'
+	boxShadow: 'none',
+	position: 'relative',
+	overflow: 'visible',
+	// The panel ends at the home indicator, and iOS slides its keyboard over the page
+	// while the panel already ends above it. It runs on below, or the page shows there.
+	_after: {
+		content: '""',
+		position: 'absolute',
+		top: '100%',
+		insetX: 0,
+		h: '100lvh',
+		bg: 'inherit'
+	}
 } as const;
 
 /** The command palette: a box over the app on a desktop, the whole screen on a phone. */
@@ -2220,6 +2247,8 @@ export const commandPaletteStyles = {
 		maxH: 'min(34rem, calc(100% - var(--app-topbar-height) - 2rem))',
 		overflow: 'hidden'
 	}),
+	/** iPhone Duo's column stays in use beside the palette, so only the frame dims. */
+	columnBackdrop: css({ position: 'absolute' }),
 	phonePositioner: css(phonePositionerBase),
 	phonePanel: css({ ...phonePanelBase, bg: 'scrapscache.bg' }),
 	inputRow: hstack({
@@ -2248,6 +2277,7 @@ export const commandPaletteStyles = {
 		'&[aria-selected=true]': { bg: 'scrapscache.interactiveHover' }
 	}),
 	dot: css({
+		...KEEP_COLORS,
 		...iconSm,
 		flexShrink: 0,
 		rounded: 'full',
@@ -2305,11 +2335,23 @@ export const commandPaletteStyles = {
 	})
 };
 
+/** A phone on its side: beside the screen's other rows the label list would get no height. */
+const labelsScreenShort = '@media (max-height: 30rem)';
+
 /** The phone's Labels screen, over the whole screen like the palette. */
 export const labelsScreenStyles = {
 	// The feed's full height, so the label list scrolls inside it and Archive and
-	// Trash stay in reach at the foot of the screen.
-	screen: css({ h: 'full', display: 'flex', flexDirection: 'column', overflow: 'hidden' }),
+	// Trash stay in reach at the foot of the screen. On a short screen the list shows
+	// every label and the feed scrolls the whole screen.
+	screen: css({
+		h: 'full',
+		display: 'flex',
+		flexDirection: 'column',
+		overflow: 'hidden',
+		[labelsScreenShort]: { h: 'auto', overflow: 'visible' }
+	}),
+	panel: css({ [labelsScreenShort]: { h: 'auto', overflow: 'visible' } }),
+	list: css({ [labelsScreenShort]: { flex: 'none', overflow: 'visible' } }),
 	hint: css({ flexShrink: 0, px: 'lg', pt: 'sm', textStyle: 'caption', ...mutedText })
 };
 
@@ -2334,7 +2376,7 @@ export const settingsMenuStyles = {
 		'& + &': { borderTopWidth: 'hairline', borderColor: 'scrapscache.border', mt: 'xs' }
 	}),
 	/** A one-line action row: the menu item's height for a mouse, a 48 px row for touch. */
-	row: css({ minH: { base: '2rem', _touch: '3rem' } }),
+	row: css({ minH: { base: '2rem', _touch: '3rem' }, gap: 'list' }),
 	/** A row with a sentence under its label; the menu item recipe's fixed height gives way. */
 	deviceRow: css({
 		h: 'auto',
@@ -2349,7 +2391,7 @@ export const settingsMenuStyles = {
 	deviceChevron: css({ ...iconSm, flexShrink: 0, mt: '2xs', ...mutedText }),
 	chevronOpen: css({ transform: 'rotate(180deg)' }),
 	/** A language under the Reminder languages row, indented to the row's text. */
-	languageItem: css({ pl: 'calc(token(spacing.md) + 1.5rem)', gap: 'sm' }),
+	languageItem: css({ pl: 'calc(token(spacing.md) + 1.5rem)' }),
 	/** Room for the tick whether or not it shows, so the names line up. */
 	languageCheck: css({ ...iconSm, flexShrink: 0, display: 'grid', placeItems: 'center' }),
 	/** What the row's state means for the person, as a sentence. */
@@ -2463,6 +2505,7 @@ export const textSettingsStyles = {
 		}
 	}),
 	swatch: css({
+		...KEEP_COLORS,
 		...square('1.375rem'),
 		rounded: 'pill',
 		position: 'relative',
@@ -2508,7 +2551,13 @@ export const textSettingsStyles = {
 	}),
 	// The control is the press area; the track inside it is the thin line.
 	sliderControl: css({ ...flexFill, position: 'relative', ...rowCenter, h: '2rem', ...clickable }),
-	track: css({ flex: '1', h: '0.25rem', rounded: 'pill', bg: 'scrapscache.border' }),
+	track: css({
+		...KEEP_COLORS,
+		flex: '1',
+		h: '0.25rem',
+		rounded: 'pill',
+		bg: 'scrapscache.border'
+	}),
 	range: css({ h: 'full', rounded: 'pill', bg: 'scrapscache.accent' }),
 	/** A tick under the track at the default size. */
 	marker: css({
@@ -2520,6 +2569,7 @@ export const textSettingsStyles = {
 		bg: 'scrapscache.textMuted'
 	}),
 	thumb: css({
+		...KEEP_COLORS,
 		...square('1.375rem'),
 		rounded: 'pill',
 		bg: 'scrapscache.knob',
@@ -2589,6 +2639,7 @@ export const appIconStyles = {
 
 export const colorPaletteStyles = {
 	swatch: css({
+		...KEEP_COLORS,
 		...square('2.5rem'),
 		...cardRadius,
 		borderWidth: 'strong',
@@ -2679,8 +2730,12 @@ const datePickerGridBase = {
 	textStyle: 'bodyStrong',
 	...clickable,
 	transition: 'colors 150ms ease',
-	_hoverable: { bg: 'scrapscache.interactiveHover' },
+	// A picked day keeps its accent under the pointer: its number is drawn for it.
+	'&:not([data-selected]):not([data-range-start]):not([data-range-end])': {
+		_hoverable: { bg: 'scrapscache.interactiveHover' }
+	},
 	_selected: {
+		...KEEP_COLORS,
 		bg: 'scrapscache.accent',
 		color: 'scrapscache.accentForeground',
 		fontWeight: 'heading'
@@ -2729,7 +2784,6 @@ export const syncStyles = {
 	}),
 	/** Amber: an action that overwrites the cloud copy, but deletes nothing here. */
 	manageRowCaution: css({ color: 'scrapscache.warning' }),
-	dividerLine: css({ h: 'hairline', flex: '1', bg: 'scrapscache.border' }),
 	pairingInput: css({
 		w: 'full',
 		...controlRadius,
@@ -2853,21 +2907,19 @@ export const syncStyles = {
 export const reminderPickerStyles = {
 	ellipsis: flexTruncateClass,
 	/** The typed time and what it was read as, above the status. */
-	phrase: css({ mb: 'lg' }),
+	phrase: css({ mb: 'sm' }),
 	phraseField: css({ position: 'relative' }),
 	phraseInput: css({ w: 'full', pr: '2.5rem' }),
 	phraseClear: css({ ...absoluteCenterY, right: '2xs', ...mutedText }),
-	phraseRead: hstack({ mt: 'xs', gap: 'xs', alignItems: 'flex-start', textStyle: 'caption' }),
-	phraseUnread: hstack({
-		mt: 'xs',
-		gap: 'xs',
-		alignItems: 'flex-start',
-		textStyle: 'caption',
-		color: 'scrapscache.warning'
-	}),
-	phraseReadIcon: css({ ...iconXs, flexShrink: 0, mt: '3xs', color: 'scrapscache.success' }),
-	phraseUnreadIcon: css({ ...iconXs, flexShrink: 0, mt: '3xs' }),
-	phraseMuted: css({ ...mutedText }),
+	/** One row, there before anything is typed: the dialog is centred and must not move with it. */
+	phraseResult: css({ mt: 'xs', h: '1rem' }),
+	phraseRead: hstack({ gap: 'xs', textStyle: 'caption' }),
+	phraseUnread: hstack({ gap: 'xs', textStyle: 'caption', color: 'scrapscache.warning' }),
+	phraseReadIcon: css({ ...iconXs, flexShrink: 0, color: 'scrapscache.success' }),
+	phraseUnreadIcon: css({ ...iconXs, flexShrink: 0 }),
+	phraseText: css({ ...truncateText, minW: 0 }),
+	/** The words read give way before the time read from them. */
+	phraseFrom: css({ ...truncateText, ...mutedText, minW: 0, flexShrink: 9999 }),
 	/** The small capitals over each group of controls. */
 	sectionHeading: css({
 		mb: 'md',
@@ -2877,8 +2929,14 @@ export const reminderPickerStyles = {
 		letterSpacing: 'status',
 		color: 'scrapscache.textMuted'
 	}),
+	schedule: css({ borderTopWidth: 'hairline', borderColor: 'scrapscache.border', pt: 'lg' }),
+	/** The calendar lies over the wheels and the repeat, in the same grid cell. */
+	scheduleStack: css({ display: 'grid' }),
+	scheduleLayer: css({ gridArea: '1 / 1', minW: 0 }),
+	scheduleCovered: css({ visibility: 'hidden' }),
+	calendar: css({ alignSelf: 'start', overflow: 'hidden', mb: 'md' }),
 	section: css({
-		mb: 'lg',
+		my: 'lg',
 		borderTopWidth: 'hairline',
 		borderColor: 'scrapscache.border',
 		pt: 'lg'
@@ -2892,6 +2950,8 @@ export const reminderPickerStyles = {
 	repeatGlyph: css({ w: '1rem', h: '1rem', flexShrink: 0 }),
 	repeatMenu: css({ maxH: 'min(60vh, 24rem)', overflowY: 'auto', py: '2xs' }),
 	repeatItem: css({ gap: 'sm' }),
+	/** Room for the tick on every row, so the choices line up. */
+	repeatTick: css({ w: '14px', flexShrink: 0 }),
 	/** Custom repeat: how many of which unit, and on which days of the week. */
 	custom: css({ display: 'flex', flexDirection: 'column', gap: 'sm', mt: 'md' }),
 	every: hstack({ gap: 'sm', textStyle: 'body' }),
@@ -2971,6 +3031,9 @@ export const noteCardHazeGroup = {
 	compact: css({ ...hazeGroupBase, justifyContent: 'center', gap: 'xs' })
 };
 
+/** The "…" and its inset, so what stands in a card's top row never runs under it. */
+const TOP_ROOM = 'calc(2rem + 2 * token(spacing.xs))';
+
 /** The "…" on every card and the labelled menu it opens. */
 export const noteActionsStyles = {
 	// Over the open control (16) and the hidden-preview overlay (20), so it is always reachable.
@@ -2994,8 +3057,7 @@ export const noteActionsStyles = {
 		'&[data-state=open]': { opacity: 1 },
 		_touch: { opacity: 1 }
 	}),
-	/** The trigger's box and its inset, so a title or reminder in the top row never runs under it. */
-	topRoom: css({ pr: 'calc(2rem + 2 * token(spacing.xs))' }),
+	topRoom: css({ pr: TOP_ROOM }),
 	/** Float the button's corner box out of a top-row paragraph so only the line beside "…" yields. */
 	topRoomParagraph: css({
 		display: 'flow-root',
@@ -3007,7 +3069,15 @@ export const noteActionsStyles = {
 		}
 	}),
 	/** Same clearance for a top-row surface block (code or table) whose own border would sit under "…". */
-	topRoomBlock: css({ mr: 'calc(2rem + 2 * token(spacing.xs))' }),
+	topRoomBlock: css({
+		mr: TOP_ROOM,
+		// The markdown styles pin these blocks to the note's full width, margin or not.
+		'&&&': {
+			w: `calc(100% - ${TOP_ROOM})`,
+			minW: `calc(100% - ${TOP_ROOM})`,
+			maxW: `calc(100% - ${TOP_ROOM})`
+		}
+	}),
 	/** The positioner's frame: the app, with hits passing through to it (see the markup). */
 	portal: css({ position: 'absolute', inset: 0, zIndex: 30 }),
 	positioner: css({ zIndex: 30, pointerEvents: 'auto' }),
@@ -3017,6 +3087,7 @@ export const noteActionsStyles = {
 	// folded beside its column): the menu stops at the frame and the row wraps.
 	menu: css(ACTION_MENU_BOX),
 	item: css({ gap: 'sm' }),
+	check: css({ flexShrink: 0, ...iconSm }),
 	danger: css({ color: 'scrapscache.danger', _hoverable: { bg: 'scrapscache.dangerSubtle' } }),
 	separator: css(MENU_SEPARATOR),
 	colorGroup: css(COLOR_SWATCH_GROUP),
@@ -3082,12 +3153,38 @@ export const noteSelectStyles = {
 		boxShadow: '0 0 0 2px token(colors.scrapscache.accent)',
 		borderColor: 'scrapscache.accent'
 	}),
-	bar: css({ ...rowCenter, gap: 'xs', minW: 0, flex: '1' }),
-	count: css({ textStyle: 'bodyStrong', minW: 0, ...truncateText, flex: '1' }),
-	actions: css({ ...rowCenter, gap: '2xs', flexShrink: 0 }),
+	bar: css({
+		...rowCenter,
+		gap: 'xs',
+		minW: 0,
+		flex: '1',
+		containerType: 'inline-size',
+		// The buttons grow with App text. Seven of them stop at the width there is, less
+		// 4rem for the gaps and the number, or Move to trash leaves the screen.
+		'& .scrapscache-icon-btn': {
+			w: {
+				base: 'min(2rem, calc((100cqw - 4rem) / 7))',
+				sm: 'min(2.5rem, calc((100cqw - 4rem) / 7))'
+			}
+		}
+	}),
+	count: css({
+		textStyle: 'bodyStrong',
+		minW: 0,
+		...truncateText,
+		flex: '1',
+		containerType: 'inline-size'
+	}),
+	/** Beside six actions on a small phone only the number fits; it is still read out in full. */
+	countWord: css({ '@container (max-width: 6em)': { srOnly: true } }),
+	countAsked: css({ visibility: 'hidden' }),
+	actions: css({ ...rowCenter, gap: '2xs', minW: 0 }),
 	menu: choiceMenu,
 	item: css({ gap: 'sm' }),
+	/** Holds the check's place where it is off, so the names line up and stay put. */
+	indicator: css({ ...square('0.875rem'), flexShrink: 0 }),
 	swatch: css({
+		...KEEP_COLORS,
 		w: '1rem',
 		h: '1rem',
 		rounded: 'full',
@@ -3095,7 +3192,14 @@ export const noteSelectStyles = {
 		borderColor: 'scrapscache.borderSubtle',
 		flexShrink: 0
 	}),
-	confirm: css({ ...rowCenter, gap: 'xs', textStyle: 'caption', whiteSpace: 'nowrap' })
+	/** The question takes a second line before either answer leaves the screen. */
+	confirm: css({
+		...rowCenter,
+		gap: 'xs',
+		minW: 0,
+		textStyle: 'caption',
+		'& > *': { flexShrink: 0 }
+	})
 };
 
 /**
@@ -3146,7 +3250,12 @@ export const noteEditorStyles = {
 		containerType: 'size',
 		containerName: 'editor-frame',
 		animation: 'fadeIn 180ms ease-out',
-		_motionReduce: { animation: 'none' }
+		// The composer's text stays on screen as its sheet becomes the note.
+		'&[data-handed-over]': {
+			animation: 'shadeIn 180ms ease-out',
+			'& [role=dialog][aria-label="Note editor"]': { animation: 'none' }
+		},
+		_motionReduce: { animation: 'none!' }
 	}),
 	// The header's last place: the done check while the keyboard is up, the expand toggle otherwise.
 	whileTyping: css({ display: 'none', 'html.keyboard-open &': { display: 'inline-flex' } }),
@@ -3250,7 +3359,12 @@ export const noteEditorStyles = {
 			...compactTouchKeyboard({
 				py: '3xs',
 				'& .scrapscache-icon-btn': { h: '1.75rem' }
-			})
+			}),
+			// A phone on its side can leave a line or two above the keys. The header would
+			// take them all and cover the line being typed.
+			'@container editor-frame (max-height: 120px)': {
+				'html.keyboard-open &': { display: 'none' }
+			}
 		}
 	}),
 	/** Base of every editor footer variant; justify/gap stay with the hstack call. */
@@ -3260,6 +3374,11 @@ export const noteEditorStyles = {
 		py: 'sm',
 		borderTopWidth: 'hairline',
 		borderColor: 'scrapscache.borderFaint',
+		// The buttons grow with App text. On a narrow phone seven of them stop at the
+		// width there is, less 4rem of gaps and padding, or Delete leaves the screen.
+		'@container editor-frame (max-width: 639px)': {
+			'& .scrapscache-icon-btn': { w: 'min(2rem, calc((100cqw - 4rem) / 7))' }
+		},
 		_touch: {
 			// Cap horizontal touchHit expansion to half the 6px gap so adjacent actions
 			// (such as Archive and Delete) never overlap; vertical hit area stays 44px.
@@ -3399,7 +3518,7 @@ export const noteEditorStyles = {
 		...flexPane,
 		display: 'flex',
 		flexDirection: 'column',
-		touchAction: 'pan-y',
+		touchAction: 'pan-y pinch-zoom',
 		overflowY: 'auto',
 		overflowX: 'hidden',
 		overscrollBehavior: 'contain',
@@ -3420,16 +3539,18 @@ export const noteEditorStyles = {
 		}
 	}),
 	scrollerPreview: css({ pb: '5rem' }),
-	// Reserve room for the history rail only when the rail is actually rendered.
+	// Room for the history rail, kept from the first frame: the rail comes with the
+	// relay's answer, and the text must not re-wrap when it does.
 	scrollerWithHistory: css({
-		'[role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+		'[role="dialog"] &': {
 			pr: '2.25rem',
 			_touch: { pr: '2.75rem' }
 		},
-		'html.keyboard-open [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+		// The extra attribute puts this over the scroller's own padding while typing on a phone.
+		'html.keyboard-open [role="dialog"][aria-modal="true"] &': {
 			_touch: { pr: '2.75rem' }
 		},
-		'html.editor-expanded [role="dialog"]:has(nav[aria-label="Note version history"]) &': {
+		'html.editor-expanded [role="dialog"] &': {
 			pr: 'max(2.25rem, calc((100% - 46rem) / 2))',
 			_touch: { pr: 'max(2.75rem, calc((100% - 46rem) / 2))' }
 		}
@@ -3481,8 +3602,17 @@ export const noteEditorStyles = {
 		'& > *': { my: 'auto' }
 	}),
 	popupContent: css({ outline: 'none' }),
-	rawScroller: css({ touchAction: 'pan-x pan-y' }),
-	reminderButton: css({ minW: 0 }),
+	rawScroller: css({ touchAction: 'pan-x pan-y pinch-zoom' }),
+	// The reminder gives way before any button does: a shrink factor far above theirs, on
+	// it and on the group it stands in. The buttons only shrink once it has nothing left.
+	reminderGroup: hstack({ minW: 0, gap: '2xs', flexShrink: 999 }),
+	reminderButton: css({
+		minW: 0,
+		flexShrink: 999,
+		'& svg': { flexShrink: 0 },
+		// Large text on a small phone leaves the chip no room for a word; the lit bell stays.
+		'@container editor-frame (max-width: 18rem)': { display: 'none' }
+	}),
 	/** Quiet created/edited/deleted line under the note title. */
 	meta: css({
 		display: 'block',
@@ -3553,6 +3683,8 @@ export const sidebarStyles = {
 	}),
 	labelInput: css({
 		flex: '1',
+		// The recipe's padding would set the name beside where the row shows it.
+		p: 0,
 		textStyle: 'button',
 		_placeholder: { fontWeight: 'body', ...mutedText }
 	}),
@@ -3579,6 +3711,7 @@ export const sidebarStyles = {
 	}),
 	// Under the create row, where a sighted eye lands after the field.
 	createHint: css({ px: 'lg', pb: 'xs', textStyle: 'caption', ...mutedText }),
+	renameError: css({ px: 'lg', pb: 'xs', textStyle: 'caption', color: 'scrapscache.danger' }),
 	labelList: css({
 		overflowY: 'auto',
 		minH: 0,
@@ -3617,7 +3750,7 @@ export const sidebarStyles = {
 		transitionDuration: '200ms',
 		transitionTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)'
 	}),
-	// The drawer is a transformed, clipped box; its dialogs belong to the app
+	// The sidebar is a transformed, clipped box; its dialogs belong to the app
 	// frame instead.
 	dialogPortal: css({ position: 'absolute', inset: 0, zIndex: 80 }),
 	// Three actions never fit the small dialog's row, and wrapping strands the
@@ -4146,7 +4279,7 @@ const markdownCheckedDim = {
 	color: 'scrapscache.textMuted',
 	'--colors-scrapscache-text': 'token(colors.scrapscache.textMuted)',
 	'--colors-scrapscache-accent': 'token(colors.scrapscache.textMuted)',
-	'--colors-scrapscache-danger': 'token(colors.scrapscache.textMuted)',
+	'--colors-scrapscache-code-string': 'token(colors.scrapscache.textMuted)',
 	'--colors-scrapscache-success': 'token(colors.scrapscache.textMuted)',
 	'--markdown-heading-color': 'token(colors.scrapscache.textMuted)',
 	'--markdown-heading-marker': 'token(colors.scrapscache.textMuted)',
@@ -4310,7 +4443,7 @@ export const markdownStyles = cx(
 			maxW: 'full',
 			overflowX: 'auto',
 			overscrollBehaviorX: 'contain',
-			touchAction: 'pan-x pan-y',
+			touchAction: 'pan-x pan-y pinch-zoom',
 			borderRadius: 'inherit'
 		},
 		'& .markdown-raw-table': {
@@ -4369,11 +4502,10 @@ export const markdownStyles = cx(
 			rounded: 'compact',
 			bg: 'scrapscache.surface',
 			color: 'scrapscache.textMuted',
-			opacity: 0.58,
 			boxShadow: 'sm',
 			transition: 'colors 120ms ease',
 			...clickable,
-			_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text', opacity: 1 }
+			_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text' }
 		},
 		'& .markdown-table': {
 			w: 'max-content',
@@ -4419,7 +4551,7 @@ export const markdownStyles = cx(
 				flexWrap: 'nowrap',
 				padding: '0 2.75rem 0 0.75rem'
 			},
-		'& .markdown-code-fence-info': { color: 'scrapscache.textMuted' },
+		'& .markdown-code-fence-info': { color: 'scrapscache.codeComment' },
 		'& .markdown-block-copy svg': square('0.875rem'),
 		// max-content on an empty line is 0 wide, so the caret has no box to land in.
 		// Grow to the row, which is already at least as wide as the code block.
@@ -4447,11 +4579,11 @@ export const markdownStyles = cx(
 			_codeWrap: { minW: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
 		},
 		'& .markdown-code-token-keyword': { color: 'scrapscache.accent' },
-		'& .markdown-code-token-string': { color: 'scrapscache.danger' },
+		'& .markdown-code-token-string': { color: 'scrapscache.codeString' },
 		'& .markdown-code-token-number': { color: 'scrapscache.warning' },
 		'& .markdown-code-token-title': { color: 'scrapscache.success' },
 		'& .markdown-code-token-type': { color: 'scrapscache.overdue' },
-		'& .markdown-code-token-comment': { color: 'scrapscache.textMuted', fontStyle: 'italic' },
+		'& .markdown-code-token-comment': { color: 'scrapscache.codeComment', fontStyle: 'italic' },
 		'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
 		'& .markdown-editor-table-scroll': {
 			w: '0',
@@ -4495,7 +4627,6 @@ export const markdownStyles = cx(
 		'& .markdown-token-photo': {
 			display: 'inline-flex',
 			alignItems: 'center',
-			gap: '2xs',
 			maxW: 'full',
 			paddingInline: 'sm',
 			paddingBlock: '1px',
@@ -4514,6 +4645,8 @@ export const markdownStyles = cx(
 			_before: {
 				content: '""',
 				flex: 'none',
+				// Not a gap: a search result cuts the name into runs, and a gap would part those too.
+				marginRight: '2xs',
 				w: '0.9em',
 				h: '0.9em',
 				bg: 'currentColor',
@@ -4631,6 +4764,8 @@ export const undoBarStyles = {
 		'@media (min-width: 768px) and (min-height: 45.0625rem)': {
 			'html.editor-open:not(.editor-expanded):not(.keyboard-open) &': { bottom: '2xl' }
 		},
+		// Over an open photo, whose delete it takes back: above the viewer, clear of its thumbnails.
+		'html:has([data-photo-viewer]) &': { zIndex: 85, bottom: '6rem !important' },
 		...rowCenter,
 		gap: 'sm',
 		maxW: 'calc(var(--app-frame-width) - 2rem)',
@@ -4797,9 +4932,11 @@ export const reminderAgendaStyles = {
 		transition: 'box-shadow 150ms ease',
 		_hoverable: { boxShadow: 'md' },
 		_focusWithin: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' },
-		lg: { gridTemplateColumns: 'auto 7rem minmax(0, 1fr) auto' }
+		// Wide enough for a time in another year on one line.
+		lg: { gridTemplateColumns: 'auto 8.5rem minmax(0, 1fr) auto' }
 	}),
 	dot: css({
+		...KEEP_COLORS,
 		w: '0.625rem',
 		h: '0.625rem',
 		rounded: 'pill',
@@ -4814,8 +4951,9 @@ export const reminderAgendaStyles = {
 	}),
 	/** The same time under the title, on a narrow one. */
 	timeLine: css({ textStyle: 'caption', ...mutedText, lg: { display: 'none' } }),
+	/** Always on its own line under the time. */
 	detail: css({
-		display: 'inline-flex',
+		display: 'flex',
 		alignItems: 'center',
 		gap: '2xs',
 		textStyle: 'caption',
@@ -4841,7 +4979,13 @@ export const reminderAgendaStyles = {
 
 /** A day's mark on the reminder calendar: red while something on it is overdue. */
 export const reminderCalendarDot = cva({
-	base: { h: '0.25rem', w: '0.25rem', rounded: 'pill', bg: 'scrapscache.accent' },
+	base: {
+		...KEEP_COLORS,
+		h: '0.25rem',
+		w: '0.25rem',
+		rounded: 'pill',
+		bg: 'scrapscache.accent'
+	},
 	variants: {
 		overdue: { true: { bg: 'scrapscache.overdueStrong' } },
 		legend: {

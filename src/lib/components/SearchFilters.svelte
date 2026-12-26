@@ -23,6 +23,7 @@
 		TYPE_NAMES,
 		type SearchEdited
 	} from '#lib/search.js';
+	import MenuBackLayer from './MenuBackLayer.svelte';
 	import MenuChoiceRow from './MenuChoiceRow.svelte';
 	import MenuColorSwatches from './MenuColorSwatches.svelte';
 
@@ -41,6 +42,9 @@
 		title: EDITED_NAMES[edited]
 	}));
 
+	/** No label's id, and not empty: the arrow keys cannot leave a row with an empty value. */
+	const ANY_LABEL = 'any';
+
 	let filtersHighlighted = $state<string | null>(null);
 
 	const filters = $derived(uiStore.searchFilters);
@@ -52,6 +56,14 @@
 	const labelName = $derived(
 		filters.label === null ? null : (notesStore.labelsById.get(filters.label)?.name ?? null)
 	);
+	// A label deleted here or on another device takes its filter along: the button would
+	// read as unset while the search still found nothing.
+	$effect(() => {
+		if (notesStore.loaded && !notesStore.loading && filters.label !== null && labelName === null) {
+			uiStore.setSearchFilter('label', null);
+		}
+	});
+
 	const filterCount = $derived(
 		(filters.color !== null ? 1 : 0) +
 			(filters.type !== null ? 1 : 0) +
@@ -116,6 +128,7 @@
 		unmountOnExit
 		onOpenChange={(details) => setMenuOpen('label', details.open)}
 	>
+		<MenuBackLayer />
 		<Menu.Trigger
 			class={triggerClass}
 			title={labelTitle}
@@ -133,11 +146,11 @@
 					onmousedown={keepFocusOnMouseDown}
 				>
 					<Menu.RadioItemGroup
-						value={filters.label ?? ''}
+						value={filters.label ?? ANY_LABEL}
 						onValueChange={(details) =>
-							uiStore.setSearchFilter('label', details.value === '' ? null : details.value)}
+							uiStore.setSearchFilter('label', details.value === ANY_LABEL ? null : details.value)}
 					>
-						<Menu.RadioItem value="" class={itemClass}>
+						<Menu.RadioItem value={ANY_LABEL} class={itemClass}>
 							{@render check()}
 							<Menu.ItemText>Any label</Menu.ItemText>
 						</Menu.RadioItem>
@@ -162,6 +175,7 @@
 		bind:highlightedValue={filtersHighlighted}
 		onOpenChange={(details) => setMenuOpen('filters', details.open)}
 	>
+		<MenuBackLayer />
 		<Menu.Trigger
 			class={triggerClass}
 			title={filtersTitle}

@@ -12,9 +12,14 @@ function continuesWrappedUrl(line: string, next: string): boolean {
 	const url = line.match(/https?:\/\/\S*$/i)?.[0];
 	if (!url) return false;
 	// A wrap breaks inside a query or a slug. A word after a finished URL, a path
-	// after a slash, or a line of dashes or `_emphasis_` is a new line.
+	// after a slash, or a line of dashes or `_emphasis_` is a new line. An id or a token can
+	// end in `_`, `-` or `=`, so a plain word after one of those is a new line as well.
+	const urlPart = /[\d=&%/?-]/.test(next);
 	return (
-		/[=_-]$/.test(url) || (/[?&]$/.test(url) && next.includes('=')) || /^[?&][^=]*=/.test(next)
+		(/[=_]$/.test(url) && urlPart) ||
+		(/-$/.test(url) && (urlPart || /^[a-z]/.test(next))) ||
+		(/[?&]$/.test(url) && next.includes('=')) ||
+		/^[?&][^=]*=/.test(next)
 	);
 }
 
@@ -81,16 +86,48 @@ export type LocalLinkCard = {
 	address: string;
 };
 
-function cleanUrl(raw: string): string {
-	return raw.replace(/[.,!?;:]+$/, '').replace(/\)+$/, '');
+/** Punctuation and closing quotes that end the sentence around a URL, not the URL. */
+const AFTER_URL = /[.,!?;:…“”‘’„»]+$/;
+
+/** Follow the Markdown marks a line's next stretch of text opens and closes: `**` in `**see `. */
+function followMarks(open: Set<string>, text: string): void {
+	for (const match of text.matchAll(/[*_~]+/g)) {
+		if (open.delete(match[0])) continue;
+		// `snake_case` opens nothing.
+		if (!/[\p{L}\p{N}]/u.test(text[match.index - 1] ?? '')) open.add(match[0]);
+	}
 }
 
-/** Stable cache key for a link (strip hash; keep path/query so pages differ). */
+/** The URL without the marks that close around it. Its own last `_` or `*` stays. */
+function withoutClosingMarks(url: string, open: ReadonlySet<string>): string {
+	const marks = /[*_~]+$/.exec(url)?.[0] ?? '';
+	for (let length = marks.length; length > 0; length--) {
+		const opening = [...marks.slice(-length)].reverse().join('');
+		if (open.has(opening)) return url.slice(0, -length);
+	}
+	return url;
+}
+
+/**
+ * The address without what the sentence and its Markdown put behind it. A bracket goes
+ * only when the URL opened none: `Rust_(programming_language)` keeps its own.
+ */
+function cleanUrl(raw: string, open: ReadonlySet<string>): string {
+	let url = raw;
+	for (;;) {
+		let next = withoutClosingMarks(url.replace(AFTER_URL, ''), open);
+		if (next.endsWith(')') && next.split(')').length > next.split('(').length)
+			next = next.slice(0, -1);
+		if (next === url) return url;
+		url = next;
+	}
+}
+
+/** One spelling of an HTTP(S) address, fragment included: it can name a section or a note. */
 export function normalizePreviewUrl(value: string): string | null {
 	try {
 		const url = new URL(value);
 		if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-		url.hash = '';
 		return url.href;
 	} catch {
 		return null;
@@ -102,8 +139,17 @@ export function extractHttpUrls(text: string): string[] {
 	const urls: string[] = [];
 	const seen = new Set<string>();
 
-	for (const match of joinWrappedHttpUrls(text).matchAll(HTTP_URL_RE)) {
-		const value = cleanUrl(match[0]);
+	const joined = joinWrappedHttpUrls(text);
+	// The marks open where the text has been read to: a line of many links is read once.
+	const open = new Set<string>();
+	let read = 0;
+	for (const match of joined.matchAll(HTTP_URL_RE)) {
+		const between = joined.slice(read, match.index);
+		const line = between.lastIndexOf('\n') + 1;
+		if (line > 0) open.clear();
+		followMarks(open, between.slice(line));
+		read = match.index;
+		const value = cleanUrl(match[0], open);
 		const href = normalizePreviewUrl(value);
 		if (!href || seen.has(href)) continue;
 		seen.add(href);

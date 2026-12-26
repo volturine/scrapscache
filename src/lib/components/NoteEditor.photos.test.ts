@@ -68,6 +68,21 @@ describe('NoteEditor photo removal and undo', () => {
 		expect(queryByRole('button', { name: 'Open shot.png' })).toBeTruthy();
 	});
 
+	it('shows a photo it listed without bytes once the store has them', async () => {
+		notesStore.notes = [note({ images: [{ ...photo('shot'), dataUrl: '', thumbUrl: undefined }] })];
+		const { getByRole, queryByRole } = render(NoteEditor, {
+			props: { noteId: 'note-1', onClose: () => {} }
+		});
+		const toggle = queryByRole('button', { name: 'Show previews' });
+		if (toggle) await fireEvent.click(toggle);
+		expect(getByRole('img', { name: 'Loading shot.png' })).toBeTruthy();
+		await notesStore.ensureNoteAttachments('note-1');
+
+		notesStore.notes[0] = { ...notesStore.notes[0], images: [photo('shot')] };
+		await tick();
+		expect(getByRole('button', { name: 'Open shot.png' })).toBeTruthy();
+	});
+
 	it('takes the photo’s marker line out with it, and puts one back on Undo', async () => {
 		notesStore.notes = [note()];
 		const { getByRole, queryByRole, container } = render(NoteEditor, {

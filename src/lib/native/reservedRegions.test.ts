@@ -113,6 +113,22 @@ describe('attachReservedRegions', () => {
 		expect(root.style.getPropertyValue('--app-rail-top')).toBe('');
 	});
 
+	it('lays the rail out again when the column is published after the regions, with no resize', async () => {
+		vi.stubGlobal('innerWidth', 466);
+		vi.stubGlobal('innerHeight', 678);
+		shell.regions = [camera, cluster];
+		const detach = attachReservedRegions();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(root.style.getPropertyValue('--app-rail-top')).toBe('');
+
+		root.style.setProperty('--app-inset-right', '84px');
+		publishSideColumn('right');
+		await Promise.resolve();
+		expect(root.style.getPropertyValue('--app-rail-top')).toBe('182px');
+		detach();
+	});
+
 	it('leaves the stylesheet alone until the shell has answered, as on the web', async () => {
 		publishSideColumn('right');
 		shell.answer = false;

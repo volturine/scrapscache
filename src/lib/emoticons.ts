@@ -23,8 +23,6 @@ const EMOTICON_EMOJI: Record<string, string> = {
 	':O': '😮',
 	':-o': '😮',
 	':-O': '😮',
-	'D:': '😦',
-	'd:': '😦',
 	'<3': '❤️',
 	'</3': '💔'
 };

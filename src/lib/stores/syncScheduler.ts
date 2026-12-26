@@ -22,7 +22,8 @@
 // 6. The cloud icon turns while a round runs, whichever workspace it is for.
 import { SvelteMap } from 'svelte/reactivity';
 import type { AttachmentDecisions } from '#lib/attachmentSettling.js';
-import { getSyncOutboxKeys, isProfileReleased, waitForDeviceWrites } from '#lib/db/idb.js';
+import { getSyncOutboxKeys, isProfileReleased } from '#lib/db/idb.js';
+import { localWritesLanded } from '#lib/localWrites.js';
 import type { StoredProfile } from '#lib/profiles.js';
 import { backoffDelay, type Backoff } from '#lib/syncRetry.js';
 import type { SyncSnapshot } from '#lib/syncRecords.js';
@@ -54,6 +55,9 @@ const unreachableRetry: Backoff = { base: 5_000, factor: 2, max: 300_000 };
  * got through: one that keeps failing is not tried after every sync.
  */
 const REACHABLE_RETRY_GAP_MS = 30_000;
+
+/** How long saves pause before the other windows are told: each then reads the whole workspace. */
+export const TELL_AFTER_SAVE_MS = 400;
 
 const SYNC_CHANNEL = 'scrapscache-sync-channel';
 
@@ -103,8 +107,11 @@ export class SyncScheduler {
 	private channel: BroadcastChannel | null = null;
 	/** When the app was last shown again after being put away. */
 	private shownAt = 0;
+	/** Workspaces saved into here that the other windows are still to be told of. */
+	private untold = new Map<string, ReturnType<typeof setTimeout>>();
 
 	private syncedListeners = new Set<SyncedListener>();
+	private savedListeners = new Set<(pid: string) => unknown>();
 	private rewrittenListeners = new Set<(pid: string) => unknown>();
 
 	/** A round has started, or ended, for any workspace: the cloud icon turns with them. */
@@ -119,6 +126,15 @@ export class SyncScheduler {
 	whenSynced(listener: SyncedListener): () => void {
 		this.syncedListeners.add(listener);
 		return () => this.syncedListeners.delete(listener);
+	}
+
+	/**
+	 * Hear when another window saved what was changed there into a workspace's database.
+	 * Nothing on the relay changed with it. Returns how to stop listening.
+	 */
+	whenSaved(listener: (pid: string) => unknown): () => void {
+		this.savedListeners.add(listener);
+		return () => this.savedListeners.delete(listener);
 	}
 
 	/**
@@ -138,6 +154,7 @@ export class SyncScheduler {
 			const pid: unknown = event.data?.pid;
 			if (typeof pid !== 'string') return;
 			if (type === 'local-sync-complete') for (const heard of this.syncedListeners) void heard(pid);
+			else if (type === 'saved') for (const heard of this.savedListeners) void heard(pid);
 			else if (type === 'rewritten') for (const heard of this.rewrittenListeners) void heard(pid);
 			// Another window is rewriting the workspace and waits for its lock.
 			else if (type === 'rewrite') this.giveWay(this.lanes.get(pid));
@@ -159,9 +176,11 @@ export class SyncScheduler {
 	/**
 	 * The app is being put away, and may not run again before it is closed: every
 	 * workspace waiting for its changes to pause syncs at once instead. One waiting
-	 * to try an unreachable relay again keeps its wait.
+	 * to try an unreachable relay again keeps its wait. The other windows are told now
+	 * too: the one the person goes to next must not show older notes.
 	 */
 	private sendNow(): void {
+		for (const pid of [...this.untold.keys()]) this.announce(pid, 'saved');
 		for (const [pid, lane] of this.lanes) {
 			if (lane.timer && lane.failures === 0) void this.request(pid);
 		}
@@ -280,10 +299,31 @@ export class SyncScheduler {
 
 	/**
 	 * Tell the other windows a workspace's database holds what was just saved: merged
-	 * into it by a sync, or `rewritten` whole, which takes things away too.
+	 * into it by a sync, changed here and `saved`, or `rewritten` whole, which takes
+	 * things away too.
 	 */
-	announce(pid: string, rewritten = false): void {
-		this.post({ type: rewritten ? 'rewritten' : 'local-sync-complete', pid });
+	announce(
+		pid: string,
+		type: 'local-sync-complete' | 'saved' | 'rewritten' = 'local-sync-complete'
+	): void {
+		clearTimeout(this.untold.get(pid));
+		this.untold.delete(pid);
+		this.post({ type, pid });
+	}
+
+	/**
+	 * Something this window changed is in a workspace's database now, whether the
+	 * workspace syncs or not: the other windows are told once saves pause. Said when a
+	 * save has landed, never when it starts, or a window told could read too early.
+	 */
+	landed(pid: string): void {
+		if (typeof document === 'undefined') return;
+		if (document.visibilityState === 'hidden') return this.announce(pid, 'saved');
+		clearTimeout(this.untold.get(pid));
+		this.untold.set(
+			pid,
+			setTimeout(() => this.announce(pid, 'saved'), TELL_AFTER_SAVE_MS)
+		);
 	}
 
 	/**
@@ -291,6 +331,8 @@ export class SyncScheduler {
 	 * have given up. For tests, which share one scheduler.
 	 */
 	async reset(): Promise<void> {
+		for (const timer of this.untold.values()) clearTimeout(timer);
+		this.untold.clear();
 		const pumped: Array<Promise<void> | null> = [];
 		for (const [pid, lane] of this.lanes) {
 			lane.round?.abort();
@@ -384,8 +426,8 @@ export class SyncScheduler {
 	}
 
 	private async queued(pid: string): Promise<string[]> {
-		// A mark being written is part of what is queued.
-		await waitForDeviceWrites(pid);
+		// A mark being written is part of what is queued, and so is what is being typed.
+		await localWritesLanded(pid);
 		return (await getSyncOutboxKeys(pid).catch(() => [])).sort();
 	}
 

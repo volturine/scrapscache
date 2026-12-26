@@ -287,7 +287,8 @@ const inputRecipe = defineRecipe({
 				rounded: 'control',
 				borderWidth: 'hairline',
 				borderColor: 'scrapscache.border',
-				bg: 'scrapscache.bg'
+				bg: 'scrapscache.bg',
+				_placeholder: { color: 'scrapscache.textMuted' }
 			},
 			unstyled: {
 				px: 0,
@@ -334,6 +335,8 @@ const badgeRecipe = defineRecipe({
 /** Tokens a coloured note re-points to its own foregrounds (onNote in panda/theme.ts). */
 const onNoteForegrounds = {
 	'--colors-scrapscache-text-muted': 'token(colors.onNote.muted)',
+	'--colors-scrapscache-code-string': 'token(colors.onNote.codeString)',
+	'--colors-scrapscache-code-comment': 'token(colors.onNote.codeComment)',
 	'--colors-scrapscache-badge-text': 'token(colors.onNote.badgeText)',
 	'--colors-scrapscache-overdue': 'token(colors.onNote.overdue)',
 	'--colors-scrapscache-accent': 'token(colors.onNote.accent)',
@@ -448,7 +451,7 @@ const noteCardRecipe = defineSlotRecipe({
 			overflowX: 'auto',
 			overflowY: 'hidden',
 			// pan-x alone would forbid Android from scrolling the gallery from here.
-			touchAction: 'pan-x pan-y',
+			touchAction: 'pan-x pan-y pinch-zoom',
 			overscrollBehaviorX: 'contain',
 			'& > *': { flexShrink: 0 }
 		},
@@ -461,7 +464,7 @@ const noteCardRecipe = defineSlotRecipe({
 			...column,
 			alignItems: 'center',
 			justifyContent: 'center',
-			bg: 'scrapscache.backdropMuted',
+			bg: 'scrapscache.previewVeil',
 			backdropFilter: 'blur(8px)',
 			transition: 'opacity 200ms ease, background-color 200ms ease'
 		},
@@ -798,6 +801,7 @@ const dialogRecipe = defineSlotRecipe({
 			sm: { panel: { maxW: '20rem' } }
 		},
 		presentation: {
+			// As in centeredOverlay below, the backdrop alone is fixed.
 			appOverlay: {
 				portal: {
 					position: 'absolute',
@@ -805,7 +809,6 @@ const dialogRecipe = defineSlotRecipe({
 					zIndex: 70
 				},
 				backdrop: {
-					position: 'absolute',
 					bg: 'scrapscache.backdropOverlay',
 					backdropFilter: 'none'
 				},
@@ -819,7 +822,15 @@ const dialogRecipe = defineSlotRecipe({
 					pb: 'lg',
 					pt: 'calc(var(--app-topbar-height) + var(--spacing-sm))'
 				},
-				panel: { maxW: '24rem', p: 0, gap: 0 },
+				// Taller than a short window, or than what a keyboard leaves of a phone, it scrolls.
+				panel: {
+					maxW: '24rem',
+					maxH: 'full',
+					overflowX: 'hidden',
+					overflowY: 'auto',
+					p: 0,
+					gap: 0
+				},
 				header: {
 					borderBottomWidth: 'hairline',
 					borderColor: 'scrapscache.border',

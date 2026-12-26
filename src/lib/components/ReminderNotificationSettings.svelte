@@ -26,7 +26,7 @@
 		permission === 'granted'
 			? 'On. This device shows them.'
 			: permission === 'default'
-				? 'Off. Tap to turn them on.'
+				? 'Off. Select to turn them on.'
 				: permission === 'denied'
 					? isNativeApp()
 						? 'Off. Allow notifications for Scraps Cache in the Settings app.'

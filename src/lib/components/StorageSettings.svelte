@@ -18,8 +18,8 @@
 		storagePersistenceStore.state === 'persisted'
 			? 'Kept: the browser will not clear them on its own.'
 			: askable
-				? 'Not guaranteed: the browser may delete them. Tap to ask it to keep them.'
-				: 'Not granted: the browser may clear notes stored here. Export a backup or turn on sync to keep a copy.'
+				? 'Not guaranteed: the browser may delete them. Select to ask it to keep them.'
+				: 'Not granted: the browser may clear notes stored here. Back up notes or turn on sync to keep a copy.'
 	);
 </script>
 

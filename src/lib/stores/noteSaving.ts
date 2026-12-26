@@ -27,6 +27,13 @@ import { type PendingChange } from '#lib/pendingJournal.js';
 /** How long edits must pause before the fast-boot mirror catches up. */
 const MIRROR_DELAY_MS = 2_000;
 
+/** How often an editor hands over what is being typed: all that a sudden stop can lose. */
+export const TYPING_SAVE_MS = 300;
+/** Typing reaches the database once it rests this long, */
+const TYPING_REST_MS = 800;
+/** or, when it does not rest, this long after it began. */
+const TYPING_MAX_WAIT_MS = 2_500;
+
 /** The window whose changes are saved. */
 export interface SavingHost {
 	/** The workspace the window shows. */
@@ -57,13 +64,17 @@ export class NoteSaving {
 			if (this.host.pid() === pid) this.host.noteSaved?.(note.id, ok);
 		};
 		void write.then(
-			() => settled(true),
+			() => {
+				settled(true);
+				syncScheduler.landed(pid);
+			},
 			() => settled(false)
 		);
 		return write;
 	}
 
 	async waitForNote(id: string): Promise<void> {
+		this.writeTyped(id);
 		await this.writes.get(id)?.catch(() => undefined);
 	}
 
@@ -74,6 +85,7 @@ export class NoteSaving {
 	async saveNow(note: Note): Promise<void> {
 		const pid = this.host.pid();
 		const bytesLanded = this.holdWhileBytesLand(pid, note);
+		this.forgetTyped(note.id);
 		this.journal([note]);
 		this.scheduleMirror();
 		try {
@@ -92,6 +104,7 @@ export class NoteSaving {
 
 	/** No note save waits to be tried again, and what those waits held is let go. */
 	forgetNotes(): void {
+		for (const id of [...this.typed.keys()]) this.forgetTyped(id);
 		this.writes.clear();
 		this.noteRetries.clear();
 		for (const held of this.noteRetryHolds.values()) held.forEach((landed) => landed());
@@ -170,6 +183,7 @@ export class NoteSaving {
 				if (this.labelsAsked.get(slot) === change) this.labelsAsked.delete(slot);
 				// A later change that failed while this one was under way keeps its wait.
 				this.labelRetries.succeeded(slot);
+				syncScheduler.landed(pid);
 				syncScheduler.changed(pid);
 			},
 			(err) => {
@@ -226,12 +240,52 @@ export class NoteSaving {
 		this.mirrorTimer = null;
 	}
 
-	/** Journal notes whose IndexedDB writes are about to start. */
-	journal(notes: Note[]) {
-		if (isProfileReleased(this.host.pid())) return;
-		if (!journalPendingNotes(notes, this.host.pid())) {
-			this.host.failed('Could not journal unsaved notes', new Error('localStorage write failed'));
-		}
+	/** Journal notes whose IndexedDB writes are about to start. False when it did not fit. */
+	journal(notes: Note[]): boolean {
+		if (isProfileReleased(this.host.pid())) return true;
+		if (journalPendingNotes(notes, this.host.pid())) return true;
+		this.host.failed('Could not journal unsaved notes', new Error('localStorage write failed'));
+		return false;
+	}
+
+	/** Notes with typing that is journaled and not yet on its way to the database. */
+	private typed = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
+
+	/**
+	 * Save a note that is still being typed. Every step is journaled at once, so a stop
+	 * loses only the last moment of it; the database gets the steps together, once
+	 * typing rests.
+	 */
+	persistTyping(id: string): void {
+		const note = this.host.notes().find((item) => item.id === id);
+		if (!note) return;
+		const since = this.typed.get(id)?.since ?? performance.now();
+		this.forgetTyped(id);
+		if (!this.journal([note])) return this.persist(id);
+		const pid = this.host.pid();
+		this.scheduleMirror();
+		const left = Math.max(0, since + TYPING_MAX_WAIT_MS - performance.now());
+		const timer = setTimeout(
+			() => {
+				// The window moved to another workspace: this one's next load replays the journal.
+				if (pid === this.host.pid()) this.writeTyped(id);
+				else this.forgetTyped(id);
+			},
+			Math.min(TYPING_REST_MS, left)
+		);
+		this.typed.set(id, { timer, since });
+		syncScheduler.changed(pid);
+	}
+
+	/** Send typing that waits for a rest to the database now: one note's, or all there is. */
+	writeTyped(id?: string): void {
+		const ids = id === undefined ? [...this.typed.keys()] : this.typed.has(id) ? [id] : [];
+		if (ids.length > 0) this.persistNotes(ids);
+	}
+
+	private forgetTyped(id: string): void {
+		clearTimeout(this.typed.get(id)?.timer);
+		this.typed.delete(id);
 	}
 
 	/** Note saves that failed and wait to be tried again, by note. */
@@ -292,8 +346,9 @@ export class NoteSaving {
 	): Promise<void> {
 		const dbById = new Map(dbNotes.map((item) => [item.id, item]));
 		for (const item of this.host.notes()) {
-			if (noteNeedsDurableWrite(dbById.get(item.id), item))
-				await saveNote(this.host.pid(), item, noteRecordKeys(item));
+			if (!noteNeedsDurableWrite(dbById.get(item.id), item)) continue;
+			await saveNote(this.host.pid(), item, noteRecordKeys(item));
+			syncScheduler.landed(this.host.pid());
 		}
 		const dbLabelById = new Map(dbLabels.map((item) => [item.id, item]));
 		for (const label of this.host.labels()) {
@@ -301,6 +356,7 @@ export class NoteSaving {
 			const current = dbLabelById.get(label.id);
 			if (current && current.name === label.name && current.updatedAt === label.updatedAt) continue;
 			await saveLabel(this.host.pid(), label, [recordKey('label', label.id)]);
+			syncScheduler.landed(this.host.pid());
 		}
 	}
 
@@ -309,6 +365,7 @@ export class NoteSaving {
 	}
 
 	persistNotes(ids: string[]) {
+		for (const id of ids) this.forgetTyped(id);
 		const wanted = new Set(ids);
 		const notes = this.host.notes().filter((note) => wanted.has(note.id));
 		if (notes.length === 0) return;

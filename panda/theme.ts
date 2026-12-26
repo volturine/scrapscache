@@ -68,6 +68,8 @@ const scrapscacheColors = tokenGroup({
 	tooltipText: mode('#ffffff', '#171717'),
 	backdropSoft: 'rgba(0, 0, 0, 0.3)',
 	backdropMuted: 'rgba(0, 0, 0, 0.4)',
+	/** Over a hidden preview: light enough in each theme for the words on it. */
+	previewVeil: mode('rgba(255, 255, 255, 0.6)', 'rgba(0, 0, 0, 0.4)'),
 	backdropOverlay: 'rgba(0, 0, 0, 0.45)',
 	backdrop: 'rgba(0, 0, 0, 0.5)',
 	mediaSurface: '#000000',
@@ -121,6 +123,9 @@ const scrapscacheColors = tokenGroup({
 	successSubtle: mode('#dcfce7', '#14351f'),
 	warning: mode('#b45309', '#fbbf24'),
 	warningSubtle: mode('#fef3c7', '#3d2e0b'),
+	// Strings and comments in code, which sits on its own tint.
+	codeString: mode('#d42424', '#f87171'),
+	codeComment: mode('#4e5257', '#9aa0a6'),
 	danger: mode('#dc2626', '#f87171'),
 	dangerHover: mode('#b91c1c', '#ef4444'),
 	dangerForeground: mode('#ffffff', '#450a0a'),
@@ -156,16 +161,18 @@ const noteColors = tokenGroup({
  * WCAG AA on the darker light-mode note colours and the lighter dark-mode ones. The
  * noteSurface recipe re-points those tokens to these inside every coloured note, so
  * whatever renders on a note keeps 4.5:1 for text and 3:1 for focus rings (see
- * theme.contrast.test.ts).
+ * theme.contrast.test.ts). Code sits on a tint of its own there, and keeps it too.
  */
 const onNoteColors = tokenGroup({
 	muted: mode('#35383b', '#c4c7c5'),
+	codeString: mode('#6b0f0f', '#fecaca'),
+	codeComment: mode('#35383b', '#d2d5d3'),
 	// Badges sit on their own translucent tint, which takes contrast from the text.
 	badgeText: mode('#2b2d30', '#dadce0'),
-	overdue: mode('#7a1030', '#fecdd3'),
-	accent: mode('#1c3580', '#bfdbfe'),
-	warning: mode('#632b0a', '#fcd34d'),
-	success: mode('#0f4424', '#86efac'),
+	overdue: mode('#6f0e2b', '#fecdd3'),
+	accent: mode('#1a3179', '#bfdbfe'),
+	warning: mode('#5c2809', '#fcd34d'),
+	success: mode('#0e3f21', '#86efac'),
 	focus: mode('#1e40af', '{colors.palette.accentHoverDark}')
 });
 
@@ -200,6 +207,8 @@ export const theme = {
 			caretBlink: { '0%': { opacity: 1 }, '50%': { opacity: 0 } },
 			fadeIn: { from: { opacity: 0 } },
 			fadeOut: { to: { opacity: 0 } },
+			// A scrim over which something already stands: only its shade comes in.
+			shadeIn: { from: { backgroundColor: 'transparent' } },
 			swapIn: { from: { opacity: 0, transform: 'scale(0.96)' } },
 			swapOut: { to: { opacity: 0, transform: 'scale(0.96)' } }
 		},

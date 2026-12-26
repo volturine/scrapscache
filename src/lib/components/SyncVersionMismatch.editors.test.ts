@@ -144,24 +144,27 @@ beforeEach(() => {
 	vi.spyOn(notesStore, 'flushNote').mockResolvedValue();
 	vi.spyOn(notesStore, 'discardIfEmpty').mockResolvedValue();
 	vi.spyOn(syncScheduler, 'flush').mockResolvedValue(false);
-	canvasModule.mountExcalidraw.mockImplementation(async (node: HTMLElement) => {
-		const surface = document.createElement('div');
-		surface.dataset.testid = 'fake-canvas-surface';
-		node.append(surface);
-		return {
-			destroy: vi.fn(),
-			snapshot: vi.fn(() => ({
-				elements: [{ id: 'shape-1', type: 'rectangle', x: 10, y: 20, width: 100, height: 50 }],
-				appState: {}
-			})),
-			thumbnail: vi.fn(async () => ({
-				dataUrl: 'data:image/webp;base64,AA==',
-				width: 480,
-				height: 360
-			})),
-			showLibrary: vi.fn()
-		};
-	});
+	canvasModule.mountExcalidraw.mockImplementation(
+		async (node: HTMLElement, { onDrawingChange }) => {
+			const surface = document.createElement('div');
+			surface.onpointerdown = () => onDrawingChange(true);
+			surface.dataset.testid = 'fake-canvas-surface';
+			node.append(surface);
+			return {
+				destroy: vi.fn(),
+				snapshot: vi.fn(() => ({
+					elements: [{ id: 'shape-1', type: 'rectangle', x: 10, y: 20, width: 100, height: 50 }],
+					appState: {}
+				})),
+				thumbnail: vi.fn(async () => ({
+					dataUrl: 'data:image/webp;base64,AA==',
+					width: 480,
+					height: 360
+				})),
+				showLibrary: vi.fn()
+			};
+		}
+	);
 });
 
 afterEach(() => {
@@ -221,7 +224,7 @@ describe('sync version mismatch while an editor is open', () => {
 			error: SYNC_VERSION_MISMATCH_MESSAGE
 		});
 
-		expect(screen.getByRole('dialog', { name: 'New canvas' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'New drawing' })).toBeTruthy();
 		expect(reload).not.toHaveBeenCalled();
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 		await vi.waitFor(() => expect(onSave).toHaveBeenCalledOnce());

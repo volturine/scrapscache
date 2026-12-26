@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import * as idb from '#lib/db/idb.js';
 import { getAllNotesMetadata } from '#lib/db/idb.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import NoteEditor from './NoteEditor.svelte';
@@ -192,8 +193,10 @@ describe('NoteEditor paste photo', () => {
 
 		expect(onClose).toHaveBeenCalledOnce();
 		const stored = (await getAllNotesMetadata(syncStore.activePid)).find((n) => n.id === target.id);
-		expect(stored?.images?.map((attachment) => attachment.id)).toEqual(['slow-photo']);
-		expect(stored?.body).toBe((newDraft ? '' : 'Milk\n') + '![slow.webp](photo:slow-photo)');
+		expect(stored?.images?.map((attachment) => attachment.name)).toEqual(['slow.webp']);
+		expect(stored?.body).toBe(
+			`${newDraft ? '' : 'Milk\n'}![slow.webp](photo:${stored?.images?.[0].id})\n`
+		);
 		expect(stored?.trashed).toBe(false);
 	});
 
@@ -435,5 +438,154 @@ describe('NoteEditor paste photo', () => {
 		await tick();
 		expect(pasteEvent.defaultPrevented).toBe(false);
 		expect(document.querySelector('#photo-quality-title')).toBeNull();
+	});
+});
+
+describe('text with photo lines pasted in another note', () => {
+	const DATA = 'data:image/webp;base64,YWJj';
+	const photo = {
+		id: 'beach',
+		mime: 'image/webp',
+		dataUrl: DATA,
+		thumbUrl: DATA,
+		name: 'beach.webp',
+		createdAt: 1,
+		contentHash: 'beach-hash'
+	};
+
+	it('brings a copy of the photo along, and leaves out the line of one that is not here', async () => {
+		notesStore.notes = [
+			note(),
+			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
+		];
+		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+		const line = document.querySelector('[data-editor-line]')!;
+		window.getSelection()!.collapse(line.firstChild ?? line, 0);
+		const paste = createClipboardEvent(
+			[],
+			'Sand\n![beach.webp](photo:beach)\n![gone.webp](photo:gone)\nSea'
+		);
+		field.dispatchEvent(paste);
+		expect(paste.defaultPrevented).toBe(true);
+
+		const target = () => notesStore.notes.find((candidate) => candidate.id === 'note-1')!;
+		await vi.waitFor(() => {
+			expect(target().images).toHaveLength(1);
+			expect(target().body).toContain('Sea');
+		});
+		const [copy] = target().images!;
+		expect(copy.id).not.toBe('beach');
+		expect(target().body).toContain(`Sand\n![beach.webp](photo:${copy.id})\nSea`);
+		expect(target().body).not.toContain('gone.webp');
+	});
+
+	it.each([
+		['closed', true],
+		['still open, and saved without the pause typing gets', false]
+	])('goes into its note when the photo is read with the note %s', async (_name, closed) => {
+		notesStore.notes = [
+			note(),
+			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
+		];
+		const held = deferred<void>();
+		vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, source) => {
+			await held.promise;
+			return source;
+		});
+		let close = () => Promise.resolve();
+		const { unmount } = render(NoteEditor, {
+			props: {
+				noteId: 'note-1',
+				onClose: () => {},
+				registerClose: (fn: () => Promise<void>) => (close = fn)
+			}
+		});
+		const line = document.querySelector('[data-line-text]')!;
+		window.getSelection()!.collapse(line.firstChild, 4);
+		document
+			.querySelector('[data-body-editor]')!
+			.dispatchEvent(createClipboardEvent([], '\n![beach.webp](photo:beach)\nSea'));
+		if (closed) {
+			void close();
+			unmount();
+		}
+		held.resolve();
+		await notesStore.waitForPendingProfileWrites();
+
+		const target = notesStore.notes.find(({ id }) => id === 'note-1')!;
+		expect(target.images).toHaveLength(1);
+		expect(target.body).toMatch(/^Milk\n+!\[beach\.webp\]\(photo:(?!beach\))[^)]+\)\nSea$/);
+	});
+
+	/** Paste the photo after "Milk", with the reading of it held up until `read` is called. */
+	async function pasteHeld(body: string) {
+		notesStore.notes = [
+			note({ body }),
+			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
+		];
+		const held = deferred<void>();
+		vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, source) => {
+			await held.promise;
+			return source;
+		});
+		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+		field.focus();
+		window
+			.getSelection()!
+			.collapse(document.querySelector('[data-line-text]')!.firstChild, 'Milk'.length);
+		field.dispatchEvent(createClipboardEvent([], 'Sand\n![beach.webp](photo:beach)\nSea'));
+		await tick();
+		return {
+			field,
+			read: async () => {
+				held.resolve();
+				await notesStore.waitForPendingProfileWrites();
+				return notesStore.notes.find(({ id }) => id === 'note-1')!;
+			}
+		};
+	}
+
+	it('replaces nothing selected after the paste, and leaves that selection alone', async () => {
+		const { field, read } = await pasteHeld('Milk\n\nImportant');
+		const last = [...document.querySelectorAll('[data-line-text]')].at(-1)!;
+		window.getSelection()!.selectAllChildren(last);
+		const target = await read();
+
+		expect(target.body).toMatch(
+			/^Milk\nSand\n!\[beach\.webp\]\(photo:(?!beach\))[^)]+\)\nSea\n\nImportant$/
+		);
+		expect(target.images).toHaveLength(1);
+		expect(window.getSelection()!.toString()).toBe('Important');
+		expect(document.activeElement).toBe(field);
+	});
+
+	it('brings the photo of text with Windows line endings along', async () => {
+		notesStore.notes = [
+			note(),
+			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
+		];
+		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		document
+			.querySelector('[data-body-editor]')!
+			.dispatchEvent(
+				createClipboardEvent([], 'Sand\r\n![beach.webp](photo:beach)\r\n![gone](photo:gone)\r\nSea')
+			);
+		await notesStore.waitForPendingProfileWrites();
+
+		const { body, images } = notesStore.notes.find(({ id }) => id === 'note-1')!;
+		expect(images).toHaveLength(1);
+		expect(body).toContain(`Sand\n![beach.webp](photo:${images![0].id})\nSea`);
+		expect(body).not.toContain('\r');
+	});
+
+	it('leaves a photo line of this note to the ordinary paste', () => {
+		notesStore.notes = [note({ body: 'Milk', images: [photo] })];
+		const withPastedPhotos = vi.spyOn(notesStore, 'withPastedPhotos');
+		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+		field.dispatchEvent(createClipboardEvent([], '![beach.webp](photo:beach)'));
+		expect(withPastedPhotos).not.toHaveBeenCalled();
 	});
 });

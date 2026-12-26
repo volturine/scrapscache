@@ -1,4 +1,5 @@
 import { isEscaped, markdownTableCellRanges, tableCellText } from './markdown.js';
+import { shortcutLetter } from './shortcutLetter.js';
 
 /**
  * A selection inside one row. `start` equals `end` for a bare caret; the caret is
@@ -145,7 +146,10 @@ export function applyCursorEdit(
 
 export type MultiCursorShortcut = 'addNext' | 'selectAll';
 
-type ShortcutKeys = Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
+type ShortcutKeys = Pick<
+	KeyboardEvent,
+	'code' | 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'
+>;
 
 /** VS Code's Mod+D and Mod+Shift+L: Cmd on Apple platforms, Ctrl elsewhere. */
 export function multiCursorShortcut(
@@ -154,7 +158,8 @@ export function multiCursorShortcut(
 ): MultiCursorShortcut | null {
 	const mod = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 	if (!mod || event.altKey) return null;
-	if (event.code === 'KeyD' && !event.shiftKey) return 'addNext';
-	if (event.code === 'KeyL' && event.shiftKey) return 'selectAll';
+	const letter = shortcutLetter(event);
+	if (letter === 'd' && !event.shiftKey) return 'addNext';
+	if (letter === 'l' && event.shiftKey) return 'selectAll';
 	return null;
 }

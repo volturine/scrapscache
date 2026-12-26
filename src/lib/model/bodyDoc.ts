@@ -90,12 +90,76 @@ function textOf(doc: Y.Doc): string {
 	return bodyText(doc).toString();
 }
 
+/**
+ * The two texts cut into pieces that changed on their own, in order, with the line
+ * break between pieces left out: it stays as it is. A diff of the whole text may keep
+ * a character of one line as part of another, a space of `- [ ]` as one in a sentence
+ * typed above it; a device that removes the same character would then take it out of
+ * the sentence. Two lines belong together when most of the shorter one is kept in the
+ * other, and a line that was split or joined stays in one piece with its parts.
+ */
+function changedPieces(from: string, to: string): [string, string][] {
+	const before = from.split('\n');
+	const after = to.split('\n');
+	const shared: { before: number; after: number; kept: number }[] = [];
+	let row = 0;
+	let nextRow = 0;
+	for (const [operation, chunk] of diff(from, to)) {
+		for (const [index, part] of chunk.split('\n').entries()) {
+			if (index > 0 && operation !== diff.INSERT) row++;
+			if (index > 0 && operation !== diff.DELETE) nextRow++;
+			if (operation !== diff.EQUAL) continue;
+			const last = shared.at(-1);
+			if (last?.before === row && last.after === nextRow) last.kept += part.length;
+			else shared.push({ before: row, after: nextRow, kept: part.length });
+		}
+	}
+	const pieces: [string, string][] = [];
+	let start = { before: 0, after: 0 };
+	let last = { before: 0, after: 0 };
+	for (const pair of shared) {
+		const shorter = Math.min(before[pair.before].length, after[pair.after].length);
+		if (pair.kept * 2 <= shorter) continue;
+		if (pair.before > last.before && pair.after > last.after) {
+			pieces.push([
+				before.slice(start.before, pair.before).join('\n'),
+				after.slice(start.after, pair.after).join('\n')
+			]);
+			start = pair;
+		}
+		last = pair;
+	}
+	pieces.push([before.slice(start.before).join('\n'), after.slice(start.after).join('\n')]);
+	return pieces;
+}
+
+/**
+ * The edits that turn one text into the other, piece by piece. Lines added or taken away
+ * below a line are written as whole lines after its line break, not as text at its end:
+ * what another device types at that end would otherwise land in the added line.
+ */
+function editsBetween(from: string, to: string): [number, string][] {
+	return changedPieces(from, to).flatMap(([before, after], index, pieces) => {
+		const edits: [number, string][] = diff(before, after);
+		if (index === pieces.length - 1) return edits;
+		const [operation, chunk] = edits.at(-1) ?? [diff.EQUAL, ''];
+		const lineBreak = chunk.indexOf('\n');
+		if (operation === diff.EQUAL || lineBreak < 0) return [...edits, [diff.EQUAL, '\n']];
+		return [
+			...edits.slice(0, -1),
+			[operation, chunk.slice(0, lineBreak)],
+			[diff.EQUAL, '\n'],
+			[operation, `${chunk.slice(lineBreak + 1)}\n`]
+		];
+	});
+}
+
 /** Apply the smallest edits that turn `from` into `to`, so concurrent edits elsewhere survive. */
 function writeText(doc: Y.Doc, from: string, to: string): void {
 	const text = bodyText(doc);
 	let index = 0;
 	doc.transact(() => {
-		for (const [operation, chunk] of diff(from, to)) {
+		for (const [operation, chunk] of editsBetween(from, to)) {
 			if (operation === diff.EQUAL) {
 				index += chunk.length;
 			} else if (operation === diff.DELETE) {
@@ -104,6 +168,53 @@ function writeText(doc: Y.Doc, from: string, to: string): void {
 				text.insert(index, chunk);
 				index += chunk.length;
 			}
+		}
+	});
+}
+
+/** A task whose brackets hold more than one mark, which no longer reads as a task. */
+const DOUBLED_MARK = /^(\s*(?:[-*•]\s+)?\[)([xX ]{2,})\]/;
+
+/** Whether a copy has two of these `count` characters of the merged `text` side by side as well. */
+function hasSideBySide(copy: Y.Doc, text: Y.Text, from: number, count: number): boolean {
+	// The same characters, wherever they are in the copy; undefined for one it never had.
+	const places = Array.from({ length: count }, (_, index) => {
+		const character = Y.createRelativePositionFromTypeIndex(text, from + index);
+		return Y.createAbsolutePositionFromRelativePosition(character, copy)?.index;
+	});
+	return places.some((place, index) => place !== undefined && places[index + 1] === place + 1);
+}
+
+/**
+ * Ticking a task replaces the character in its brackets. Two devices that both did so
+ * each took the old one away and each wrote their own: `[xx]`. One mark is kept, a tick
+ * before a blank. Marks are only taken away, never written, and which one stays follows
+ * from the text alone, so devices that repair the same merge make the same change and
+ * end up alike whatever the order. Marks that stand side by side in either copy already
+ * are what somebody wrote, and so is a code block. The brackets do not tell: words changed
+ * together with the tick can have written them anew.
+ */
+function settleTaskMarks(doc: Y.Doc, left: Required<BodyState>, right: Y.Doc): void {
+	const text = bodyText(doc);
+	const rows = text.toString().split('\n');
+	if (!rows.some((row) => DOUBLED_MARK.test(row))) return;
+	const copies = [load(left), right];
+	let fence = '';
+	let index = 0;
+	doc.transact(() => {
+		for (const row of rows) {
+			const [, ticks = '', rest = ''] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(row) ?? [];
+			if (!fence) fence = ticks;
+			else if (ticks.startsWith(fence) && !rest.trim()) fence = '';
+			const [, opening = '', marks = ''] = (!fence && DOUBLED_MARK.exec(row)) || [];
+			const at = index + opening.length;
+			if (marks && !copies.some((copy) => hasSideBySide(copy, text, at, marks.length))) {
+				const kept = Math.max(0, marks.search(/x/i));
+				if (kept + 1 < marks.length) text.delete(at + kept + 1, marks.length - kept - 1);
+				if (kept > 0) text.delete(at, kept);
+				index -= marks.length - 1;
+			}
+			index += row.length + 1;
 		}
 	});
 }
@@ -154,6 +265,7 @@ export function mergeBodies(
 	}
 	Y.applyUpdate(doc, Y.encodeStateAsUpdate(other));
 	pruneSnapshots(doc);
+	settleTaskMarks(doc, left, other);
 	return { body: textOf(doc), bodyDoc: save(doc) };
 }
 

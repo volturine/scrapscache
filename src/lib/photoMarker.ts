@@ -26,9 +26,21 @@ export function isPhotoMarkerLine(line: string): boolean {
 	return MARKER_RE.test(line);
 }
 
+/** A line cut so that every marker in it has a line of its own. */
+export function splitPhotoMarkers(line: string): string[] {
+	return line.split(/(!\[[^\]\n]*\]\(photo:[^\s()]+\))/).filter((part) => part !== '');
+}
+
 /** Whether the body has a marker line for this photo. */
 export function bodyHasPhotoMarker(body: string, id: string): boolean {
 	return body.split('\n').some((line) => parsePhotoMarker(line)?.id === id);
+}
+
+/** The photos marker lines in `text` stand for that are not among `images`. */
+export function foreignPhotoIds(text: string, images: readonly Pick<NoteImage, 'id'>[]): string[] {
+	const own = new Set(images.map((image) => image.id));
+	const ids = text.split('\n').flatMap((line) => parsePhotoMarker(line)?.id ?? []);
+	return [...new Set(ids)].filter((id) => !own.has(id));
 }
 
 /** The body without the marker lines of these photos: a photo that goes takes its place with it. */
@@ -69,6 +81,15 @@ export function retitlePhotoMarkers(
 	return body
 		.split('\n')
 		.map((line) => (line === from ? to : line))
+		.join('\n');
+}
+
+/** The body as it is read: a photo's marker line is its name, without the id nobody sees. */
+export function photoMarkersAsNames(body: string): string {
+	if (!body.includes('](photo:')) return body;
+	return body
+		.split('\n')
+		.map((line) => parsePhotoMarker(line)?.name ?? line)
 		.join('\n');
 }
 

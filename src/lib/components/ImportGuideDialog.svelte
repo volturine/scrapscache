@@ -15,7 +15,8 @@
 		keepReady = false,
 		onFile,
 		onSelectMode,
-		onClose
+		onClose,
+		finalFocusEl
 	}: {
 		open?: boolean;
 		busy?: boolean;
@@ -24,6 +25,8 @@
 		onFile: (file: File) => void | Promise<void>;
 		onSelectMode: (mode: BackupImportMode) => void | Promise<void>;
 		onClose: () => void;
+		/** Where focus goes when this closes: the menu that opened it is gone. */
+		finalFocusEl?: () => HTMLElement | null;
 	} = $props();
 
 	let fileInput: HTMLInputElement | null = $state(null);
@@ -64,6 +67,7 @@
 	classes={d}
 	closeOnEscape={!busy && !pickingFile}
 	closeOnInteractOutside={false}
+	{finalFocusEl}
 	lazyMount
 	unmountOnExit
 >
@@ -106,7 +110,7 @@
 					<li class={styles.step}>Choose that zip below</li>
 				</ol>
 				<p class={styles.note}>
-					<strong class={styles.noteStrong}>Imported:</strong> titles, text, checklists, colors, pins,
+					<strong class={styles.noteStrong}>Imported:</strong> titles, text, checklists, colours, pins,
 					archive, trash, labels, photos, and saved links, with original created and edited times.
 				</p>
 				<p class={styles.note}>
@@ -125,7 +129,7 @@
 				<p class={styles.note}>
 					Choose an encrypted <span class={css({ whiteSpace: 'nowrap' })}>
 						.scraps-cache-backup
-					</span> from Export backup. You will be asked for its passphrase.
+					</span> from Back up notes. You will be asked for its passphrase.
 				</p>
 			</section>
 		{/if}

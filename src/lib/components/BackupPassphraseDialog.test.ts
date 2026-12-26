@@ -1,4 +1,4 @@
-import { render } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import BackupPassphraseDialog from './BackupPassphraseDialog.svelte';
 
@@ -51,5 +51,42 @@ describe('BackupPassphraseDialog', () => {
 		});
 		const cleanInput = document.body.querySelector('input[type="password"]') as HTMLInputElement;
 		expect(cleanInput.getAttribute('aria-invalid')).toBe('false');
+	});
+
+	it('asks for a long passphrase only when making a backup, as an old one may be shorter', async () => {
+		const onSubmit = vi.fn();
+		const { rerender } = render(BackupPassphraseDialog, {
+			props: { mode: 'import', onSubmit, onClose: vi.fn() }
+		});
+		const field = screen.getByLabelText('Backup passphrase');
+		await fireEvent.submit(field.closest('form')!);
+		expect(screen.getByRole('alert').textContent?.trim()).toBe('Enter the passphrase.');
+		await fireEvent.input(field, { target: { value: 'short' } });
+		await fireEvent.submit(field.closest('form')!);
+		expect(onSubmit).toHaveBeenCalledExactlyOnceWith('short');
+
+		await rerender({ mode: 'export' });
+		await fireEvent.submit(field.closest('form')!);
+		expect(screen.getByRole('alert').textContent?.trim()).toBe('Use at least 12 characters.');
+		expect(onSubmit).toHaveBeenCalledOnce();
+	});
+
+	it('forgets what was typed once it closes', async () => {
+		const props = { mode: 'export' as const, onSubmit: vi.fn(), onClose: vi.fn() };
+		const { rerender } = render(BackupPassphraseDialog, { props });
+		await fireEvent.input(screen.getByLabelText('Backup passphrase'), {
+			target: { value: 'a long passphrase' }
+		});
+		await fireEvent.input(screen.getByLabelText('Confirm passphrase'), {
+			target: { value: 'another one' }
+		});
+		await fireEvent.submit(screen.getByLabelText('Backup passphrase').closest('form')!);
+		expect(screen.getByRole('alert').textContent?.trim()).toBe('The passphrases do not match.');
+
+		await rerender({ ...props, open: false });
+		await rerender({ ...props, open: true });
+		expect(screen.getByLabelText<HTMLInputElement>('Backup passphrase').value).toBe('');
+		expect(screen.getByLabelText<HTMLInputElement>('Confirm passphrase').value).toBe('');
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

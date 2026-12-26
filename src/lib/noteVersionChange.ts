@@ -1,5 +1,6 @@
 import type { SyncNote } from '#lib/syncRecords.js';
 import { plainLine as plain } from '#lib/noteLine.js';
+import { isPhotoMarkerLine } from '#lib/photoMarker.js';
 import { sameRepeat } from '#lib/model/index.js';
 
 /** A saved version or the live note; attachments are compared by id only. */
@@ -28,6 +29,11 @@ function lines(body: string): string[] {
 
 function blank(line: string): boolean {
 	return line.trim() === '';
+}
+
+/** A changed line as it was written, except a photo's: that is its name, without the id nobody sees. */
+function shown(line: string): string {
+	return isPhotoMarkerLine(line) ? plain(line) : line.trim();
 }
 
 function emptyLines(count: number): string {
@@ -99,13 +105,13 @@ export function describeNoteVersionChange(
 			.filter((line) => !blank(line))
 			.map((line) => ({
 				kind: 'removed' as const,
-				text: line.trim()
+				text: shown(line)
 			})),
 		...addedLines
 			.filter((line) => !blank(line))
 			.map((line) => ({
 				kind: 'added' as const,
-				text: line.trim()
+				text: shown(line)
 			}))
 	];
 	const describe = (summary: string, summaryInDiff = false) => ({

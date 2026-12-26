@@ -122,6 +122,26 @@ export function imageKeysOf(noteId: string): IDBKeyRange {
 	return IDBKeyRange.bound(`${noteId}::`, `${noteId}::\uffff`);
 }
 
+/** Starts the key of what is still on its way into a note: see `unfinishedAttachments.ts`. */
+export const UNFINISHED_PREFIX = 'unfinished-attachment:';
+
+/** Every such key of one note, or of the whole workspace. */
+export function unfinishedKeysOf(noteId?: string): IDBKeyRange {
+	const prefix = noteId === undefined ? UNFINISHED_PREFIX : `${UNFINISHED_PREFIX}${noteId}:`;
+	return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+}
+
+/**
+ * The notes something is still on its way into. An attachment one of them lists without
+ * bytes may be what is on its way: nobody is to take it for absent. Read this before the
+ * versions held: it goes only once its bytes are there.
+ */
+export async function notesAwaitingAttachments(pid: string): Promise<Set<string>> {
+	const db = await getDB(pid);
+	const keys = (await db.getAllKeys(SYNC_STATE_STORE, unfinishedKeysOf())) as string[];
+	return new Set(keys.map((key) => key.slice(UNFINISHED_PREFIX.length, key.lastIndexOf(':'))));
+}
+
 /**
  * Write one note as `decide` makes it from the copy stored at that moment; null
  * writes nothing. The read, the note, its attachment bytes and its upload markers
@@ -265,7 +285,8 @@ export function getStoredAttachmentVersions(
 	);
 }
 
-async function readStoredAttachmentVersions(pid: string): Promise<Map<string, string>> {
+/** The same as the database has it now, whatever is still being written. */
+export async function readStoredAttachmentVersions(pid: string): Promise<Map<string, string>> {
 	const db = await getDB(pid);
 	const listVersions = async () => {
 		const versions = new Map<string, string>();
@@ -345,14 +366,18 @@ export async function saveNote(
 	);
 }
 
-/** Both arguments are named: two strings are too easy to read the wrong way round. */
+/**
+ * Delete a note with everything it holds, the originals still on their way into it too.
+ * Both arguments are named: two strings are too easy to read the wrong way round.
+ */
 export function deleteNote(pid: string, id: string): Promise<void> {
 	return enqueueNote(pid, id, async () => {
 		await enqueueDeviceWrite(async () => {
 			const db = await getDB(pid);
-			const tx = db.transaction([NOTES_STORE, IMAGES_STORE], 'readwrite');
+			const tx = db.transaction([NOTES_STORE, IMAGES_STORE, SYNC_STATE_STORE], 'readwrite');
 			tx.objectStore(NOTES_STORE).delete(id);
 			tx.objectStore(IMAGES_STORE).delete(imageKeysOf(id));
+			tx.objectStore(SYNC_STATE_STORE).delete(unfinishedKeysOf(id));
 			await tx.done;
 		});
 	});

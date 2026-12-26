@@ -157,6 +157,31 @@ describe('NoteEditor draft and synced changes', () => {
 		expect(lineTexts(container)).toEqual(['Synced body']);
 	});
 
+	it('keeps the caret in the title by its letter when the title changes elsewhere', async () => {
+		const { container } = openEditor();
+		const title = container.querySelector('textarea[placeholder="Title"]') as HTMLTextAreaElement;
+		title.focus();
+		title.setSelectionRange(1, 3, 'backward');
+		receiveSynced({ title: 'My Title renamed' });
+		await tick();
+		await tick();
+
+		expect(title.value).toBe('My Title renamed');
+		expect([title.selectionStart, title.selectionEnd, title.selectionDirection]).toEqual([
+			4,
+			6,
+			'backward'
+		]);
+
+		// Not focused, the field is not touched: setting a selection would take the focus in Safari.
+		title.blur();
+		const select = vi.spyOn(title, 'setSelectionRange');
+		receiveSynced({ title: 'Again' });
+		await tick();
+		await tick();
+		expect(select).not.toHaveBeenCalled();
+	});
+
 	it('saves only the field being typed, keeping a synced edit to another field', async () => {
 		const update = vi.spyOn(notesStore, 'updateNote');
 		const { container, close } = openEditor();

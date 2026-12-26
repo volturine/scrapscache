@@ -40,6 +40,11 @@ describe('reminderPreview', () => {
 		expect(reminderPreview({ title: '', body: '   \n[ ]   ' })).toBe('Untitled note');
 	});
 
+	it('says nothing of the text of a note whose preview is hidden', () => {
+		expect(reminderPreview({ title: '', body: 'PIN 1234', secret: true })).toBe('Untitled note');
+		expect(reminderPreview({ title: 'Bank', body: 'PIN 1234', secret: true })).toBe('Bank');
+	});
+
 	it('strips markdown bullet markers from body previews', () => {
 		expect(reminderPreview({ title: '', body: '- Oat milk' })).toBe('Oat milk');
 		expect(reminderPreview({ title: '', body: '  * Oat milk' })).toBe('Oat milk');
@@ -217,13 +222,50 @@ describe('closing reminders across workspace subscriptions', () => {
 		}
 	});
 
+	it('lists nothing while a notification is still going up, which Chrome would forget', async () => {
+		const { closeReminderNotifications, showReminderNotification } =
+			await import('./reminderNotify');
+		let up = () => {};
+		const getNotifications = vi.fn(async () => []);
+		const registration = {
+			active: {},
+			getNotifications,
+			showNotification: () => new Promise<void>((resolve) => (up = resolve))
+		};
+		vi.stubGlobal('Notification', { permission: 'granted' });
+		vi.stubGlobal('navigator', {
+			serviceWorker: {
+				getRegistration: async () => registration,
+				getRegistrations: async () => [registration]
+			}
+		});
+		try {
+			const shown = showReminderNotification({
+				workspaceId: 'home',
+				wakeId: 'wake',
+				noteId: 'n1',
+				reminder: 1,
+				title: 'Groceries'
+			});
+			const closing = closeReminderNotifications(new Set(['another']));
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			expect(getNotifications).not.toHaveBeenCalled();
+			up();
+			await Promise.all([shown, closing]);
+			expect(getNotifications).toHaveBeenCalledOnce();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('leaves it to the iPhone app, which shows reminders without a service worker', async () => {
 		const { closeReminderNotifications, useNotificationBackend } = await import('./reminderNotify');
 		const close = vi.fn(async () => undefined);
 		useNotificationBackend({
 			permission: () => 'granted',
 			request: async () => 'granted',
-			close
+			close,
+			removeHiddenText: async () => undefined
 		});
 		try {
 			await closeReminderNotifications(new Set());

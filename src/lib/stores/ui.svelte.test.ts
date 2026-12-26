@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_FILTERS } from '#lib/search.js';
-import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, uiStore } from './ui.svelte';
+import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, UIStore, uiStore } from './ui.svelte';
 
 describe('ui store persistence', () => {
 	afterEach(() => {
@@ -339,5 +339,46 @@ describe('text settings', () => {
 		expect(document.documentElement.getAttribute('data-markdown-heading')).toBe('amber');
 		expect(document.documentElement.getAttribute('data-markdown-emphasis')).toBe('green');
 		expect(document.documentElement.getAttribute('data-markdown-code')).toBe('amber');
+	});
+});
+
+describe('the Labels screen', () => {
+	const wide = window.matchMedia;
+	const narrow = (matches: boolean) => {
+		window.matchMedia = ((query: string) => ({
+			...wide.call(window, query),
+			matches: matches && query.includes('max-width'),
+			addEventListener() {},
+			removeEventListener() {}
+		})) as typeof window.matchMedia;
+	};
+
+	afterEach(() => {
+		uiStore.labelsOpen = false;
+		window.matchMedia = wide;
+	});
+
+	it('is away while the window has the sidebar, and back with the half-typed name after', () => {
+		narrow(true);
+		uiStore.labelsOpen = true;
+		uiStore.labelDraft = 'Half ty';
+
+		narrow(false);
+		expect(uiStore.labelsOpen).toBe(false);
+
+		narrow(true);
+		expect(uiStore.labelsOpen).toBe(true);
+		expect(uiStore.labelDraft).toBe('Half ty');
+
+		uiStore.labelsOpen = false;
+		expect(uiStore.labelDraft).toBeNull();
+	});
+
+	it('starts a phone with the sidebar away, so turning it gives the notes the room', () => {
+		localStorage.removeItem('scrapscache-ui-state');
+		narrow(true);
+		expect(new UIStore().sidebarOpen).toBe(false);
+		narrow(false);
+		expect(new UIStore().sidebarOpen).toBe(true);
 	});
 });

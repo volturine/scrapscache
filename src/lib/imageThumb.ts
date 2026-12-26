@@ -1,3 +1,5 @@
+import { fillTransparency } from './imageOptimize';
+
 /** Downscale browser-renderable images for always-resident previews. Full bytes stay in IDB. */
 
 const THUMB_MAX_EDGE = 480;
@@ -16,6 +18,7 @@ export async function makeImageThumbDataUrl(dataUrl: string): Promise<string | n
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return null;
 		ctx.drawImage(img, 0, 0, width, height);
+		fillTransparency(canvas, ctx);
 		return canvas.toDataURL('image/jpeg', THUMB_QUALITY);
 	} catch {
 		return null;

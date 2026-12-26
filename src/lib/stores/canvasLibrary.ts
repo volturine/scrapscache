@@ -175,6 +175,7 @@ export class CanvasLibraryStore {
 			// Everything journaled for these marks is saved, a change that lost to a newer one included.
 			this.unsaved.settle(pid, changes);
 			this.unsaved.succeeded(pid);
+			syncScheduler.landed(pid);
 			if (pid === this.pid && generation === this.generation && revision === this.revision)
 				this.applySync(stored.entries, stored.tombstones);
 		});

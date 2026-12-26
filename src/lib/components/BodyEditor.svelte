@@ -61,7 +61,8 @@
 	} from '#lib/markdown.js';
 	import { codeHighlightVersion, highlightCodeBlock } from '#lib/codeHighlight.svelte.js';
 	import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
-	import { isPhotoMarkerLine } from '#lib/photoMarker.js';
+	import { isPhotoMarkerLine, splitPhotoMarkers } from '#lib/photoMarker.js';
+	import { shortcutLetter } from '#lib/shortcutLetter.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { actionUndo, undoStamp } from '#lib/stores/actionUndo.svelte.js';
 	import { tableScroll } from '#lib/tableScroll.js';
@@ -108,6 +109,8 @@
 		indent: number;
 		/** Bumped when the browser edited this row's DOM natively, so Svelte rebuilds it. */
 		rev: number;
+		/** The row as the note spells it, and as this editor would: see `rowText`. */
+		source?: { text: string; ownText: string };
 	};
 	type EditorPoint = { line: number; offset: number };
 	type EditorRange = { start: EditorPoint; end: EditorPoint; collapsed: boolean };
@@ -122,6 +125,8 @@
 		startOffset: number;
 		endLine: number;
 		endOffset: number;
+		/** The first row is text, even one spelled as a list while a word in it is replaced. */
+		startIsText: boolean;
 		/** Shared with app actions, so undo takes whichever step is newer. */
 		at: number;
 	};
@@ -146,10 +151,6 @@
 		};
 	}
 
-	function parseBodyToLines(raw: string): Line[] {
-		return rowsFromText(joinWrappedHttpUrls(raw));
-	}
-
 	/** Find literal rows before list parsing can strip any source characters. */
 	function codeRows(parts: string[], opener?: string): Set<number> {
 		const rows = new Set<number>();
@@ -161,30 +162,38 @@
 		return rows;
 	}
 
-	function rowsFromText(text: string): Line[] {
+	function parseBodyToLines(text: string): Line[] {
 		if (!text) return [newLine()];
 		const parts = text.split('\n');
 		const code = codeRows(parts);
 		return parts.map((line, index) => {
 			if (code.has(index)) return newLine(line);
 			const check = parseCheckLine(line);
-			if (check) return newLine(check.text, true, check.checked, check.indent);
-			const bullet = parseBulletLine(line);
-			if (bullet) return newLine(bullet.text, false, false, bullet.indent, true);
-			return newLine(line, false);
+			const bullet = check ? null : parseBulletLine(line);
+			if (!check && !bullet) return newLine(line, false);
+			const row = check
+				? newLine(check.text, true, check.checked, check.indent)
+				: newLine(bullet!.text, false, false, bullet!.indent, true);
+			return { ...row, source: { text: line, ownText: rowText(row) } };
 		});
 	}
 
+	/**
+	 * A row this editor would write its own way (`- [ ]` as `[ ]`, a `*` bullet as `-`)
+	 * keeps the note's own spelling until the row itself changes. Two devices that each
+	 * rewrote a row nobody touched would merge into both rewrites, `* Milk` into `-- Milk`.
+	 */
+	function rowText(line: Line): string {
+		const ownText = line.isCheck
+			? formatCheckLine(line.indent, line.checked, line.text)
+			: line.isBullet
+				? formatBulletLine(line.indent, line.text)
+				: line.text;
+		return line.source?.ownText === ownText ? line.source.text : ownText;
+	}
+
 	function serializeLines(rows: Line[]): string {
-		return rows
-			.map((line) =>
-				line.isCheck
-					? formatCheckLine(line.indent, line.checked, line.text)
-					: line.isBullet
-						? formatBulletLine(line.indent, line.text)
-						: line.text
-			)
-			.join('\n');
+		return rows.map(rowText).join('\n');
 	}
 
 	let lines = $state<Line[]>(parseBodyToLines(body));
@@ -254,8 +263,14 @@
 	let lastTyping: { kind: 'insert' | 'delete'; line: number; offset: number; at: number } | null =
 		null;
 	let nativeHistory: HistoryEntry | null = null;
+	/** The end of the cell text a composition follows by spaces that are not drawn. */
+	let composedCell: EditorPoint | null = null;
 	/** Consecutive title typing shares an undo step. */
 	let lastTitleTyping: { kind: 'insert' | 'delete'; at: number } | null = null;
+	/** Where the newest emoticon became an emoji: its row, and that row's text up to it. */
+	let convertedEmoticon: { line: number; before: string } | null = null;
+	/** The row and text of one that undo turned back, which stays text. */
+	let keptEmoticon: { lineId: number; before: string } | null = null;
 	/** An edit happened since tables were last formatted. */
 	let tablesNeedFormat = false;
 	/** First line id of the table edited with the caret in it, so leaving it formats it. */
@@ -400,6 +415,18 @@
 		return changed;
 	}
 
+	/** A point by its table cell and the offset in that: formatting the table changes neither. */
+	function cellPoint({ line, offset }: EditorPoint) {
+		const cells = tableSpanAt(line) ? markdownTableCellRanges(lines[line].text) : [];
+		const cell = cells.findLastIndex(({ start }) => start <= offset);
+		return { line, cell, offset: offset - (cells[cell]?.start ?? 0) };
+	}
+
+	function pointInCell({ line, cell, offset }: ReturnType<typeof cellPoint>): EditorPoint {
+		const range = markdownTableCellRanges(lines[line]?.text ?? '')[cell];
+		return { line, offset: range ? Math.min(range.start + offset, range.end) : offset };
+	}
+
 	/**
 	 * Pretty-print tables once the caret is elsewhere, like editor table formatters:
 	 * after an edit, or when the caret leaves a table. The table being edited is left
@@ -418,6 +445,9 @@
 		caretTableId = tablesNeedFormat ? currentId : null;
 		tablesNeedFormat = false;
 
+		const left = !range && lastSelection;
+		const anchor = left && cellPoint(left.anchor);
+		const focus = left && cellPoint(left.focus);
 		let changed = false;
 		for (const block of markdownBlocks) {
 			if (block.type !== 'table') continue;
@@ -427,6 +457,7 @@
 			if (formatTable(span)) changed = true;
 		}
 		if (!changed) return;
+		if (anchor && focus) lastSelection = { anchor: pointInCell(anchor), focus: pointInCell(focus) };
 		syncBody();
 		tablesNeedFormat = false;
 		if (range) {
@@ -833,7 +864,8 @@
 		const length = lines[index]?.text.length ?? 0;
 		const after = offset < length ? characterBox(index, offset) : null;
 		if (after) return new DOMRect(after.left, after.top, 0, after.height);
-		const before = offset > 0 ? characterBox(index, offset - 1) : null;
+		const before =
+			offset > 0 ? characterBox(index, graphemeBefore(lines[index].text, offset)) : null;
 		if (before) return new DOMRect(before.right, before.top, 0, before.height);
 		const point = caretNode(index, offset);
 		if (!point) return null;
@@ -849,7 +881,7 @@
 
 	function characterBox(index: number, offset: number): DOMRect | null {
 		const start = caretNode(index, offset);
-		const end = caretNode(index, offset + 1);
+		const end = caretNode(index, graphemeAfter(lines[index]?.text ?? '', offset));
 		if (!start || !end) return null;
 		const range = document.createRange();
 		try {
@@ -869,7 +901,8 @@
 	/**
 	 * The caret stops of the visual line holding `offset`, within `from`…`to` of the row.
 	 * It measures outward from `offset` until the line changes, so a long wrapped
-	 * paragraph costs one visual line, not the whole row.
+	 * paragraph costs one visual line, not the whole row. It steps by whole graphemes: a
+	 * browser can draw a caret inside an emoji, and a key pressed there would split it.
 	 */
 	function visualLineAt(
 		index: number,
@@ -879,21 +912,55 @@
 	): CaretStop[] {
 		const anchor = caretStop(index, offset);
 		if (!anchor) return [];
+		const text = lines[index].text;
 		const before: CaretStop[] = [];
-		for (let cursor = offset - 1; cursor >= from; cursor--) {
-			const stop = caretStop(index, cursor);
+		for (let cursor = offset; cursor > from;) {
+			cursor = graphemeBefore(text, cursor);
+			const stop = cursor < from ? null : caretStop(index, cursor);
 			if (!stop) continue;
 			if (!sameVisualLine(anchor, stop)) break;
 			before.push(stop);
 		}
 		const after: CaretStop[] = [];
-		for (let cursor = offset + 1; cursor <= to; cursor++) {
-			const stop = caretStop(index, cursor);
+		for (let cursor = offset; cursor < to;) {
+			cursor = graphemeAfter(text, cursor);
+			const stop = cursor > to ? null : caretStop(index, cursor);
 			if (!stop) continue;
 			if (!sameVisualLine(anchor, stop)) break;
 			after.push(stop);
 		}
 		return [...before.reverse(), anchor, ...after];
+	}
+
+	/**
+	 * Set while End holds the caret behind the last character of a line that wraps without a
+	 * space. Its offset is also the start of the next visual line, and measures as that one.
+	 */
+	let wrapEnd: EditorPoint | null = null;
+
+	function atWrapEnd(point: EditorPoint): boolean {
+		return wrapEnd !== null && comparePoints(wrapEnd, point) === 0;
+	}
+
+	/** The caret stops of the visual line a caret is drawn on. */
+	function visualLineOf(point: EditorPoint): CaretStop[] {
+		const { line, offset } = point;
+		return visualLineAt(line, atWrapEnd(point) ? graphemeBefore(lines[line].text, offset) : offset);
+	}
+
+	/**
+	 * End on a line that wraps without a space (Chinese, Japanese, a long link, emoji): only the
+	 * browser's own move leaves the caret behind its last character. False on any other line,
+	 * where `lineEnd` is the place.
+	 */
+	function moveToWrapEnd(alter: 'move' | 'extend', { line, offset }: EditorPoint): boolean {
+		const text = lines[line].text;
+		const selection = window.getSelection();
+		if (!selection || offset >= text.length || /\s/.test(text[offset])) return false;
+		selection.modify(alter, 'forward', 'lineboundary');
+		const placed = selectionEnds()?.focus;
+		wrapEnd = placed && placed.offset < text.length ? placed : null;
+		return true;
 	}
 
 	/**
@@ -908,12 +975,10 @@
 		const lineId = lines[point.line]?.id ?? -1;
 		if (verticalGoal?.lineId === lineId && verticalGoal.offset === point.offset)
 			return verticalGoal;
-		return {
-			lineId,
-			offset: point.offset,
-			x: caretRect(point.line, point.offset)?.left ?? null,
-			column: point.offset
-		};
+		const x = atWrapEnd(point)
+			? characterBox(point.line, graphemeBefore(lines[point.line].text, point.offset))?.right
+			: caretRect(point.line, point.offset)?.left;
+		return { lineId, offset: point.offset, x: x ?? null, column: point.offset };
 	}
 
 	function landVertical(index: number, offset: number, goal: VerticalGoal) {
@@ -942,15 +1007,16 @@
 	/** ArrowUp / ArrowDown inside a row that wraps: the caret moves one visual line and stays in the row. */
 	function moveWithinRow(range: EditorRange, direction: 1 | -1): boolean {
 		if (!range.collapsed || tableSpanAt(range.start.line)) return false;
-		const { line, offset } = range.start;
-		const current = visualLineAt(line, offset);
+		const { line } = range.start;
+		const text = lines[line].text;
+		const current = visualLineOf(range.start);
 		if (current.length === 0) return false;
 		// The next visual line starts past this one's edge; hidden markdown there has no box.
 		let target: CaretStop[] = [];
-		let edge = direction < 0 ? current[0].offset - 1 : current.at(-1)!.offset + 1;
-		for (; edge >= 0 && edge <= lines[line].text.length; edge += direction) {
+		let edge = direction < 0 ? current[0].offset : current.at(-1)!.offset;
+		while (target.length === 0 && (direction < 0 ? edge > 0 : edge < text.length)) {
+			edge = direction < 0 ? graphemeBefore(text, edge) : graphemeAfter(text, edge);
 			target = visualLineAt(line, edge);
-			if (target.length > 0) break;
 		}
 		if (target.length === 0) return false;
 		const goal = goalFor(range.start);
@@ -962,7 +1028,7 @@
 	function homeOffset(point: EditorPoint): number {
 		const text = lines[point.line]?.text ?? '';
 		const firstText = text.length - text.trimStart().length;
-		const lineStart = visualLineAt(point.line, point.offset)[0]?.offset ?? 0;
+		const lineStart = visualLineOf(point)[0]?.offset ?? 0;
 		if (lineStart > 0 && point.offset !== lineStart) return lineStart;
 		return point.offset === firstText ? 0 : firstText;
 	}
@@ -970,6 +1036,7 @@
 	/** End as in VS Code: the end of the visual line, then the end of the row. */
 	function endOffset(point: EditorPoint): number {
 		const length = lines[point.line]?.text.length ?? 0;
+		if (atWrapEnd(point)) return length;
 		const lineEnd = visualLineAt(point.line, point.offset).at(-1)?.offset ?? length;
 		return point.offset === lineEnd ? length : lineEnd;
 	}
@@ -1100,6 +1167,9 @@
 		return true;
 	}
 
+	/** The DOM range of every match, as last drawn. */
+	let findRanges = $state.raw<(Range | null)[]>([]);
+
 	function matchRange(match: FindMatch): Range | null {
 		const start = caretNode(match.line, match.start);
 		const end = caretNode(match.line, match.end);
@@ -1133,17 +1203,27 @@
 	$effect(() => {
 		if (!findOpen || typeof CSS === 'undefined' || !('highlights' in CSS)) return;
 		void editorItems;
+		const ranges = findResults.map(matchRange);
+		findRanges = ranges;
 		const matches = new Highlight();
-		const current = new Highlight();
-		findResults.forEach((match, index) => {
-			const range = matchRange(match);
-			if (range) (index === findIndex ? current : matches).add(range);
-		});
+		for (const range of ranges) if (range) matches.add(range);
 		CSS.highlights.set('note-find-match', matches);
-		CSS.highlights.set('note-find-current', current);
 		return () => {
 			CSS.highlights.delete('note-find-match');
+		};
+	});
+
+	// Apart from the ranges above, so a step through a long list of matches moves one range
+	// and does not draw every match again.
+	$effect(() => {
+		const range = findRanges[findIndex];
+		const matches = range && CSS.highlights.get('note-find-match');
+		if (!range || !matches) return;
+		matches.delete(range);
+		CSS.highlights.set('note-find-current', new Highlight(range));
+		return () => {
 			CSS.highlights.delete('note-find-current');
+			matches.add(range);
 		};
 	});
 
@@ -1266,7 +1346,10 @@
 		selectAt(next.line, next.end);
 	}
 
-	/** Typing, Backspace, and Delete at every cursor. False for any other input, which ends the extra cursors. */
+	/**
+	 * Typing, Backspace, and Delete at every cursor. False for any other input, which ends the
+	 * extra cursors. Composed text is typing too, and joins in once it is committed.
+	 */
 	function inputAtAllCursors(event: InputEvent): boolean {
 		const type = event.inputType;
 		let edit: CursorEdit | null = null;
@@ -1460,12 +1543,17 @@
 			!pendingHorizontalMoves
 		)
 			alignTaskSelection();
+		if (wrapEnd) {
+			const focus = selectionEnds()?.focus;
+			if (!focus || !atWrapEnd(focus)) wrapEnd = null;
+		}
 		const line = editorRange()?.start.line;
 		const inBlock = line !== undefined && markdownBlockAt(line) !== null;
 		container.spellcheck = !inBlock;
 		if (document.activeElement !== container) return;
+		lastSelection = selectionEnds() ?? lastSelection;
 		// A selection the cursors did not place, from a drag or the keyboard, ends them.
-		if (extraCursors.length > 0) {
+		if (extraCursors.length > 0 && !composing) {
 			const primary = cursorFromRange(editorRange());
 			if (!primary || !primaryCursor || !sameCursor(primary, primaryCursor)) clearExtraCursors();
 		}
@@ -1474,22 +1562,13 @@
 	}
 
 	let lastSerializedBody = body;
-	/**
-	 * The body as it was loaded, and as these rows spell it. The editor writes some
-	 * Markdown its own way (`- [ ]` as `[ ]`, `*` bullets as `-`), so rows that still
-	 * spell the loaded body are no edit and keep its text. That holds for a URL a
-	 * paste wrapped across lines: it shows joined, and is saved so with the next edit.
-	 */
-	// svelte-ignore state_referenced_locally
-	let loaded = { body, rows: serializeLines(lines) };
 	/** Every row but an empty draft task. */
 	function savedLines(): Line[] {
 		return lines.filter((line) => line.id !== draftTaskId || line.text.trim() !== '');
 	}
 
 	function serializedBody(): string {
-		const rows = serializeLines(savedLines());
-		return rows === loaded.rows ? loaded.body : rows;
+		return serializeLines(savedLines());
 	}
 
 	let syncBodyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1532,45 +1611,134 @@
 			setComposing(false);
 			compositionStart = null;
 			// Closing or blurring must never put the caret back and reopen the keyboard.
+			clearExtraCursors();
 			reconcileDom(null, 0);
 		}
 		return syncBodyNow();
+	}
+
+	/** When the newest text step that `adoptBody` dropped was made. */
+	let droppedUndoAt = 0;
+
+	/**
+	 * The row to hold still while the text above it changes: the one with the caret when
+	 * it is in view, else the first one in view. None while the top of the text shows,
+	 * where what is added there is to be seen.
+	 */
+	function rowInView(scroller: HTMLElement, caretLine: number | null): number | null {
+		const view = scroller.getBoundingClientRect();
+		const caretRow = caretLine === null ? null : lineElement(caretLine)?.getBoundingClientRect();
+		if (caretRow && caretRow.bottom > view.top && caretRow.top < view.bottom) return caretLine;
+		const showing = (element: Element) => element.getBoundingClientRect().bottom > view.top;
+		const chunk = [...scroller.querySelectorAll('[data-editor-chunk]')].find(showing);
+		const row = [...(chunk?.querySelectorAll('[data-editor-line]') ?? [])].find(showing);
+		if (!row) return null;
+		const line = lineIndexOfElement(row);
+		return line === 0 && row.getBoundingClientRect().top >= view.top ? null : line;
+	}
+
+	let holdFrame = 0;
+
+	/**
+	 * Scroll so that `line` shows at `top`. A chunk that was offscreen has no height until
+	 * the browser has drawn it, so the note can be too short to scroll that far: the space
+	 * is kept for the two frames that takes, and the row is measured again after them. A
+	 * note that did not scroll has no such chunk: space kept there would show the title
+	 * scrolled away and back.
+	 */
+	function holdRow(scroller: HTMLElement, line: number, top: number, scrolled: boolean) {
+		cancelAnimationFrame(holdFrame);
+		const off = () => (lineElement(line)?.getBoundingClientRect().top ?? top) - top;
+		if (!container) return;
+		if (scrolled) {
+			const above = off() + top - container.getBoundingClientRect().top;
+			container.style.minHeight = `${above + scroller.clientHeight}px`;
+		}
+		scroller.scrollTop += off();
+		const scrolledTo = scroller.scrollTop;
+		holdFrame = requestAnimationFrame(() => {
+			holdFrame = requestAnimationFrame(() => {
+				if (!container) return;
+				// Scrolled since, by the person or by the browser holding the text still itself.
+				if (scroller.scrollTop === scrolledTo) scroller.scrollTop += off();
+				container.style.minHeight = '';
+			});
+		});
 	}
 
 	/**
 	 * Show a body that changed elsewhere (another device, MCP). Refused while
 	 * typing is still settling, so input the model has not caught up with is
 	 * never replaced. Undo history belongs to the replaced text, so it is dropped.
+	 * Every row is drawn anew, so the browser cannot hold its scroll position itself:
+	 * the text the person is at stays where it is on screen. The empty task they opened is
+	 * not in any body, so it is put back below the row it stood under.
 	 */
 	export function adoptBody(text: string): boolean {
 		if (composing || syncBodyTimer) return false;
 		if (text === lastSerializedBody) return true;
 		clearExtraCursors();
-		const caret = container && document.activeElement === container ? editorRange() : null;
-		const reversed = !!caret && selectionIsReversed();
-		const previous = lines;
+		const focused = !!container && document.activeElement === container;
+		const left = focused ? null : lastSelection;
+		const reversed = left ? comparePoints(left.anchor, left.focus) > 0 : selectionIsReversed();
+		const caret: RowSpan | null = left
+			? { start: reversed ? left.focus : left.anchor, end: reversed ? left.anchor : left.focus }
+			: focused
+				? editorRange()
+				: null;
+		const scroller = container?.closest<HTMLElement>('.scrollable');
+		const held = scroller
+			? rowInView(scroller, focused && caret ? (reversed ? caret.start : caret.end).line : null)
+			: null;
+		const heldTop = held === null ? 0 : (lineElement(held)?.getBoundingClientRect().top ?? 0);
+		const scrolled = !!scroller && scroller.scrollHeight > scroller.clientHeight;
+		const draftLine = caret && !comparePoints(caret.start, caret.end) ? caret.start.line : -1;
+		const caretRow = lines[draftLine];
+		const draft = caretRow?.id === draftTaskId && !caretRow?.text.trim() ? caretRow : null;
+		const previous = lines.map((row) => row.text);
 		applyingEdit = true;
 		try {
 			lines = parseBodyToLines(text);
-			draftTaskId = null;
-			loaded = { body: text, rows: serializeLines(lines) };
+			let draftAt = 0;
+			if (draft && draftLine > 0) {
+				const line = draftLine - 1;
+				const above = {
+					start: { line, offset: 0 },
+					end: { line, offset: previous[line].length }
+				};
+				const kept = previous.filter((_, index) => index !== draftLine);
+				const rows = lines.map((row) => row.text);
+				draftAt = mapRowSpan(above, kept, rows).end.line + 1;
+			}
+			if (draft) lines.splice(draftAt, 0, draft);
+			else draftTaskId = null;
 			lastSerializedBody = text;
 			body = text;
+			droppedUndoAt = Math.max(droppedUndoAt, undoStack.at(-1)?.at ?? 0);
 			undoStack.length = 0;
 			redoStack.length = 0;
 			lastTyping = null;
 			// A body from elsewhere is shown as written; tables format after the next edit.
 			tablesNeedFormat = false;
 			caretTableId = null;
+			const next = lines.map((row) => row.text);
 			if (caret) {
-				const mapped = mapRowSpan(
-					caret,
-					previous.map((row) => row.text),
-					lines.map((row) => row.text)
-				);
+				const inDraft = { line: draftAt, offset: caret.start.offset };
+				const mapped = draft ? { start: inDraft, end: inDraft } : mapRowSpan(caret, previous, next);
 				const start = drawnPoint(mapped.start);
 				const end = drawnPoint(mapped.end);
-				selectAt(start.line, start.offset, end.line, end.offset, reversed);
+				if (focused) selectAt(start.line, start.offset, end.line, end.offset, reversed);
+				else
+					lastSelection = reversed ? { anchor: end, focus: start } : { anchor: start, focus: end };
+			}
+			if (scroller && held !== null) {
+				const point = { line: held, offset: 0 };
+				const { line } =
+					draft && held === draftLine
+						? { line: draftAt }
+						: drawnPoint(mapRowSpan({ start: point, end: point }, previous, next).start);
+				flushSync();
+				holdRow(scroller, line, heldTop, scrolled);
 			}
 		} finally {
 			applyingEdit = false;
@@ -1716,7 +1884,21 @@
 		return indices;
 	}
 
-	function editorRange(): EditorRange | null {
+	/**
+	 * Whether a selection means just what it spans, a line break at either end included. A fence
+	 * or a table row moves the ends to drawn text. So does a selection from the start of a row
+	 * to the start of a later one: that is how a triple click takes a row, and the break after
+	 * it is not part of it. On an empty row there is nothing but the break to select.
+	 */
+	function spansBreaks(start: EditorPoint, end: EditorPoint): boolean {
+		for (let index = start.line; index <= end.line; index++) {
+			if (markdownBlockAt(index)) return false;
+		}
+		return start.offset > 0 || end.offset > 0 || blankRow(lines[start.line]);
+	}
+
+	/** `wholeRows` leaves out a row the selection only touches at a line break, as Tab does. */
+	function editorRange(wholeRows = false): EditorRange | null {
 		const selection = window.getSelection();
 		if (!selection || selection.rangeCount === 0) return null;
 		if (selection.isCollapsed) {
@@ -1736,6 +1918,9 @@
 		let [start, end] = comparePoints(anchor, focus) <= 0 ? [anchor, focus] : [focus, anchor];
 		let collapsed = start.line === end.line && start.offset === end.offset;
 		if (!collapsed) {
+			start = photoEdge(start, 'start');
+			end = photoEdge(end, 'end');
+			if (!wholeRows && spansBreaks(start, end)) return { start, end, collapsed };
 			// A line break alone has no intersecting text node, but is still editable.
 			if (
 				end.line === start.line + 1 &&
@@ -1778,6 +1963,59 @@
 	}
 
 	/**
+	 * A photo's chip is one thing, though its name is text a caret can stand in. A point in its
+	 * row counts as before or after it; an end of a selection that covers part of it takes it all.
+	 */
+	function photoEdge(point: EditorPoint, end?: 'start' | 'end'): EditorPoint {
+		const text = lines[point.line]?.text ?? '';
+		if (!isPhotoMarkerLine(text)) return point;
+		const before = end === 'start' ? point.offset < text.lastIndexOf('](') : point.offset <= 2;
+		return { line: point.line, offset: before ? 0 : text.length };
+	}
+
+	/**
+	 * Text written into a photo's row, or joined to it, goes to a row of its own, and a marker
+	 * written into a task or a bullet is neither, so the marker stays a chip. `caret` is in that
+	 * row; it comes back where it stood in the text.
+	 */
+	function separatePhotos(caret: EditorPoint): EditorPoint {
+		const line = lines[caret.line];
+		const parts = markdownBlockAt(caret.line) ? [] : splitPhotoMarkers(line?.text ?? '');
+		const leavesList = isPhotoMarkerLine(parts[0] ?? '') && (line.isCheck || line.isBullet);
+		if (leavesList) {
+			lines[caret.line] = newLine(parts[0]);
+			syncBody();
+		}
+		if (parts.length < 2) return caret;
+		if (!leavesList) line.text = parts[0];
+		// A photo put before a task's text leaves the checkmark with the text.
+		const rows = parts
+			.slice(1)
+			.map((part, index) =>
+				isPhotoMarkerLine(part)
+					? newLine(part)
+					: newLine(
+							part,
+							line.isCheck,
+							leavesList && index === 0 && line.checked,
+							line.indent,
+							line.isBullet
+						)
+			);
+		lines.splice(caret.line + 1, 0, ...rows);
+		let row = 0;
+		let { offset } = caret;
+		while (offset > parts[row].length && row < parts.length - 1) offset -= parts[row++].length;
+		// A list pasted behind a chip starts on a row of its own, so that row is one of the list.
+		rows.forEach((_, index) => {
+			const consumed = applyLinePrefix(caret.line + 1 + index);
+			if (row === index + 1) offset = Math.max(0, offset - consumed);
+		});
+		syncBody();
+		return { line: caret.line + row, offset };
+	}
+
+	/**
 	 * A selection of hidden rows only reads as a caret, yet the browser still holds a range.
 	 * None of it is drawn, so a delete or a copy has nothing to take from it.
 	 */
@@ -1789,8 +2027,16 @@
 
 	function historyEntry(range = editorRange()): HistoryEntry {
 		const snapshotBody = syncBodyTimer ? serializedBody() : lastSerializedBody;
+		// An empty draft is not in the body, so its caret is kept as the end of the row above.
+		const draft = range?.collapsed ? lines[range.start.line] : undefined;
+		if (range && range.start.line > 0 && draft?.id === draftTaskId && !draft?.text.trim()) {
+			const line = range.start.line - 1;
+			const above = { line, offset: lines[line].text.length };
+			range = { start: above, end: above, collapsed: true };
+		}
 		const fallbackLine = Math.max(0, lines.length - 1);
 		const fallbackOffset = lines[fallbackLine]?.text.length ?? 0;
+		const startRow = lines[range?.start.line ?? fallbackLine];
 		return {
 			body: snapshotBody,
 			title,
@@ -1802,6 +2048,7 @@
 			startOffset: range?.start.offset ?? fallbackOffset,
 			endLine: range?.end.line ?? fallbackLine,
 			endOffset: range?.end.offset ?? fallbackOffset,
+			startIsText: !startRow?.isCheck && !startRow?.isBullet,
 			at: undoStamp()
 		};
 	}
@@ -1877,9 +2124,11 @@
 			}
 			const bodyNow = historyEntry().body;
 			if (entry.body !== bodyNow) {
-				// Only the body as loaded was shown joined. Other steps were typed as they are.
-				lines =
-					entry.body === loaded.body ? parseBodyToLines(entry.body) : rowsFromText(entry.body);
+				lines = parseBodyToLines(entry.body);
+				const row = lines[entry.startLine];
+				if (entry.startIsText && (row?.isCheck || row?.isBullet)) {
+					lines[entry.startLine] = newLine(rowText(row));
+				}
 				draftTaskId = null;
 				syncBody();
 			}
@@ -1919,13 +2168,30 @@
 		lastTyping = null;
 		lastTitleTyping = null;
 		const current = historyEntry();
-		const entry = popChanged(undoStack, current);
+		// The step that opened an empty task left the body as it was. It is a step all the same:
+		// going back to its caret takes the task away.
+		const last = undoStack.at(-1);
+		const closesDraft =
+			!!last &&
+			sameSnapshot(last, current) &&
+			lines.some((line) => line.id === draftTaskId && !line.text.trim());
+		const entry = closesDraft ? undoStack.pop() : popChanged(undoStack, current);
+		// Text steps dropped by a change from elsewhere were newer than this action: taking
+		// it back would undo something the person did before the text they just wrote.
+		if (!entry && actionUndo.newestUndo() < droppedUndoAt) return false;
 		if (!entry || actionUndo.newestUndo() > entry.at) {
 			if (entry) undoStack.push(entry);
 			return actionUndo.undo();
 		}
-		redoStack.push(current);
+		if (closesDraft) discardEmptyDraft();
+		else redoStack.push(current);
 		void restoreHistory(entry);
+		const row = lines[entry.startLine];
+		const before = row?.text.slice(0, entry.startOffset);
+		keptEmoticon =
+			convertedEmoticon?.line === entry.startLine && convertedEmoticon.before === before
+				? { lineId: row.id, before }
+				: null;
 		return true;
 	}
 
@@ -2017,6 +2283,7 @@
 		reversed = false
 	) {
 		flushSync();
+		wrapEnd = null;
 		const start = caretNode(startLine, startOffset);
 		const end = caretNode(endLine, endOffset);
 		if (!container || !start || !end) return;
@@ -2067,6 +2334,20 @@
 		if (!at) return;
 		if (alter === 'move') selection.collapse(at.node, at.offset);
 		else selection.extend(at.node, at.offset);
+	}
+
+	/**
+	 * An empty row holds one zero-width character, and the browser stops on both sides of it.
+	 * An arrow that only crossed that character, from `before`, has not moved yet.
+	 */
+	function passEmptyRow(
+		alter: 'move' | 'extend',
+		direction: 'left' | 'right',
+		before: EditorPoint
+	) {
+		const now = selectionEnds()?.focus;
+		if (!now || comparePoints(now, before) !== 0 || lines[now.line].text) return;
+		window.getSelection()?.modify(alter, direction, 'character');
 	}
 
 	/**
@@ -2227,6 +2508,18 @@
 		return !!line && line.text === '' && !line.isCheck && !line.isBullet;
 	}
 
+	/** Where whole rows go for a point, or without one, and whether a blank row there gives way. */
+	function rowPlace(at: EditorPoint | null): { index: number; replace: 0 | 1 } {
+		if (at && lines[at.line]) {
+			const block = markdownBlockAt(at.line);
+			if (block) return { index: block.end, replace: 0 };
+			if (blankRow(lines[at.line])) return { index: at.line, replace: 1 };
+			return { index: at.offset === 0 ? at.line : at.line + 1, replace: 0 };
+		}
+		if (blankRow(lines.at(-1))) return { index: lines.length - 1, replace: 1 };
+		return { index: lines.length, replace: 0 };
+	}
+
 	/**
 	 * Add whole rows (photo markers) at a point, or after the last row without one.
 	 * The caret lands on a blank row below them, so typing never runs into a marker.
@@ -2240,22 +2533,7 @@
 		rememberEdit(at ? { start: at, end: at, collapsed: true } : null);
 		applyingEdit = true;
 		try {
-			let index = lines.length;
-			let replace = 0;
-			if (at && lines[at.line]) {
-				const block = markdownBlockAt(at.line);
-				if (block) {
-					index = block.end;
-				} else if (blankRow(lines[at.line])) {
-					index = at.line;
-					replace = 1;
-				} else {
-					index = at.offset === 0 ? at.line : at.line + 1;
-				}
-			} else if (blankRow(lines.at(-1))) {
-				index = lines.length - 1;
-				replace = 1;
-			}
+			const { index, replace } = rowPlace(at);
 			const rows = texts.map((text) => newLine(text));
 			const after = lines[index + replace];
 			if (!blankRow(after)) rows.push(newLine());
@@ -2266,6 +2544,8 @@
 			// focus here would raise the keyboard while the writer is still picking photos.
 			if (options.focus !== false) {
 				await focusAfterRender(caretIndex, 0, lines[caretIndex]?.id ?? null);
+			} else {
+				moveLastSelection(() => ({ line: caretIndex, offset: 0 }));
 			}
 		} finally {
 			applyingEdit = false;
@@ -2276,7 +2556,7 @@
 	export async function replaceBodyWithText(text: string) {
 		applyingEdit = true;
 		try {
-			lines = parseBodyToLines(text);
+			lines = parseBodyToLines(joinWrappedHttpUrls(text));
 			draftTaskId = null;
 			syncBody();
 			await tick();
@@ -2375,9 +2655,10 @@
 		gestureSettleTimer = null;
 		pointerGesture = event.pointerId;
 		belowPressHandled = false;
-		belowPress = eventBelowLastRow(event)
-			? { x: event.clientX, y: event.clientY, id: event.pointerId }
-			: null;
+		belowPress =
+			!readOnly && eventBelowLastRow(event)
+				? { x: event.clientX, y: event.clientY, id: event.pointerId }
+				: null;
 	}
 
 	/** Watched on the window: a press can end outside the editor it started in. */
@@ -2408,7 +2689,24 @@
 		pointerGesture = null;
 		// A tap that never sent a click still has to leave the next tap free to place the caret.
 		belowPressHandled = false;
+		caretBeforeHolder();
 		followCaret();
+	}
+
+	/**
+	 * iOS puts a tapped caret behind the character that holds an empty row open. Its
+	 * keyboard then sees text in front of the caret, and offers no capital for the first
+	 * letter of the line. The caret belongs before it, where every other way in puts it.
+	 */
+	function caretBeforeHolder() {
+		const selection = window.getSelection();
+		const node = selection?.anchorNode;
+		if (!selection?.isCollapsed || !selection.anchorOffset || composing) return;
+		if (node?.nodeType !== Node.TEXT_NODE || node.textContent !== CARET_HOLDER) return;
+		if (!container?.contains(node) || document.activeElement !== container) return;
+		selection.collapse(node, 0);
+		// As in selectAt: WebKit answers a moved caret with a focus of its own, which pans.
+		container.focus({ preventScroll: true });
 	}
 
 	onMount(() => () => {
@@ -2516,6 +2814,29 @@
 	}
 
 	/**
+	 * A click in the thin space between two rows lands at the start or end of a line, where
+	 * the browser puts any click above or below the letters. It belongs at the letter nearest
+	 * the pointer, so ask again at the height of the text.
+	 */
+	function placeCaretInGap(event: MouseEvent) {
+		if (checklistPointerId !== null || event.detail !== 1 || event.shiftKey) return;
+		if (eventTargetElement(event)?.closest('button')) return;
+		const caret = editorRange();
+		if (!caret?.collapsed || composing) return;
+		const { line, offset } = caret.start;
+		if (offset > 0 && offset < lines[line].text.length) return;
+		const row = lineElement(line)?.getBoundingClientRect();
+		const y = event.clientY;
+		// Any other row means this click has not placed the caret yet. Rows start at fractions
+		// of a pixel, and a click there can count for the row on either side.
+		if (!row || y < row.top - 1 || y > row.bottom + 1) return;
+		const text = caretRect(line, offset);
+		if (!text || (y >= text.top && y <= text.bottom)) return;
+		const point = pointUnder(event.clientX, (text.top + text.bottom) / 2);
+		if (point?.line === line && point.offset !== offset) selectAt(line, point.offset);
+	}
+
+	/**
 	 * A third click selects that task's text. Chrome drops it to a caret at the start
 	 * of the line, so the task ends up with no selection.
 	 * A multi-click drag across rows also ends in this click, so its selection is kept.
@@ -2549,6 +2870,7 @@
 			belowPressHandled = false;
 		} else {
 			placeCaretInBlock(event);
+			placeCaretInGap(event);
 			selectWholeTask(event);
 		}
 		settlePointerGesture();
@@ -2582,6 +2904,39 @@
 		return consumed;
 	}
 
+	/** A row as the browser left it. The non-breaking spaces it added are plain ones; the writer's stay. */
+	function writtenText(before: string, after: string): string {
+		if (before === after || !after.includes('\u00a0')) return after;
+		let start = 0;
+		while (start < before.length && before[start] === after[start]) start++;
+		let tail = 0;
+		while (
+			tail < Math.min(before.length, after.length) - start &&
+			before.at(-1 - tail) === after.at(-1 - tail)
+		)
+			tail++;
+		const end = after.length - tail;
+		return (
+			after.slice(0, start) + after.slice(start, end).replaceAll('\u00a0', ' ') + after.slice(end)
+		);
+	}
+
+	/**
+	 * A composition after a cell's text and a typed space. That space is not drawn, so the
+	 * browser wrote right behind the text or anywhere in the padding; one space goes
+	 * between, as in `insertText`.
+	 */
+	function afterCellSpace(before: string, after: string, cellEnd: number): string {
+		const written = after.length - before.length;
+		if (written <= 0) return after;
+		for (let at = cellEnd; at === cellEnd || before[at - 1] === ' '; at++) {
+			if (after.slice(0, at) + after.slice(at + written) !== before) continue;
+			const text = after.slice(at, at + written);
+			return before.slice(0, cellEnd + 1) + text + before.slice(cellEnd + 1);
+		}
+		return after;
+	}
+
 	/**
 	 * Adopt text the browser wrote into the DOM itself (IME composition, or an
 	 * input we could not intercept). Changed rows are rebuilt from the model so
@@ -2595,6 +2950,8 @@
 		if (!container) return;
 		const entry = nativeHistory;
 		nativeHistory = null;
+		const cell = composedCell;
+		composedCell = null;
 		const fencesBefore = snapshotFenceBlocks();
 		let changedCount = 0;
 		let changedIndex = -1;
@@ -2602,17 +2959,20 @@
 		for (const element of container.querySelectorAll<HTMLElement>('[data-line-text]')) {
 			const index = lineIndexOfElement(element);
 			if (index === null) continue;
-			const text = domText(element).replaceAll('\u00a0', ' ');
 			const line = lines[index];
+			let text = writtenText(line.text, domText(element));
+			if (cell?.line === index) text = afterCellSpace(line.text, text, cell.offset);
 			if (text === line.text) continue;
 			changedCount++;
 			changedIndex = index;
 			// The input path reads the caret after the browser already wrote the
 			// text, so only the composition path may add the length delta itself.
 			if (index === caretLine && !caretIsPostMutation) caret += text.length - line.text.length;
+			// As in `finishRowEdit`: a word the keyboard took out is no reason to make a bullet.
+			const shortened = text.length < line.text.length;
 			line.text = text;
 			line.rev++;
-			const consumed = applyLinePrefix(index);
+			const consumed = shortened ? 0 : applyLinePrefix(index);
 			if (index === caretLine) caret -= consumed;
 			if (line.id === draftTaskId && line.text.trim()) draftTaskId = null;
 		}
@@ -2647,10 +3007,7 @@
 				event.inputType === 'deleteCompositionText';
 			if (stillComposing) return;
 			// iOS can skip compositionend; a plain input means the session is over.
-			setComposing(false);
-			const start = compositionStart;
-			compositionStart = null;
-			reconcileDom(start?.start.line ?? null, start?.start.offset ?? 0);
+			handleCompositionEnd();
 			return;
 		}
 		if (event.isComposing) return;
@@ -2674,12 +3031,52 @@
 		composingText?.setAttribute('data-composing', '');
 	}
 
+	/**
+	 * The browser writes composed text itself, and would first delete the selection it
+	 * replaces, whole rows with it. So the selection is deleted in the model here, and the
+	 * browser only ever composes at a caret inside one row.
+	 */
 	function handleCompositionStart() {
 		cancelCaretLock();
-		clearExtraCursors();
 		lastTyping = null;
-		compositionStart = editorRange();
-		nativeHistory = historyEntry(compositionStart);
+		let range = editorRange();
+		const primary = cursorFromRange(range);
+		if (!primary) clearExtraCursors();
+		if (primary && extraCursors.length > 0) {
+			editAllCursors(primary, { kind: 'insert', text: '' });
+			range = editorRange();
+		}
+		nativeHistory = historyEntry(range);
+		if (range && !range.collapsed) {
+			// Recorded now, so a composition that is cancelled can be undone as well.
+			pushEdit(nativeHistory);
+			nativeHistory = null;
+			const caret = deleteSelectedRange(range, true);
+			finishEdit(caret);
+			range = { start: caret, end: caret, collapsed: true };
+		}
+		if (range && isPhotoMarkerLine(lines[range.start.line].text)) {
+			// The browser would write into the chip's name: give the text a row of its own.
+			if (nativeHistory) pushEdit(nativeHistory);
+			nativeHistory = null;
+			const { line, offset } = photoEdge(range.start);
+			const caret = { line: offset > 0 ? line + 1 : line, offset: 0 };
+			lines.splice(caret.line, 0, newLine());
+			syncBody();
+			finishEdit(caret);
+			range = { start: caret, end: caret, collapsed: true };
+		}
+		composedCell = null;
+		if (range && markdownBlockAt(range.start.line)?.type === 'table') {
+			const { line, offset } = range.start;
+			const cellEnd = paddedCellEnd(lines[line].text, offset);
+			if (cellEnd !== undefined) {
+				composedCell = { line, offset: cellEnd };
+				const after = { line, offset: cellEnd + 1 };
+				range = { start: after, end: after, collapsed: true };
+			}
+		}
+		compositionStart = range;
 		setComposing(true);
 	}
 
@@ -2687,7 +3084,32 @@
 		setComposing(false);
 		const start = compositionStart;
 		compositionStart = null;
+		if (start && extraCursors.length > 0 && composeAtAllCursors(start.start)) return;
 		reconcileDom(start?.start.line ?? null, start?.start.offset ?? 0);
+	}
+
+	/** Write what was composed at `point` at every other cursor too. False when it is no single insert. */
+	function composeAtAllCursors({ line, offset }: EditorPoint): boolean {
+		const row = lines[line];
+		const element = textElement(line);
+		const text = element ? writtenText(row.text, domText(element)) : row.text;
+		const end = text.length - (row.text.length - offset);
+		if (
+			end < offset ||
+			text.slice(0, offset) !== row.text.slice(0, offset) ||
+			text.slice(end) !== row.text.slice(offset)
+		) {
+			clearExtraCursors();
+			return false;
+		}
+		nativeHistory = null;
+		if (end === offset) return true;
+		row.rev++;
+		editAllCursors(
+			{ line, start: offset, end: offset },
+			{ kind: 'insert', text: text.slice(offset, end) }
+		);
+		return true;
 	}
 
 	/** The drawn stretches of a range that hidden syntax splits, or null when it is one stretch. */
@@ -2703,6 +3125,12 @@
 			comparePoints(pieces[0].start, range.start) === 0 &&
 			comparePoints(pieces[0].end, range.end) === 0;
 		return whole ? null : pieces;
+	}
+
+	/** The caret once the rows from `line` on are gone: on the row that came up, or at the end of the last one. */
+	function caretAfterRemoval(line: number): EditorPoint {
+		const last = lines.length - 1;
+		return line <= last ? { line, offset: 0 } : { line: last, offset: lines[last].text.length };
 	}
 
 	/** Whether these rows are every code row of one block, so removing them would bare its fences. */
@@ -2773,9 +3201,8 @@
 				lines.splice(start.line, 1);
 				if (line.id === draftTaskId) draftTaskId = null;
 				if (lines.length === 0) lines.push(newLine());
-				const nextLine = Math.min(start.line, lines.length - 1);
 				syncBody();
-				return { line: nextLine, offset: 0 };
+				return caretAfterRemoval(start.line);
 			}
 			line.text = line.text.slice(0, start.offset) + replacement + line.text.slice(end.offset);
 			if (line.id === draftTaskId && line.text.trim()) draftTaskId = null;
@@ -2802,9 +3229,8 @@
 		if (removesWholeRows) {
 			lines.splice(start.line, end.line - start.line + 1);
 			if (lines.length === 0) lines.push(newLine());
-			const nextLine = Math.min(start.line, lines.length - 1);
 			syncBody();
-			return { line: nextLine, offset: 0 };
+			return caretAfterRemoval(start.line);
 		}
 
 		first.text = merged;
@@ -2830,8 +3256,11 @@
 		return segment ? segment.index + segment.segment.length : text.length;
 	}
 
-	const WORD_BEFORE_RE = /(?:[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]+)?\s*$/u;
-	const WORD_AFTER_RE = /^\s*(?:[\p{L}\p{N}_]+|[^\p{L}\p{N}_\s]+)?/u;
+	// A word keeps its combining marks and the apostrophe inside it: `we don't` ends in one word.
+	const WORD_PART = String.raw`[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*`;
+	const WORD = String.raw`${WORD_PART}(?:['’]${WORD_PART})*|[^\p{L}\p{N}_\s]+`;
+	const WORD_BEFORE_RE = new RegExp(String.raw`(?:${WORD})?\s*$`, 'u');
+	const WORD_AFTER_RE = new RegExp(String.raw`^\s*(?:${WORD})?`, 'u');
 
 	type DeleteUnit = 'character' | 'word' | 'line';
 
@@ -2846,6 +3275,17 @@
 
 	function finishEdit(caret: EditorPoint) {
 		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
+	}
+
+	/**
+	 * A join or a split can leave a row spelled as a task or a bullet. It becomes one at once,
+	 * as it would when the note is reopened. Text deleted inside a row can as well, but there
+	 * the writer may be replacing a word: ` - 2 liters` is still to become `Eggs - 2 liters`.
+	 */
+	function finishRowEdit(caret: EditorPoint) {
+		const consumed = applyLinePrefix(caret.line);
+		if (consumed > 0) syncBody();
+		finishEdit({ line: caret.line, offset: Math.max(0, caret.offset - consumed) });
 	}
 
 	/**
@@ -2898,8 +3338,13 @@
 			!markdownBlockAt(range.start.line) &&
 			!protectedCellAt(range.start.line, range.start.offset)
 		) {
-			const match = matchTrailingEmoticon(line.text.slice(0, range.start.offset));
-			if (match) {
+			const before = line.text.slice(0, range.start.offset);
+			const match = matchTrailingEmoticon(before);
+			// After an open backtick the row is code, and one that was undone stays text.
+			const inCode = (before.split('`').length - 1) % 2 === 1;
+			const undone = keptEmoticon?.lineId === line.id && keptEmoticon.before === before;
+			if (match && !inCode && !undone) {
+				convertedEmoticon = { line: range.start.line, before };
 				insertRange = {
 					start: { line: range.start.line, offset: match.start },
 					end: { line: range.start.line, offset: range.start.offset },
@@ -2948,8 +3393,15 @@
 
 	function deleteBackward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
 		const index = range.start.line;
-		const offset = range.start.offset;
+		const { offset } = photoEdge(range.start);
 		const line = lines[index];
+		if (offset > 0 && isPhotoMarkerLine(line.text)) {
+			// The chip goes as one, and leaves its row to write in.
+			line.text = '';
+			syncBody();
+			finishEdit({ line: index, offset: 0 });
+			return;
+		}
 		const tableSpan = tableSpanAt(index);
 		if (tableSpan) {
 			const cells = markdownTableCellRanges(line.text);
@@ -2959,7 +3411,8 @@
 			}
 		}
 		if (offset === 0) {
-			handleBackspace(range);
+			const start = { line: index, offset };
+			handleBackspace({ start, end: start, collapsed: true });
 			return;
 		}
 		let start =
@@ -2989,8 +3442,14 @@
 
 	function deleteForward(range: EditorRange, unit: DeleteUnit, softEdge?: number) {
 		const index = range.start.line;
-		const offset = range.start.offset;
+		const { offset } = photoEdge(range.start, 'start');
 		const line = lines[index];
+		if (offset === 0 && isPhotoMarkerLine(line.text)) {
+			line.text = '';
+			syncBody();
+			finishEdit({ line: index, offset });
+			return;
+		}
 		let end =
 			unit === 'character'
 				? graphemeAfter(line.text, offset)
@@ -3023,6 +3482,10 @@
 			const below = markdownBlockAt(index + 1);
 			// Text does not join a table's header across its pipes. An empty row above one goes.
 			if (line.text && below?.type === 'table' && markdownBlockAt(index) !== below) return;
+			if (keepsPhotoApart(line, next)) {
+				finishEdit({ line: index + 1, offset: 0 });
+				return;
+			}
 			if (blankRow(line)) {
 				lines.splice(index, 1);
 			} else {
@@ -3032,7 +3495,7 @@
 			}
 			syncBody();
 			// The row that came up may be a table's header: the caret goes into its first cell.
-			finishEdit(drawnPoint(range.start));
+			finishRowEdit(drawnPoint({ line: index, offset }));
 			return;
 		}
 		if (end === offset) return;
@@ -3041,6 +3504,12 @@
 		const repairedLine = repairCodeFences(index, fencesBefore);
 		syncBody();
 		finishEdit({ line: repairedLine, offset });
+	}
+
+	/** Whether joining two rows would put text, a checkbox or a bullet beside a photo's marker. */
+	function keepsPhotoApart(upper: Line, lower: Line): boolean {
+		if (isPhotoMarkerLine(upper.text)) return lower.text !== '';
+		return isPhotoMarkerLine(lower.text) && !blankRow(upper);
 	}
 
 	/** Backspace at the start of a cell removes an empty column or row, or the whole table. */
@@ -3088,10 +3557,11 @@
 		}
 	}
 
-	/** The range an input targets: spellcheck replacements name their own word. */
+	/** The range an input targets: a spellcheck replacement names its word, Ctrl+T its two letters. */
 	function inputTargetRange(event: InputEvent): EditorRange | null {
 		const target = event.getTargetRanges?.()[0];
-		if (!target || event.inputType !== 'insertReplacementText') return editorRange();
+		if (!target || !['insertReplacementText', 'insertTranspose'].includes(event.inputType))
+			return editorRange();
 		const start = pointFromDom(target.startContainer, target.startOffset);
 		const end = pointFromDom(target.endContainer, target.endOffset);
 		if (!start || !end) return editorRange();
@@ -3111,6 +3581,23 @@
 		'insertReplacementText'
 	]);
 
+	/** The key being handled went down on a caret, with nothing selected. */
+	let keyOnCaret = false;
+
+	/**
+	 * An Android keyboard corrects or takes back text by selecting it during a key and deleting
+	 * it. Chrome deletes that range even when the event is canceled, so an edit made here as well
+	 * would cost the letters that moved into its place.
+	 */
+	function deletedByKeyboard(type: string, range: EditorRange): boolean {
+		return (
+			keyOnCaret &&
+			type === 'deleteContentBackward' &&
+			!range.collapsed &&
+			range.start.line === range.end.line
+		);
+	}
+
 	/**
 	 * Every edit is applied to the line model and re-rendered, so the browser
 	 * never mutates the Markdown DOM that Svelte owns.
@@ -3122,8 +3609,9 @@
 			event.preventDefault();
 			return;
 		}
-		if (extraCursors.length > 0) {
-			if (!composing && !event.isComposing && inputAtAllCursors(event)) return;
+		// A composition ends at every cursor; see `composeAtAllCursors`.
+		if (extraCursors.length > 0 && !composing && !event.isComposing) {
+			if (inputAtAllCursors(event)) return;
 			clearExtraCursors();
 		}
 		if (composing || event.isComposing || NATIVE_INPUT_TYPES.has(event.inputType)) {
@@ -3152,14 +3640,15 @@
 			type !== 'insertParagraph' &&
 			type !== 'insertLineBreak' &&
 			!payload;
-		if (!range || emptyInsert) {
+		if (!range || emptyInsert || deletedByKeyboard(type, range)) {
 			nativeHistory = historyEntry(range);
 			return;
 		}
 		event.preventDefault();
 
 		if (type === 'insertText' && payload === '\t' && lines[range.start.line]?.isCheck) {
-			editAt(range, () => indentRange(range, 1));
+			const rows = editorRange(true) ?? range;
+			editAt(rows, () => indentRange(rows, 1));
 			return;
 		}
 		const kind =
@@ -3181,19 +3670,39 @@
 				: null;
 	}
 
-	function deleteSelectedRange(range: EditorRange): EditorPoint {
-		if (range.start.line !== range.end.line) return replaceSelectedRange(range);
+	/** `insertFollows` as in `replaceSelectedRange`. */
+	function deleteSelectedRange(range: EditorRange, insertFollows = false): EditorPoint {
+		if (range.start.line !== range.end.line)
+			return separatePhotos(replaceSelectedRange(range, '', insertFollows));
 		const index = range.start.line;
 		const lineId = lines[index]?.id;
 		const fencesBefore = snapshotFenceBlocks();
 		const block = markdownBlockAt(index);
 		const keepFenceRow = block?.type === 'code' && isCodeFenceLine(block, index);
-		const caret = replaceSelectedRange(range, '', keepFenceRow);
+		const caret = replaceSelectedRange(range, '', insertFollows || keepFenceRow);
 		const repairedLine =
 			caret.line === index && lines[caret.line]?.id === lineId
 				? repairCodeFences(caret.line, fencesBefore)
 				: caret.line;
 		return { line: repairedLine, offset: caret.offset };
+	}
+
+	/**
+	 * Ctrl+K in WebKit deletes to the end of the paragraph and calls it a forward delete of one
+	 * character. Only its range tells: it takes more than one drawn character, to the row's end.
+	 */
+	function deletesToRowEnd(event: InputEvent, { line, offset }: EditorPoint): boolean {
+		if (event.inputType !== 'deleteContentForward') return false;
+		const target = event.getTargetRanges?.()[0];
+		const end = target ? pointFromDom(target.endContainer, target.endOffset) : null;
+		const text = lines[line].text;
+		if (!target || end?.line !== line || end.offset !== text.length) return false;
+		const range = document.createRange();
+		range.setStart(target.startContainer, target.startOffset);
+		range.setEnd(target.endContainer, target.endOffset);
+		const drawn = range.cloneContents();
+		for (const hidden of drawn.querySelectorAll('.markdown-token-marker-hidden')) hidden.remove();
+		return (drawn.textContent?.length ?? 0) > graphemeAfter(text, offset) - offset;
 	}
 
 	function applyInput(event: InputEvent, range: EditorRange, payload: string) {
@@ -3217,7 +3726,7 @@
 		}
 		const unit: DeleteUnit = type.includes('Word')
 			? 'word'
-			: type.includes('Line')
+			: type.includes('Line') || deletesToRowEnd(event, range.start)
 				? 'line'
 				: 'character';
 		const forward = type.endsWith('Forward');
@@ -3301,7 +3810,20 @@
 		finishEdit(deleteSelectedRange(range));
 	}
 
-	function replaceRangeWithText(selected: EditorRange, rawText: string): EditorPoint {
+	function replaceRangeWithText(selected: EditorRange, text: string): EditorPoint {
+		if (selected.collapsed) {
+			const at = photoEdge(selected.start);
+			selected = { start: at, end: at, collapsed: true };
+		}
+		const caret = separatePhotos(writeOverRange(selected, text));
+		const first = selected.start.line;
+		if (first >= caret.line) return caret;
+		const before = lines.length;
+		separatePhotos({ line: first, offset: 0 });
+		return { line: caret.line + lines.length - before, offset: caret.offset };
+	}
+
+	function writeOverRange(selected: EditorRange, rawText: string): EditorPoint {
 		let range = selected;
 		if (!range.collapsed && splitPieces(range)) {
 			// The rows below splice the range as one stretch of text; hidden syntax splits this one.
@@ -3411,7 +3933,9 @@
 								Math.min(MAX_LIST_INDENT, bullet.indent),
 								true
 							)
-						: newLine(parts[index] + trailing, first.isCheck, false, first.indent, first.isBullet)
+						: isPhotoMarkerLine(parts[index] + trailing)
+							? newLine(parts[index] + trailing)
+							: newLine(parts[index] + trailing, first.isCheck, false, first.indent, first.isBullet)
 			);
 		}
 
@@ -3449,7 +3973,7 @@
 			// The caret could not be resolved inside the editor. Normal editing
 			// keeps native browser insertion; an empty note still honors the owner's
 			// transform so a markdown heading can become its title.
-			lines = parseBodyToLines(transformed === null ? text : transformed);
+			lines = parseBodyToLines(joinWrappedHttpUrls(transformed ?? text));
 			draftTaskId = null;
 			syncBody();
 			const last = lines.length - 1;
@@ -3473,12 +3997,152 @@
 		return insertPastedText(text);
 	}
 
+	/**
+	 * Keeps the place of a paste whose text comes later. It goes in as any paste does while
+	 * nothing was written or selected since. After that it replaces nothing and leaves the
+	 * caret where the writer is: it gets rows of its own at the row it was pasted in. False
+	 * when it did not go in.
+	 */
+	export function holdPaste(): (text: string) => boolean {
+		const field = document.activeElement;
+		const place = editorRange();
+		const rows = lines.map((line) => line.text);
+		const written = serializeLines(lines);
+		return (text) => {
+			if (!container?.isConnected || readOnly) return false;
+			const range = editorRange();
+			const unmoved =
+				place && range
+					? !comparePoints(place.start, range.start) && !comparePoints(place.end, range.end)
+					: place === range;
+			if (unmoved && document.activeElement === field && serializeLines(lines) === written)
+				return insertPastedText(text);
+			if (composing || !text) return false;
+			const now = lines.map((line) => line.text);
+			insertRowsBeside(text, place && drawnPoint(mapRowSpan(place, rows, now).end));
+			return true;
+		};
+	}
+
+	/** Put text in rows of its own at a point, with the caret and what is on screen left alone. */
+	function insertRowsBeside(text: string, at: EditorPoint | null) {
+		const focused = document.activeElement === container;
+		const caret = focused ? editorRange() : null;
+		const scroller = container?.closest<HTMLElement>('.scrollable');
+		const held = scroller ? rowInView(scroller, caret?.end.line ?? null) : null;
+		const heldTop = held === null ? 0 : (lineElement(held)?.getBoundingClientRect().top ?? 0);
+		const scrolled = !!scroller && scroller.scrollHeight > scroller.clientHeight;
+		clearExtraCursors();
+		// Written from another field, undo goes back to where the paste was made.
+		rememberEdit(caret ?? (at && { start: at, end: at, collapsed: true }));
+		if (focused) lastSelection = selectionEnds() ?? lastSelection;
+		const { index, replace } = rowPlace(at);
+		// A blank row the caret or an end of the selection is on stays, below what goes in.
+		const removed = caret?.start.line === index || caret?.end.line === index ? 0 : replace;
+		const added = parseBodyToLines(joinWrappedHttpUrls(text));
+		lines.splice(index, removed, ...added);
+		const shifted = (line: number) =>
+			line < index + removed ? line : line + added.length - removed;
+		moveLastSelection((point) => ({ ...point, line: shifted(point.line) }));
+		syncBody();
+		flushSync();
+		// A row that went to another chunk, or into a table, is drawn anew and lost the caret.
+		if (focused) handleEditorFocus();
+		if (scroller && held !== null) holdRow(scroller, shifted(held), heldTop, scrolled);
+	}
+
 	function handlePaste(event: ClipboardEvent) {
 		cancelCaretLock();
 		if (!event.clipboardData) return;
 		const text = event.clipboardData.getData('text/plain');
 		if (!text) return;
 		if (insertPastedText(text, false)) event.preventDefault();
+	}
+
+	/**
+	 * A drag of the editor's own text. The drop is one edit of the model: left to the browser,
+	 * its delete re-renders the row and takes the drop point with it.
+	 */
+	let draggingText = false;
+
+	function handleDragStart(event: DragEvent) {
+		const range = editorRange();
+		draggingText = !!event.dataTransfer && !!range && !range.collapsed;
+		if (!draggingText) return;
+		event.dataTransfer!.clearData();
+		event.dataTransfer!.setData('text/plain', selectedText(range!));
+	}
+
+	/** Files, and text from outside the editor, are not handled here. */
+	function handleDrop(event: DragEvent) {
+		if (!draggingText) return;
+		draggingText = false;
+		event.preventDefault();
+		const source = editorRange();
+		const at = pointUnder(event.clientX, event.clientY);
+		if (applyingEdit || composing || !source || source.collapsed || !at) return;
+		if (comparePoints(at, source.start) >= 0 && comparePoints(at, source.end) <= 0) return;
+		const copies = applePlatform ? event.altKey : event.ctrlKey;
+		editAt(source, () => {
+			if (!dropRows(source, at, copies)) dropText(source, at, copies);
+		});
+	}
+
+	function pointUnder(x: number, y: number): EditorPoint | null {
+		let point: EditorPoint | null = null;
+		if (document.caretPositionFromPoint) {
+			const position = document.caretPositionFromPoint(x, y);
+			if (position) point = pointFromDom(position.offsetNode, position.offset);
+		} else {
+			const range = document.caretRangeFromPoint?.(x, y);
+			if (range) point = pointFromDom(range.startContainer, range.startOffset);
+		}
+		return point && drawnPoint(photoEdge(point));
+	}
+
+	/** Whole tasks and bullets move as rows, with their boxes, checkmarks and levels. */
+	function dropRows(source: EditorRange, at: EditorPoint, copies: boolean): boolean {
+		const { start, end } = source;
+		const whole =
+			start.line < end.line &&
+			start.offset === 0 &&
+			end.offset === lines[end.line].text.length &&
+			!splitPieces(source);
+		const count = end.line - start.line + 1;
+		const rows = lines.slice(start.line, start.line + count);
+		if (!whole || markdownBlockAt(at.line) || !rows.some((row) => row.isCheck || row.isBullet))
+			return false;
+		const targetId = lines[at.line].id;
+		if (!copies) lines.splice(start.line, count);
+		const target = lines.findIndex((line) => line.id === targetId);
+		const index = at.offset === 0 ? target : target + 1;
+		const dropped = copies ? rows.map((row) => ({ ...row, id: lineIdCounter++ })) : rows;
+		lines.splice(index, 0, ...dropped);
+		syncBody();
+		const last = index + count - 1;
+		finishEdit({ line: last, offset: lines[last].text.length });
+		return true;
+	}
+
+	function dropText(source: EditorRange, at: EditorPoint, copies: boolean) {
+		const { start, end } = source;
+		const text =
+			start.line === end.line && !splitPieces(source)
+				? lines[start.line].text.slice(start.offset, end.offset)
+				: selectedText(source);
+		let target = at;
+		if (!copies) {
+			const row = lines[at.line];
+			// The text behind the point stays, so it finds the point again in a row that got shorter.
+			const behind = row.text.length - at.offset;
+			const afterSource = at.line === end.line && comparePoints(at, end) > 0;
+			const caret = deleteSelectedRange(source);
+			const kept = lines.findIndex((line) => line.id === row.id);
+			const line = kept < 0 ? caret.line : kept;
+			const offset = afterSource ? lines[line].text.length - behind : at.offset;
+			target = { line, offset: Math.max(0, offset) };
+		}
+		insertText({ start: target, end: target, collapsed: true }, text);
 	}
 
 	// When a touch toggled a checkbox, the time of that toggle, so a click the
@@ -3524,11 +4188,12 @@
 
 	function toggleLine(lineId: number) {
 		rememberEdit();
-		const targetIndex = lines.findIndex((line) => line.id === lineId);
-		if (targetIndex < 0) return;
+		if (!lines.some((line) => line.id === lineId)) return;
+		// An empty draft is not in the note, so it is no open sub-task of its parent either.
+		const rows = lineId === draftTaskId ? lines : savedLines();
 		toggleCheckEntries(
-			lines.map((line) => (line.isCheck ? line : null)),
-			targetIndex
+			rows.map((line) => (line.isCheck ? line : null)),
+			rows.findIndex((line) => line.id === lineId)
 		);
 		syncBody();
 	}
@@ -3612,6 +4277,8 @@
 			line.indent = Math.max(0, Math.min(MAX_LIST_INDENT, line.indent + delta));
 			return { changed: line.indent !== previousIndent, offsetDelta: 0 };
 		}
+		// Spaces in front of a photo's marker would make it text.
+		if (isPhotoMarkerLine(line.text)) return { changed: false, offsetDelta: 0 };
 		const indented = adjustTextIndent(line.text, delta);
 		if (indented.offsetDelta === 0 && indented.text === line.text) {
 			return { changed: false, offsetDelta: 0 };
@@ -3703,6 +4370,8 @@
 			if (inTable && handleTableEnter({ start: caret, end: caret, collapsed: true })) return;
 			index = caret.line;
 			offset = caret.offset;
+		} else {
+			offset = photoEdge(range.start).offset;
 		}
 		const line = lines[index];
 		if (!line) return;
@@ -3742,7 +4411,10 @@
 			return;
 		}
 
-		if (line.isCheck && offset === 0 && line.text.length > 0) {
+		const after = line.text.slice(offset);
+		// A selection down to a photo's row brings its marker up here. It goes below again, as a chip.
+		const photoBelow = isPhotoMarkerLine(after);
+		if (line.isCheck && offset === 0 && line.text.length > 0 && !photoBelow) {
 			// Enter before a task's text opens an empty task above it. The task keeps
 			// its text, its checkmark and its sub-tasks.
 			lines.splice(index, 0, newLine('', true, false, line.indent));
@@ -3752,7 +4424,6 @@
 		}
 
 		const before = line.text.slice(0, offset);
-		const after = line.text.slice(offset);
 		line.text = before;
 		// A parent's next task opens its sub-list, so its sub-tasks keep their parent.
 		const opensSubList =
@@ -3760,17 +4431,19 @@
 			line.indent === 0 &&
 			!!lines[index + 1]?.isCheck &&
 			lines[index + 1].indent > 0;
-		const next = newLine(
-			after,
-			line.isCheck,
-			false,
-			opensSubList ? 1 : line.isCheck || line.isBullet ? line.indent : 0,
-			line.isBullet
-		);
+		const next = photoBelow
+			? newLine(after)
+			: newLine(
+					after,
+					line.isCheck,
+					false,
+					opensSubList ? 1 : line.isCheck || line.isBullet ? line.indent : 0,
+					line.isBullet
+				);
 		lines.splice(index + 1, 0, next);
 		if (line.isCheck && !after.trim()) draftTaskId = next.id;
 		syncBody();
-		focusAt(index + 1, 0, next.id);
+		finishRowEdit({ line: index + 1, offset: 0 });
 	}
 
 	function handleBackspace(range: EditorRange) {
@@ -3848,6 +4521,10 @@
 			return true;
 		}
 		const previous = lines[index - 1];
+		if (keepsPhotoApart(previous, line)) {
+			focusRowEnd(index - 1);
+			return true;
+		}
 		if (blankRow(previous) && (line.isCheck || line.isBullet)) {
 			lines.splice(index - 1, 1);
 			syncBody();
@@ -3858,14 +4535,26 @@
 		previous.text += line.text;
 		lines.splice(index, 1);
 		syncBody();
-		focusAt(index - 1, join, previous.id);
+		finishRowEdit({ line: index - 1, offset: join });
 		return true;
+	}
+
+	/** The keys that go to the start or end of the note: Cmd+Up / Down on Apple, Ctrl+Home / End elsewhere. */
+	function documentEdgeKey(event: KeyboardEvent): 'start' | 'end' | null {
+		if (event.altKey) return null;
+		const [start, end] = applePlatform ? ['ArrowUp', 'ArrowDown'] : ['Home', 'End'];
+		const modifier = applePlatform
+			? event.metaKey && !event.ctrlKey
+			: event.ctrlKey && !event.metaKey;
+		if (!modifier) return null;
+		return event.key === start ? 'start' : event.key === end ? 'end' : null;
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
 		// Enter and Space activate the focused control even when the editor retains a selection.
 		if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLInputElement)
 			return;
+		keyOnCaret = window.getSelection()?.isCollapsed ?? false;
 		cancelCaretLock();
 		const primaryModifier = event.ctrlKey || event.metaKey;
 		if (/^(Arrow|Home$|End$|Page|Tab$)/.test(event.key)) lastTyping = null;
@@ -3905,19 +4594,19 @@
 			closeFind(false);
 			return;
 		}
-		if (primaryModifier && !event.altKey && event.key.toLowerCase() === 'z') {
+		if (primaryModifier && !event.altKey && shortcutLetter(event) === 'z') {
 			event.preventDefault();
 			if (event.shiftKey) redo();
 			else undo();
 			return;
 		}
-		if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'y') {
+		if (event.ctrlKey && !event.altKey && !event.shiftKey && shortcutLetter(event) === 'y') {
 			event.preventDefault();
 			redo();
 			return;
 		}
 		if (event.key === 'Tab' && !event.altKey && !event.metaKey) {
-			const range = editorRange();
+			const range = editorRange(true);
 			if (!range) {
 				event.preventDefault();
 				return;
@@ -3953,6 +4642,20 @@
 		}
 		const range = editorRange();
 		if (!range) return;
+		const documentEdge = documentEdgeKey(event);
+		if (documentEdge) {
+			// A chunk of rows that was never on screen has no layout, and the browser would stop
+			// at its first row. The caret is placed in the model instead.
+			event.preventDefault();
+			const last = lines.length - 1;
+			const edge =
+				documentEdge === 'start'
+					? drawnPoint({ line: 0, offset: 0 }, 1)
+					: drawnPoint({ line: last, offset: lines[last].text.length }, -1);
+			const anchor = event.shiftKey ? (selectionEnds()?.anchor ?? range.start) : edge;
+			selectAt(anchor.line, anchor.offset, edge.line, edge.offset);
+			return;
+		}
 		if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !primaryModifier) {
 			const direction = event.key === 'ArrowLeft' ? 'left' : 'right';
 			if (!event.altKey) {
@@ -3972,6 +4675,7 @@
 				setTimeout(() => {
 					pendingHorizontalMoves--;
 					if (from && extendOverCheckbox(from)) return;
+					if (ends && !dropped) passEmptyRow(alter, direction, ends.focus);
 					passCheckboxStops(alter, direction, dropped);
 				});
 			} else if (applePlatform && !event.shiftKey && moveWordOutOfRow(direction)) {
@@ -3987,6 +4691,12 @@
 			let offset: number;
 			if (cells.length > 0) offset = event.key === 'Home' ? cells[0].start : cells.at(-1)!.end;
 			else offset = event.key === 'Home' ? homeOffset(focus) : endOffset(focus);
+			if (
+				event.key === 'End' &&
+				cells.length === 0 &&
+				moveToWrapEnd(event.shiftKey ? 'extend' : 'move', { line: focus.line, offset })
+			)
+				return;
 			if (event.shiftKey) selectAt(anchor.line, anchor.offset, focus.line, offset);
 			else selectAt(focus.line, offset);
 			return;
@@ -4056,6 +4766,12 @@
 		lines.splice(index, 1);
 		if (lines.length === 0) lines.push(newLine());
 		draftTaskId = null;
+		moveLastSelection((point) => {
+			if (point.line < index) return point;
+			if (point.line > index) return { ...point, line: point.line - 1 };
+			const line = Math.max(0, index - 1);
+			return { line, offset: index > 0 ? lines[line].text.length : 0 };
+		});
 		syncBody();
 	}
 
@@ -4088,9 +4804,45 @@
 		else finish();
 	}
 
+	/**
+	 * What was selected while the body last had focus. Rows that change after that move it with
+	 * them, so that writing goes on in the text it was in.
+	 */
+	let lastSelection: { anchor: EditorPoint; focus: EditorPoint } | null = null;
+
+	function moveLastSelection(move: (point: EditorPoint) => EditorPoint) {
+		if (!lastSelection) return;
+		lastSelection = { anchor: move(lastSelection.anchor), focus: move(lastSelection.focus) };
+	}
+
+	/**
+	 * Focus comes back by script as a popup or the command palette closes. A field in there
+	 * took the document's selection, and the browser would put the caret at the very start:
+	 * it belongs where the writer left it. A press in the body places its own caret; one
+	 * beside a popup only closes that.
+	 */
+	function handleEditorFocus() {
+		if (!lastSelection || pointerGesture !== null) return;
+		const now = selectionEnds();
+		if (
+			now &&
+			comparePoints(now.anchor, lastSelection.anchor) === 0 &&
+			comparePoints(now.focus, lastSelection.focus) === 0
+		)
+			return;
+		const anchor = caretNode(lastSelection.anchor.line, lastSelection.anchor.offset);
+		const focus = caretNode(lastSelection.focus.line, lastSelection.focus.offset);
+		if (!anchor || !focus) return;
+		window.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+		// As in selectAt: WebKit answers a moved caret with a focus of its own, which pans.
+		container?.focus({ preventScroll: true });
+	}
+
 	function handleEditorBlur(event: FocusEvent) {
 		cancelCaretLock();
 		if (event.relatedTarget instanceof Node && container?.contains(event.relatedTarget)) return;
+		// The last key's own selectionchange can still be on its way.
+		lastSelection = selectionEnds() ?? lastSelection;
 		// WebKit may omit compositionend. Adopt its text before testing an empty draft.
 		finishInput();
 		settleBlur();
@@ -4366,6 +5118,7 @@
 	onscrollcapture={extraCursors.length > 0 ? () => paintCursors() : undefined}
 />
 <svelte:window
+	onkeyupcapture={() => (keyOnCaret = false)}
 	onpointerdowncapture={(event) => {
 		checklistPointerId = null;
 		if (event.isPrimary && event.button === 0 && !event.ctrlKey) {
@@ -4429,8 +5182,11 @@
 	oncopy={handleCopy}
 	oncut={readOnly ? undefined : handleCut}
 	onpaste={readOnly ? undefined : handlePaste}
+	ondragstart={readOnly ? undefined : handleDragStart}
+	ondragend={() => (draggingText = false)}
+	ondrop={readOnly ? undefined : handleDrop}
 	onkeydown={readOnly ? undefined : handleKeydown}
-	onpointerdown={readOnly ? undefined : beginPointerGesture}
+	onpointerdown={beginPointerGesture}
 	ontouchstart={beginTaskSwipe}
 	ontouchmove={trackTaskSwipe}
 	ontouchend={finishTaskSwipe}
@@ -4438,6 +5194,7 @@
 	onclick={readOnly ? undefined : handleEditorClick}
 	oncompositionstart={readOnly ? undefined : handleCompositionStart}
 	oncompositionend={readOnly ? undefined : handleCompositionEnd}
+	onfocus={handleEditorFocus}
 	onblur={handleEditorBlur}
 	onfocusout={(event) => {
 		if (event.target !== container) handleEditorBlur(event);

@@ -1,7 +1,11 @@
 // Settling the attachments a workspace's notes list against what this device and
 // the relay hold. A sync does it for the workspace it runs for, open or not.
 import type { Note, NoteImage } from '#lib/types.js';
-import { getStoredAttachmentVersions, hydrateNoteAttachments } from '#lib/db/idb.js';
+import {
+	getStoredAttachmentVersions,
+	hydrateNoteAttachments,
+	notesAwaitingAttachments
+} from '#lib/db/idb.js';
 import { applyNoteEdit } from '#lib/model/index.js';
 import { editContext } from '#lib/editContext.js';
 import { loadCurrentAttachment } from '#lib/historyClient.js';
@@ -57,7 +61,7 @@ export function withAttachmentDecisions(note: Note, decisions: AttachmentDecisio
  *   listed was never uploaded and the note lists the relay's instead. If it
  *   holds none, the note lists the version this device does hold, which it then
  *   owes; holding none either, the attachment was never there and the note
- *   stops listing it.
+ *   stops listing it, unless this device has yet to finish putting it in.
  *
  * A request that fails stops the sync: the next one asks again. `unreadable` hears
  * of each note whose stored bytes could not be read.
@@ -74,6 +78,7 @@ export async function settleAttachments(input: {
 	const decisions: AttachmentDecisions = new Map();
 	const persist = new Set<string>();
 	if (!account) return { notes, decisions, persist };
+	const awaiting = await notesAwaitingAttachments(pid);
 	// A write of bytes that keeps failing holds this wait up for as long as it is
 	// retried. A sync that gives up its round gives the wait up with it, so the sync
 	// lock is never held behind another window's trouble.
@@ -117,6 +122,7 @@ export async function settleAttachments(input: {
 			}
 			const onRelay = await loadCurrentAttachment(account, listed.id, signal);
 			relay.relayHas(listed.id, onRelay?.hash ?? null);
+			if (!onRelay && held === undefined && awaiting.has(note.id)) continue;
 			persist.add(note.id);
 			if (onRelay?.hash === hash) {
 				decisions.set(key, {

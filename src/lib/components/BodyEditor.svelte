@@ -1718,6 +1718,7 @@
 			undoStack.length = 0;
 			redoStack.length = 0;
 			lastTyping = null;
+			lastTitleTyping = null;
 			// A body from elsewhere is shown as written; tables format after the next edit.
 			tablesNeedFormat = false;
 			caretTableId = null;
@@ -3993,6 +3994,7 @@
 			} else {
 				first.isBullet = true;
 				first.isCheck = false;
+				first.checked = false;
 				first.indent = Math.min(MAX_LIST_INDENT, bullet!.indent);
 			}
 			const removed = lines.splice(range.start.line + 1, range.end.line - range.start.line);
@@ -4039,6 +4041,7 @@
 							text: firstBullet.text,
 							isCheck: false,
 							isBullet: true,
+							checked: false,
 							indent: Math.min(MAX_LIST_INDENT, firstBullet.indent)
 						}
 					: code.has(0)
@@ -4129,9 +4132,12 @@
 		return true;
 	}
 
-	/** Insert paste text through the same selection, checklist, and title rules as clipboard paste. */
-	export function insertTextAtCaret(text: string): boolean {
-		return insertPastedText(text);
+	/**
+	 * Insert paste text through the same selection, checklist, and title rules as clipboard
+	 * paste. With no caret in the body it goes in rows of its own after the last one.
+	 */
+	export function insertTextAtCaret(text: string) {
+		if (!insertPastedText(text) && text && !readOnly) insertRowsBeside(text, null);
 	}
 
 	/**

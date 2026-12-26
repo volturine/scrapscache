@@ -441,6 +441,38 @@ describe('overlapping rounds', () => {
 		await expectCountersMatchRows();
 		vi.restoreAllMocks();
 	});
+
+	it('keeps an upload’s counters when an idle device’s download-only round ends after it', async () => {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const prepare = bindings.SCRAPSCACHE_DB.prepare.bind(bindings.SCRAPSCACHE_DB);
+		let stalled = false;
+		vi.spyOn(bindings.SCRAPSCACHE_DB, 'prepare').mockImplementation((sql) => {
+			const statement = prepare(sql);
+			if (stalled || !sql.startsWith('UPDATE accounts')) return statement;
+			stalled = true;
+			const bind = statement.bind.bind(statement);
+			statement.bind = (...args) => {
+				const bound = bind(...args);
+				const run = bound.run.bind(bound);
+				bound.run = (async () => {
+					await held;
+					return run();
+				}) as typeof bound.run;
+				return bound;
+			};
+			return statement;
+		});
+
+		const pull = sync([]);
+		await vi.waitFor(() => expect(stalled).toBe(true));
+		await sync([{ id: 'one', slot: 'a'.repeat(64), ciphertext: 'aaaa' }]);
+		release();
+		expect((await pull).status).toBe(200);
+
+		await expectCountersMatchRows();
+		vi.restoreAllMocks();
+	});
 });
 
 describe('a write round that never finishes', () => {
@@ -585,6 +617,23 @@ describe('change sockets', () => {
 		// know this change happened until something else made it sync.
 		expect(stale.sent).toEqual([JSON.stringify({ seq: cursor })]);
 		expect(stale.closed?.code).toBe(SOCKET_SESSION_EXPIRED);
+	});
+
+	it('signals other windows of a committed upload even when the cleanup after it fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		await connect('reader');
+		const [reader] = sockets;
+		const prepare = bindings.SCRAPSCACHE_DB.prepare.bind(bindings.SCRAPSCACHE_DB);
+		vi.spyOn(bindings.SCRAPSCACHE_DB, 'prepare').mockImplementation((sql) => {
+			if (sql.includes('ROW_NUMBER()')) throw new Error('D1 unavailable');
+			return prepare(sql);
+		});
+
+		expect((await upload('writer')).status).toBe(500);
+		vi.restoreAllMocks();
+
+		expect((await client.execute('SELECT id FROM envelopes')).rows).toHaveLength(1);
+		expect(reader.sent).toEqual([JSON.stringify({ seq: 1 })]);
 	});
 
 	it('closes the uploader’s expired session without signalling it', async () => {

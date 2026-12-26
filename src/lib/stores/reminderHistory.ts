@@ -76,9 +76,10 @@ export class ReminderHistoryStore {
 		const generation = ++this.generation;
 		await this.pendingWrites;
 		if (generation !== this.generation) return;
-		this.pid = pid;
 		const entries = await readReminderHistory(pid);
 		if (generation !== this.generation) return;
+		// Named only together with its entries: until then it holds another workspace's.
+		this.pid = pid;
 		this.entries = new Map(entries.map((entry) => [entry.id, entry]));
 		this.notify(entries, pid);
 	}
@@ -92,7 +93,8 @@ export class ReminderHistoryStore {
 	ids(): string[] {
 		return [...this.entries.keys()];
 	}
-	entriesForBackup(): ReminderHistoryEntry[] {
+	entriesForBackup(pid: string): ReminderHistoryEntry[] {
+		if (pid !== this.pid) return [];
 		return [...this.entries.values()].map((entry) => ({ ...entry }));
 	}
 	recordFired(pid: string, entries: ReminderHistoryEntry[]): void {

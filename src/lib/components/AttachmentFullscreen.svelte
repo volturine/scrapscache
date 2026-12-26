@@ -24,6 +24,7 @@
 	let textContent = $state<string | null>(null);
 	let loading = $state(false);
 	let failed = $state(false);
+	let actionError = $state('');
 
 	const mime = $derived(attachment?.mime || 'application/octet-stream');
 	const isAudio = $derived(mime.startsWith('audio/'));
@@ -82,6 +83,16 @@
 
 	onDestroy(revokePreview);
 
+	/** Hand the file to the device, by a download or its share sheet. */
+	async function handOn(action: (file: NoteImage) => Promise<void>, file: NoteImage) {
+		actionError = '';
+		try {
+			await action(file);
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'Could not save this file.';
+		}
+	}
+
 	function close() {
 		onClose();
 	}
@@ -120,7 +131,7 @@
 					<button
 						type="button"
 						class={headerBtn}
-						onclick={() => void saveAttachment(attachment).catch(() => {})}
+						onclick={() => void handOn(saveAttachment, attachment)}
 						aria-label="Download file"
 						title="Download file"
 					>
@@ -128,6 +139,9 @@
 					</button>
 				{/if}
 			</header>
+			{#if actionError}
+				<p class={fs.actionError} role="alert">{actionError}</p>
+			{/if}
 
 			{#if loading}
 				<div class={fs.notice}>Opening file…</div>
@@ -172,7 +186,7 @@
 						<button
 							type="button"
 							class={button({ variant: 'secondary' })}
-							onclick={() => void openAttachment(attachment).catch(() => {})}
+							onclick={() => void handOn(openAttachment, attachment)}
 						>
 							Open PDF
 						</button>

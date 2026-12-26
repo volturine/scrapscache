@@ -27,7 +27,8 @@ export function getDb(): Db {
 		singleton = {
 			relay: shared,
 			ops: shared,
-			ready: shared.execute('SELECT 1').then(() => undefined)
+			// Migrations create the schema before the Worker runs, so there is nothing to wait for.
+			ready: Promise.resolve()
 		};
 	}
 	return singleton;

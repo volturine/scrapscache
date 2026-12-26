@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from '@libsql/client/node';
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, DurableObjectState } from '@cloudflare/workers-types';
 import { applyMigrations, testD1, testR2 } from './testBindings';
 
 const bindings = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock('./env', () => ({ cloudflareBindings: () => bindings.value }));
 
 import { PENDING_UPLOAD_GRACE_MS, SyncStore } from './syncStore';
+import { AccountCoordinator } from '../../../../cf/accountCoordinator';
 
 const NOW = 1_800_000_000_000;
 const ACCOUNT = 'account-abcdefghij';
@@ -215,5 +216,44 @@ describe('history of records deleted for good', () => {
 
 		expect(await historyIds()).toEqual(['newest']);
 		expect([...objects.keys()]).toEqual(['v1/prefix/newest']);
+	});
+});
+
+describe('deleting inactive accounts', () => {
+	it('spares one whose owner came back while the sweep was deleting the others', async () => {
+		const cutoff = NOW - 1_000;
+		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];
+		const state = { getWebSockets: () => [] } as unknown as DurableObjectState;
+		let deletions = 0;
+		bindings.value = {
+			...env,
+			ACCOUNT_COORDINATOR: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					fetch: async (url: string, init: RequestInit) => {
+						const response = await new AccountCoordinator(state, env).fetch(
+							new Request(url, init) as never
+						);
+						// The other account syncs once the first is gone.
+						if (++deletions === 1)
+							await client.execute({ sql: 'UPDATE accounts SET last_seen_at = ?', args: [NOW] });
+						return response;
+					}
+				})
+			}
+		};
+		await client.execute({
+			sql: 'INSERT INTO accounts(account_id,credential_hash,updated_at,last_seen_at) VALUES (?,?,?,?)',
+			args: ['account-returning', 'public-key', 0, 0]
+		});
+		await client.execute('UPDATE accounts SET last_seen_at = 0');
+		await addEnvelope('kept', 'a'.repeat(64), 'v1/prefix/kept');
+		await client.execute("UPDATE envelopes SET account_id = 'account-returning'");
+
+		expect(await new SyncStore().deleteInactiveAccounts(cutoff)).toBe(1);
+
+		const accounts = (await client.execute('SELECT account_id AS id FROM accounts')).rows;
+		expect(accounts).toHaveLength(1);
+		expect(deletions).toBe(2);
 	});
 });

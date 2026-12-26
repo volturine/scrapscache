@@ -211,6 +211,31 @@ describe('PhotoFullscreen', () => {
 		expect(document.body.querySelector('img[alt="one.png"]')).toBeTruthy();
 	});
 
+	it('keeps a failed save or delete with the photo it was for', async () => {
+		const pending = deferred<boolean>();
+		saved.saveAttachment.mockRejectedValue(new Error('No space left.'));
+		render(PhotoFullscreen, {
+			props: {
+				images: [photo('a', 'one.png'), photo('b', 'two.png')],
+				activeIndex: 0,
+				onDelete: () => pending.promise
+			}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Download photo' }));
+		await screen.findByText('No space left.');
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete photo' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next photo' }));
+		pending.resolve(false);
+		await waitFor(() =>
+			expect(
+				screen.getByRole('button', { name: 'Delete photo' }).getAttribute('aria-disabled')
+			).toBe('false')
+		);
+		expect(document.body.querySelector('img[alt="two.png"]')).toBeTruthy();
+		expect(screen.queryByText('No space left.')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('waits for the last delete to succeed before closing the viewer', async () => {
 		const pending = deferred<boolean>();
 		const onDelete = vi.fn(() => pending.promise);

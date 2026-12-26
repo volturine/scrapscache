@@ -4,6 +4,9 @@
  */
 export const MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST = 16;
 
+/** The largest delta request body a relay reads: room for one sealed attachment at its size limit. */
+export const MAX_SYNC_REQUEST_BYTES = 17_000_000;
+
 /**
  * How much ciphertext one downloaded page may hold. Every page row exists twice
  * inside the relay's isolate — once as the decrypted string, once inside the

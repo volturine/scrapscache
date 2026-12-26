@@ -156,7 +156,7 @@
 	let bodyEditor = $state<{
 		focusDefault(): void;
 		replaceBodyWithText(text: string): Promise<void>;
-		insertTextAtCaret(text: string): boolean;
+		insertTextAtCaret(text: string): void;
 		holdPaste(): (text: string) => boolean;
 		syncBodyNow?(): string;
 		finishInput?(): string;
@@ -662,7 +662,7 @@
 	}
 
 	function handleEscape(event: KeyboardEvent) {
-		if (!isOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+		if (!isOpen || event.key !== 'Escape' || event.defaultPrevented || composing(event)) return;
 		if (event === layerEscape || nestedLayer()) return;
 		if (!dismissLayer()) void close();
 	}
@@ -1249,12 +1249,14 @@
 			if (latest.trashed) {
 				deleted = notesStore
 					.deleteNoteForever(id)
-					.catch((err) => notesStore.recordPersistenceError('Could not delete note', err));
+					.catch((err) =>
+						notesStore.recordPersistenceError('Could not delete note', err, workspace)
+					);
 			} else notesStore.trashNote(id);
 		}
 		editSession.close();
 		void recoverFailedSave(id).catch((err) =>
-			notesStore.recordPersistenceError('Could not reopen the unsaved note', err)
+			notesStore.recordPersistenceError('Could not reopen the unsaved note', err, workspace)
 		);
 		await deleted;
 	}

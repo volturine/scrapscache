@@ -1,10 +1,10 @@
 // Slovak and Czech reminder phrases. chrono-node has neither language, so this is
 // a small grammar of its own: a day, a time or both, in the words people type
 // into a reminder ("zajtra o 9", "v piatok večer", "za 2 hodiny", "23. 10. o 14:30").
-import type { PhraseReader, PhraseReading } from './reminderPhrase.js';
-import { VAGUE_HOURS } from './reminderPhrase.js';
+import type { PhraseReader, PhraseReading, Vague } from './reminderPhrase.js';
+import { hourIn, VAGUE_HOURS } from './reminderPhrase.js';
+import { folding, type FoundRepeat } from './reminderRepeatWords.js';
 
-type Vague = keyof typeof VAGUE_HOURS;
 type Unit = 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
 
 /** The words of one language, written without diacritics: input is folded the same way. */
@@ -23,12 +23,12 @@ interface Words {
 	half: string[];
 	units: Record<Unit, string[]>;
 	at: string[];
-	vague: Record<Vague, string[]>;
+	vague: Partial<Record<Vague, string[]>>;
 	numbers: Record<string, number>;
 }
 
 const SLOVAK: Words = {
-	today: ['dnes'],
+	today: ['dnes', 'dneska'],
 	tomorrow: ['zajtra'],
 	dayAfter: ['pozajtra'],
 	weekdays: [
@@ -93,7 +93,7 @@ const SLOVAK: Words = {
 };
 
 const CZECH: Words = {
-	today: ['dnes'],
+	today: ['dnes', 'dneska'],
 	tomorrow: ['zitra'],
 	dayAfter: ['pozitri'],
 	weekdays: [
@@ -108,8 +108,9 @@ const CZECH: Words = {
 	weekdayPrefix: ['v', 've', 'na'],
 	next: ['pristi'],
 	week: ['tyden'],
+	// "led" (ice) and "pro" (for) are words of their own: see `monthName`.
 	months: [
-		['ledna', 'leden', 'led'],
+		['ledna', 'leden', 'led.'],
 		['unora', 'unor', 'uno'],
 		['brezna', 'brezen', 'bre'],
 		['dubna', 'duben', 'dub'],
@@ -120,7 +121,7 @@ const CZECH: Words = {
 		['zari'],
 		['rijna', 'rijen', 'rij'],
 		['listopadu', 'listopad', 'lis'],
-		['prosince', 'prosinec', 'pro']
+		['prosince', 'prosinec', 'pro.']
 	],
 	in: ['za'],
 	half: ['pul'],
@@ -158,17 +159,6 @@ const CZECH: Words = {
 
 const UNITS: readonly Unit[] = ['minute', 'hour', 'day', 'week', 'month', 'year'];
 
-/** Lower case without diacritics, one character for one, so match offsets map back to the input. */
-function fold(text: string): string {
-	let out = '';
-	for (const char of text) {
-		const base = char.toLowerCase().normalize('NFD');
-		// An astral character takes two code units; keep two so offsets stay aligned.
-		out += char.length === 2 ? '__' : (base[0] ?? char);
-	}
-	return out;
-}
-
 function alt(words: string[]): string {
 	return words
 		.toSorted((a, b) => b.length - a.length)
@@ -193,14 +183,22 @@ interface Grammar {
 }
 
 function grammar(words: Words): Grammar {
-	const sticky = (source: string) => new RegExp(source + END, 'uy');
+	const sticky = (source: string, end = END) => new RegExp(`(?:${source})${end}`, 'uy');
 	const numbers = alt(Object.keys(words.numbers));
 	const units = UNITS.map((unit) => `(?<${unit}>${alt(words.units[unit])})`).join('|');
-	const vague = (Object.keys(words.vague) as Vague[])
-		.map((part) => `(?<${part}>${alt(words.vague[part])})`)
+	const vague = Object.entries(words.vague)
+		.map(([part, names]) => `(?<${part}>${alt(names)})`)
 		.join('|');
 	const weekdays = words.weekdays.map((names, index) => `(?<d${index}>${alt(names)})`).join('|');
-	const months = words.months.map((names, index) => `(?<m${index}>${alt(names)})`).join('|');
+	const at = alt(words.at);
+	/** A name with its dot ("pro.") goes without it only in a date: "24. pro v 9", "24. pro 2026". */
+	const monthName = (names: string[]) => {
+		const bare = names.filter((name) => name.endsWith('.')).map((name) => name.slice(0, -1));
+		if (!bare.length) return alt(names);
+		const clock = `(?:(?:${at})\\s+\\d{1,2}(?:[:.]\\d{2})?|\\d{1,2}(?:[:.]\\d{2}|\\s*h(?:od)?)|${alt(Object.values(words.vague).flat())})${END}`;
+		return `${alt(names)}|(?<=\\d\\.\\s*)(?:${alt(bare)})(?=\\s*(?:$|,)|\\s+(?:\\d{4}${END}|${clock}))`;
+	};
+	const months = words.months.map((names, index) => `(?<m${index}>${monthName(names)})`).join('|');
 	return {
 		words,
 		relative: sticky(
@@ -216,7 +214,9 @@ function grammar(words: Words): Grammar {
 		),
 		numericDate: sticky(
 			// "5.12" alone is a time; before a time ("5.12 o 9") it is a day.
-			`(?<day>\\d{1,2})\\.\\s*(?<month>\\d{1,2})\\.(?:\\s*(?<year>\\d{4})|(?<short>\\d{2})(?![:.]\\d))?|(?<day2>\\d{1,2})\\.(?<month2>\\d{1,2})\\.?(?<year2>\\d{4})|(?<day3>\\d{1,2})\\.(?<month3>\\d{1,2})(?=\\s+(?:${alt(words.at)})\\s+\\d)`
+			`(?<day>\\d{1,2})\\.\\s*(?<month>\\d{1,2})\\.(?:\\s*(?<year>\\d{4})|(?<short>\\d{2})(?![:.]\\d))?|(?<day2>\\d{1,2})\\.(?<month2>\\d{1,2})\\.?(?<year2>\\d{4})|(?<day3>\\d{1,2})\\.(?<month3>\\d{1,2})(?=\\s+(?:${alt(words.at)})\\s+\\d)`,
+			// "5.6.14:30", "5.6.o 9": the time may follow the dot at once, a year cut short may not.
+			`(?:${END}|(?<=\\.)(?!\\d{3}))`
 		),
 		monthDate: sticky(`(?<day>\\d{1,2})\\.?\\s*(?:${months})\\.?(?:\\s+(?<year>\\d{4}))?`),
 		time: sticky(
@@ -286,13 +286,6 @@ function addMonths(date: Date, count: number): Date {
 	return new Date(last.getFullYear(), last.getMonth(), Math.min(date.getDate(), last.getDate()));
 }
 
-/** The hour meant with a part of the day: "8 večer" is 20:00, "o 1 na obed" 13:00. */
-function hourIn(part: Vague | null | undefined, hour: number): number {
-	const later =
-		((part === 'afternoon' || part === 'evening') && hour < 12) || (part === 'noon' && hour < 6);
-	return later ? hour + 12 : hour;
-}
-
 type Part =
 	/** `weekday` for one named (Monday = 0), 'next' for next week, which a weekday then picks from. */
 	| { kind: 'date'; date: Date; week?: number | 'next' }
@@ -316,7 +309,7 @@ function readPart(
 	/** After a day or a part of the day: a lone number is then a clock time. */
 	afterDay = false,
 	/** A repeat was named, which comes at a time of the day and never "in 7 hours". */
-	repeats = false
+	found?: FoundRepeat
 ): [Part, number] | null {
 	const today = startOfDay(now);
 	const exec = (pattern: RegExp) => {
@@ -338,7 +331,7 @@ function readPart(
 			// "o hodinu" and "o pol hodiny" name no hour, whatever stands beside them.
 			((match.groups.digits ?? match.groups.word) !== undefined &&
 				match.groups.half === undefined &&
-				(afterDay || repeats || dayFollows(at + match[0].length))));
+				(afterDay || found || dayFollows(at + match[0].length))));
 	if (match?.groups && !atHour) {
 		const groups = match.groups;
 		const unit = UNITS.find((name) => groups[name] !== undefined)!;
@@ -409,7 +402,7 @@ function readPart(
 		const hour = Number(groups.hour);
 		const minute = Number(groups.minute ?? 0);
 		if (cued && hour < 24 && minute < 60) {
-			return [{ kind: 'time', hour: hourIn(part, hour), minute }, match[0].length];
+			return [{ kind: 'time', hour: hourIn(part ?? found?.part, hour), minute }, match[0].length];
 		}
 	}
 
@@ -424,9 +417,8 @@ function readPart(
 
 function reader(words: Words): PhraseReader {
 	const g = grammar(words);
-	return (input, now, repeats) => {
-		const source = input.normalize('NFC');
-		const text = fold(source);
+	return (input, now, found) => {
+		const { folded: text, from } = folding(input);
 		// Try each word start in turn, so "pripomeň mi zajtra o 9" finds "zajtra o 9".
 		for (const start of text.matchAll(/(?<![\p{L}\p{N}])[\p{L}\p{N}]/gu)) {
 			let at = start.index;
@@ -435,18 +427,12 @@ function reader(words: Words): PhraseReader {
 			let week: number | 'next' | undefined;
 			let moment: Date | null = null;
 			let time: { hour: number; minute: number; vague?: Vague } | null = null;
+			let named: Vague | undefined;
 			// Unreadable beats a wrong time: past "za 2 …" the 2 would be read as a clock time.
 			g.counted.lastIndex = at;
 			const counted = g.counted.test(text);
 			for (;;) {
-				const read = readPart(
-					g,
-					text,
-					at,
-					now,
-					date !== null || time?.vague !== undefined,
-					repeats
-				);
+				const read = readPart(g, text, at, now, date !== null || time?.vague !== undefined, found);
 				if (!read) break;
 				const [part, length] = read;
 				if (part.kind === 'date' && !date && !moment) ({ date, week } = part);
@@ -456,7 +442,10 @@ function reader(words: Words): PhraseReader {
 				} else if (part.kind === 'date' && week === 'next' && typeof part.week === 'number') {
 					date = inNextWeek(startOfDay(now), part.week);
 					week = undefined;
-				} else if (part.kind === 'time' && !time && !moment) time = part;
+				} else if (part.kind === 'time' && !time && !moment) {
+					time = part;
+					named = part.vague;
+				}
 				// "ráno o 7", "večer o 8": the clock time says when in the morning or evening.
 				else if (part.kind === 'time' && time?.vague && !part.vague)
 					time = { hour: hourIn(time.vague, part.hour), minute: part.minute };
@@ -469,14 +458,19 @@ function reader(words: Words): PhraseReader {
 				if (counted) return null;
 				continue;
 			}
-			const phrase = source.slice(start.index, end);
+			const phrase = input.slice(from[start.index], from[end]);
 			if (moment) return { text: phrase, date: moment, timeGiven: true };
 			const day = date ?? startOfDay(now);
 			const result = new Date(day);
 			if (time) result.setHours(time.hour, time.minute, 0, 0);
 			// A time with no day is the next one: "o 9" at noon is tomorrow morning.
 			if (time && !date && result < now) result.setDate(result.getDate() + 1);
-			return { text: phrase, date: result, timeGiven: time !== null } satisfies PhraseReading;
+			return {
+				text: phrase,
+				date: result,
+				timeGiven: time !== null,
+				part: named
+			} satisfies PhraseReading;
 		}
 		return null;
 	};

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import PageMeta from '#lib/components/PageMeta.svelte';
+	import { writeClipboardText } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import { publicPageStyles as styles } from '$panda/styles';
 	import { cx } from 'styled-system/css';
@@ -9,15 +10,11 @@
 	let copied = $state(false);
 
 	async function copyShareLink() {
-		try {
-			await navigator.clipboard.writeText('https://scrapscache.com');
-			copied = true;
-			setTimeout(() => {
-				copied = false;
-			}, 2000);
-		} catch {
-			// fallback
-		}
+		if (!(await writeClipboardText('https://scrapscache.com'))) return;
+		copied = true;
+		setTimeout(() => {
+			copied = false;
+		}, 2000);
 	}
 </script>
 

@@ -167,6 +167,28 @@ describe('delivering reminder wakes', () => {
 		expect(result).toMatchObject({ sent: 1, failed: 0, gone: 0, next: null });
 	});
 
+	it('keeps a device that registered a new address while its old one was found gone', async () => {
+		const store = new SyncStore(testDb());
+		await account(store, 'account-aaaaaaaaaaaa', [wake(1, 1_000)]);
+
+		const result = await dispatchDueWakes({
+			store,
+			now: () => 2_000,
+			send: async (device) => {
+				await store.savePushDevice({
+					...device,
+					endpoint: 'https://push.example/renewed',
+					p256dh: 'p'.repeat(20),
+					auth: 'a'.repeat(16)
+				});
+				return 'gone';
+			}
+		});
+
+		expect(result.gone).toBe(1);
+		expect(await store.countPushDevices('account-aaaaaaaaaaaa')).toBe(1);
+	});
+
 	it("fails with the store's own error when a delivery cannot be recorded", async () => {
 		const store = new SyncStore(testDb());
 		await account(store, 'account-aaaaaaaaaaaa', [wake(1, 1_000)]);

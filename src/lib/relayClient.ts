@@ -238,15 +238,16 @@ export class RelayClient {
 				// A sign-in is judged as a sync request is: what the relay refuses stands
 				// until something changes, and a relay that could not serve is only not reached.
 				const status = error instanceof SignInRefused ? error.status : undefined;
+				const refused = status !== undefined && status >= 400 && status < 500;
 				return {
 					success: false,
 					error: error instanceof Error ? error.message : 'Authentication failed',
 					...(status !== undefined ? { status } : {}),
-					...(relayNotReached(error) || (status !== undefined && status >= 500)
+					...(relayNotReached(error) || (status !== undefined && !refused)
 						? { unreachable: true }
 						: {}),
 					// A key deleted for good is its own case: nothing signs it in again.
-					...(status !== undefined && status < 500 && status !== 410 ? { signInRefused: true } : {})
+					...(refused && status !== 410 ? { signInRefused: true } : {})
 				};
 			}
 			// A delta round is idempotent: an upload the relay already stored carries
@@ -335,12 +336,13 @@ export class RelayClient {
 			let sentAt = 0;
 			xhr.onload = () => {
 				const receivedAt = Date.now();
-				let data: Record<string, unknown> = {};
+				let answer: Record<string, unknown> | null = null;
 				try {
-					data = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+					answer = JSON.parse(xhr.responseText) as Record<string, unknown> | null;
 				} catch {
 					/* handled below */
 				}
+				const data = answer ?? {};
 				if (xhr.status < 200 || xhr.status >= 300) {
 					const header = xhr.getResponseHeader('retry-after');
 					const retryAfter = header === null ? NaN : Number(header);
@@ -369,6 +371,15 @@ export class RelayClient {
 						// A relay that asks for a wait is waited for by the sync loop instead.
 						...(!throttled && xhr.status >= 502 && xhr.status <= 504 ? { transient: true } : {}),
 						...(xhr.status >= 500 ? { unreachable: true } : {})
+					});
+					return;
+				}
+				// The relay answers in JSON: this came from something in front of it.
+				if (!answer) {
+					settle({
+						success: false,
+						error: 'The sync server could not be reached',
+						unreachable: true
 					});
 					return;
 				}

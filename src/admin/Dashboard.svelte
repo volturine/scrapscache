@@ -42,7 +42,6 @@
 	let snapshot = $state<OperatorSnapshot | null>(null);
 	let telemetry = $state<TelemetryReport | null>(null);
 	let settings = $state<RuntimeSettingsState | null>(null);
-	const hours = 24;
 
 	let accounts = $state<AccountSummary[]>([]);
 	let accountTotal = $state(0);
@@ -71,16 +70,24 @@
 		}
 	}
 
+	/** Replies can arrive out of order; only the newest request fills the table. */
+	let accountsRequest = 0;
+	async function loadAccounts() {
+		const request = ++accountsRequest;
+		const page = await adminClient.accounts(search, offset, PAGE_SIZE);
+		if (request !== accountsRequest) return;
+		accounts = page.accounts;
+		accountTotal = page.total;
+	}
+
 	async function loadAll() {
 		await guard(async () => {
 			[snapshot, telemetry, settings] = await Promise.all([
 				adminClient.status(),
-				adminClient.telemetry(hours),
+				adminClient.telemetry(),
 				adminClient.settings()
 			]);
-			const page = await adminClient.accounts(search, offset, PAGE_SIZE);
-			accounts = page.accounts;
-			accountTotal = page.total;
+			await loadAccounts();
 			needsToken = false;
 		});
 	}
@@ -97,16 +104,18 @@
 	}
 
 	async function reloadAccounts() {
-		await guard(async () => {
-			const page = await adminClient.accounts(search, offset, PAGE_SIZE);
-			accounts = page.accounts;
-			accountTotal = page.total;
-		});
+		await guard(loadAccounts);
 	}
 
+	let openRequest = 0;
 	async function open(accountId: string) {
+		const request = ++openRequest;
 		await guard(async () => {
-			selected = await adminClient.account(accountId);
+			const detail = await adminClient.account(accountId);
+			if (request !== openRequest) return;
+			selected = detail;
+			limitsError = '';
+			limitsSaved = false;
 		});
 	}
 
@@ -120,6 +129,7 @@
 
 	async function saveLimits(form: HTMLFormElement) {
 		if (!selected) return;
+		const { accountId } = selected;
 		const data = new FormData(form);
 		const maxBytes = limitFrom(String(data.get('maxBytes') ?? ''));
 		const syncPerMinute = limitFrom(String(data.get('syncPerMinute') ?? ''));
@@ -130,12 +140,10 @@
 		limitsError = '';
 		limitsSaved = false;
 		await guard(async () => {
-			selected = await adminClient.updateAccount({
-				accountId: selected!.accountId,
-				maxBytes,
-				syncPerMinute
-			});
+			const updated = await adminClient.updateAccount({ accountId, maxBytes, syncPerMinute });
+			if (selected?.accountId === accountId) selected = updated;
 			await reloadAccounts();
+			if (selected?.accountId !== accountId) return;
 			limitsSaved = true;
 			clearTimeout(limitsSavedTimer);
 			limitsSavedTimer = setTimeout(() => (limitsSaved = false), 3000);
@@ -179,13 +187,7 @@
 				allowIndexing: indexing === '' ? null : indexing === 'true',
 				vapidSubject
 			});
-			const [nextSnapshot, page] = await Promise.all([
-				adminClient.status(),
-				adminClient.accounts(search, offset, PAGE_SIZE)
-			]);
-			snapshot = nextSnapshot;
-			accounts = page.accounts;
-			accountTotal = page.total;
+			[snapshot] = await Promise.all([adminClient.status(), loadAccounts()]);
 			settingsSaved = true;
 			clearTimeout(settingsSavedTimer);
 			settingsSavedTimer = setTimeout(() => (settingsSaved = false), 3000);
@@ -268,9 +270,7 @@
 					</div>
 				</div>
 				<div class={styles.statCard}>
-					<div class={styles.statLabel}>
-						Activity, last {hours}h
-					</div>
+					<div class={styles.statLabel}>Activity since the server started</div>
 					{#if telemetry?.available && telemetry.activity}
 						<div class={styles.statValue}>{telemetry.activity.syncRequests ?? 0} syncs</div>
 						<div class={styles.statCaption}>
@@ -489,39 +489,41 @@
 						)}.
 					</p>
 
-					<form
-						class={styles.selectedForm}
-						onsubmit={(event) => {
-							event.preventDefault();
-							void saveLimits(event.currentTarget);
-						}}
-					>
-						<label class={styles.field}>
-							<span class={styles.fieldLabel}>Storage bytes</span>
-							<input
-								name="maxBytes"
-								class={compactInput}
-								placeholder="default"
-								value={selected.maxBytesOverridden ? String(selected.maxBytes) : ''}
-							/>
-						</label>
-						<label class={styles.field}>
-							<span class={styles.fieldLabel}>Syncs per minute</span>
-							<input
-								name="syncPerMinute"
-								class={compactInput}
-								placeholder="default"
-								value={selected.syncPerMinuteOverridden ? String(selected.syncPerMinute) : ''}
-							/>
-						</label>
-						{#if limitsError}
-							<p class={styles.error} role="alert">{limitsError}</p>
-						{:else if limitsSaved}
-							<p class={styles.saved} role="status">Limits saved.</p>
-						{/if}
-						<button class={primaryButton} type="submit">Save limits</button>
-						<span class={styles.selectedHint}>Blank restores the shared default.</span>
-					</form>
+					{#key selected.accountId}
+						<form
+							class={styles.selectedForm}
+							onsubmit={(event) => {
+								event.preventDefault();
+								void saveLimits(event.currentTarget);
+							}}
+						>
+							<label class={styles.field}>
+								<span class={styles.fieldLabel}>Storage bytes</span>
+								<input
+									name="maxBytes"
+									class={compactInput}
+									placeholder="default"
+									value={selected.maxBytesOverridden ? String(selected.maxBytes) : ''}
+								/>
+							</label>
+							<label class={styles.field}>
+								<span class={styles.fieldLabel}>Syncs per minute</span>
+								<input
+									name="syncPerMinute"
+									class={compactInput}
+									placeholder="default"
+									value={selected.syncPerMinuteOverridden ? String(selected.syncPerMinute) : ''}
+								/>
+							</label>
+							{#if limitsError}
+								<p class={styles.error} role="alert">{limitsError}</p>
+							{:else if limitsSaved}
+								<p class={styles.saved} role="status">Limits saved.</p>
+							{/if}
+							<button class={primaryButton} type="submit">Save limits</button>
+							<span class={styles.selectedHint}>Blank restores the shared default.</span>
+						</form>
+					{/key}
 				</section>
 			{/if}
 		{:else if loading}

@@ -282,6 +282,11 @@ const inputRecipe = defineRecipe({
 		'&[aria-invalid="true"]': { borderColor: 'scrapscache.danger' }
 	},
 	variants: {
+		// Before `variant`: the later rule wins, so `unstyled` can take the size's padding away.
+		size: {
+			sm: { px: 'md', py: 'xs', fontSize: 'label' },
+			md: { px: 'md', py: 'sm' }
+		},
 		variant: {
 			outline: {
 				rounded: 'control',
@@ -294,10 +299,6 @@ const inputRecipe = defineRecipe({
 				px: 0,
 				py: 0
 			}
-		},
-		size: {
-			sm: { px: 'md', py: 'xs', fontSize: 'label' },
-			md: { px: 'md', py: 'sm' }
 		}
 	},
 	defaultVariants: {

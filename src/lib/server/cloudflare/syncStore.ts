@@ -406,13 +406,17 @@ export class SyncStore {
 		if (!response.ok) throw new Error(`Account coordinator failed (${response.status})`);
 		return response.json();
 	}
-	async deleteAccount(accountId: string): Promise<boolean> {
+	deleteAccount(accountId: string): Promise<boolean> {
+		return this.requestDeletion(accountId);
+	}
+	/** With `staleBefore`, deletes the account only if it was last seen before then. */
+	private async requestDeletion(accountId: string, staleBefore?: number): Promise<boolean> {
 		const namespace = this.bindings.ACCOUNT_COORDINATOR;
 		const response = await namespace
 			.get(namespace.idFromName(accountId))
 			.fetch('https://coordinator/delete', {
 				method: 'POST',
-				body: JSON.stringify({ accountId })
+				body: JSON.stringify({ accountId, staleBefore })
 			});
 		if (!response.ok) throw new Error(`Account coordinator failed (${response.status})`);
 		return Boolean(((await response.json()) as { deleted?: unknown }).deleted);
@@ -465,8 +469,10 @@ export class SyncStore {
 				args: [staleBefore]
 			})
 		).rows;
-		for (const row of rows) await this.deleteAccount(String(row.accountId));
-		return rows.length;
+		let deleted = 0;
+		for (const row of rows)
+			if (await this.requestDeletion(String(row.accountId), staleBefore)) deleted += 1;
+		return deleted;
 	}
 	/**
 	 * Daily storage upkeep. Deletes already remove a record, its versions and its objects right

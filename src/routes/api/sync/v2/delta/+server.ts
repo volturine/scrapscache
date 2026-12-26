@@ -19,12 +19,12 @@ import {
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
 import { recordSqliteError, recordSyncBatch } from '#lib/server/metrics.js';
 import { SYNC_PROTOCOL_HEADER, SYNC_PROTOCOL_VERSION } from '#lib/model/protocol.js';
+import { MAX_SYNC_REQUEST_BYTES } from '#lib/syncLimits.js';
 import { Schema } from 'effect';
 
 // Clients re-encode attachments to ~4 MiB before upload (imageOptimize.ts);
 // 16 MB leaves ample headroom for base64 expansion and encoding variance.
 const MAX_ENVELOPE_BYTES = 16_000_000;
-const MAX_REQUEST_BYTES = MAX_ENVELOPE_BYTES + 1_000_000;
 const DEFAULT_DOWNLOAD_LIMIT = 12;
 
 const BASE64URL = Schema.isPattern(/^[A-Za-z0-9_-]+$/);
@@ -102,7 +102,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	);
 	if (!releaseBody) return busy();
 	try {
-		body = (await readJsonBody(request, MAX_REQUEST_BYTES)) as typeof body;
+		body = (await readJsonBody(request, MAX_SYNC_REQUEST_BYTES)) as typeof body;
 	} catch {
 		return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
 	} finally {

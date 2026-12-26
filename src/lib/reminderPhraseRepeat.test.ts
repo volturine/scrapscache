@@ -138,6 +138,9 @@ describe('Slovak and Czech repeats', async () => {
 			repeat: weekly(5),
 			first: at(10, 23, 17)
 		});
+		expect(slovak('každý deň o 9 večer'.normalize('NFD'))?.text).toBe(
+			'každý deň o 9 večer'.normalize('NFD')
+		);
 	});
 });
 
@@ -180,8 +183,10 @@ describe('repeats in the other languages', () => {
 		['uk', 'щопонеділка о 9', weekly(1)],
 		['uk', 'кожні 2 тижні', { unit: 'week', every: 2 }],
 		['uk', 'щодня', daily],
+		['uk', 'кожну п’ятницю о 9', weekly(5)],
 		['ar', 'كل يوم', daily],
 		['ar', 'كل يوم الاثنين', weekly(1)],
+		['ar', 'كل يوم الاثنين والأربعاء', weekly(1, 3)],
 		['ar', 'كل أسبوعين', { unit: 'week', every: 2 }],
 		['ar', 'يومياً', daily],
 		['ja', '毎日9時', daily],
@@ -199,6 +204,60 @@ describe('repeats in the other languages', () => {
 		expect(phrase?.repeat).toEqual(repeat);
 		// The line under the field shows what was used.
 		expect(phrase?.text).toBe(text);
+	});
+
+	it.each([
+		['sk', 'každé doobedie', at(10, 22, 8)],
+		['sk', 'každé poobedie', at(10, 21, 15)],
+		['sk', 'každú noc o 2', at(10, 22, 2)],
+		['sk', 'každý večer 8', at(10, 21, 20)],
+		['sk', '8 každý večer', at(10, 21, 20)],
+		['cs', 'každé dopoledne', at(10, 22, 8)],
+		['cs', 'každou noc', at(10, 21, 18)],
+		['es', 'cada mañana', at(10, 22, 8)],
+		['es', 'todas las mañanas', at(10, 22, 8)],
+		['es', 'todas las noches a las 9', at(10, 21, 21)],
+		['fr', 'tous les matins', at(10, 22, 8)],
+		['fr', 'tous les soirs à 9h', at(10, 21, 21)],
+		['it', 'tutte le sere', at(10, 21, 18)],
+		['it', 'tutti i pomeriggi', at(10, 21, 15)],
+		['pt', 'todas as noites', at(10, 21, 18)],
+		['fi', 'joka aamu', at(10, 22, 8)],
+		['fi', 'joka yö klo 2', at(10, 22, 2)],
+		['ru', 'каждое утро', at(10, 22, 8)],
+		['ru', 'каждый вечер в 9', at(10, 21, 21)],
+		['uk', 'кожен вечір', at(10, 21, 18)],
+		['ar', 'كل صباح', at(10, 22, 8)],
+		['ja', '毎夕方', at(10, 21, 18)],
+		['zh', '每晚9点', at(10, 21, 21)],
+		// A lone number beside the part of the day.
+		['en', 'every night 10', at(10, 21, 22)],
+		['en', '10 every night', at(10, 21, 22)],
+		['en', 'every night 10 tomorrow', at(10, 22, 22)],
+		['de', 'jeden Abend 8', at(10, 21, 20)],
+		['de', 'jeden Morgen 7', at(10, 22, 7)],
+		['fr', 'chaque soir 9', at(10, 21, 21)],
+		['fr', 'chaque matin 7', at(10, 22, 7)],
+		// Small hours belong to the night, not to the evening.
+		['en', 'every evening at 4', at(10, 21, 16)],
+		['en', 'every evening at 4:30', at(10, 21, 16, 30)],
+		['en', 'every night at 2', at(10, 22, 2)],
+		['sk', 'každý večer o 4', at(10, 21, 16)],
+		['cs', 'každý večer ve 4', at(10, 21, 16)],
+		['fr', 'chaque soir à 4h', at(10, 21, 16)]
+	] as const)('%s reads the part of the day in "%s"', async (language, text, first) => {
+		expect((await reader(language))(text)).toEqual({ text, repeat: daily, first });
+	});
+
+	it.each([
+		['sk', 'každé ráno a večer', 'každé ráno', at(10, 22, 8)],
+		['sk', 'každé ráno aj večer', 'každé ráno', at(10, 22, 8)],
+		['sk', 'každé ráno a večer o 8', 'každé ráno', at(10, 22, 8)],
+		['sk', 'každé ráno a o 8 večer', 'každé ráno … o 8 večer', at(10, 21, 20)],
+		['en', 'every morning and evening', 'every morning', at(10, 22, 8)],
+		['nl', 'elke ochtend en avond', 'elke ochtend', at(10, 22, 8)]
+	] as const)('%s shows what it left out of "%s"', async (language, text, read, first) => {
+		expect((await reader(language))(text)).toEqual({ text: read, repeat: daily, first });
 	});
 
 	it('takes the time typed with the repeat', async () => {

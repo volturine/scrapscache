@@ -62,8 +62,10 @@
 	let cropping = $state(false);
 	let cropBusy = $state(false);
 	let cropError = $state('');
-	let saveError = $state('');
-	let deleteError = $state('');
+	/** What went wrong with a photo; shown only over that one. */
+	type PhotoError = { id: string; message: string };
+	let saveError = $state<PhotoError | null>(null);
+	let deleteError = $state<PhotoError | null>(null);
 	let deleteBusy = $state(false);
 	let cropOperation = 0;
 	let cropCommitStarted = false;
@@ -75,11 +77,13 @@
 	/** The full photo goes to the device; the thumbnail that stands in while it loads does not. */
 	async function savePhoto() {
 		if (!current?.dataUrl) return;
-		saveError = '';
+		const photo = current;
+		saveError = null;
 		try {
-			await saveAttachment(current);
+			await saveAttachment(photo);
 		} catch (err) {
-			saveError = err instanceof Error ? err.message : 'Could not save the photo.';
+			const message = err instanceof Error ? err.message : 'Could not save the photo.';
+			saveError = { id: photo.id, message };
 		}
 	}
 	type CropRatio = 'free' | '1:1' | '4:3' | '16:9';
@@ -134,6 +138,8 @@
 
 	function close() {
 		leaveCrop();
+		saveError = null;
+		deleteError = null;
 		activeIndex = null;
 	}
 
@@ -159,7 +165,7 @@
 		if (!canCrop || !current) return;
 		const photo = current;
 		const operation = ++cropOperation;
-		saveError = '';
+		saveError = null;
 		let size = { width: photo.width ?? 0, height: photo.height ?? 0 };
 		if (!(size.width > 0 && size.height > 0)) {
 			// A photo stored before its size was: the crop needs it to take the right shape.
@@ -168,7 +174,8 @@
 				size = { width: drawable.width, height: drawable.height };
 				drawable.close?.();
 			} catch {
-				if (operation === cropOperation) saveError = 'Could not open this photo for cropping.';
+				if (operation === cropOperation)
+					saveError = { id: photo.id, message: 'Could not open this photo for cropping.' };
 				return;
 			}
 			if (operation !== cropOperation || current?.id !== photo.id) return;
@@ -297,7 +304,7 @@
 		const id = current.id;
 		const selectedIndex = activeIndex ?? 0;
 		deleteBusy = true;
-		deleteError = '';
+		deleteError = null;
 		try {
 			const result = await onDelete(id);
 			if (result === false) throw new Error('Could not delete this photo.');
@@ -305,7 +312,8 @@
 			if (remainingCount === 0) close();
 			else activeIndex = Math.min(selectedIndex, remainingCount - 1);
 		} catch (err) {
-			deleteError = err instanceof Error ? err.message : 'Could not delete this photo.';
+			const message = err instanceof Error ? err.message : 'Could not delete this photo.';
+			deleteError = { id, message };
 		} finally {
 			deleteBusy = false;
 		}
@@ -659,11 +667,11 @@
 					{/if}
 				</div>
 			</header>
-			{#if saveError}
-				<p class={fs.notice}>{saveError}</p>
+			{#if saveError?.id === current.id}
+				<p class={fs.notice} role="alert">{saveError.message}</p>
 			{/if}
-			{#if deleteError}
-				<p class={fs.notice} role="alert">{deleteError}</p>
+			{#if deleteError?.id === current.id}
+				<p class={fs.notice} role="alert">{deleteError.message}</p>
 			{/if}
 
 			<div class={styles.viewerStage}>

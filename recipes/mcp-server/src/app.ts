@@ -2,7 +2,12 @@ import { TokenStore } from './tokenStore.js';
 import { ScrapscacheSyncClient } from './syncClient.js';
 import { McpSession } from './engine.js';
 import { handleJsonRpcMessage } from './protocol.js';
-import { isRedirectAllowed, isPkceChallenge, MCP_TOKEN_TTL_MS } from './oauth.js';
+import {
+	isRedirectAllowed,
+	isPkceChallenge,
+	MAX_CLIENT_ID_LENGTH,
+	MCP_TOKEN_TTL_MS
+} from './oauth.js';
 import { decryptHandshakePayload, sha256 } from './crypto.js';
 import { parseHandshakeGrant, type GrantedWorkspace } from './grant.js';
 import { VaultSession } from './vaults.js';
@@ -380,7 +385,7 @@ export class McpApp {
 				const codeChallenge = url.searchParams.get('code_challenge') || '';
 				const codeChallengeMethod = url.searchParams.get('code_challenge_method') || '';
 				if (
-					clientId.length > 256 ||
+					clientId.length > MAX_CLIENT_ID_LENGTH ||
 					redirectUri.length > 2048 ||
 					state.length > 1024 ||
 					codeChallenge.length > 128
@@ -611,13 +616,8 @@ export class McpApp {
 			});
 		}
 
-		// 8. MCP Authentication Check for /mcp, /sse, /messages
-		const isMcpRoute =
-			pathname === '/mcp' ||
-			pathname === '/api/mcp' ||
-			pathname === '/' ||
-			pathname === '/sse' ||
-			pathname === '/messages';
+		// 8. MCP Authentication Check for /mcp
+		const isMcpRoute = pathname === '/mcp' || pathname === '/api/mcp' || pathname === '/';
 
 		if (isMcpRoute) {
 			let auth: Awaited<ReturnType<McpApp['authenticate']>>;
@@ -646,13 +646,7 @@ export class McpApp {
 			const session = this.getSession(auth.accountId, auth.syncKey, auth.workspaces);
 
 			// Streamable HTTP: POST /mcp or /api/mcp or /
-			if (
-				req.method === 'POST' &&
-				(pathname === '/mcp' ||
-					pathname === '/api/mcp' ||
-					pathname === '/' ||
-					pathname === '/messages')
-			) {
+			if (req.method === 'POST') {
 				try {
 					const jsonRpcBody = await readJson(req);
 					const response = await handleJsonRpcMessage(session, jsonRpcBody);
@@ -678,10 +672,9 @@ export class McpApp {
 				}
 			}
 
-			// SSE Transport: GET /sse or GET /mcp
-			if (req.method === 'GET' && (pathname === '/sse' || pathname === '/mcp')) {
+			// Streamable HTTP server-to-client stream: GET /mcp
+			if (req.method === 'GET' && pathname === '/mcp') {
 				const encoder = new TextEncoder();
-				const publicOrigin = this.publicOrigin(req);
 				let cleanup = () => {};
 				const stream = new ReadableStream({
 					start(controller) {
@@ -702,10 +695,6 @@ export class McpApp {
 								cleanup();
 							}
 						};
-						if (pathname === '/sse') {
-							enqueue(encoder.encode(`event: endpoint\ndata: ${publicOrigin}/messages\n\n`));
-						}
-						if (closed) return;
 						unsubscribe = session.addSseListener((event, data) => {
 							enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
 							if (event === 'close') cleanup();

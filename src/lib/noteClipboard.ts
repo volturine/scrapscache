@@ -163,11 +163,12 @@ export function readCopiedNotePaste(clipboardData: DataTransfer | null): CopiedN
 	const images: NoteImage[] = [];
 	for (const element of wrapper.querySelectorAll('img')) {
 		const sourceId = element.getAttribute('data-scrapscache-photo-id');
-		const name = element.getAttribute('data-scrapscache-photo-name');
+		const storedName = element.getAttribute('data-scrapscache-photo-name');
 		const dataUrl = element.getAttribute('src');
 		const order = parsedPhotoIndex(element.getAttribute('data-scrapscache-photo-index'));
-		if (!sourceId || sourceId.length > 256 || name === null || !dataUrl || order === null)
+		if (!sourceId || sourceId.length > 256 || storedName === null || !dataUrl || order === null)
 			return null;
+		const name = storedName || 'photo';
 		const mime = imageDataUrlMime(dataUrl);
 		if (!mime) return null;
 		const byteSize = dataUrlByteLength(dataUrl);
@@ -186,7 +187,7 @@ export function readCopiedNotePaste(clipboardData: DataTransfer | null): CopiedN
 			id,
 			mime,
 			dataUrl,
-			name: name || 'photo',
+			name,
 			createdAt: 0,
 			byteSize,
 			contentHash: copiedPhotoContentHash(dataUrl),

@@ -26,6 +26,17 @@ describe('copyNote', () => {
 		expect(copyNote(note)).toEqual(note);
 	});
 
+	it.each(['soon', Number.NaN, 1e300])('has no reminder when its time is %s', (reminder) => {
+		const copied = copyNote({
+			id: 'n',
+			trashedAt: reminder,
+			reminder,
+			repeat: { unit: 'day', every: 1, zone: 'UTC' }
+		} as unknown as Note);
+		expect(copied).toMatchObject({ reminder: null, trashedAt: null });
+		expect(copied).not.toHaveProperty('repeat');
+	});
+
 	it('drops malformed merge metadata', () => {
 		const copied = copyNote({
 			id: 'n',

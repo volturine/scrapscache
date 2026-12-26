@@ -1,6 +1,11 @@
 import { unzip } from 'fflate';
 import { blobToDataUrl } from './imageBlob';
-import { localLinkCard, normalizePreviewUrl, type LinkPreview } from './linkPreview';
+import {
+	extractHttpUrls,
+	localLinkCard,
+	normalizePreviewUrl,
+	type LinkPreview
+} from './linkPreview';
 import { NOTE_FIELDS, uid } from './model';
 import type { Label, Note, NoteColor, NoteImage } from './types';
 
@@ -21,6 +26,8 @@ export type KeepParsedNote = {
 export type KeepTakeoutParsed = {
 	notes: KeepParsedNote[];
 	labelNames: string[];
+	/** How many attachments the notes name that the archive does not hold. */
+	missingAttachments: number;
 };
 
 const KEEP_COLORS: Record<string, NoteColor> = {
@@ -118,7 +125,11 @@ export function readKeepTakeout(files: Record<string, Uint8Array>): KeepTakeoutP
 		for (const name of note.labelNames) addLabelName(labelNames, seenLabels, name);
 	}
 
-	return { notes, labelNames };
+	const indexed = indexKeepFiles(files);
+	const missingAttachments = notes
+		.flatMap((note) => note.attachments)
+		.filter((attachment) => !findKeepFile(indexed, attachment.fileName)).length;
+	return { notes, labelNames, missingAttachments };
 }
 
 export async function materializeKeepTakeout(
@@ -203,9 +214,10 @@ export function parseKeepNote(raw: unknown, fallbackTime?: number | null): KeepP
 		usecToMs(note.userEditedTimestampUsec) ?? createdAt ?? fallbackTime ?? Date.now();
 	const listBody = listContentToBody(note.listContent);
 	const textBody = typeof note.textContent === 'string' ? note.textContent : '';
+	const linkPreviews = previewsFrom(note.annotations);
 	return {
 		title: typeof note.title === 'string' ? note.title.trim() : '',
-		body: listBody || textBody,
+		body: withSavedLinks(listBody || textBody, linkPreviews),
 		color: keepColor(note.color),
 		pinned: Boolean(note.isPinned),
 		archived: Boolean(note.isArchived),
@@ -214,8 +226,31 @@ export function parseKeepNote(raw: unknown, fallbackTime?: number | null): KeepP
 		updatedAt,
 		labelNames: labelNamesFrom(note.labels),
 		attachments: attachmentsFrom(note.attachments),
-		linkPreviews: previewsFrom(note.annotations)
+		linkPreviews
 	};
+}
+
+/**
+ * The addresses one word of the text can stand for. Keep also makes a link of an address
+ * without its scheme, and an address can itself end in the punctuation around it.
+ */
+function wordAddresses(word: string): string[] {
+	const bare = word.replace(/^["'`“”„‘’«([{<]+/, '');
+	const spellings = [/^https?:\/\//i.test(bare) ? bare : `https://${bare}`];
+	const sentenceEnd = /[.,!?;:…]+$/;
+	for (const tail of [sentenceEnd, /["'`“”‘’»)\]}>]+$/, sentenceEnd])
+		spellings.push(spellings[spellings.length - 1].replace(tail, ''));
+	return spellings.map(normalizePreviewUrl).filter((url) => url !== null);
+}
+
+/** Keep can hold a saved link beside the note's text only; the body is where a link shows here. */
+function withSavedLinks(body: string, saved: LinkPreview[]): string {
+	const address = (url: string) => url.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '');
+	const written = new Set(
+		[...extractHttpUrls(body), ...body.split(/\s+/).flatMap(wordAddresses)].map(address)
+	);
+	const missing = saved.map(({ url }) => url).filter((url) => !written.has(address(url)));
+	return [...(body ? [body] : []), ...missing].join('\n');
 }
 
 function keepColor(value: unknown): NoteColor {

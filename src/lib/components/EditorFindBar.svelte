@@ -58,7 +58,7 @@
 			onshortcut(shortcut);
 			return;
 		}
-		if (event.key === 'Escape') {
+		if (event.key === 'Escape' && !composing(event)) {
 			// The note sheet closes on Escape; here it only closes the bar.
 			event.preventDefault();
 			event.stopPropagation();

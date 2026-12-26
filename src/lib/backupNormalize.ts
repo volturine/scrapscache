@@ -5,7 +5,6 @@ import type { ScrapsCacheBackup } from '#lib/backup.js';
 import { normalizeBoard } from '#lib/kanban.js';
 import { copyLabel, isReadableBodyDoc, NOTE_FIELDS } from './model';
 import type { LinkPreview } from '#lib/linkPreview.js';
-import type { View } from '#lib/stores/ui.svelte.js';
 import type { Label, Note, NoteFieldTimes, NoteImage } from '#lib/types.js';
 import { cloneNote } from '#lib/utils.js';
 import { isCanvasLibraryItem } from '#lib/canvasLibrary.js';
@@ -25,7 +24,6 @@ const NOTE_COLORS = new Set<Note['color']>([
 	'brown',
 	'gray'
 ]);
-const VIEWS = new Set<View>(['notes', 'kanban', 'reminders', 'archive', 'trash', 'label']);
 
 function asTombstoneMap(value: unknown): Record<string, number> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -203,7 +201,6 @@ export function normalizeBackup(data: unknown): ScrapsCacheBackup | null {
 					? (uiRaw.dark as boolean | null)
 					: null,
 			layout: uiRaw.layout === 'list' ? 'list' : 'grid',
-			view: VIEWS.has(uiRaw.view as View) ? (uiRaw.view as View) : 'notes',
 			rawMarkdown: uiRaw.rawMarkdown === true
 		}
 	};

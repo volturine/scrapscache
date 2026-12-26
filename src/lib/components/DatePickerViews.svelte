@@ -130,7 +130,7 @@
 		<DatePicker.Context>
 			{#snippet render(datePicker)}
 				<DatePicker.ViewControl class={styles.viewControl}>
-					<DatePicker.PrevTrigger class={navBtn} aria-label="Previous month">
+					<DatePicker.PrevTrigger class={navBtn} aria-label="Previous year">
 						<ChevronLeft size={16} />
 					</DatePicker.PrevTrigger>
 					<DatePicker.ViewTrigger class={styles.viewButton}>

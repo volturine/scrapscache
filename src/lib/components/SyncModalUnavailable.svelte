@@ -6,7 +6,7 @@
 	// Shown in place of the sync dialog when its code could not be loaded.
 	let { message, onClose }: { message: string; onClose: () => void } = $props();
 
-	const d = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const d = dialog({ presentation: 'appOverlay' });
 </script>
 
 <AppDialog {onClose} classes={d} lazyMount unmountOnExit>

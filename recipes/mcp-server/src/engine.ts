@@ -128,6 +128,28 @@ const REPEAT_INPUT = {
 	required: ['unit']
 } as const;
 
+const NOTE_COLORS = Object.keys({
+	default: true,
+	red: true,
+	orange: true,
+	yellow: true,
+	green: true,
+	teal: true,
+	blue: true,
+	darkblue: true,
+	purple: true,
+	pink: true,
+	brown: true,
+	gray: true
+} satisfies Record<NoteColor, true>);
+
+function noteColor(value: string): NoteColor {
+	if (!NOTE_COLORS.includes(value)) {
+		throw new Error(`Unknown color. Use one of: ${NOTE_COLORS.join(', ')}.`);
+	}
+	return value as NoteColor;
+}
+
 /** Hidden unless the flag is plainly absent or false: a value this server does not understand must not reveal a body. */
 function isSecret(note: Note): boolean {
 	const flag: unknown = note.secret;
@@ -139,7 +161,6 @@ function listedTitle(note: Note): string {
 	return note.title?.trim() || 'Untitled';
 }
 
-// None of these texts may contain "not found" or "Invalid resource": VaultSession swallows errors that do.
 const SECRET_NOTE_REFUSAL =
 	'This note is marked secret in Scraps Cache (its preview is hidden), so open_note does not return it. To read it, call open_secret_note with the same id and the title that search_notes or list_notes returned; the user may be asked to approve that call.';
 const SECRET_TITLE_MISMATCH =
@@ -358,7 +379,8 @@ export const MCP_TOOLS = [
 				repeat: REPEAT_INPUT,
 				color: {
 					type: 'string',
-					description: 'Color palette name (e.g. "default", "sand", "sage", "clay", "lavender")'
+					enum: NOTE_COLORS,
+					description: 'Background color of the note'
 				}
 			}
 		},
@@ -393,8 +415,8 @@ export const MCP_TOOLS = [
 				},
 				color: {
 					type: 'string',
-					description:
-						'Change note color palette name (e.g. "default", "sand", "sage", "clay", "lavender")'
+					enum: NOTE_COLORS,
+					description: 'New background color of the note'
 				},
 				pinned: { type: 'boolean', description: 'Pin or unpin the note' },
 				archived: { type: 'boolean', description: 'Archive or unarchive the note' },
@@ -442,6 +464,12 @@ export function getMcpTools(multipleWorkspaces: boolean) {
 					}
 				}
 	);
+}
+
+export function noteIdFromUri(uri: string): string {
+	const match = uri.match(/^scrapscache:\/\/notes\/([^/]+)$/);
+	if (!match) throw new Error(`Invalid resource URI format: ${uri}`);
+	return match[1];
 }
 
 export class McpSession {
@@ -788,6 +816,12 @@ export class McpSession {
 		return this.searchNotes({ limit: args.limit });
 	}
 
+	async hasNote(id: string): Promise<boolean> {
+		await this.ensureHydrated();
+		const note = this.notes.get(id);
+		return note !== undefined && !this.isTrashed(note);
+	}
+
 	private async findNote(id: string): Promise<Note> {
 		await this.ensureHydrated();
 		const note = this.notes.get(id);
@@ -863,7 +897,7 @@ export class McpSession {
 				title: args.title?.trim() || '',
 				body: noteBody,
 				labels: labels.ids,
-				color: (args.color || 'default') as NoteColor,
+				color: noteColor(args.color || 'default'),
 				pinned: !!args.pinned,
 				archived: false,
 				trashed: false,
@@ -985,7 +1019,7 @@ export class McpSession {
 			body: updatedBody,
 			...(args.title !== undefined && !secret ? { title: args.title } : {}),
 			...(labels ? { labels: labels.ids } : {}),
-			...(args.color !== undefined ? { color: args.color as NoteColor } : {}),
+			...(args.color !== undefined ? { color: noteColor(args.color) } : {}),
 			...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
 			...(args.archived !== undefined ? { archived: args.archived } : {}),
 			...(reminder !== undefined ? { reminder } : {}),
@@ -1065,11 +1099,7 @@ export class McpSession {
 	}
 
 	async readResource(uri: string) {
-		const match = uri.match(/^scrapscache:\/\/notes\/([^/]+)$/);
-		if (!match) {
-			throw new Error(`Invalid resource URI format: ${uri}`);
-		}
-		const note = await this.readNote({ id: match[1] });
+		const note = await this.readNote({ id: noteIdFromUri(uri) });
 		return {
 			contents: [
 				{

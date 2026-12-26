@@ -1,5 +1,5 @@
 import { saveProfile } from '#lib/profiles.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import {
 	createSyncIdentity,
@@ -27,6 +27,17 @@ import { syncSnapshot, type SyncSnapshot } from '#lib/syncRecords.js';
 import { unboundSyncEnvelope } from '../../tests/unboundEnvelope';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
+
+const limits = vi.hoisted(() => ({ requestBytes: 0 }));
+vi.mock('#lib/syncLimits.js', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/syncLimits.js')>();
+	return {
+		...actual,
+		get MAX_SYNC_REQUEST_BYTES() {
+			return limits.requestBytes || actual.MAX_SYNC_REQUEST_BYTES;
+		}
+	};
+});
 
 type RequestPayload = {
 	cursor: number;
@@ -1330,6 +1341,33 @@ describe('client sync state machine', () => {
 		]);
 	});
 
+	it('splits a round that would be larger than the relay reads', async () => {
+		limits.requestBytes = 100_000;
+		onTestFinished(() => {
+			limits.requestBytes = 0;
+		});
+		const file = (id: string) =>
+			attachment(id, `data:application/pdf;base64,${'QUFB'.repeat(11_500)}`);
+		// The two files do not fit one request, nor do all the long notes beside either.
+		const notes = [
+			note('files', {}, [file('pdf-1'), file('pdf-2')]),
+			...Array.from({ length: 4 }, (_, index) =>
+				note(`long-${index}`, { body: '\u00e9'.repeat(5_000) })
+			)
+		];
+		const { store, requests } = createHarness((request, index) =>
+			JSON.stringify(request).length > limits.requestBytes
+				? { success: false, status: 400, error: 'Invalid JSON body' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result.success, result.error).toBe(true);
+		expect(requests).toHaveLength(3);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
+	});
+
 	it('does not delete the old photo until the replacement upload is accepted', async () => {
 		const local = note('note-1', {}, [attachment('new')]);
 		const { store, account, requests } = createHarness((_request, index) => ({
@@ -1413,6 +1451,31 @@ describe('client sync state machine', () => {
 		expect(await idb.getSyncState(TEST_WORKSPACE, syncControlKeys(account.accountId).cursor)).toBe(
 			1
 		);
+	});
+
+	it('says storage is full even when a record could not be read either', async () => {
+		const { store } = createHarness((request) =>
+			request.envelopes.length > 0
+				? { success: false, status: 507, error: 'Sync account storage quota exceeded' }
+				: {
+						success: true,
+						data: emptyData({
+							cursor: 1,
+							envelopes:
+								request.cursor === 0
+									? [{ seq: 1, id: 'poison', slot: 'f'.repeat(64), ciphertext: 'not-decryptable' }]
+									: []
+						})
+					}
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes: [note()] }), passthrough);
+
+		expect(result.success).toBe(false);
+		expect(store.lastError).toBe(
+			'Sync incomplete: account storage quota prevented some uploads. Skipped 1 unreadable sync record'
+		);
+		expect(store.lastSync).toBe(0);
 	});
 
 	it('adopts an identifiable unreadable slot so the upload replaces it', async () => {

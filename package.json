@@ -42,7 +42,7 @@
 		"lint:dead": "svelte-kit sync && knip",
 		"verify:formal": "node scripts/verifyFormal.ts",
 		"test:mutate": "node scripts/mutate.ts",
-		"eval:rules": "node scripts/evalRules.ts --self-test",
+		"eval:rules": "node scripts/evalRules.ts",
 		"check:fast": "npm run check && npm run lint && npm run lint:dead && npm run verify:formal && vitest run src/lib/model src/lib/invariants.test.ts src/lib/syncRecords.contract.test.ts src/lib/syncSimulation.test.ts src/tests",
 		"validate": "npm run check && npm run lint && npm run lint:dead && npm run verify:formal && npm run format:check && npm test && npm run build && npm run test:e2e",
 		"prepare": "svelte-kit sync && panda codegen || echo \"\" && simple-git-hooks || true",

@@ -62,7 +62,7 @@ function backupOf(...notes: Note[]): ScrapsCacheBackup {
 		boardTombstones: {},
 		canvasLibrary: [],
 		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes', rawMarkdown: false }
+		ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
 	};
 }
 

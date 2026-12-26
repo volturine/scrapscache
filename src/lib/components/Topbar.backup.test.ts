@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const navigationMocks = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -35,7 +36,7 @@ const decryptedBackup = {
 	boardTombstones: {},
 	canvasLibrary: [],
 	reminderHistory: [],
-	ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes', rawMarkdown: false }
+	ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
 };
 
 function encryptedFile(): File {
@@ -142,6 +143,17 @@ describe('Topbar backup import', () => {
 		expect(actionUndo.bar).toBe('Notes imported');
 		await waitFor(() =>
 			expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Settings' }))
+		);
+	});
+
+	it('says before the choice how many attachments a Keep export lacks', async () => {
+		const note = { isTrashed: false, attachments: [{ filePath: 'gone.png' }] };
+		const zip = zipSync({ 'Takeout/Keep/Note.json': strToU8(JSON.stringify(note)) });
+		render(Topbar);
+		await chooseFile(new File([zip.slice()], 'takeout.zip', { type: 'application/zip' }));
+
+		await waitFor(() =>
+			expect(screen.getByText(/1 attachment is not in this export/)).toBeTruthy()
 		);
 	});
 

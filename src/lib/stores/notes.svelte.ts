@@ -172,7 +172,7 @@ export class NotesStore {
 		notes: () => this.notes,
 		labels: () => this.labels,
 		mayMirror: () => this.mayMirror(),
-		failed: (context, err) => this.recordPersistenceError(context, err),
+		failed: (context, err, pid) => this.recordPersistenceError(context, err, pid),
 		saved: () => (this.lastPersistError = null),
 		noteSaved: (id, ok) => {
 			if (ok) {
@@ -190,6 +190,8 @@ export class NotesStore {
 	/** Settles once every load under way has ended. A sync's result waits for it. */
 	private boot: Promise<void> = Promise.resolve();
 	private activeLoads = 0;
+	/** How often this window has started over in a workspace: a load from before that is out of date. */
+	private reloads = 0;
 	private visibleAttachmentQueue = new AttachmentHydrationQueue((noteId) =>
 		this.ensureNoteAttachments(noteId)
 	);
@@ -264,6 +266,8 @@ export class NotesStore {
 		// these may be settled. Another window may journal more while this awaits.
 		const pending = readPendingNotes(this.pid);
 		const loadedFor = this.pid;
+		const reloads = this.reloads;
+		const superseded = () => loadedFor !== this.pid || reloads !== this.reloads;
 		const unsavedLabels = pendingLabels.read(loadedFor);
 		const unsavedNoteDeletes = pendingNoteDeletes.read(loadedFor);
 		const mirrorNotes = readNotesMirror(this.pid, pending);
@@ -278,7 +282,7 @@ export class NotesStore {
 			]);
 		} catch (err) {
 			deviceReadFailed = true;
-			this.recordPersistenceError('Could not read IndexedDB', err);
+			this.recordPersistenceError('Could not read IndexedDB', err, loadedFor);
 		}
 
 		const read = mergeNoteLists(mirrorNotes, dbNotes);
@@ -311,7 +315,7 @@ export class NotesStore {
 				return note?.trashed === true && note.updatedAt <= deletedAt;
 			})
 		);
-		if (loadedFor !== this.pid) return;
+		if (superseded()) return;
 		this.deletedNoteIds = newestTombstones(this.deletedNoteIds, tombstones.notes);
 		this.deletedLabelIds = newestTombstones(
 			newestTombstones(tombstones.labels, unsavedLabelDeletes),
@@ -321,22 +325,26 @@ export class NotesStore {
 		// read; the rest of the boot must still run, or reminders, the first sync
 		// and note links never start.
 		try {
-			const loading = this.pid;
-			await kanbanStore.hydrateFromDevice(loading, tombstones.boards, () => loading === this.pid);
+			await kanbanStore.hydrateFromDevice(loadedFor, tombstones.boards, () => !superseded());
 		} catch (err) {
-			this.recordPersistenceError('Could not read the boards from IndexedDB', err);
+			this.recordPersistenceError('Could not read the boards from IndexedDB', err, loadedFor);
 		}
+		if (superseded()) return;
 		// Loaded before any sync reads them: a sync treats what is missing here as gone.
 		await Promise.all([
-			canvasLibraryStore.hydrate(this.pid),
-			reminderHistoryStore.hydrate(this.pid)
+			canvasLibraryStore.hydrate(loadedFor),
+			reminderHistoryStore.hydrate(loadedFor)
 		]).catch((err) =>
-			this.recordPersistenceError('Could not read the canvas library or reminder history', err)
+			this.recordPersistenceError(
+				'Could not read the canvas library or reminder history',
+				err,
+				loadedFor
+			)
 		);
 
 		// New and edited notes and labels replace their objects. Include only changes made
 		// during this load, never the old workspace or its stale initial mirror.
-		if (loadedFor !== this.pid) return;
+		if (superseded()) return;
 		this.deviceReadFailed = deviceReadFailed;
 		const changed = this.notes.filter((n) => !before.has(n));
 		const notes = mergeNoteLists(read, changed).sort(byContentTime);
@@ -353,9 +361,9 @@ export class NotesStore {
 			this.labels = changedLabels;
 			this.saving.mirrorToLS();
 			try {
-				await bulkPutNotes(this.pid, this.notes);
+				await bulkPutNotes(loadedFor, this.notes);
 			} catch (err) {
-				this.recordPersistenceError('Could not save starter notes', err);
+				this.recordPersistenceError('Could not save starter notes', err, loadedFor);
 			}
 		} else {
 			this.notes = withoutTombstoned(notes, this.deletedNoteIds);
@@ -368,56 +376,61 @@ export class NotesStore {
 				try {
 					// The labels the journal names are saved by its replay below, once.
 					await this.saving.recoverMirrorIntoIndexedDB(
+						loadedFor,
 						dbNotes,
 						dbLabels,
-						new Set(Object.keys(unsavedLabels))
+						new Set(Object.keys(unsavedLabels)),
+						() => !superseded()
 					);
+					// The window has moved on: the journal waits for this workspace's next load.
+					if (superseded()) return;
 					// Every edit journaled before this boot read the journal is in IndexedDB now.
-					settlePendingNotes(pending, this.pid);
-					// Each label change left unsaved is saved as it would have been, unless the
-					// window has moved on: its journal then waits for this workspace's next load.
-					if (loadedFor === this.pid) {
-						for (const [id, change] of Object.entries(unsavedLabels)) {
-							// Deleted since the change was journaled: the delete stands.
-							if (change.kind === 'put' && this.deletedLabelIds[id])
-								pendingLabels.settle(loadedFor, { [id]: change });
-							else this.saving.writeLabel(loadedFor, id, change, true);
-						}
-						if (Object.keys(owedNoteDeletes).length) {
-							const stored = await addTombstones(loadedFor, owedNoteDeletes, {
-								expected: new Map(read.map((n) => [n.id, n]))
-							});
-							await this.finishDeletes(loadedFor, Object.keys(owedNoteDeletes), stored);
-						}
-						// What the journal held when this load read it is deleted now, or was
-						// a delete of something restored since.
-						pendingNoteDeletes.settle(loadedFor, unsavedNoteDeletes);
+					settlePendingNotes(pending, loadedFor);
+					// Each label change left unsaved is saved as it would have been.
+					for (const [id, change] of Object.entries(unsavedLabels)) {
+						// Deleted since the change was journaled: the delete stands.
+						if (change.kind === 'put' && this.deletedLabelIds[id])
+							pendingLabels.settle(loadedFor, { [id]: change });
+						else this.saving.writeLabel(loadedFor, id, change, true);
 					}
+					if (Object.keys(owedNoteDeletes).length) {
+						const stored = await addTombstones(loadedFor, owedNoteDeletes, {
+							expected: new Map(read.map((n) => [n.id, n]))
+						});
+						await this.finishDeletes(loadedFor, Object.keys(owedNoteDeletes), stored);
+					}
+					// What the journal held when this load read it is deleted now, or was
+					// a delete of something restored since.
+					pendingNoteDeletes.settle(loadedFor, unsavedNoteDeletes);
 				} catch (err) {
-					this.recordPersistenceError('Could not restore IndexedDB from mirror', err);
+					this.recordPersistenceError('Could not restore IndexedDB from mirror', err, loadedFor);
 				}
 			}
+			if (superseded()) return;
 			// A synced workspace settles its attachments against the relay, at each sync.
 			if (!deviceReadFailed && !syncStore.isLoggedIn) {
 				await this.settleAttachmentsWithoutRelay().catch((err) =>
-					this.recordPersistenceError('Could not settle attachments', err)
+					this.recordPersistenceError('Could not settle attachments', err, loadedFor)
 				);
 			}
+			if (superseded()) return;
 			// A stop right after a delete for good leaves its rows, text and all, under
 			// tombstones that only hide them; their photos count as used until they go.
-			// Only while this workspace is still the open one: another's tombstones say
-			// nothing about these rows, and it clears its own when it loads.
-			if (loadedFor === this.pid) {
-				const leftovers = dbNotes.filter((note) => isTombstoned(note.id, this.deletedNoteIds));
-				void Promise.all(leftovers.map((note) => deleteNote(loadedFor, note.id)))
-					.then(() => pruneOrphanImageBlobs(loadedFor))
-					.catch((err) =>
-						this.recordPersistenceError('Could not reclaim the storage of deleted notes', err)
-					);
-			}
+			const leftovers = dbNotes.filter((note) => isTombstoned(note.id, this.deletedNoteIds));
+			void Promise.all(leftovers.map((note) => deleteNote(loadedFor, note.id)))
+				.then(() => pruneOrphanImageBlobs(loadedFor))
+				.catch((err) =>
+					this.recordPersistenceError(
+						'Could not reclaim the storage of deleted notes',
+						err,
+						loadedFor
+					)
+				);
 		}
+		if (superseded()) return;
 		// A draft can be empty only because its photo or drawing never got in, so that goes first.
 		await this.finishAbandonedAttachments(() => this.dropAbandonedDraft());
+		if (superseded()) return;
 		this.purgeOldTrash();
 		this.loaded = true;
 		// Every workspace catches up, not only this one: one left behind may still owe
@@ -433,7 +446,8 @@ export class NotesStore {
 		if (pending) return pending;
 
 		const source = cloneNote(existing);
-		const load = hydrateNoteAttachments(this.pid, source)
+		const pid = this.pid;
+		const load = hydrateNoteAttachments(pid, source)
 			.then(async (hydrated) => {
 				const listed = this.notes.find((note) => note.id === noteId)?.images;
 				if (!listed) return;
@@ -462,7 +476,7 @@ export class NotesStore {
 				}
 			})
 			.catch((err) => {
-				this.recordPersistenceError(`Could not load attachments for note ${noteId}`, err);
+				this.recordPersistenceError(`Could not load attachments for note ${noteId}`, err, pid);
 			});
 		this.attachmentLoads.set(noteId, load);
 		return load.finally(() => {
@@ -504,7 +518,7 @@ export class NotesStore {
 			const held =
 				holder &&
 				(await hydrateNoteAttachments(pid, cloneNote(holder)).catch((err) =>
-					this.recordPersistenceError('Could not read a pasted photo', err)
+					this.recordPersistenceError('Could not read a pasted photo', err, pid)
 				));
 			const photo = held?.images?.find((image) => image.id === id);
 			if (!photo?.dataUrl) {
@@ -623,12 +637,13 @@ export class NotesStore {
 		const n = this.notes.find((x) => x.id === id);
 		composerStore.clearSeededReminder(id);
 		if (!n || !noteIsBlank(n, seededReminder) || isAwaitingAttachment(id)) return;
+		const pid = this.pid;
 		// Called as a bar or sheet closes, with nothing waiting on it: a workspace
 		// that went away meanwhile is recorded, not thrown past every handler.
 		try {
 			await this.deleteNoteForever(id);
 		} catch (err) {
-			this.recordPersistenceError('Could not drop an empty note', err);
+			this.recordPersistenceError('Could not drop an empty note', err, pid);
 		}
 	}
 
@@ -662,8 +677,9 @@ export class NotesStore {
 			.filter((n) => n.trashed && trashPurgeAt(n.trashedAt) <= now)
 			.map((n) => n.id);
 		if (ids.length === 0) return;
+		const pid = this.pid;
 		void this.persistDeletedNotes(ids).catch((err) =>
-			this.recordPersistenceError('Could not purge expired trash', err)
+			this.recordPersistenceError('Could not purge expired trash', err, pid)
 		);
 	}
 
@@ -891,8 +907,9 @@ export class NotesStore {
 			.filter((note) => note.trashed)
 			.map((note) => note.id);
 		if (present.length === 0) return;
+		const pid = this.pid;
 		await this.persistDeletedNotes(present).catch((err) =>
-			this.recordPersistenceError('Could not delete notes', err)
+			this.recordPersistenceError('Could not delete notes', err, pid)
 		);
 	}
 
@@ -928,8 +945,9 @@ export class NotesStore {
 	async emptyTrash(): Promise<void> {
 		const ids = this.trashedNotes.map((n) => n.id);
 		if (ids.length === 0) return;
+		const pid = this.pid;
 		await this.persistDeletedNotes(ids).catch((err) =>
-			this.recordPersistenceError('Could not empty trash', err)
+			this.recordPersistenceError('Could not empty trash', err, pid)
 		);
 	}
 
@@ -1076,12 +1094,11 @@ export class NotesStore {
 			labelTombstones: { ...this.deletedLabelIds },
 			boardTombstones: kanbanStore.boardTombstonesForSync(),
 			canvasLibrary: canvasLibraryStore.items(),
-			reminderHistory: reminderHistoryStore.entriesForBackup(),
+			reminderHistory: reminderHistoryStore.entriesForBackup(this.pid),
 			ui: {
 				sidebarOpen: uiStore.sidebarOpen,
 				dark: uiStore.dark,
 				layout: uiStore.layout,
-				view: uiStore.view,
 				rawMarkdown: uiStore.rawMarkdown
 			}
 		};
@@ -1095,6 +1112,7 @@ export class NotesStore {
 	 * to the previous profile and reloads from storage.
 	 */
 	async reloadForProfile(): Promise<void> {
+		this.reloads += 1;
 		actionUndo.clear();
 		this.saving.cancelScheduledMirror();
 		this.saving.forgetNotes();
@@ -1189,14 +1207,14 @@ export class NotesStore {
 	async finishAbandonedAttachments(afterwards = async (): Promise<void> => {}): Promise<void> {
 		const pid = this.pid;
 		const abandoned = await abandonedAttachments(pid).catch((err) => {
-			this.recordPersistenceError('Could not read unfinished attachments', err);
+			this.recordPersistenceError('Could not read unfinished attachments', err, pid);
 			return [];
 		});
 		if (abandoned.length === 0) return afterwards();
 		// After what this window is still finishing: a canvas can be taken down meanwhile.
 		this.finishing = this.finishing
 			.then(() => inOneWindow(pid, () => this.finishAttachments(pid)))
-			.catch((err) => this.recordPersistenceError('Could not finish adding attachments', err));
+			.catch((err) => this.recordPersistenceError('Could not finish adding attachments', err, pid));
 		this.trackAttachmentWork(this.finishing.then(afterwards));
 	}
 
@@ -1219,7 +1237,7 @@ export class NotesStore {
 				if (note && item.owner && !(await notesAwaitingAttachments(pid)).has(note.id))
 					await this.discardIfEmpty(note.id);
 			} catch (err) {
-				this.recordPersistenceError('Could not finish adding an attachment', err);
+				this.recordPersistenceError('Could not finish adding an attachment', err, pid);
 			}
 		}
 	}
@@ -1431,12 +1449,12 @@ export class NotesStore {
 			this.saving.scheduleMirror();
 			if (gone.length !== ids.length) {
 				void this.show(pid).catch((err) =>
-					this.recordPersistenceError('Could not refresh notes after deleting', err)
+					this.recordPersistenceError('Could not refresh notes after deleting', err, pid)
 				);
 			}
 		}
 		await Promise.all(gone.map((id) => deleteNote(pid, id))).catch((err) =>
-			this.recordPersistenceError('Could not delete notes', err)
+			this.recordPersistenceError('Could not delete notes', err, pid)
 		);
 		syncScheduler.landed(pid);
 	}
@@ -1478,10 +1496,12 @@ export class NotesStore {
 		return this.staleWhileHidden !== this.pid && this.rewrittenWhileHidden !== this.pid;
 	}
 
-	/** A save or a load of the open workspace went wrong: it is said where the person sees it. */
-	recordPersistenceError(context: string, err: unknown): void {
-		const detail = formatStorageError(err);
-		this.lastPersistError = `${context}: ${detail}`;
+	/**
+	 * A save or a load went wrong. That of the open workspace is said where the person
+	 * sees it; one left meanwhile is no trouble of the workspace on show.
+	 */
+	recordPersistenceError(context: string, err: unknown, pid: string): void {
+		if (pid === this.pid) this.lastPersistError = `${context}: ${formatStorageError(err)}`;
 		console.error(`[notes] ${context}`, err);
 	}
 
@@ -1519,7 +1539,7 @@ export class NotesStore {
 			await this.waitForPendingProfileWrites();
 			await this.reloadForProfile();
 		}).catch((err) =>
-			this.recordPersistenceError('Could not show what another window landed', err)
+			this.recordPersistenceError('Could not show what another window landed', err, pid)
 		);
 	}
 
@@ -1562,7 +1582,7 @@ export class NotesStore {
 				if (pid !== this.pid) return;
 				await reminderHistoryStore.hydrate(pid);
 			} catch (err) {
-				this.recordPersistenceError('Could not read what another window saved', err);
+				this.recordPersistenceError('Could not read what another window saved', err, pid);
 				if (!saved) return;
 			}
 		}

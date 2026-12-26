@@ -548,6 +548,9 @@ export class SyncScheduler {
 			lane.failures += 1;
 			if (!lane.timer && (await this.queued(pid)).length > 0)
 				this.wake(pid, lane, backoffDelay(unreachableRetry, lane.failures - 1));
+		} else {
+			// Refused: the relay was reached, and said no.
+			lane.failures = 0;
 		}
 	}
 

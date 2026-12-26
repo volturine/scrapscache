@@ -425,7 +425,11 @@ it('reports a failed history transition during save recovery', async () => {
 	const reported = vi.spyOn(notesStore, 'recordPersistenceError').mockImplementation(() => {});
 	await fireEvent.keyDown(window, { key: 'Escape' });
 	await vi.waitFor(() =>
-		expect(reported).toHaveBeenCalledWith('Could not reopen the unsaved note', error)
+		expect(reported).toHaveBeenCalledWith(
+			'Could not reopen the unsaved note',
+			error,
+			TEST_WORKSPACE
+		)
 	);
 	expect(actions.openNote).not.toHaveBeenCalled();
 });

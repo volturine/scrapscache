@@ -330,8 +330,9 @@
 			const { isZipBytes, readKeepTakeout, unzipKeepTakeout } = await loadKeepImport();
 			if (isZipBytes(bytes)) {
 				const files = await unzipKeepTakeout(bytes);
-				if (readKeepTakeout(files).notes.length === 0)
-					throw new Error('That zip does not contain Google Keep notes.');
+				const { notes, missingAttachments } = readKeepTakeout(files);
+				if (notes.length === 0) throw new Error('That zip does not contain Google Keep notes.');
+				pendingImportMissing = missingAttachments;
 				pendingKeepFiles = files;
 				pendingImportData = null;
 				keepImportReady = true;
@@ -672,6 +673,7 @@
 	busy={importingBackup}
 	error={backupImportError}
 	keepReady={keepImportReady}
+	missing={pendingImportMissing}
 	onFile={importBackupFile}
 	onSelectMode={selectImportMode}
 	finalFocusEl={() => (backupDialogMode === null ? settingsTrigger() : null)}

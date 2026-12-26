@@ -6,6 +6,7 @@ import { notesStore } from '#lib/stores/notes.svelte.js';
 import * as idb from '#lib/db/idb.js';
 import { getAllNotesMetadata } from '#lib/db/idb.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
+import { noteToClipboardHtml } from '#lib/noteClipboard.js';
 import NoteEditor from './NoteEditor.svelte';
 
 const imageConversion = vi.hoisted(() => ({ fileToNoteImage: vi.fn() }));
@@ -370,6 +371,20 @@ describe('NoteEditor paste photo', () => {
 		expect(pasteEvent.defaultPrevented).toBe(false);
 		expect(document.querySelector('#photo-quality-title')).toBeNull();
 	});
+});
+
+it('adds a copied note below the text when it is pasted with no caret in the body', async () => {
+	notesStore.notes = [note()];
+	const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+	window.getSelection()!.removeAllRanges();
+	const html = noteToClipboardHtml({ title: 'Packing', body: 'socks' }, []);
+	const paste = createClipboardEvent([]);
+	paste.clipboardData!.getData = (format) => (format === 'text/html' ? html : '');
+	editorOverlay(container).dispatchEvent(paste);
+	expect(paste.defaultPrevented).toBe(true);
+	await vi.waitFor(() =>
+		expect(notesStore.notes.find(({ id }) => id === 'note-1')?.body).toBe('Milk\n# Packing\nsocks')
+	);
 });
 
 describe('text with photo lines pasted in another note', () => {

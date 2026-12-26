@@ -1,6 +1,6 @@
 import { markdownTable } from 'markdown-table';
 import { eastAsianWidth } from 'get-east-asian-width';
-import { parseBody, type BodySegment } from './checklistBody';
+import { BULLET_RE, CHECK_RE, parseBody, type BodySegment } from './checklistBody';
 import { parsePhotoMarker } from './photoMarker';
 
 export type MarkdownStyle =
@@ -84,10 +84,10 @@ function insideHttpUrl(source: string, index: number): boolean {
 	const from = Math.max(0, index - 8192);
 	for (let cursor = index; cursor > from; cursor--) {
 		if (/\s/.test(source[cursor - 1] ?? '')) {
-			return /^https?:\/\//i.test(source.slice(cursor, index));
+			return /https?:\/\//i.test(source.slice(cursor, index));
 		}
 	}
-	return /^https?:\/\//i.test(source.slice(from, index));
+	return /https?:\/\//i.test(source.slice(from, index));
 }
 
 function canOpen(source: string, index: number, length: number, marker: MarkdownMarker): boolean {
@@ -524,7 +524,8 @@ type MarkdownLineSource = string | { text: string; isCheck?: boolean; isBullet?:
 function lineSourceText(lines: readonly MarkdownLineSource[], index: number): string {
 	const line = lines[index];
 	if (!line) return '';
-	if (typeof line === 'string') return line;
+	// A task or bullet is a list line of its own, never part of a table.
+	if (typeof line === 'string') return CHECK_RE.test(line) || BULLET_RE.test(line) ? '' : line;
 	return line.isCheck || line.isBullet ? '' : line.text;
 }
 

@@ -181,15 +181,27 @@ plain text line`;
 			title: 'Updated Todo List',
 			body: 'All tasks completed!\n- [x] All done',
 			labels: ['Chores'],
-			color: 'sage'
+			color: 'teal'
 		});
 
 		note = await session.readNote({ id: created.note.id });
 		expect(note.title).toBe('Updated Todo List');
 		expect(note.body).toBe('All tasks completed!\n- [x] All done');
 		expect(note.labels).toEqual(['Chores']);
-		expect(note.color).toBe('sage');
+		expect(note.color).toBe('teal');
 		expect(note.checklist).toEqual([{ text: 'All done', checked: true }]);
+	});
+
+	it('refuses a color the app cannot show, naming the ones it can', async () => {
+		const session = new McpSession(mockSyncClient);
+		const { note } = await session.createNote({ title: 'Plain' });
+		uploadedEnvelopes = [];
+
+		await expect(session.createNote({ title: 'Tinted', color: 'sage' })).rejects.toThrow(
+			/darkblue/
+		);
+		await expect(session.updateNote({ id: note.id, color: 'sage' })).rejects.toThrow(/darkblue/);
+		expect(uploadedEnvelopes).toEqual([]);
 	});
 
 	it('stamps only the fields an update changes, past the app times they replace', async () => {

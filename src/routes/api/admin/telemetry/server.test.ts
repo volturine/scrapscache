@@ -3,10 +3,9 @@ import { privateEnv } from '../../../../tests/env';
 
 const mocks = vi.hoisted(() => ({
 	limit: vi.fn<() => { allowed: boolean }>(() => ({ allowed: true })),
-	queryTelemetry: vi.fn(async (hours: number) => ({
+	queryTelemetry: vi.fn(async () => ({
 		available: true,
 		throttledNow: 0,
-		windowHours: hours,
 		activity: null,
 		http: []
 	}))
@@ -20,18 +19,13 @@ vi.mock('#lib/server/telemetryQuery.js', () => ({ queryTelemetry: mocks.queryTel
 
 import { GET } from './+server';
 
-function get(token?: string, query = ''): Promise<Response> {
+function get(token?: string): Promise<Response> {
 	return (
-		GET as unknown as (event: {
-			request: Request;
-			url: URL;
-			getClientAddress(): string;
-		}) => Promise<Response>
+		GET as unknown as (event: { request: Request; getClientAddress(): string }) => Promise<Response>
 	)({
-		request: new Request(`https://example.test/api/admin/telemetry${query}`, {
+		request: new Request('https://example.test/api/admin/telemetry', {
 			...(token ? { headers: { authorization: `Bearer ${token}` } } : {})
 		}),
-		url: new URL(`https://example.test/api/admin/telemetry${query}`),
 		getClientAddress: () => '203.0.113.4'
 	});
 }
@@ -44,20 +38,11 @@ describe('admin telemetry endpoint', () => {
 
 	it('returns the report for the configured admin token', async () => {
 		privateEnv.SCRAPSCACHE_ADMIN_TOKEN = 'admin-token';
-		const response = await get('admin-token', '?hours=6');
+		const response = await get('admin-token');
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ windowHours: 6 });
+		expect(await response.json()).toMatchObject({ available: true });
 		expect(response.headers.get('cache-control')).toBe('no-store');
-	});
-
-	it('defaults to a day when the window is missing or nonsense', async () => {
-		privateEnv.SCRAPSCACHE_ADMIN_TOKEN = 'admin-token';
-		await get('admin-token');
-		await get('admin-token', '?hours=-3');
-		await get('admin-token', '?hours=banana');
-
-		expect(mocks.queryTelemetry.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 24]);
 	});
 
 	it('hides itself from anyone without the token, and when none is set', async () => {

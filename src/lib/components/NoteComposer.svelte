@@ -658,7 +658,11 @@
 	/** Pasted files attach, wherever the caret is in the open bar. */
 	function onPaste(event: ClipboardEvent) {
 		if (!open) return;
-		if (event.target instanceof Element && event.target.closest('.canvas-editor-shell')) return;
+		if (
+			event.target instanceof Element &&
+			event.target.closest('.canvas-editor-shell, [data-editor-find]')
+		)
+			return;
 		const copied = readCopiedNotePaste(event.clipboardData);
 		if (copied) {
 			event.preventDefault();

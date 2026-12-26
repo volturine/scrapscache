@@ -15,7 +15,11 @@ type Candidate = {
 	height: number;
 };
 
-function jpegDimensions(bytes: Uint8Array): { width: number; height: number } {
+/**
+ * The size of a JPEG a browser can show, or null: a DNG also keeps its raw data as JPEG,
+ * lossless or with more than 8 bits a sample, which no browser decodes.
+ */
+function browserJpegSize(bytes: Uint8Array): { width: number; height: number } | null {
 	let offset = 2;
 	while (offset + 8 < bytes.length) {
 		if (bytes[offset] !== 0xff) {
@@ -34,6 +38,7 @@ function jpegDimensions(bytes: Uint8Array): { width: number; height: number } {
 			(marker >= 0xc9 && marker <= 0xcb) ||
 			(marker >= 0xcd && marker <= 0xcf)
 		) {
+			if (marker > 0xc2 || bytes[offset + 2] !== 8) return null;
 			return {
 				height: (bytes[offset + 3] << 8) | bytes[offset + 4],
 				width: (bytes[offset + 5] << 8) | bytes[offset + 6]
@@ -41,7 +46,7 @@ function jpegDimensions(bytes: Uint8Array): { width: number; height: number } {
 		}
 		offset += length;
 	}
-	return { width: 0, height: 0 };
+	return null;
 }
 
 /** Extract the largest JPEG preview declared by a TIFF/DNG container. */
@@ -99,8 +104,8 @@ export function extractDngJpeg(source: ArrayBuffer | Uint8Array): Uint8Array {
 			)
 				continue;
 			const jpeg = bytes.slice(offset, offset + length);
-			const { width, height } = jpegDimensions(jpeg);
-			candidates.push({ bytes: jpeg, width, height });
+			const size = browserJpegSize(jpeg);
+			if (size) candidates.push({ bytes: jpeg, ...size });
 		}
 	}
 

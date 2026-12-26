@@ -73,10 +73,9 @@ function attachmentName(image: NoteImage, index: number): string {
 					'text/plain': 'txt'
 				}[image.mime.toLowerCase()] ?? 'bin'
 			}`;
-	const [stem, extension] = splitExtension(
-		safeSegment(withExtension, `attachment-${index + 1}.bin`)
-	);
-	return `${shorten(stem)}${extension}`;
+	const [stem, extension] = splitExtension(withExtension);
+	const safeExtension = safeSegment(extension, '');
+	return `${shorten(safeSegment(stem, `attachment-${index + 1}`))}${safeExtension && `.${safeExtension}`}`;
 }
 
 function markdownLabel(value: string): string {

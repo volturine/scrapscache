@@ -83,6 +83,16 @@ describe('ServerPrompt', () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
+	it('uses the typed address when the keyboard submits it, even without its https://', async () => {
+		render(ServerPrompt, { props: { onClose } });
+		await fireEvent.click(screen.getByRole('radio', { name: /^My own server/ }));
+		const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Server address' });
+		await fireEvent.input(field, { target: { value: 'notes.example.org' } });
+		field.form?.requestSubmit();
+		expect(serverSetting.origin).toBe('https://notes.example.org');
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
 	it('warns when nothing answers there but still allows the address, and refuses what is not https', async () => {
 		fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
 		render(ServerPrompt, { props: { onClose } });

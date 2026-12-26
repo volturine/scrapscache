@@ -198,7 +198,10 @@ export class SyncStore implements SyncHost {
 						syncKey: '',
 						createdAt: Date.now()
 					};
-					await saveProfile(workspace);
+					// Kept for this start when it cannot be saved: the app opens all the same.
+					await saveProfile(workspace).catch((err) =>
+						console.error('[sync] could not save the first workspace:', err)
+					);
 					profiles = [workspace];
 				}
 				// The service worker finds workspaces through this list, so it follows the keyring.
@@ -357,6 +360,7 @@ export class SyncStore implements SyncHost {
 	}
 
 	private async replaceKeyringEntry(profile: StoredProfile): Promise<void> {
+		await saveProfile(profile);
 		const previous = this.profiles.find((entry) => entry.id === profile.id);
 		if (previous && previous.syncKey !== profile.syncKey && typeof localStorage !== 'undefined') {
 			try {
@@ -365,7 +369,6 @@ export class SyncStore implements SyncHost {
 				/* status is only a display cache */
 			}
 		}
-		await saveProfile(profile);
 		this.profiles = this.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
 	}
 

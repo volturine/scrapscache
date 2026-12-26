@@ -118,6 +118,34 @@ describe('parseKeepNote', () => {
 				description: 'A site'
 			}
 		]);
+		expect(note?.body).toBe('Hello\nhttps://www.example.com/path');
+	});
+
+	it.each(['See https://www.example.com/path.', 'example.com/path', 'http://example.com/path/'])(
+		'does not repeat a saved link the text already holds: %s',
+		(textContent) => {
+			const annotations = [{ url: 'https://www.example.com/path', source: 'WEBLINK' }];
+			expect(parseKeepNote(keepNote({ textContent, annotations }))?.body).toBe(textContent);
+		}
+	);
+
+	it.each([
+		["See https://a.com/Hobson's_choice", "https://a.com/Hobson's_choice"],
+		["(https://a.com/Hobson's_choice).", "https://a.com/Hobson's_choice"],
+		["https://a.com/Hobson's_(idiom).", "https://a.com/Hobson's_(idiom)"],
+		['https://a.com/x!', 'https://a.com/x!'],
+		['Site (example.com)', 'https://example.com/'],
+		['"example.com"', 'https://example.com/'],
+		['Read “example.com/a”, then rest', 'https://example.com/a']
+	])('finds a saved link behind the punctuation of the text: %s', (textContent, url) => {
+		const annotations = [{ url, source: 'WEBLINK' }];
+		expect(parseKeepNote(keepNote({ textContent, annotations }))?.body).toBe(textContent);
+	});
+
+	it('keeps a saved link when the text holds only a longer address', () => {
+		const annotations = [{ url: 'https://a.com', source: 'WEBLINK' }];
+		const note = parseKeepNote(keepNote({ textContent: 'https://a.com/x', annotations }));
+		expect(note?.body).toBe('https://a.com/x\nhttps://a.com/');
 	});
 
 	it('rejects objects that are not Keep notes', () => {
@@ -154,6 +182,17 @@ describe('readKeepTakeout', () => {
 			updatedAt: Date.parse('2023-11-14T21:37:44.527+01:00')
 		});
 		expect(parsed.labelNames).toEqual(['vllm', 'Work']);
+	});
+});
+
+describe('attachments the archive lacks', () => {
+	it('counts them, so the import can say so', () => {
+		const attachments = ['here.jpeg', 'gone.png'].map((filePath) => ({ filePath }));
+		const parsed = readKeepTakeout({
+			'Takeout/Keep/Photo.json': strToU8(JSON.stringify(keepNote({ attachments }))),
+			'Takeout/Keep/here.jpg': PNG
+		});
+		expect(parsed.missingAttachments).toBe(1);
 	});
 });
 

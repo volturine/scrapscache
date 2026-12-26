@@ -98,7 +98,13 @@ describe('Slovak', async () => {
 		['za 2h', at(10, 21, 13, 15)],
 		['za 30min', at(10, 21, 11, 45)],
 		['o 2 hodiny', at(10, 21, 13, 15)],
+		['o 5 minút', at(10, 21, 11, 20)],
 		['o 2 hod', at(10, 22, 2)],
+		['dneska o 14', at(10, 21, 14)],
+		['dnes o 4 večer', at(10, 21, 16)],
+		['dnes večer o 3', at(10, 21, 15)],
+		['5.6.14:30', at(6, 5, 14, 30, 2027)],
+		['23.10.o 9', at(10, 23, 9)],
 		// A day or a part of the day beside it, on either side, makes it a clock time.
 		['zajtra o 7 hodín', at(10, 22, 7)],
 		['o 7 hodín zajtra', at(10, 22, 7)],
@@ -166,6 +172,10 @@ describe('Slovak', async () => {
 		expect(read('keď prídem domov')).toBeNull();
 		expect(read('9')).toBeNull();
 		expect(read('31. 2.')).toBeNull();
+		// Nor is the start of a longer word a day.
+		expect(read('kúpiť dnešné noviny')).toBeNull();
+		expect(read('pozajtrajší obed s mamou')?.text).toBe('obed');
+		expect(read('5.6.2027abc')).toBeNull();
 		// A number word it does not know is no number: never "one minute" by default.
 		expect(read('za dvadsať minút')).toBeNull();
 		expect(read('za tridsať hodín')).toBeNull();
@@ -187,9 +197,26 @@ describe('Czech', async () => {
 		['příští týden', at(10, 28, 12)],
 		['večer v 8', at(10, 21, 20)],
 		['za dva měsíce v 9', at(12, 21, 9)],
-		['24. října ve 13:15', at(10, 24, 13, 15)]
+		['24. října ve 13:15', at(10, 24, 13, 15)],
+		['dnešní večer', at(10, 21, 18)],
+		['5. led.', at(1, 5, 12, 0, 2027)],
+		['5. led 2027', at(1, 5, 12, 0, 2027)],
+		['24. pro', at(12, 24, 12)],
+		['24. pro 2026', at(12, 24, 12)],
+		['24. pro v 9', at(12, 24, 9)],
+		['24. pro 14:30', at(12, 24, 14, 30)],
+		['24. pro večer', at(12, 24, 18)],
+		['zítra 9 pro mámu', at(10, 22, 9)]
 	])('reads "%s"', (text, expected) => {
 		expect(read(text)?.at).toEqual(expected);
+	});
+
+	it('takes "pro" and "led" for the words they are, not for months', () => {
+		expect(read('koupit 2 pro mámu')).toBeNull();
+		expect(read('koupit 2. pro mámu')).toBeNull();
+		expect(read('5. pro 9 lidí')).toBeNull();
+		expect(read('5. pro 9 hostů')).toBeNull();
+		expect(read('5 led')).toBeNull();
 	});
 });
 
@@ -253,6 +280,7 @@ describe('time-of-day words in every language', () => {
 		['id', 'besok malam', at(10, 22, 18)],
 		['ru', 'завтра вечером', at(10, 22, 18)],
 		['uk', 'завтра ввечері', at(10, 22, 18)],
+		['uk', 'у п’ятницю ввечері', at(10, 23, 18)],
 		['ar', 'غدا مساء', at(10, 22, 18)],
 		['es', 'mañana por la tarde', at(10, 22, 15)],
 		['es', 'mañana por la mañana', at(10, 22, 8)],
@@ -276,6 +304,9 @@ describe('time-of-day words in every language', () => {
 	it('keeps a clock time over the part of the day', async () => {
 		expect((await reader('zh'))('明天上午9点')?.at).toEqual(at(10, 22, 9));
 		expect((await reader('es'))('mañana a las 9 de la noche')?.at).toEqual(at(10, 22, 21));
+		expect((await reader('es'))('a las 9 de la noche')?.at).toEqual(at(10, 21, 21));
+		expect((await reader('es'))('hoy a las 2 de la noche')?.at).toEqual(at(10, 22, 2));
+		expect((await reader('nl'))('vanavond om 4 uur')?.at).toEqual(at(10, 21, 16));
 	});
 });
 

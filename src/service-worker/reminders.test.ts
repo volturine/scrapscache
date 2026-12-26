@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { indexedDB } from 'fake-indexeddb';
+import { IDBObjectStore, indexedDB } from 'fake-indexeddb';
 import { reminderWakeId } from '#lib/model/reminderWakes.js';
 import { DEVICE_DB_NAME, resolveDbName } from '#lib/db/names.js';
 import { startServiceWorker } from './worker';
@@ -137,6 +137,42 @@ describe('reminder service worker', () => {
 
 		expect(show).toHaveBeenCalledWith('Untitled note', expect.anything());
 		expect(JSON.stringify(show.mock.calls)).not.toContain('PIN');
+	});
+
+	it('names an untitled note by its first line without the marker, as the app does', async () => {
+		const note = { ...reminderNote('note-heading', '', 1_000), body: '# Shopping\nmilk' };
+		await seedWorkspace('home', [note]);
+		await seedRegistry([{ id: 'home', tag: 'home-tag' }]);
+		const show = vi.fn().mockResolvedValue(undefined);
+		await loadPushHandler(show)({
+			type: 'reminder-wake',
+			id: reminderWakeId(note.id, note.reminder),
+			fireAt: note.reminder
+		});
+
+		expect(show).toHaveBeenCalledWith('Shopping', expect.anything());
+	});
+
+	it('leaves the reminder up when the device cannot store that it was shown', async () => {
+		const note = reminderNote('note-full', 'Pick up groceries', 1_000);
+		await seedWorkspace('home', [note]);
+		await seedRegistry([{ id: 'home', tag: 'home-tag' }]);
+		const show = vi.fn().mockResolvedValue(undefined);
+		const push = loadPushHandler(show);
+		const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+			throw new DOMException('Full', 'QuotaExceededError');
+		});
+		try {
+			await push({
+				type: 'reminder-wake',
+				id: reminderWakeId(note.id, note.reminder),
+				fireAt: note.reminder
+			});
+		} finally {
+			put.mockRestore();
+		}
+
+		expect(show.mock.calls.map(([title]) => title)).toEqual(['Pick up groceries']);
 	});
 
 	it('shows the note from whichever workspace holds it, and claims it there', async () => {

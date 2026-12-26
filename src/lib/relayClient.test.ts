@@ -82,6 +82,16 @@ describe('a sign-in the relay answers with a no', () => {
 		expect(answer.signInRefused).toBeUndefined();
 	});
 
+	it('is a relay that was not reached, when something in front of it answered with a page', async () => {
+		const relay = new RelayClient();
+		signInAnswers(200, '<!doctype html>');
+
+		const answer = await send(relay, createSyncIdentity());
+
+		expect(answer).toMatchObject({ success: false, unreachable: true });
+		expect(answer.signInRefused).toBeUndefined();
+	});
+
 	it('says so when the relay would not sign in a key it knows', async () => {
 		const relay = new RelayClient();
 		signInAnswers(403, { error: 'Invalid signature' });

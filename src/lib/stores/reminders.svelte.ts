@@ -469,33 +469,35 @@ export class ReminderStore {
 
 	/** Read a workspace's ledger and history before any of its reminders are scanned. */
 	private async loadWorkspace(pid: string, notes: ReminderNote[]): Promise<WorkspaceReminders> {
+		let claimed: string[] = [];
+		let recordedIds: string[] = [];
+		try {
+			claimed = await getFiredReminderKeys(pid);
+			recordedIds =
+				this.history.activePid === pid
+					? this.history.ids()
+					: (await readReminderHistory(pid)).map((entry) => entry.id);
+		} catch {
+			/* IndexedDB may be unavailable in private browsing or tests. */
+		}
 		// A new object: a load that loses a race with a switch must not touch the live one.
+		// Copied after the reads, so it has what was learned, armed or shown during them.
 		const previous = this.workspaces.get(pid) ?? emptyWorkspace(pid);
 		const workspace: WorkspaceReminders = {
 			...previous,
 			seen: new Set(previous.seen),
 			armed: new Set(previous.armed),
 			remoteWakes: new Map(previous.remoteWakes),
-			known: new Set(previous.known)
+			known: new Set(previous.known),
+			fired: new Set([
+				...previous.fired,
+				...readFiredReminderMirror(pid),
+				...claimed,
+				...recordedIds
+			]),
+			recorded: new Set([...previous.recorded, ...recordedIds])
 		};
-		const fired = new Set([...previous.fired, ...readFiredReminderMirror(pid)]);
-		const recorded = new Set(previous.recorded);
-		try {
-			for (const key of await getFiredReminderKeys(pid)) fired.add(key);
-			const history =
-				this.history.activePid === pid
-					? this.history.ids()
-					: (await readReminderHistory(pid)).map((entry) => entry.id);
-			for (const id of history) {
-				fired.add(id);
-				recorded.add(id);
-			}
-		} catch {
-			/* IndexedDB may be unavailable in private browsing or tests. */
-		}
-		workspace.fired = fired;
-		workspace.recorded = recorded;
-		writeFiredReminderMirror(pid, fired);
+		writeFiredReminderMirror(pid, workspace.fired);
 		// The open workspace's notes may have changed during the reads above.
 		this.setNotes(workspace, pid === this.activePid ? this.activeNotes : notes);
 		this.backfillHistory(workspace);

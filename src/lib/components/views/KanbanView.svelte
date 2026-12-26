@@ -276,7 +276,7 @@
 	let newLabelName = $state('');
 	let newLabelInput = $state<HTMLInputElement | null>(null);
 	/** Anchored to the top, so a phone keyboard never covers the field or Create. */
-	const newLabelDialog = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const newLabelDialog = dialog({ presentation: 'appOverlay' });
 	/** The column whose label is being renamed from its menu. */
 	let renamingColumn = $state<KanbanColumn | null>(null);
 	let renameName = $state('');
@@ -292,7 +292,7 @@
 	function commitRenameLabel() {
 		const column = renamingColumn;
 		const name = (renameInput?.value ?? renameName).trim();
-		if (column && column.labelId !== null && name) {
+		if (column && column.labelId !== null && name && name !== columnName(column)) {
 			renameTaken = !notesStore.renameLabel(column.labelId, name);
 			if (renameTaken) return;
 		}

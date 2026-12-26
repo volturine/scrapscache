@@ -90,7 +90,8 @@ export async function dispatchDueWakes(
 			if (outcome === 'failed') {
 				yield* write(() => store.deferWakeRetry(device, wakeRetryAt(Number(device.fireAt), now())));
 			} else if (outcome === 'gone') {
-				yield* write(() => store.deletePushDevice(device.accountId, device.deviceId));
+				// By address: the device may have registered a new one while this was sent.
+				yield* write(() => store.deletePushEndpoint(device.accountId, device.endpoint));
 			} else {
 				yield* write(() => store.markWakeDelivered(device, now()));
 			}

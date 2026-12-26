@@ -14,6 +14,7 @@ type Reply =
 	| { network: true }
 	// The relay never answers: the request ends only when it is dropped.
 	| { silent: true }
+	| { status: number; html: string }
 	| { status: number; body?: Record<string, unknown>; headers?: Record<string, string> };
 
 const native = vi.hoisted(() => ({ on: false }));
@@ -57,8 +58,8 @@ class FakeXhr {
 		queueMicrotask(() => {
 			if ('network' in reply) return this.onerror?.();
 			this.status = reply.status;
-			this.responseText = JSON.stringify(reply.body ?? {});
-			this.headers = reply.headers ?? {};
+			this.responseText = 'html' in reply ? reply.html : JSON.stringify(reply.body ?? {});
+			this.headers = ('headers' in reply && reply.headers) || {};
 			this.onload?.();
 		});
 	}
@@ -164,6 +165,12 @@ describe('sync transport', () => {
 		const result = await send(store);
 		expect(result).toMatchObject({ success: true, data: { cursor: 3 } });
 		expect(sends).toBe(3);
+	});
+
+	it('takes a page something in front of the relay answered with for a relay not reached', async () => {
+		replies = [{ status: 200, html: '<!doctype html><title>Sign in to the network</title>' }];
+		expect(await send(store)).toMatchObject({ success: false, unreachable: true });
+		expect(sends).toBe(1);
 	});
 
 	it('stops after three retries and reports the last failure', async () => {

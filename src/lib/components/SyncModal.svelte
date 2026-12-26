@@ -113,8 +113,6 @@
 	let registerToken = $state('');
 	let confirmCheck = $state<TurnstileWidget>();
 	let confirmToken = $state('');
-	// The row that currently owns Escape, so the dialog leaves the key alone.
-	let rowHoldingEscape = $state<string | null>(null);
 
 	const authenticationFailed = $derived(syncStore.issue?.kind === 'sign-in');
 	let syncError = $derived(syncStore.lastError ?? '');
@@ -130,7 +128,6 @@
 	// "Sync now" waits on the relay too, so it holds up neither a switch nor leaving:
 	// the sync goes on in the background.
 	const leaveBlocked = $derived(busy && operation !== 'sync');
-	const rowOwnsEscape = $derived(rowHoldingEscape !== null || expandedId !== null);
 
 	// Approximate on-device footprint per saved key. Measured when the modal
 	// opens and after any operation that can change what is stored, rather than
@@ -619,9 +616,8 @@
 	function onWindowKeyDown(event: KeyboardEvent) {
 		// Ark's dialog marks every Escape defaultPrevented when closeOnEscape is
 		// false, yet it never acts on it — that flag exists only so the modal can
-		// own Escape itself. Nothing inside consumes it, so the guard below is the
-		// real owner: busy operations and row editing hold it, everything else closes.
-		if (event.key !== 'Escape' || leaveBlocked || rowOwnsEscape) return;
+		// own Escape itself. An expanded or edited row stops the key before it gets here.
+		if (event.key !== 'Escape' || leaveBlocked) return;
 		event.preventDefault();
 		close();
 	}
@@ -729,10 +725,6 @@
 									}}
 									onrename={(next) => renameProfile(profile.id, next)}
 									onunlink={synced ? () => unlinkProfile(profile.id) : undefined}
-									onbusychange={(holdsEscape) => {
-										if (holdsEscape) rowHoldingEscape = profile.id;
-										else if (rowHoldingEscape === profile.id) rowHoldingEscape = null;
-									}}
 								>
 									{#snippet icon()}
 										{#if synced}<Cloud size={18} aria-hidden="true" />{:else}<CloudOff

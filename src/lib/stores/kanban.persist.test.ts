@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createKanbanBoard, normalizeBoard } from '#lib/kanban.js';
-import { setSyncState } from '#lib/db/idb.js';
+import { getSyncOutboxKeys, releaseProfile, resumeProfile, setSyncState } from '#lib/db/idb.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { BOARDS_IDB, loadBoardsFromDevice } from '#lib/syncTombstones.js';
 import { KanbanStore } from './kanban.svelte';
@@ -68,6 +68,66 @@ describe('board note filter persistence', () => {
 		const restarted = new KanbanStore();
 		await restarted.hydrateFromDevice(syncStore.activePid);
 		expect(restarted.boards.map((board) => board.id).sort()).toEqual([edited, made].sort());
+	});
+
+	it('opens a workspace on the board that was selected in it', async () => {
+		const [home, entered] = [syncStore.activePid, 'boards-entered'];
+		const boards = ['First', 'Second'].map((name) => createKanbanBoard(name));
+		await setSyncState(entered, BOARDS_IDB, boards);
+		const store = new KanbanStore();
+		const go = (pid: string) => {
+			syncStore.activeId = pid;
+			return store.hydrateFromDevice(pid);
+		};
+		await go(entered);
+		store.selectBoard(boards[1].id);
+		await go(home);
+		await go(entered);
+		expect(store.activeBoardId).toBe(boards[1].id);
+		syncStore.activeId = home;
+	});
+
+	it('keeps what is done to the boards on show during a switch in their own workspace', async () => {
+		const [home, entered] = [syncStore.activePid, 'boards-switched-to'];
+		const boards = ['First', 'Second'].map((name) => createKanbanBoard(name));
+		await setSyncState(entered, BOARDS_IDB, boards);
+		const store = new KanbanStore();
+		const go = (pid: string) => {
+			syncStore.activeId = pid;
+			return store.hydrateFromDevice(pid);
+		};
+		await go(entered);
+		store.selectBoard(boards[1].id);
+		await go(home);
+		const left = store.activeBoard.id;
+
+		syncStore.activeId = entered;
+		store.selectBoard(left);
+		const made = store.createBoard('Made during the switch').id;
+		await store.hydrateFromDevice(entered);
+		await store.waitForPendingWrites();
+
+		const ids = async (pid: string) =>
+			(await loadBoardsFromDevice<Array<{ id: string }>>(pid, [])).map((board) => board.id);
+		expect(store.boards.map((board) => board.id).sort()).toEqual(boards.map((b) => b.id).sort());
+		expect(store.activeBoardId).toBe(boards[1].id);
+		expect((await ids(entered)).sort()).toEqual(boards.map((b) => b.id).sort());
+		expect(await getSyncOutboxKeys(entered)).toEqual([]);
+		expect(await ids(home)).toContain(made);
+		await go(home);
+		expect(store.activeBoardId).toBe(made);
+	});
+
+	it('writes no mirror for a workspace that is gone while its boards are still on show', () => {
+		const [home, gone] = [syncStore.activePid, 'boards-gone'];
+		syncStore.activeId = gone;
+		const store = new KanbanStore();
+		syncStore.activeId = home;
+		localStorage.clear();
+		releaseProfile(gone);
+		store.selectBoard(store.activeBoard.id);
+		resumeProfile(gone);
+		expect(Object.keys(localStorage)).toEqual([]);
 	});
 
 	it('goes on with the board a new device made up, and what was done to it meanwhile', async () => {

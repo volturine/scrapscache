@@ -87,6 +87,25 @@ describe('workspace changes', () => {
 		localStorage.clear();
 	});
 
+	it('does not report a workspace or key the device had no room to save', async () => {
+		const local = workspace(TEST_WORKSPACE, false);
+		await saveProfile(local);
+		syncStore.profiles = [local];
+		syncStore.activateProfile(local);
+		stubChange();
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+		});
+		const failure = { success: false, error: 'The workspace could not be saved on this device.' };
+
+		expect(await new ProfileCoordinator().createLocal()).toEqual(failure);
+		expect(await new ProfileCoordinator().startSync(local.id)).toEqual(failure);
+
+		expect(syncStore.profiles).toEqual([local]);
+		expect(readProfiles()).toEqual([local]);
+	});
+
 	it('starts syncing the active workspace in place', async () => {
 		const local = workspace(TEST_WORKSPACE, false, 0);
 		syncStore.profiles = [local, workspace('other', false, 2)];

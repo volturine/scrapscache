@@ -23,7 +23,6 @@
 		onexpand,
 		onrename,
 		onunlink,
-		onbusychange,
 		actions,
 		danger
 	}: {
@@ -40,7 +39,6 @@
 		onexpand: () => void;
 		onrename?: (next: string) => Promise<boolean>;
 		onunlink?: () => Promise<boolean>;
-		onbusychange: (holdsEscape: boolean) => void;
 		actions?: Snippet;
 		danger?: Snippet;
 	} = $props();
@@ -61,15 +59,6 @@
 		cx(inputRecipe({ variant: 'outline', size: 'sm' }), css({ w: 'full', font: 'inherit' }))
 	);
 	const chevronClass = $derived(cx(styles.chevron, expanded && styles.chevronOpen));
-
-	function notifyBusy() {
-		onbusychange(mode !== 'idle');
-	}
-
-	function setMode(next: typeof mode) {
-		mode = next;
-		notifyBusy();
-	}
 
 	function takeFocus(node: HTMLElement) {
 		node.focus();
@@ -96,17 +85,17 @@
 		if (!onrename) return;
 		trigger = event.currentTarget as HTMLElement;
 		draft = name;
-		setMode('rename');
+		mode = 'rename';
 	}
 
 	function askUnlink(event?: MouseEvent) {
 		if (!onunlink) return;
 		trigger = (event?.currentTarget as HTMLElement | undefined) ?? null;
-		setMode('confirm');
+		mode = 'confirm';
 	}
 
 	function cancel() {
-		setMode('idle');
+		mode = 'idle';
 		draft = name;
 	}
 
@@ -119,7 +108,7 @@
 		working = 'rename';
 		const saved = await onrename(next);
 		working = null;
-		if (saved) setMode('idle');
+		if (saved) mode = 'idle';
 		else renameInput?.focus();
 	}
 
@@ -128,7 +117,7 @@
 		working = 'unlink';
 		const done = await onunlink();
 		working = null;
-		if (done) setMode('idle');
+		if (done) mode = 'idle';
 	}
 
 	function onDocumentPointerDown(event: PointerEvent) {

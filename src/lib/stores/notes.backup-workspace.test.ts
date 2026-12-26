@@ -17,6 +17,7 @@ import { WORKSPACE_LOCK } from '#lib/webLock.js';
 import { profileCoordinator } from './profiles.svelte';
 import { syncStore } from './sync.svelte';
 import { kanbanStore } from './kanban.svelte';
+import { uiStore } from './ui.svelte';
 import { readCanvasLibrary } from '#lib/canvasLibrary.js';
 import { canvasLibraryStore } from './canvasLibrary';
 import { reminderHistoryStore } from './reminderHistory';
@@ -59,7 +60,7 @@ function emptyBackup(notes: ScrapsCacheBackup['notes'] = []): ScrapsCacheBackup 
 		boardTombstones: {},
 		canvasLibrary: [],
 		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes', rawMarkdown: false }
+		ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
 	};
 }
 
@@ -296,6 +297,17 @@ describe('backup and Keep import stay in the open workspace', () => {
 				`board:${board!.id}`
 			])
 		);
+	});
+
+	it('leaves the window on the page its address names', async () => {
+		await openWorkspace(workspaceA);
+		uiStore.setView('archive');
+		const { backup } = await notesStore.exportBackup();
+		uiStore.setView('notes');
+
+		await workspaceRewrites.importBackup(backup, BackupImportMode.Replace);
+
+		expect(uiStore.view).toBe('notes');
 	});
 
 	it('opens the board that was open when the backup was made', async () => {

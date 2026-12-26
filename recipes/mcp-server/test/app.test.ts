@@ -321,6 +321,37 @@ describe('OAuth authorize across isolated workers', () => {
 		);
 	});
 
+	it('authorizes every client it registers and refuses the rest at registration', async () => {
+		const instance = isolatedApp(secret);
+		const register = (redirectUris: string[]) =>
+			instance.handleRequest(
+				new Request('http://localhost:3001/oauth/register', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ client_name: 'Cursor', redirect_uris: redirectUris })
+				})
+			);
+		const callbacks = Array.from(
+			{ length: 16 },
+			(_, index) => `https://assistant.example.com/oauth/callback/${index}/${'p'.repeat(100)}`
+		);
+		const registered = await register(callbacks);
+		expect(registered.status).toBe(201);
+
+		const url = new URL('http://localhost:3001/oauth/authorize');
+		url.searchParams.set(
+			'client_id',
+			((await registered.json()) as { client_id: string }).client_id
+		);
+		url.searchParams.set('redirect_uri', callbacks[15]);
+		url.searchParams.set('code_challenge', challenge);
+		url.searchParams.set('code_challenge_method', 'S256');
+		expect((await instance.handleRequest(new Request(url))).status).toBe(302);
+
+		const tooLong = await register(callbacks.map((uri) => uri + 'p'.repeat(1000)));
+		expect(tooLong.status).toBe(400);
+	});
+
 	it('tells the consent screen where the code goes', async () => {
 		const instance = isolatedApp(secret);
 		const reg = await instance.handleRequest(

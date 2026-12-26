@@ -53,6 +53,11 @@ type SyncInput = {
 	/** The device that wrote, so its own stream is not woken by its own change. */
 	senderClientId?: string;
 };
+type DeleteInput = {
+	accountId: string;
+	/** Delete only an account last seen before this time. */
+	staleBefore?: number;
+};
 
 const STORAGE_OVERHEAD_BYTES = 512;
 /** How long one mutating round may hold the write lock before the object resets.
@@ -137,9 +142,7 @@ export class AccountCoordinator {
 		try {
 			if (path === '/sync') return await this.syncRequest((await request.json()) as SyncInput);
 			if (path === '/delete') {
-				return await this.deleteRequest(
-					String(((await request.json()) as { accountId?: unknown }).accountId)
-				);
+				return await this.deleteRequest((await request.json()) as DeleteInput);
 			}
 		} catch (error) {
 			return this.failure(path, error);
@@ -159,8 +162,8 @@ export class AccountCoordinator {
 		}
 	}
 
-	private deleteRequest(accountId: string): Promise<Response> {
-		return this.exclusive('/delete', () => this.deleteAccount(accountId));
+	private deleteRequest(input: DeleteInput): Promise<Response> {
+		return this.exclusive('/delete', () => this.deleteAccount(input));
 	}
 
 	/**
@@ -286,8 +289,16 @@ export class AccountCoordinator {
 		}
 	}
 
-	private async deleteAccount(accountId: string): Promise<Response> {
+	private async deleteAccount({ accountId, staleBefore }: DeleteInput): Promise<Response> {
 		const db = this.env.SCRAPSCACHE_DB;
+		if (staleBefore !== undefined) {
+			// The sweep listed this account a while ago; its owner may have come back since.
+			const stale = await execute(db, {
+				sql: 'SELECT 1 FROM accounts WHERE account_id = ? AND last_seen_at < ?',
+				args: [accountId, staleBefore]
+			});
+			if (stale.rows.length === 0) return Response.json({ deleted: false });
+		}
 		const keys = (
 			await execute(db, {
 				sql: `SELECT r2_key AS r2Key FROM envelopes WHERE account_id = ?
@@ -318,7 +329,7 @@ export class AccountCoordinator {
 				/* already closed */
 			}
 		}
-		return Response.json({ deleted: results[0]?.rowsAffected === 1 });
+		return Response.json({ deleted: (results[0]?.rowsAffected ?? 0) > 0 });
 	}
 
 	/**
@@ -622,19 +633,15 @@ export class AccountCoordinator {
 				});
 			}
 			const changesAccount = acceptedUploads.length > 0 || deletedSlots.length > 0;
-			if (changesAccount || touchDue)
+			if (changesAccount)
 				committed.push({
 					sql: `UPDATE accounts SET next_seq = ?, envelope_count = ?, ciphertext_bytes = ?,
 					updated_at = ?, last_seen_at = ? WHERE account_id = ?`,
-					args: [
-						sequence,
-						envelopeCount,
-						ciphertextBytes,
-						changesAccount ? now : Number(account.updatedAt),
-						now,
-						input.accountId
-					]
+					args: [sequence, envelopeCount, ciphertextBytes, now, now, input.accountId]
 				});
+			// A read-only round holds no lock, so the counters it read may be out of date
+			// by now: it must never write them back.
+			else await touch();
 
 			// The batch fits. Drop what earlier attempts left, reserve the new object
 			// keys, write the bytes, and only then commit: a crash at any point from
@@ -656,10 +663,11 @@ export class AccountCoordinator {
 				);
 			}
 
-			await batch(db, committed);
-
-			const mutated = acceptedUploads.length > 0 || deletedSlots.length > 0;
-			if (mutated) {
+			if (changesAccount) {
+				await batch(db, committed);
+				// Before the cleanup, which may fail: the change is live, and a retry of
+				// this round finds nothing left to commit or announce.
+				this.announce(sequence, input.senderClientId);
 				if (deletedSlots.length > 0)
 					await purgeDeletedRecords(this.env, {
 						accountId: input.accountId,
@@ -711,7 +719,6 @@ export class AccountCoordinator {
 					ON CONFLICT(account_id) DO UPDATE SET versions = excluded.versions, bytes = excluded.bytes`,
 						args: [input.accountId, historyVersions, historyBytes]
 					});
-				this.announce(sequence, input.senderClientId);
 			}
 
 			return Response.json({

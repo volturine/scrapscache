@@ -222,6 +222,23 @@ describe('link previews', () => {
 		);
 	});
 
+	it('keeps the preview image address whole on a page of the production origin', async () => {
+		const image = '<meta property="og:image" content="https://scrapscache.com/og-preview.png" />';
+		let transformed = '';
+		await handle({
+			event: {
+				request: new Request('https://scrapscache.com/privacy'),
+				url: new URL('https://scrapscache.com/privacy'),
+				locals: {}
+			} as unknown as RequestEvent,
+			resolve: async (_event: RequestEvent, opts?: ResolveOptions) => {
+				transformed = (await opts?.transformPageChunk?.({ html: image, done: true })) ?? '';
+				return new Response(transformed);
+			}
+		});
+		expect(transformed).toBe(image);
+	});
+
 	it('keeps one title and description: the page its own, else the app defaults', async () => {
 		const shell = (head: string) => `<head>
 			<!-- page-meta: defaults -->

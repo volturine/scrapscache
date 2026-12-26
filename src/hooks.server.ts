@@ -100,10 +100,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 						transformPageChunk: ({ html }) => {
 							const origin = configuredOrigin() ?? event.url.origin;
 							const canonical = `${origin}${event.url.pathname}`;
-							return withOnePageMeta(html)
-								.replaceAll('https://scrapscache.com/og-preview.png', `${origin}/og-preview.png`)
-								.replaceAll('https://scrapscache.com/', canonical)
-								.replaceAll('https://scrapscache.com', origin);
+							return withOnePageMeta(html).replace(
+								/https:\/\/scrapscache\.com(\/(?="))?/g,
+								(_match, root?: string) => (root ? canonical : origin)
+							);
 						}
 					})));
 

@@ -121,6 +121,31 @@ describe('encrypted reminder relay', () => {
 		const stored = await rows(db);
 		expect(stored.map((row) => row.deleted)).toEqual([0, 1, 0]);
 	});
+	it('stores a deletion on a full account and still delivers the page, up to twice the limit', async () => {
+		const db = await setup();
+		const quota = 1_000;
+		await exchangeReminderHistory('a', 0, [packet(1, false, 'x'.repeat(7))], db, quota);
+		await expect(exchangeReminderHistory('a', 0, [packet(2)], db, quota)).rejects.toBeInstanceOf(
+			ReminderHistoryQuotaError
+		);
+
+		const page = await exchangeReminderHistory(
+			'a',
+			0,
+			[packet(2, true), packet(3, true)],
+			db,
+			quota
+		);
+		expect(page.notes.map(({ note, deleted }) => [note, deleted])).toEqual([
+			[packet(1).note, false],
+			[packet(2).note, true],
+			[packet(3).note, true]
+		]);
+
+		await expect(
+			exchangeReminderHistory('a', 0, [packet(4, true)], db, quota)
+		).rejects.toBeInstanceOf(ReminderHistoryQuotaError);
+	});
 	it('defaults the receipt quota to 10 MB', () => {
 		expect(DEFAULT_REMINDER_MAX_ACCOUNT_BYTES).toBe(10_000_000);
 		expect(reminderMaxAccountBytes()).toBe(DEFAULT_REMINDER_MAX_ACCOUNT_BYTES);

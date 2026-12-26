@@ -116,6 +116,14 @@ describe('the Workers live change socket', () => {
 		expect(expired.refused).toHaveBeenCalledOnce();
 	});
 
+	it('keeps the session when the handshake was given up here', async () => {
+		const parts = connection();
+		const { done } = await open(parts);
+		parts.controller.abort();
+		await done;
+		expect(parts.refused).not.toHaveBeenCalled();
+	});
+
 	it('closes at once when the connection is no longer wanted', async () => {
 		const parts = connection();
 		parts.onOpen.mockReturnValue(false);

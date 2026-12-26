@@ -90,8 +90,10 @@ final class ReservedRegionsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func get(_ call: CAPPluginCall) {
         // An iOS before 27.1 cannot read the regions; it says so, and the page
         // keeps its stylesheet's values rather than taking an empty report.
-        guard let regions = current() else { return call.resolve(["supported": false]) }
-        call.resolve(["supported": true, "regions": regions])
+        DispatchQueue.main.async {
+            guard let regions = self.current() else { return call.resolve(["supported": false]) }
+            call.resolve(["supported": true, "regions": regions])
+        }
     }
 
     func publish() {

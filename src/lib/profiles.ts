@@ -50,13 +50,17 @@ async function listStoredProfiles(): Promise<StoredProfile[]> {
 	return readStoredProfiles();
 }
 
-/** Write the keyring and bring the service worker's workspace list in line with it. */
+/**
+ * Write the keyring and bring the service worker's workspace list in line with it.
+ * Throws when it could not be saved: a workspace or key missing from it is lost at
+ * the next start.
+ */
 function writeStoredProfiles(profiles: StoredProfile[]): void {
 	if (typeof localStorage === 'undefined') return;
 	try {
 		localStorage.setItem(LS_PROFILES, JSON.stringify(profiles));
-	} catch {
-		// local storage quota or error
+	} catch (cause) {
+		throw new Error('The workspace could not be saved on this device.', { cause });
 	}
 	void setRegisteredWorkspaces(profiles).catch(() => undefined);
 }

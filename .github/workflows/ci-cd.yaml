@@ -16,7 +16,9 @@ on:
 
 concurrency:
   group: ci-cd-${{ github.ref }}
-  cancel-in-progress: true
+  # Another label waits its turn: its run deploys nothing, so cancelling a
+  # development deployment for it would leave that half done.
+  cancel-in-progress: ${{ github.event.action != 'labeled' || github.event.label.name == 'deploy-dev' }}
 
 jobs:
   # Static checks and the Cloudflare build. `checks`, `unit` and `browser` run side by

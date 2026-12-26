@@ -58,8 +58,8 @@
 	>
 		<div
 			class={cx(
-				css({ w: 'full', textAlign: 'left', p: 'md' }),
-				note.secret && css({ flex: '1', minH: 0, display: 'flex', flexDirection: 'column', p: 0 })
+				css({ w: 'full', textAlign: 'left', p: note.secret ? 0 : 'md' }),
+				note.secret && css({ flex: '1', minH: 0, display: 'flex', flexDirection: 'column' })
 			)}
 		>
 			{#if note.reminder != null}

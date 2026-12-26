@@ -241,7 +241,7 @@ Add to your `claude_desktop_config.json`:
 
 Configure an MCP server with Streamable HTTP:
 
-- **Transport**: HTTP / SSE
+- **Transport**: Streamable HTTP
 - **URL**: `http://localhost:3001/mcp` (or your Cloudflare Worker URL)
 - **Headers**:
   - `Authorization`: `Bearer your-32-plus-character-static-token`

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -115,7 +115,18 @@ type RunOptions = {
 	limit?: number;
 };
 
-function runMutationSuite(options: RunOptions): boolean {
+function runTests(args: string[]): Promise<{ status: number | null; output: string }> {
+	return new Promise((done, fail) => {
+		const child = spawn('npx', ['vitest', 'run', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+		let output = '';
+		child.stdout.on('data', (chunk) => (output += chunk));
+		child.stderr.on('data', (chunk) => (output += chunk));
+		child.on('error', fail);
+		child.on('close', (status) => done({ status, output }));
+	});
+}
+
+async function runMutationSuite(options: RunOptions): Promise<boolean> {
 	const absTarget = resolve(options.targetFile);
 	const original = readFileSync(absTarget, 'utf8');
 	const allMutants = collectMutants(original, options.targetFile);
@@ -126,27 +137,28 @@ function runMutationSuite(options: RunOptions): boolean {
 	);
 
 	// Baseline sanity check: tests must pass before mutating
-	const baseline = spawnSync('npx', ['vitest', 'run', ...options.testFiles], {
-		stdio: 'pipe',
-		encoding: 'utf8'
-	});
+	const baseline = await runTests(options.testFiles);
 	if (baseline.status !== 0) {
-		console.error(
-			'Baseline tests failed before mutation testing:\n' + baseline.stdout + baseline.stderr
-		);
+		console.error('Baseline tests failed before mutation testing:\n' + baseline.output);
 		return false;
 	}
 
 	let killed = 0;
 	const survived: Mutant[] = [];
 
+	const restore = () => writeFileSync(absTarget, original, 'utf8');
+	// A signal ends the process without running `finally`.
+	const interrupted = () => {
+		restore();
+		process.exit(1);
+	};
+	const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+	for (const signal of signals) process.once(signal, interrupted);
+
 	try {
 		for (const mutant of mutants) {
 			writeFileSync(absTarget, applyMutant(original, mutant), 'utf8');
-			const res = spawnSync('npx', ['vitest', 'run', '--bail=1', ...options.testFiles], {
-				stdio: 'pipe',
-				encoding: 'utf8'
-			});
+			const res = await runTests(['--bail=1', ...options.testFiles]);
 			if (res.status !== 0) {
 				killed += 1;
 			} else {
@@ -154,7 +166,8 @@ function runMutationSuite(options: RunOptions): boolean {
 			}
 		}
 	} finally {
-		writeFileSync(absTarget, original, 'utf8');
+		restore();
+		for (const signal of signals) process.off(signal, interrupted);
 	}
 
 	const score = mutants.length === 0 ? 100 : (killed / mutants.length) * 100;
@@ -193,6 +206,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 				}
 			];
 
-	const ok = suites.every((suite) => runMutationSuite(suite));
-	if (!ok) process.exit(1);
+	for (const suite of suites) {
+		if (!(await runMutationSuite(suite))) process.exit(1);
+	}
 }

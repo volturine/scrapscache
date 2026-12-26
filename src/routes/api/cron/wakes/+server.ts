@@ -25,8 +25,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		);
 		return limited.allowed ? unauthorizedAdminResponse() : rateLimitResponse(limited);
 	}
-	const body = (await request.json().catch(() => ({}))) as { accountId?: unknown };
-	if (typeof body.accountId !== 'string' || !ACCOUNT_ID_RE.test(body.accountId)) {
+	const body = (await request.json().catch(() => ({}))) as {
+		accountId?: unknown;
+	} | null;
+	if (typeof body?.accountId !== 'string' || !ACCOUNT_ID_RE.test(body.accountId)) {
 		return Response.json({ error: 'An account id is required' }, { status: 400 });
 	}
 	try {

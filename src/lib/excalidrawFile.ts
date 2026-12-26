@@ -20,6 +20,9 @@ export function cleanCanvasName(fileName: string): string {
 	return base || 'Canvas';
 }
 
+/** How a PNG or an SVG starts, the pictures a scene can be embedded in. */
+const PICTURE_START = /^(?:\ufffdPNG|\s*<(?:svg\b|\?xml|!--|!DOCTYPE svg))/i;
+
 export async function isExcalidrawFile(file: File | Blob, name?: string): Promise<boolean> {
 	const fileName = name ?? (file instanceof File ? file.name : '');
 	if (isExcalidrawFileName(fileName) || file.type === 'application/vnd.excalidraw+json') {
@@ -28,15 +31,23 @@ export async function isExcalidrawFile(file: File | Blob, name?: string): Promis
 	if (file.size > 15 * 1024 * 1024) return false;
 
 	try {
-		const text = await file.slice(0, 4096).text();
-		return (
-			/"type"\s*:\s*"excalidraw"/i.test(text) ||
-			text.includes('application/vnd.excalidraw') ||
-			(text.includes('payload-start') && text.includes('excalidraw')) ||
-			/"elements"\s*:\s*\[\s*\{[^}]*"type"\s*:\s*"(?:rectangle|ellipse|diamond|arrow|line|freedraw|text|image)"/i.test(
-				text
+		const head = await file.slice(0, 4096).text();
+		if (PICTURE_START.test(head)) {
+			return (
+				head.includes('application/vnd.excalidraw') ||
+				(head.includes('payload-start') && head.includes('excalidraw'))
+			);
+		}
+		if (
+			!/"type"\s*:\s*"excalidraw"/i.test(head) &&
+			!/"elements"\s*:\s*\[\s*\{[^}]*"type"\s*:\s*"(?:rectangle|ellipse|diamond|arrow|line|freedraw|text|image)"/i.test(
+				head
 			)
-		);
+		)
+			return false;
+		// A text that only quotes a scene is not one.
+		const data = JSON.parse(await file.text());
+		return data?.type === 'excalidraw' || Array.isArray(data?.elements);
 	} catch {
 		return false;
 	}

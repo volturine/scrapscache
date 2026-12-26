@@ -48,7 +48,9 @@ const subtleBorder = {
 	borderWidth: 'hairline',
 	borderColor: 'scrapscache.borderSubtle'
 } as const;
-const colorTransition = { transition: 'colors 120ms ease' } as const;
+const colorTransition = {
+	transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease'
+} as const;
 const mediaInteractive = { ...colorTransition, ...mediaHover } as const;
 const absoluteCenterY = {
 	position: 'absolute',
@@ -830,7 +832,7 @@ export const serverPromptStyles = {
 	optionName: css({ textStyle: 'bodyStrong' }),
 	optionCaption: css({ textStyle: 'caption', color: 'scrapscache.textMuted' }),
 	field: css({ mt: 'sm', w: 'full' }),
-	status: css({ textStyle: 'caption', mt: 'xs', color: 'scrapscache.textMuted' }),
+	status: css({ textStyle: 'caption', mt: 'xs' }),
 	statusOk: css({ color: 'scrapscache.success' }),
 	statusWarn: css({ color: 'scrapscache.warning' }),
 	statusBad: css({ color: 'scrapscache.danger' }),
@@ -1359,6 +1361,13 @@ const fullscreenAttachment = {
 		p: '2xl',
 		fontSize: 'body',
 		color: 'scrapscache.textMuted'
+	},
+	actionError: {
+		px: 'lg',
+		py: 'sm',
+		textAlign: 'center',
+		fontSize: 'label',
+		color: 'scrapscache.overdue'
 	}
 } as const;
 export const fullscreen = {
@@ -1372,7 +1381,8 @@ export const fullscreen = {
 		shell: css(fullscreenAttachment.shell),
 		header: css(fullscreenAttachment.header),
 		title: css(fullscreenAttachment.title),
-		notice: css(fullscreenAttachment.notice)
+		notice: css(fullscreenAttachment.notice),
+		actionError: css(fullscreenAttachment.actionError)
 	}
 };
 
@@ -2133,8 +2143,7 @@ export const photoThumbBtn = {
 	active: css({
 		...photoThumbBtnBase,
 		opacity: 1,
-		ringWidth: '2px',
-		ringColor: 'scrapscache.mediaText'
+		boxShadow: '0 0 0 2px token(colors.scrapscache.mediaText)'
 	}),
 	inactive: css({ ...photoThumbBtnBase, opacity: 0.5, _hoverable: { opacity: 0.85 } })
 };
@@ -2699,7 +2708,7 @@ export const datePickerStyles = {
 		py: '2xs',
 		textStyle: 'bodyStrong',
 		...clickable,
-		transition: 'colors 150ms ease',
+		transition: 'background-color 150ms ease, border-color 150ms ease, color 150ms ease',
 		...subtleHover
 	}),
 	table: css({ flex: '1', w: 'full', tableLayout: 'fixed', h: '15rem' }),
@@ -2729,7 +2738,7 @@ const datePickerGridBase = {
 	...flexCenter,
 	textStyle: 'bodyStrong',
 	...clickable,
-	transition: 'colors 150ms ease',
+	transition: 'background-color 150ms ease, border-color 150ms ease, color 150ms ease',
 	// A picked day keeps its accent under the pointer: its number is drawn for it.
 	'&:not([data-selected]):not([data-range-start]):not([data-range-end])': {
 		_hoverable: { bg: 'scrapscache.interactiveHover' }
@@ -3538,7 +3547,8 @@ export const noteEditorStyles = {
 			}
 		}
 	}),
-	scrollerPreview: css({ pb: '5rem' }),
+	// Clears the bar over the end of the text; the dialog puts it over the scroller's own padding.
+	scrollerPreview: css({ '[role="dialog"] &': { pb: '5rem' } }),
 	// Room for the history rail, kept from the first frame: the rail comes with the
 	// relay's answer, and the text must not re-wrap when it does.
 	scrollerWithHistory: css({
@@ -3683,8 +3693,6 @@ export const sidebarStyles = {
 	}),
 	labelInput: css({
 		flex: '1',
-		// The recipe's padding would set the name beside where the row shows it.
-		p: 0,
 		textStyle: 'button',
 		_placeholder: { fontWeight: 'body', ...mutedText }
 	}),
@@ -4503,7 +4511,7 @@ export const markdownStyles = cx(
 			bg: 'scrapscache.surface',
 			color: 'scrapscache.textMuted',
 			boxShadow: 'sm',
-			transition: 'colors 120ms ease',
+			transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
 			...clickable,
 			_hoverable: { bg: 'scrapscache.surface', color: 'scrapscache.text' }
 		},
@@ -4910,7 +4918,7 @@ export const reminderAgendaStyles = {
 	group: css({ '& + &': { mt: 'xl' } }),
 	heading: hstack({ gap: 'sm', px: 'sm', mb: 'sm', alignItems: 'baseline' }),
 	headingLabel: css({ textStyle: 'overline' }),
-	headingCount: css({ textStyle: 'caption', ...mutedText }),
+	headingCount: css({ textStyle: 'caption' }),
 	headingOverdue: css({ color: 'scrapscache.overdue' }),
 	headingDate: css({ ml: 'auto', textStyle: 'caption', ...mutedText }),
 	list: css({ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 'xs' }),
@@ -4950,14 +4958,13 @@ export const reminderAgendaStyles = {
 		lg: { display: 'block', textStyle: 'label', lineHeight: 'compact' }
 	}),
 	/** The same time under the title, on a narrow one. */
-	timeLine: css({ textStyle: 'caption', ...mutedText, lg: { display: 'none' } }),
+	timeLine: css({ textStyle: 'caption', lg: { display: 'none' } }),
 	/** Always on its own line under the time. */
 	detail: css({
 		display: 'flex',
 		alignItems: 'center',
 		gap: '2xs',
-		textStyle: 'caption',
-		...mutedText
+		textStyle: 'caption'
 	}),
 	overdue: css({ color: 'scrapscache.overdue' }),
 	main: css({ minW: 0, display: 'flex', flexDirection: 'column', gap: '3xs', py: '3xs' }),

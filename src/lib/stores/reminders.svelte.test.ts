@@ -244,6 +244,28 @@ describe('ReminderStore', () => {
 		await vi.waitFor(() => expect(store.alerts).toHaveLength(1));
 	});
 
+	it('keeps what the relay took while the ledger was read again', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+		const up = notificationsUp();
+		const soon = note({ id: 'armed-meanwhile', reminder: Date.now() + 500 });
+		const wakeId = reminderWakeId(soon.id, soon.reminder as number);
+		wakeMocks.publish.mockResolvedValue([{ id: wakeId, fireAt: soon.reminder }]);
+		wakeMocks.register.mockResolvedValue(true);
+		const { store } = newStore();
+		await store.activateProfile(TEST_WORKSPACE, [soon]);
+		const detach = store.attach(testHost());
+		await settle();
+
+		window.dispatchEvent(new Event('focus'));
+		store.publish(TEST_WORKSPACE, [soon]);
+		await settle();
+		vi.setSystemTime(Date.now() + 1_000);
+		store.sync(TEST_WORKSPACE, [soon]);
+		await settle();
+		expect(up).toEqual([]);
+		detach();
+	});
+
 	it('leaves the reminders of the workspace being left alone', async () => {
 		const { store } = newStore();
 		await store.activateProfile(TEST_WORKSPACE, [note({ id: 'kept' })]);
@@ -500,6 +522,25 @@ describe('ReminderStore', () => {
 	});
 
 	describe('synced history', () => {
+		it('never names one workspace for the entries of another while it moves', async () => {
+			const history = new ReminderHistoryStore();
+			await history.hydrate(TEST_WORKSPACE);
+			const entry = { id: reminderWakeId('n1', 100), noteId: 'n1', firedAt: 100 };
+			history.recordFired(TEST_WORKSPACE, [entry]);
+			await history.waitForPendingWrites();
+			const heard = vi.fn();
+			history.subscribe(heard);
+
+			const moving = history.hydrate(OTHER);
+			for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+			history.forgetNotes(OTHER, { gone: 1 });
+			await moving;
+			await history.waitForPendingWrites();
+
+			expect(heard).not.toHaveBeenCalledWith([entry], OTHER);
+			expect(history.ids()).toEqual([]);
+		});
+
 		it('records a reminder it shows and the user dismissing it', async () => {
 			const { store, history } = newStore();
 			const due = note({ reminder: 100 });

@@ -65,9 +65,13 @@ export async function exchangeReminderHistory(
 		})
 	).rows[0];
 	if (cursor > Number(latest.cursor)) return { cursor: 0, hasMore: false, notes: [], reset: true };
+	let full = false;
 	for (const row of notes) {
 		const size = row.ciphertext.length + ROW_OVERHEAD_BYTES;
-		const fits = [accountId, row.note, size, maxBytes];
+		// A refused upload ends the exchange before its page, so deletion markers get
+		// room of their own: a full account must not stop a device deleting or downloading.
+		const limit = row.deleted ? maxBytes * 2 : maxBytes;
+		const fits = [accountId, row.note, size, limit];
 		const unseen = [accountId, row.note, cursor];
 		// Atomic on SQLite and D1. The live row is replaced only when the new one
 		// fits and was seen, so a full account keeps what it has; a deletion always frees it.
@@ -95,15 +99,18 @@ export async function exchangeReminderHistory(
 			],
 			'write'
 		);
-		if (inserted.rowsAffected > 0 || row.deleted) continue;
+		if (inserted.rowsAffected > 0) continue;
 		// Receipts for a deleted note are dropped on purpose, and an unseen row is
 		// this page's to deliver; anything else did not fit.
 		const kept = await db.relay.execute({
 			sql: `SELECT 1 FROM reminder_receipts WHERE account_id = ? AND note = ? AND (deleted = 1 OR seq > ?)`,
 			args: [accountId, row.note, cursor]
 		});
-		if (!kept.rows.length) throw new ReminderHistoryQuotaError('Reminder history storage is full');
+		if (!kept.rows.length) full = true;
 	}
+	// Only after every note: a later deletion may free the room an earlier one needs
+	// when the device sends them again.
+	if (full) throw new ReminderHistoryQuotaError('Reminder history storage is full');
 
 	// Kept to the hour, like every other touch, so a touch inside it writes nothing.
 	const now = Date.now();

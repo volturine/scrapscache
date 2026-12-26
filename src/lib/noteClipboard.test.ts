@@ -110,6 +110,13 @@ describe('readCopiedNotePaste', () => {
 		return { getData: (type: string) => (type === 'text/html' ? html : '') } as DataTransfer;
 	}
 
+	it('takes a photo without a name that the note shows twice', () => {
+		const html = noteToClipboardHtml({ title: '', body: '![](photo:p1)\nagain\n![](photo:p1)' }, [
+			photo({ name: undefined })
+		]);
+		expect(readCopiedNotePaste(clipboardHtml(html))?.images).toHaveLength(1);
+	});
+
 	it('round-trips the title, mixed body text, and multiple photos with fresh ids', () => {
 		const html = noteToClipboardHtml(
 			{

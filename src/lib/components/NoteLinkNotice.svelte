@@ -5,7 +5,7 @@
 
 	let { message, onClose }: { message: string; onClose: () => void } = $props();
 
-	const d = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const d = dialog({ presentation: 'appOverlay' });
 </script>
 
 <!-- Tells why a note link could not open; mounted only while there is something to say. -->

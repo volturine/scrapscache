@@ -171,6 +171,8 @@ export class ReminderStore {
 	private activeNotes: ReminderNote[] = [];
 	private activation: Promise<void> = Promise.resolve();
 	private timer: ReturnType<typeof setTimeout> | null = null;
+	/** When the first reminder the last scan left to its push is due to be shown here. */
+	private pushGraceEnds: number | null = null;
 	private clock: ReturnType<typeof setInterval> | null = null;
 	private channel: BroadcastChannel | null = null;
 	private attached = false;
@@ -623,6 +625,7 @@ export class ReminderStore {
 
 	private scan(): void {
 		const now = Date.now();
+		this.pushGraceEnds = null;
 		for (const workspace of this.workspaces.values()) this.scanWorkspace(workspace, now);
 	}
 
@@ -690,7 +693,10 @@ export class ReminderStore {
 		at: number,
 		now: number
 	): boolean {
-		return workspace.armed.has(wakeId) && navigator.onLine !== false && now < at + PUSH_GRACE_MS;
+		const ends = at + PUSH_GRACE_MS;
+		if (!workspace.armed.has(wakeId) || navigator.onLine === false || now >= ends) return false;
+		this.pushGraceEnds = Math.min(this.pushGraceEnds ?? ends, ends);
+		return true;
 	}
 
 	private awaitsCloud(workspace: WorkspaceReminders, reminder: number, now: number): boolean {
@@ -765,7 +771,7 @@ export class ReminderStore {
 		}
 		const now = Date.now();
 		this.upcomingListener?.(this.upcoming(now));
-		let next: number | null = null;
+		let next = this.pushGraceEnds;
 		for (const workspace of this.workspaces.values()) {
 			const at = nextReminderAt(workspace.notes, now);
 			if (at != null && (next == null || at < next)) next = at;

@@ -176,6 +176,33 @@ describe('ReminderStore', () => {
 		await vi.waitFor(() => expect(up).toHaveLength(1));
 	});
 
+	it('shows a reminder whose push never comes as soon as its time for that is over', async () => {
+		const realTimeout = setTimeout;
+		const settled = () => new Promise((resolve) => realTimeout(resolve, 20));
+		vi.useFakeTimers({
+			toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+		});
+		const up = notificationsUp();
+		const soon = note({ id: 'no-push', reminder: Date.now() + 500 });
+		const wakeId = reminderWakeId(soon.id, soon.reminder as number);
+		wakeMocks.publish.mockResolvedValue([{ id: wakeId, fireAt: soon.reminder }]);
+		wakeMocks.register.mockResolvedValue(true);
+		const { store } = newStore();
+		const activated = store.activateProfile(TEST_WORKSPACE, [soon]);
+		await settled();
+		await activated;
+		store.publish(TEST_WORKSPACE, [soon]);
+		await settled();
+
+		// Nothing else wakes the window: no sync, no clock, no focus.
+		await vi.advanceTimersByTimeAsync(15_000);
+		await settled();
+		expect(up).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1_000);
+		await settled();
+		expect(up).toHaveLength(1);
+	});
+
 	it('shows an alert in every window when the system may show none', async () => {
 		const due = note({ id: 'two-windows', reminder: Date.now() - 1 });
 		const windows = [newStore().store, newStore().store];

@@ -14,7 +14,7 @@ import {
  * Receipt storage per account, apart from the note-sync quota:
  * `SCRAPSCACHE_REMINDER_MAX_ACCOUNT_BYTES`, 10 MB by default.
  */
-export function reminderMaxAccountBytes(): number {
+function reminderMaxAccountBytes(): number {
 	return parseReminderMaxAccountBytes(SCRAPSCACHE_REMINDER_MAX_ACCOUNT_BYTES);
 }
 /** Accounted per row on top of its ciphertext, for the tag and index. */

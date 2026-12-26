@@ -10,6 +10,7 @@ import * as idb from '#lib/db/idb.js';
 import { pendingLabels } from '#lib/noteStorage.js';
 import { readStoredTombstones } from '#lib/syncTombstones.js';
 import { BackupImportMode, type ScrapsCacheBackup } from '#lib/backup.js';
+import type { StoredProfile } from '#lib/profiles.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { notesStore } from './notes.svelte';
 import { SYNC_LOCK, syncScheduler } from './syncScheduler';
@@ -23,8 +24,11 @@ import { canvasLibraryStore } from './canvasLibrary';
 import { reminderHistoryStore } from './reminderHistory';
 import { reminderWakeId } from '#lib/model/index.js';
 import { STALE_MODULE_MESSAGE } from '#lib/staleModuleReload.js';
+import { emptyBackup } from '../../tests/emptyBackup';
+import { serialLocks } from '../../tests/locks';
 import { TEST_WORKSPACE } from '../../tests/workspace';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
+import { testNote } from '../../tests/notes';
 
 // The import's code loads on demand; `chunk.missing` stands in for a deploy
 // that no longer serves it, after the one reload that did not help.
@@ -47,64 +51,11 @@ function profile(id: string) {
 	return { id, name: id, syncKey: account.syncKey, createdAt: 1 };
 }
 
-function emptyBackup(notes: ScrapsCacheBackup['notes'] = []): ScrapsCacheBackup {
-	return {
-		version: 5,
-		exportedAt: 1,
-		notes,
-		labels: [],
-		boards: [],
-		activeBoardId: '',
-		tombstones: {},
-		labelTombstones: {},
-		boardTombstones: {},
-		canvasLibrary: [],
-		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
-	};
-}
-
 function backupNote(id: string): ScrapsCacheBackup['notes'][number] {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id });
 }
 
-/** The sync lock as the browser grants it: one holder at a time, in request order. */
-function serialLocks() {
-	const chains = new Map<string, Promise<unknown>>();
-	return {
-		request: <T>(name: string, ...rest: unknown[]): Promise<T> => {
-			const run = rest.at(-1) as () => Promise<T>;
-			// Only the sync and workspace locks are under test; the others are theirs to take.
-			if (name !== WORKSPACE_LOCK && !name.startsWith(SYNC_LOCK)) return run();
-			const held = (chains.get(name) ?? Promise.resolve()).then(run);
-			chains.set(
-				name,
-				held.catch(() => undefined)
-			);
-			return held;
-		}
-	};
-}
-
-async function openWorkspace(target: {
-	id: string;
-	name: string;
-	syncKey: string;
-	createdAt: number;
-}) {
+async function openWorkspace(target: StoredProfile) {
 	syncStore.profiles = [...syncStore.profiles.filter((entry) => entry.id !== target.id), target];
 	syncStore.activateProfile(target);
 	await notesStore.reloadForProfile();
@@ -133,11 +84,11 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('exports only the open workspace and never the sync key', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'Alpha' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 
 		await openWorkspace(workspaceB);
 		notesStore.createNote({ title: 'Beta' });
-		await waitForDeviceWrites(workspaceB.id);
+		await waitForDeviceWrites();
 
 		const { backup } = await notesStore.exportBackup();
 		const serialized = JSON.stringify(backup);
@@ -166,29 +117,14 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('imports a Scraps Cache backup only into the open workspace', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'Stay' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 
 		await openWorkspace(workspaceB);
 		const result = await workspaceRewrites.importBackup(
-			emptyBackup([
-				{
-					id: 'imported',
-					title: 'Incoming',
-					body: '',
-					color: 'default',
-					pinned: false,
-					archived: false,
-					trashed: false,
-					trashedAt: null,
-					createdAt: 1,
-					updatedAt: 1,
-					reminder: null,
-					labels: []
-				}
-			]),
+			emptyBackup([testNote({ id: 'imported', title: 'Incoming' })]),
 			BackupImportMode.Keep
 		);
-		await waitForDeviceWrites(workspaceB.id);
+		await waitForDeviceWrites();
 
 		expect(result).toEqual({ success: true });
 		expect((await getAllNotesMetadata(workspaceB.id)).map((note) => note.title)).toEqual([
@@ -201,7 +137,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('restores a replacement backup under new ids and retires every old id', async () => {
 		await openWorkspace(workspaceA);
 		const existing = notesStore.createNote({ title: 'Before restore' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 		const backup = {
 			...emptyBackup([backupNote('restored')]),
 			boards: [
@@ -359,7 +295,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 			{ id: wake, noteId: noted.id, firedAt: reminder },
 			9
 		);
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 
 		const { backup } = await notesStore.exportBackup();
 		expect(backup.canvasLibrary).toEqual([shape]);
@@ -386,7 +322,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('imports Google Keep notes only into the open workspace', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'Stay' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 
 		await openWorkspace(workspaceB);
 		const result = await workspaceRewrites.importKeepTakeout(
@@ -406,7 +342,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 			},
 			BackupImportMode.Keep
 		);
-		await waitForDeviceWrites(workspaceB.id);
+		await waitForDeviceWrites();
 
 		expect(result).toEqual({ success: true });
 		expect((await getAllNotesMetadata(workspaceB.id)).map((note) => note.title)).toEqual([
@@ -498,7 +434,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('leaves the workspace as it was when the import cannot be written', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'A note' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 		const queued = (await getSyncOutboxKeys(workspaceA.id)).sort();
 		const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
 			this: IDBObjectStore
@@ -529,7 +465,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('refuses a bad file before waiting for the lock and leaves the workspace alone', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'A note' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 		vi.stubGlobal('navigator', { ...navigator, locks: serialLocks() });
 		try {
 			let releaseFlight!: () => void;
@@ -558,7 +494,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('reports a chunk that failed to load without touching the workspace', async () => {
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'A note' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 		chunk.missing = true;
 		try {
 			const result = await workspaceRewrites.importBackup(emptyBackup(), BackupImportMode.Replace);
@@ -580,10 +516,10 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('lands in the workspace it was started in after the window has moved', async () => {
 		await openWorkspace(workspaceB);
 		notesStore.createNote({ title: 'B note' });
-		await waitForDeviceWrites(workspaceB.id);
+		await waitForDeviceWrites();
 		await openWorkspace(workspaceA);
 		notesStore.createNote({ title: 'A note' });
-		await waitForDeviceWrites(workspaceA.id);
+		await waitForDeviceWrites();
 		vi.stubGlobal('navigator', { ...navigator, locks: serialLocks() });
 		try {
 			let releaseFlight!: () => void;
@@ -620,7 +556,7 @@ describe('backup and Keep import stay in the open workspace', () => {
 	it('imports nowhere once its workspace is gone from this device', async () => {
 		await openWorkspace(workspaceB);
 		notesStore.createNote({ title: 'B note' });
-		await waitForDeviceWrites(workspaceB.id);
+		await waitForDeviceWrites();
 		await openWorkspace(workspaceA);
 		vi.stubGlobal('navigator', { ...navigator, locks: serialLocks() });
 		try {

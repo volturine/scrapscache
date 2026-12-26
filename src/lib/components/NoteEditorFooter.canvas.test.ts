@@ -57,7 +57,6 @@ describe('Done on a canvas whose save fails', () => {
 	});
 	afterEach(() => {
 		notesStore.saving.forgetNotes();
-		vi.restoreAllMocks();
 	});
 
 	const inNote = (id: string) => notesStore.notes.find((note) => note.id === id)?.images ?? [];
@@ -90,7 +89,8 @@ describe('Done on a canvas whose save fails', () => {
 		return () => save.mockRestore();
 	}
 	const failed = () => vi.waitFor(() => expect(screen.getByText('Storage full')).toBeTruthy());
-	const closed = () => vi.waitFor(() => expect(document.querySelector('.canvas-done')).toBeNull());
+	const closed = () =>
+		vi.waitFor(() => expect(document.querySelector('.canvas-editor-shell')).toBeNull());
 
 	it('puts a new drawing in the note once, however often it is pressed', async () => {
 		const { note } = await open();

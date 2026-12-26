@@ -1,10 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RelayClient } from './relayClient';
 import { createSyncIdentity } from './syncPairing';
 
 describe('what a window calls itself to the relay', () => {
-	afterEach(() => vi.unstubAllGlobals());
-
 	it('keeps one name per account, and never the same name for two accounts', () => {
 		const relay = new RelayClient();
 		const first = createSyncIdentity();
@@ -44,8 +42,6 @@ describe('what a window calls itself to the relay', () => {
 });
 
 describe('a sign-in the relay answers with a no', () => {
-	afterEach(() => vi.unstubAllGlobals());
-
 	const signInAnswers = (status: number, body: unknown) =>
 		vi.stubGlobal(
 			'fetch',
@@ -103,8 +99,6 @@ describe('a sign-in the relay answers with a no', () => {
 });
 
 describe('deleting an account from the relay', () => {
-	afterEach(() => vi.unstubAllGlobals());
-
 	/** A relay that signs the account in, then ends that sign-in and answers the next one with `refusal`. */
 	const deleteWithLostSession = async (refusal: unknown) => {
 		const challenges = [

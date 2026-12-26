@@ -29,7 +29,6 @@ export class PwaInstallStore {
 	}
 
 	checkStandalone() {
-		if (typeof window === 'undefined') return;
 		// The iPhone app is installed by definition; nothing to add to a home screen.
 		const isStandaloneMode =
 			isNativeApp() ||

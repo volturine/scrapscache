@@ -1,5 +1,5 @@
 import { tickAppClock } from '#lib/appClock.svelte.js';
-import { addFiredReminderKeys, claimFiredReminderKey, getFiredReminderKeys } from '#lib/db/idb.js';
+import { addFiredReminderKeys, getFiredReminderKeys } from '#lib/db/idb.js';
 import { workspaceKey } from '#lib/localMirror.js';
 import {
 	isReminderTime,
@@ -169,13 +169,11 @@ export class ReminderStore {
 	private activePid = '';
 	/** The open workspace's notes as last handed over: a load that ends later takes these. */
 	private activeNotes: ReminderNote[] = [];
-	private activation: Promise<void> = Promise.resolve();
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	/** When the first reminder the last scan left to its push is due to be shown here. */
 	private pushGraceEnds: number | null = null;
 	private clock: ReturnType<typeof setInterval> | null = null;
 	private channel: BroadcastChannel | null = null;
-	private attached = false;
 	private readonly history: ReminderHistoryStore;
 	private readonly wakeFlights = new Map<string, Promise<void>>();
 	private upcomingListener: ((upcoming: UpcomingReminder[]) => void) | null = null;
@@ -185,29 +183,21 @@ export class ReminderStore {
 		history.subscribe((entries, pid) => this.learn(entries, pid));
 	}
 
-	/** Settles once the open workspace's ledger is loaded. */
-	whenReady(): Promise<void> {
-		return this.activation;
-	}
-
 	/** The window moved to `pid`; every other workspace keeps being watched. */
-	activateProfile(pid: string, notes: ReminderNote[]): Promise<void> {
+	async activateProfile(pid: string, notes: ReminderNote[]): Promise<void> {
 		this.activePid = pid;
 		this.activeNotes = notes;
-		this.activation = (async () => {
-			const loaded = await this.loadWorkspace(pid, notes);
-			if (pid !== this.activePid) return;
-			loaded.notesRead = !!this.host?.notesRead();
-			this.workspaces.set(pid, loaded);
-			void removeHiddenText(pid, loaded.notes);
-			this.scan();
-			this.arm();
-			void this.refreshOthers();
-			if (this.linked(pid)) {
-				void this.syncRemoteWakes(pid);
-			}
-		})();
-		return this.activation;
+		const loaded = await this.loadWorkspace(pid, notes);
+		if (pid !== this.activePid) return;
+		loaded.notesRead = !!this.host?.notesRead();
+		this.workspaces.set(pid, loaded);
+		void removeHiddenText(pid, loaded.notes);
+		this.scan();
+		this.arm();
+		void this.refreshOthers();
+		if (this.linked(pid)) {
+			void this.syncRemoteWakes(pid);
+		}
 	}
 
 	/** A receipt exchange finished, whether or not it reached the cloud. */
@@ -222,8 +212,6 @@ export class ReminderStore {
 
 	attach(host: ReminderHost): () => void {
 		this.host = host;
-		if (this.attached) return () => this.detach();
-		this.attached = true;
 		tickAppClock();
 		void this.syncAllRemoteWakes();
 		this.clock = setInterval(() => {
@@ -294,7 +282,7 @@ export class ReminderStore {
 		const remote = await fetchReminderWakes({ id: pid, syncKey });
 		const workspace = this.workspaces.get(pid);
 		if (!remote || !workspace) return;
-		workspace.remoteWakes = new Map(remote.wakes.map((wake) => [wake.id, wake]));
+		workspace.remoteWakes = new Map(remote.map((wake) => [wake.id, wake]));
 		workspace.remoteWakesRead = true;
 		this.scan();
 		this.arm();
@@ -795,20 +783,16 @@ export class ReminderStore {
 
 	private async claimFired(
 		alert: Pick<ReminderAlert, 'workspaceId' | 'wakeId' | 'noteId' | 'reminder'>
-	): Promise<boolean> {
+	): Promise<void> {
 		const pid = alert.workspaceId;
 		const workspace = this.workspaces.get(pid);
-		if (workspace?.fired.has(alert.wakeId)) return false;
+		if (workspace?.fired.has(alert.wakeId)) return;
 		if (workspace) {
 			workspace.fired.add(alert.wakeId);
 			writeFiredReminderMirror(pid, workspace.fired);
 		}
-		let claimed = true;
-		try {
-			claimed = await claimFiredReminderKey(pid, alert.wakeId);
-		} catch {
-			// Keep once-per-session behavior when IndexedDB is unavailable.
-		}
+		// Keep once-per-session behavior when IndexedDB is unavailable.
+		await addFiredReminderKeys(pid, [alert.wakeId]).catch(() => undefined);
 		// If noteId is known, record in history. If the note hasn't synced yet,
 		// backfillHistory will record it once the note arrives.
 		if (alert.noteId) {
@@ -816,7 +800,6 @@ export class ReminderStore {
 				{ id: alert.wakeId, noteId: alert.noteId, firedAt: alert.reminder }
 			]);
 		}
-		return claimed;
 	}
 
 	private onSwMessage = (event: MessageEvent) => {
@@ -857,7 +840,6 @@ export class ReminderStore {
 	}
 
 	private detach(): void {
-		this.attached = false;
 		this.host = null;
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.removeEventListener('message', this.onSwMessage);

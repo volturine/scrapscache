@@ -8,7 +8,6 @@ const BOARDS_KEY = 'scrapscache-kanban-boards-v1';
 
 describe('kanban store without a readable device store', () => {
 	afterEach(() => {
-		vi.restoreAllMocks();
 		localStorage.clear();
 	});
 

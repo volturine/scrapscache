@@ -7,7 +7,7 @@
 // not on iOS: only a cancelled touchend stops those events, and the click
 // with them, so the control is pressed here on the release instead.
 
-import { isKeyboardField } from './appViewport';
+import { fieldWithKeyboard, isKeyboardField } from './appViewport';
 
 const TOUCH_TAP_SLOP = 8;
 
@@ -80,6 +80,9 @@ const FIELD = 'input, textarea, select, [contenteditable]';
 export function keepFieldUnderPopup(close: () => void): (node: HTMLElement) => () => void {
 	return (node) => {
 		const releasePresses = pressOnTouchRelease(node);
+		const keepFocus = (event: PointerEvent) => {
+			if (event.pointerType === 'touch' && !isKeyboardField(event.target)) event.preventDefault();
+		};
 		let start: Touch | null = null;
 		const onStart = (event: TouchEvent) => {
 			start = event.touches.length === 1 ? event.touches[0] : null;
@@ -96,12 +99,39 @@ export function keepFieldUnderPopup(close: () => void): (node: HTMLElement) => (
 			const moved = Math.hypot(touch.clientX - from.clientX, touch.clientY - from.clientY);
 			if (moved <= TOUCH_TAP_SLOP) close();
 		};
+		node.addEventListener('pointerdown', keepFocus);
 		node.addEventListener('touchstart', onStart, { passive: true });
 		node.addEventListener('touchend', onEnd);
 		return () => {
 			releasePresses();
+			node.removeEventListener('pointerdown', keepFocus);
 			node.removeEventListener('touchstart', onStart);
 			node.removeEventListener('touchend', onEnd);
 		};
 	};
+}
+
+export type PopupFocus = {
+	trapFocus?: boolean;
+	restoreFocus?: boolean;
+	initialFocusEl?: () => HTMLElement | null;
+	finalFocusEl?: () => HTMLElement | null;
+};
+
+/**
+ * Focus around a popup over a note being typed. With the software keyboard up it stays in
+ * the field, so the keyboard does too and the sheet does not jump. With a mouse it goes back
+ * to the field being written in (`pressedFrom`), not to the button; a key that opened the
+ * popup goes back to its button.
+ */
+export function popupFocusOver(
+	container: HTMLElement | null,
+	pressedFrom: HTMLElement | null,
+	keepKeyboard: boolean
+): PopupFocus {
+	const field = keepKeyboard ? fieldWithKeyboard() : null;
+	if (field && container?.contains(field)) {
+		return { trapFocus: false, restoreFocus: false, initialFocusEl: () => field };
+	}
+	return pressedFrom ? { finalFocusEl: () => pressedFrom } : {};
 }

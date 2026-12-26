@@ -32,7 +32,7 @@ describe('profile-scoped note persistence', () => {
 	it('stores ordinary edits and their outbox markers only in the active profile', async () => {
 		const created = notesStore.createNote({ title: 'Scoped note' });
 
-		await waitForDeviceWrites('profile-notes');
+		await waitForDeviceWrites();
 
 		expect((await getAllNotesMetadata('profile-notes')).map((note) => note.id)).toEqual([
 			created.id

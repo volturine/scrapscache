@@ -15,14 +15,6 @@ const textRecipe = defineRecipe({
 	}
 });
 
-const mediaHazeButton = (color: string) => ({
-	color,
-	_hoverable: {
-		bg: 'scrapscache.mediaControlActive',
-		transform: 'scale(1.05)'
-	}
-});
-
 const buttonFill = (bg: string, color: string, hover: string) => ({
 	bg,
 	color,
@@ -72,10 +64,8 @@ const menuItemComfortable = {
 	py: 'list',
 	textStyle: 'button'
 } as const;
-const quietButton = { rounded: 'dialog' } as const;
-const outlinedTransparentButton = { borderWidth: 'hairline' } as const;
 const buttonQuiet = (color: string, hover: string, hoverColor = 'scrapscache.text') => ({
-	...quietButton,
+	rounded: 'dialog',
 	color,
 	_hoverable: { bg: hover, color: hoverColor }
 });
@@ -145,7 +135,7 @@ const buttonRecipe = defineRecipe({
 				'scrapscache.accentHover'
 			),
 			secondary: {
-				...outlinedTransparentButton,
+				borderWidth: 'hairline',
 				bg: 'scrapscache.bg',
 				color: 'scrapscache.text',
 				borderColor: 'scrapscache.border',
@@ -154,18 +144,10 @@ const buttonRecipe = defineRecipe({
 				}
 			},
 			quiet: {
-				...outlinedTransparentButton,
+				borderWidth: 'hairline',
 				color: 'scrapscache.textMuted',
 				borderColor: 'transparent',
 				_hoverable: { bg: 'scrapscache.interactiveHover', color: 'scrapscache.text' }
-			},
-			subtle: {
-				bg: 'scrapscache.controlSubtle',
-				color: 'scrapscache.text',
-				rounded: 'dialog',
-				_hoverable: {
-					bg: 'scrapscache.controlSubtleHover'
-				}
 			},
 			ghost: buttonQuiet('scrapscache.textMuted', 'scrapscache.interactiveHover'),
 			danger: buttonQuiet('scrapscache.danger', 'scrapscache.dangerSubtle', 'scrapscache.danger'),
@@ -181,11 +163,10 @@ const buttonRecipe = defineRecipe({
 				'scrapscache.dangerHover'
 			),
 			dashed: {
-				...outlinedTransparentButton,
+				borderWidth: 'hairline',
 				borderStyle: 'dashed',
 				borderColor: 'scrapscache.border',
 				color: 'scrapscache.textMuted',
-				rounded: 'control',
 				_hoverable: {
 					bg: 'scrapscache.surfaceSubtle',
 					color: 'scrapscache.text'
@@ -237,7 +218,13 @@ const iconButtonRecipe = defineRecipe({
 	},
 	variants: {
 		variant: {
-			haze: mediaHazeButton('scrapscache.mediaTextStrong'),
+			haze: {
+				color: 'scrapscache.mediaTextStrong',
+				_hoverable: {
+					bg: 'scrapscache.mediaControlActive',
+					transform: 'scale(1.05)'
+				}
+			},
 			hazeRose: {
 				color: 'scrapscache.mediaTextStrong',
 				_hoverable: {
@@ -261,8 +248,7 @@ const iconButtonRecipe = defineRecipe({
 			xs: square('1.75rem'),
 			compact: square('2rem'),
 			sm: square('2.25rem'),
-			standard: square('2.5rem'),
-			lg: square('3rem')
+			standard: square('2.5rem')
 		}
 	},
 	defaultVariants: {
@@ -314,22 +300,13 @@ const badgeRecipe = defineRecipe({
 		justifyContent: 'center',
 		userSelect: 'none',
 		fontWeight: 'interactive',
-		lineHeight: '1'
-	},
-	variants: {
-		variant: {
-			subtle: {
-				bg: 'scrapscache.badgeBg',
-				color: 'scrapscache.badgeText'
-			}
-		},
-		size: {
-			sm: { rounded: 'compact', px: 'xs', py: '3xs', fontSize: 'micro' }
-		}
-	},
-	defaultVariants: {
-		variant: 'subtle',
-		size: 'sm'
+		lineHeight: '1',
+		bg: 'scrapscache.badgeBg',
+		color: 'scrapscache.badgeText',
+		rounded: 'compact',
+		px: 'xs',
+		py: '3xs',
+		fontSize: 'micro'
 	}
 });
 
@@ -647,7 +624,7 @@ const noteBodyRecipe = defineSlotRecipe({
 
 const choiceCardRecipe = defineSlotRecipe({
 	className: 'scrapscache-choice-card',
-	slots: ['root', 'icon', 'body', 'title', 'description', 'badge', 'arrow', 'footer'],
+	slots: ['root', 'icon', 'body', 'title', 'description', 'badge', 'arrow'],
 	base: {
 		root: {
 			w: 'full',
@@ -684,8 +661,7 @@ const choiceCardRecipe = defineSlotRecipe({
 			flexShrink: 0,
 			color: 'scrapscache.textMuted',
 			transition: 'transform 120ms ease, color 120ms ease'
-		},
-		footer: { pt: '2xs' }
+		}
 	},
 	variants: {
 		interactive: {

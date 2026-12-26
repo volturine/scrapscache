@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { LocalNotificationSchema } from '@capacitor/local-notifications';
 
 /** What iOS holds, and hands back as the plugin does: no more than these fields, `extra` with them. */
@@ -52,8 +52,6 @@ function show(state: DocumentVisibilityState) {
 	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
 	document.dispatchEvent(new Event('visibilitychange'));
 }
-
-afterEach(() => vi.restoreAllMocks());
 
 // First: only as the app starts has nothing been scheduled yet.
 it('with nothing left to schedule, takes off what an earlier run left once it is known to be gone', async () => {

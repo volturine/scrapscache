@@ -5,24 +5,15 @@ import {
 	dataUrlByteLength,
 	replacementFitsStorage
 } from './storageCapacity';
+import { testNote } from '../tests/notes';
 
-const note: Note = {
+const note: Note = testNote({
 	id: 'cloud',
 	title: '',
-	body: '',
-	color: 'default',
-	pinned: false,
-	archived: false,
-	trashed: false,
-	trashedAt: null,
-	createdAt: 1,
-	updatedAt: 1,
-	reminder: null,
-	labels: [],
 	images: [
 		{ id: 'image', mime: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAAAA==', createdAt: 1 }
 	]
-};
+});
 
 describe('fresh-device replacement storage preflight', () => {
 	it('counts decoded attachment bytes without allocating Blob copies', () => {

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import PwaInstallSettings from './PwaInstallSettingsMenuHost.svelte';
+import PwaInstallSettings from './PwaInstallSettings.svelte';
+import SettingsMenuHost from './SettingsMenuHost.svelte';
 import { pwaInstallStore, type BeforeInstallPromptEvent } from '#lib/stores/pwaInstall.svelte.js';
 
 function resetStore() {
@@ -19,7 +20,7 @@ describe('PwaInstallSettings', () => {
 			userChoice: Promise.resolve({ outcome: 'accepted' as const, platform: 'web' })
 		} as unknown as BeforeInstallPromptEvent;
 
-		render(PwaInstallSettings);
+		render(SettingsMenuHost, { settings: PwaInstallSettings });
 		await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 		const installButton = screen.getByRole('menuitem', { name: 'Install app' });
 		await fireEvent.pointerDown(installButton, { pointerType: 'mouse' });
@@ -35,7 +36,7 @@ describe('PwaInstallSettings', () => {
 			userChoice: Promise.resolve({ outcome: 'dismissed' as const, platform: 'web' })
 		} as unknown as BeforeInstallPromptEvent;
 
-		render(PwaInstallSettings);
+		render(SettingsMenuHost, { settings: PwaInstallSettings });
 		await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 		expect(screen.getByRole('menuitem', { name: 'Install app' })).toBeTruthy();
 
@@ -45,7 +46,7 @@ describe('PwaInstallSettings', () => {
 	});
 
 	it('shows the iOS steps as a modal dialog that Got it closes', async () => {
-		render(PwaInstallSettings);
+		render(SettingsMenuHost, { settings: PwaInstallSettings });
 		await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 		pwaInstallStore.showIOSHelp = true;
 

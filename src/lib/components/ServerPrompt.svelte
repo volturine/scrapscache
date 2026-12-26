@@ -35,22 +35,18 @@
 	 */
 	type Probe = { origin: string; state: 'checking' | 'ok' | 'off' };
 	let probe = $state<Probe | null>(null);
-	let settle: ReturnType<typeof setTimeout> | null = null;
 	let inFlight: AbortController | null = null;
 
 	$effect(() => {
 		const target = choice === 'own' ? origin : null;
-		if (settle) clearTimeout(settle);
 		inFlight?.abort();
 		if (!target) {
 			probe = null;
 			return;
 		}
 		probe = { origin: target, state: 'checking' };
-		settle = setTimeout(() => void check(target), 500);
-		return () => {
-			if (settle) clearTimeout(settle);
-		};
+		const settle = setTimeout(() => void check(target), 500);
+		return () => clearTimeout(settle);
 	});
 
 	async function check(target: string) {

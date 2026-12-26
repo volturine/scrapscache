@@ -1,6 +1,7 @@
 import { markdownTable } from 'markdown-table';
 import { eastAsianWidth } from 'get-east-asian-width';
 import { BULLET_RE, CHECK_RE, parseBody, type BodySegment } from './checklistBody';
+import { isClosingCodeFence, matchOpeningCodeFence } from './codeFence';
 import { parsePhotoMarker } from './photoMarker';
 
 export type MarkdownStyle =
@@ -293,7 +294,7 @@ const inlineCache = new Map<string, MarkdownToken[]>();
 
 /**
  * Tokenize the small inline Markdown subset used by notes. Delimiters stay in
- * the token stream so raw mode can reveal them; normal mode hides them with CSS.
+ * the token stream: the source stays readable, only styled.
  */
 export function parseInlineMarkdown(source: string): MarkdownToken[] {
 	const cached = inlineCache.get(source);
@@ -326,23 +327,14 @@ export function parseInlineMarkdown(source: string): MarkdownToken[] {
 	return tokens;
 }
 
-export function markdownTokenClass(token: MarkdownToken, rawMarkdown: boolean): string {
+export function markdownTokenClass(token: MarkdownToken): string {
 	if (token.kind === 'marker') {
 		// A photo marker's syntax never shows: the chip is the whole of it.
-		const hidden = token.marker === 'photo' || !rawMarkdown;
+		const hidden = token.marker === 'photo';
 		return `markdown-token markdown-token-marker markdown-token-marker-${token.marker}${hidden ? ' markdown-token-marker-hidden' : ''}`;
 	}
-	return [
-		'markdown-token',
-		...token.styles.map((style) => `markdown-token-${style}`),
-		rawMarkdown ? 'markdown-token-raw' : ''
-	]
-		.filter(Boolean)
-		.join(' ');
+	return ['markdown-token', ...token.styles.map((style) => `markdown-token-${style}`)].join(' ');
 }
-
-const FENCE_OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 function splitTableRow(line: string): string[] | null {
 	let source = line.trim();
@@ -568,26 +560,6 @@ function tableAt(
 	};
 }
 
-function fenceAt(line: string): { indent: number; marker: string; info: string } | null {
-	const match = line.match(FENCE_OPEN_RE);
-	if (!match || (match[2]?.startsWith('`') && match[3]?.includes('`'))) return null;
-	return { indent: match[1]?.length ?? 0, marker: match[2] ?? '', info: match[3]?.trim() ?? '' };
-}
-
-function isFenceClose(line: string, opening: string): boolean {
-	const match = line.match(FENCE_CLOSE_RE);
-	return match?.[1]?.[0] === opening[0] && (match[1]?.length ?? 0) >= opening.length;
-}
-
-export function matchOpeningCodeFence(line: string): { marker: string } | null {
-	const opening = fenceAt(line);
-	return opening ? { marker: opening.marker } : null;
-}
-
-export function isClosingCodeFence(line: string, marker: string): boolean {
-	return isFenceClose(line, marker);
-}
-
 /** Parse fenced code and GitHub-style table blocks without changing raw text. */
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 	const lines = source.replace(/\r\n?/g, '\n').split('\n');
@@ -595,11 +567,14 @@ export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
 	let lineIndex = 0;
 
 	while (lineIndex < lines.length) {
-		const opening = fenceAt(lines[lineIndex] ?? '');
+		const opening = matchOpeningCodeFence(lines[lineIndex] ?? '');
 		if (opening) {
 			const codeLines: string[] = [];
 			let nextLine = lineIndex + 1;
-			while (nextLine < lines.length && !isFenceClose(lines[nextLine] ?? '', opening.marker)) {
+			while (
+				nextLine < lines.length &&
+				!isClosingCodeFence(lines[nextLine] ?? '', opening.marker)
+			) {
 				const line = lines[nextLine] ?? '';
 				codeLines.push(
 					opening.indent > 0 && line.startsWith(' '.repeat(opening.indent))
@@ -642,9 +617,7 @@ export type EditorMarkdownBlockInfo =
 	  }
 	| {
 			type: 'table';
-			header: string[];
 			alignments: TableAlignment[];
-			rows: string[][];
 			lineIndex: number;
 			end: number;
 	  };
@@ -661,12 +634,12 @@ export function parseEditorMarkdownBlocks(
 
 	while (lineIndex < lines.length) {
 		const text = lineSourceText(lines, lineIndex);
-		const opening = fenceAt(text);
+		const opening = matchOpeningCodeFence(text);
 		if (opening) {
 			let nextLine = lineIndex + 1;
 			while (nextLine < lines.length) {
 				const candidate = lineSourceText(lines, nextLine);
-				if (isFenceClose(candidate, opening.marker)) break;
+				if (isClosingCodeFence(candidate, opening.marker)) break;
 				nextLine++;
 			}
 			const end = nextLine < lines.length ? nextLine + 1 : nextLine;
@@ -683,10 +656,7 @@ export function parseEditorMarkdownBlocks(
 		const table = tableAt(lines, lineIndex);
 		if (table) {
 			const end = lineIndex + 2 + table.rows.length;
-			blocks.push({
-				...table,
-				end
-			});
+			blocks.push({ type: 'table', alignments: table.alignments, lineIndex, end });
 			lineIndex = end;
 			continue;
 		}
@@ -697,7 +667,7 @@ export function parseEditorMarkdownBlocks(
 	return blocks;
 }
 
-function addCodeToken(tokens: CodeToken[], text: string, kind: CodeToken['kind'] = 'plain') {
+export function addCodeToken(tokens: CodeToken[], text: string, kind: CodeToken['kind'] = 'plain') {
 	if (!text) return;
 	const previous = tokens.at(-1);
 	if (previous?.kind === kind) {

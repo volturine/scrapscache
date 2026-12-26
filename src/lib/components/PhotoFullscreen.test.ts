@@ -30,14 +30,6 @@ function photo(id: string, name: string, size = { width: 1200, height: 600 }): N
 	return { id, mime: 'image/png', dataUrl: PNG, name, createdAt: 1, ...size };
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 describe('PhotoFullscreen', () => {
 	beforeEach(() => {
 		saved.saveAttachment.mockReset().mockResolvedValue(undefined);
@@ -105,7 +97,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('stays open on the photo before while the last one of the strip is deleted', async () => {
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		const photos = [photo('a', 'one.png'), photo('b', 'two.png'), photo('c', 'three.png')];
 		const view = render(PhotoFullscreen, {
 			props: {
@@ -138,7 +130,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('stays on the photo moved to while a delete is still saving', async () => {
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		const photos = [photo('a', 'one.png'), photo('b', 'two.png'), photo('c', 'three.png')];
 		const view = render(PhotoFullscreen, {
 			props: {
@@ -238,7 +230,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('keeps a failed save or delete with the photo it was for', async () => {
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		saved.saveAttachment.mockRejectedValue(new Error('No space left.'));
 		render(PhotoFullscreen, {
 			props: {
@@ -263,7 +255,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('waits for the last delete to succeed before closing the viewer', async () => {
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		const onDelete = vi.fn(() => pending.promise);
 		render(PhotoFullscreen, {
 			props: { images: [photo('a', 'one.png')], activeIndex: 0, onDelete }
@@ -328,7 +320,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('does not save a crop after Escape cancels its pending conversion', async () => {
-		const croppedImage = deferred<NoteImage>();
+		const croppedImage = Promise.withResolvers<NoteImage>();
 		const onCrop = vi.fn();
 		saved.cropNoteImage.mockReturnValue(croppedImage.promise);
 		render(PhotoFullscreen, {
@@ -367,7 +359,7 @@ describe('PhotoFullscreen', () => {
 	});
 
 	it('stays open for a crop being saved', async () => {
-		const saving = deferred<void>();
+		const saving = Promise.withResolvers<void>();
 		saved.cropNoteImage.mockResolvedValue(photo('a', 'one.webp'));
 		const onCrop = vi.fn(() => saving.promise);
 		await crop(onCrop);

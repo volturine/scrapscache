@@ -9,16 +9,9 @@ describe('mcpHandshake', () => {
 	it('encrypts payload that receiver can decrypt with x25519 shared secret', () => {
 		const mcpPrivateKey = crypto.getRandomValues(new Uint8Array(32));
 		const mcpPublicKey = bytesToBase64url(x25519.getPublicKey(mcpPrivateKey));
-		const sampleSyncKey = 'abcdefghijklmnopqrstuvwxyz0123456789-_SAMPLE';
+		const workspaces = [{ name: 'Home', syncKey: 'abcdefghijklmnopqrstuvwxyz0123456789-_SAMPLE' }];
 
-		const grant = encryptHandshakePayload({
-			mcpPublicKey,
-			syncKey: sampleSyncKey
-		});
-
-		expect(grant.clientPublicKey).toBeTruthy();
-		expect(grant.ciphertext).toBeTruthy();
-		expect(grant.nonce).toBeTruthy();
+		const grant = encryptHandshakePayload({ mcpPublicKey, workspaces });
 
 		// Simulate MCP receiver side
 		const clientPubBytes = base64urlToBytes(grant.clientPublicKey);
@@ -31,6 +24,6 @@ describe('mcpHandshake', () => {
 		);
 		const decrypted = new TextDecoder().decode(decryptedBytes);
 
-		expect(decrypted).toBe(sampleSyncKey);
+		expect(JSON.parse(decrypted)).toEqual({ v: 1, workspaces });
 	});
 });

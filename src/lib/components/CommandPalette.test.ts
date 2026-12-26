@@ -8,6 +8,8 @@ import { syncStore } from '#lib/stores/sync.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import BodyEditor from './BodyEditor.svelte';
 import CommandPalette from './CommandPalette.svelte';
+import { testNote } from '../../tests/notes';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 const navigation = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$app/navigation', () => navigation);
@@ -16,21 +18,7 @@ const editor = vi.hoisted(() => ({ openNote: vi.fn(), startNewNote: vi.fn(), clo
 vi.mock('#lib/editorContext.js', () => ({ useEditorActions: () => editor }));
 
 function note(id: string, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, ...partial });
 }
 
 const WORKSPACE = 'palette-test';
@@ -64,7 +52,7 @@ beforeEach(() => {
 		}),
 		note('Passport', { body: 'Renew before January', labels: ['travel'], archived: true }),
 		note('Weekly plan', { body: 'Review the PR queue', labels: ['work', 'travel'] }),
-		note('', { id: 'untitled', body: '# Groceries\nOat milk' })
+		note('untitled', { title: '', body: '# Groceries\nOat milk' })
 	];
 });
 
@@ -112,16 +100,7 @@ describe('CommandPalette with nothing typed', () => {
 });
 
 describe('CommandPalette on a phone', () => {
-	const desktopMatchMedia = window.matchMedia;
-	beforeEach(() => {
-		window.matchMedia = (query: string) => ({
-			...desktopMatchMedia(query),
-			matches: query === '(max-width: 767px)'
-		});
-	});
-	afterEach(() => {
-		window.matchMedia = desktopMatchMedia;
-	});
+	beforeEach(() => matchMediaWhen((query) => query === '(max-width: 767px)'));
 
 	it('opens on the recent notes alone; the actions come with typing', async () => {
 		rememberRecentNote(WORKSPACE, 'Weekly plan');

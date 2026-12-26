@@ -152,9 +152,7 @@
 			},
 			"sass": "1.105.1"
 		},
-		"browserslist": "4.29.0",
 		"postcss": "$postcss",
-		"postcss-selector-parser": "7.1.6",
 		"katex": "0.19.0"
 	},
 	"imports": {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as idb from '#lib/db/idb.js';
 import { getAllNotesMetadata, getSyncOutboxKeys } from '#lib/db/idb.js';
 import { readNotesMirror, readPendingNotes } from '#lib/noteStorage.js';
@@ -6,25 +6,12 @@ import type { Label, Note } from '#lib/types.js';
 import { NoteSaving, type SavingHost } from './noteSaving';
 import { syncScheduler } from './syncScheduler';
 import { emptyWorkspace } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 const WORKSPACE = 'note-saving-alone';
 
 function note(id: string, title = id): Note {
-	return {
-		id,
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title, images: [] });
 }
 
 /** A window as the saver sees it: what it shows, and what it was told. */
@@ -48,11 +35,6 @@ describe('saving what a window changes, apart from the store that holds it', () 
 		await emptyWorkspace(WORKSPACE);
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		vi.spyOn(syncScheduler, 'changed').mockImplementation(() => undefined);
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.restoreAllMocks();
 	});
 
 	it('saves a note with its upload mark, says so, and asks for a sync of that workspace', async () => {

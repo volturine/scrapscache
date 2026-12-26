@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SYNC_DELTA_PATH } from '#lib/model/protocol.js';
 import { metricsSnapshot, recordHttpRequest, renderMetrics } from './metrics';
 
+const retention = { enabled: true, inactiveDays: 365, lastRunAt: 2_000, deletedAccountsTotal: 0 };
+
 describe('renderMetrics', () => {
 	it('emits anonymous storage, activity, and retention gauges', () => {
 		const body = renderMetrics(
@@ -13,7 +15,8 @@ describe('renderMetrics', () => {
 				activeByWindowDays: { '1': 1, '7': 3 },
 				staleAccounts: 2
 			},
-			{ enabled: true, inactiveDays: 365, lastRunAt: 2_000, deletedAccountsTotal: 0 }
+			retention,
+			null
 		);
 		expect(body).toContain('scrapscache_sync_storage_gigabytes 1.5');
 		expect(body).toContain('scrapscache_sync_stale_accounts 2');
@@ -29,10 +32,12 @@ describe('renderMetrics', () => {
 				accounts: 4,
 				envelopeCount: 8,
 				ciphertextBytes: 16,
+				gigabytes: 0,
 				activeByWindowDays: { '7': 3 },
 				staleAccounts: 2
 			},
-			{ enabled: true, inactiveDays: 365, lastRunAt: 2_000, deletedAccountsTotal: 0 }
+			retention,
+			metricsSnapshot()
 		);
 		const families = new Set(
 			[...body.matchAll(/^(?:# TYPE ([\w]+)|([\w]+)(?:\{.*\})? \d)/gm)]
@@ -57,7 +62,7 @@ describe('counters a deployment cannot total', () => {
 				activeByWindowDays: { '7': 3 },
 				staleAccounts: 2
 			},
-			undefined,
+			retention,
 			metricsSnapshot()
 		);
 		expect(body).toContain(
@@ -76,7 +81,7 @@ describe('counters a deployment cannot total', () => {
 				activeByWindowDays: { '7': 3 },
 				staleAccounts: 2
 			},
-			undefined,
+			retention,
 			null
 		);
 		expect(body).not.toContain('scrapscache_http_requests_total');

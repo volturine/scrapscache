@@ -1,8 +1,9 @@
-import { render } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { lineTexts, pasteEvent } from '../../tests/editorInput';
+import { openEditor } from '../../tests/noteEditor';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -23,42 +24,12 @@ vi.mock('#lib/noteImages.js', async (importOriginal) => {
 });
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Beach day',
 		body: 'Sunscreen\nThe cove:\nParking',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		...partial
-	};
-}
-
-function pasteEvent(files: File[]): ClipboardEvent {
-	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(event, 'clipboardData', {
-		value: {
-			files,
-			items: files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file })),
-			types: ['Files'],
-			getData: () => '',
-			setData: () => {},
-			clearData: () => {}
-		}
 	});
-	return event;
-}
-
-function lineTexts(container: HTMLElement): string[] {
-	return [...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((line) =>
-		(line.textContent ?? '').replaceAll('​', '')
-	);
 }
 
 function caretAt(container: HTMLElement, lineIndex: number, offset: number) {
@@ -76,12 +47,10 @@ function caretAt(container: HTMLElement, lineIndex: number, offset: number) {
 }
 
 beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 	vi.spyOn(notesStore, 'flushNote').mockResolvedValue(undefined);
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });
@@ -93,9 +62,7 @@ describe('NoteEditor photo markers', () => {
 
 	it('marks a pasted photo at the caret and leaves the caret on a blank line below', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = caretAt(container, 1, 'The cove:'.length);
 
 		editor.dispatchEvent(pasteEvent([new File(['x'], 'cove.png', { type: 'image/png' })]));
@@ -120,9 +87,7 @@ describe('NoteEditor photo markers', () => {
 
 	it('appends a photo from the Attach button after a paste that added no photo', async () => {
 		notesStore.notes = [note()];
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, getByRole } = openEditor();
 		const editor = caretAt(container, 1, 'The cove:'.length);
 
 		editor.dispatchEvent(pasteEvent([new File(['x'], 'notes.txt', { type: 'text/plain' })]));
@@ -168,9 +133,7 @@ describe('NoteEditor photo markers', () => {
 				]
 			})
 		];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		const chip = container.querySelector('[data-photo="file-1"]');
 		expect(chip?.className).toContain('markdown-token-photo-missing');

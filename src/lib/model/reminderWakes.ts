@@ -64,11 +64,7 @@ function wakeTimes(note: WakeSource, now: number): number[] {
 }
 
 /** Upcoming wakes plus recently due wakes, sorted so the relay cap retains the nearest work. */
-export function relayReminderWakes(
-	notes: WakeSource[],
-	now: number,
-	limit = MAX_RELAY_WAKES
-): ReminderWake[] {
+export function relayReminderWakes(notes: WakeSource[], now: number): ReminderWake[] {
 	const earliest = now - RELAY_WAKE_RETAIN_MS;
 	const wakes = new Map<string, ReminderWake>();
 	for (const note of notes) {
@@ -81,5 +77,5 @@ export function relayReminderWakes(
 	}
 	return [...wakes.values()]
 		.sort((left, right) => left.fireAt - right.fireAt || left.id.localeCompare(right.id))
-		.slice(0, limit);
+		.slice(0, MAX_RELAY_WAKES);
 }

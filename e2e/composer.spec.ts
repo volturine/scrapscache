@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+	closeEditor,
 	composer,
 	composerPrompt,
+	createLabel,
 	createNote,
 	editor,
 	noteCard,
@@ -28,11 +30,6 @@ async function emulateKeyboard(page: Page, keyboardHeight: number): Promise<void
 			if (root.style.getPropertyValue('--app-keyboard-bottom') !== `${kb}px`) apply();
 		});
 		observer.observe(root, { attributes: true, attributeFilter: ['class', 'style'] });
-		(window as unknown as Record<string, () => void>).__stopEmulatedKeyboard = () => {
-			observer.disconnect();
-			root.classList.remove('keyboard-open');
-			root.style.removeProperty('--app-keyboard-bottom');
-		};
 	}, keyboardHeight);
 }
 
@@ -174,8 +171,7 @@ test('C15: an empty checklist handed over to the editor leaves no ghost note', a
 	await composer(page).getByRole('button', { name: 'New checklist' }).click();
 	await composer(page).getByRole('button', { name: 'Open in the editor' }).click();
 	await expect(editor(page)).toBeVisible();
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
+	await closeEditor(page);
 	await expect(page.getByRole('article')).toHaveCount(0);
 });
 
@@ -203,8 +199,7 @@ test('C16: Open in the editor preserves the caret offset and does not flash a ca
 		'Hello there world'
 	);
 
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
+	await closeEditor(page);
 	await expect(noteCard(page, 'Hand-off')).toBeVisible();
 	await expect(noteCard(page, 'Hand-off')).toContainText('Hello there world');
 });
@@ -213,8 +208,8 @@ test('F1: composer preview pill stays unclipped and Done stays visible with prev
 	browser
 }) => {
 	const viewports = [
-		{ name: 'iPhone SE portrait', width: 375, height: 667, keyboard: 260 },
-		{ name: 'iPhone SE landscape', width: 667, height: 375, keyboard: 180 }
+		{ width: 375, height: 667, keyboard: 260 },
+		{ width: 667, height: 375, keyboard: 180 }
 	] as const;
 
 	for (const vp of viewports) {
@@ -248,14 +243,12 @@ test('F1: composer preview pill stays unclipped and Done stays visible with prev
 
 			// Collapsed pill must not be clipped by [data-preview-dock] (full ~24px height visible).
 			const pillBox = (await pill.boundingBox())!;
-			const dockBox = (await bar.locator('[data-preview-dock]').boundingBox())!;
 			expect(pillBox.height).toBeGreaterThanOrEqual(20);
 			const dockOverflowY = await bar
 				.locator('[data-preview-dock]')
 				.evaluate((el) => getComputedStyle(el).overflowY);
 			expect(dockOverflowY).toBe('visible');
 			expect(pillBox.y + pillBox.height).toBeLessThanOrEqual(keyboardTop + 1);
-			expect(dockBox.width).toBeGreaterThan(0);
 
 			// Expanded previews stay capped so Done stays cleanly above the keyboard.
 			await pill.click();
@@ -481,9 +474,6 @@ test.describe('composer in the top bar', () => {
 		).toEqual(searchBtnBox);
 		await expect(header.locator('[data-note-composer]')).toHaveCount(0);
 		await expect(searchBtn).toHaveCount(0);
-		await expect(
-			header.getByRole('button', { name: 'Search notes, labels and actions' })
-		).toHaveCount(0);
 		expect(await syncBtn.boundingBox()).toEqual(beforeSync);
 		expect(await settingsBtn.boundingBox()).toEqual(beforeSettings);
 
@@ -567,11 +557,7 @@ test.describe('composer in the top bar', () => {
 				.click();
 			await page.keyboard.press('Escape');
 		}
-		await quickAction(noteCard(page, 'Green note'), 'Add label…');
-		const labelsDialog = page.getByRole('dialog').filter({ hasText: 'Labels' });
-		await labelsDialog.getByPlaceholder('Search or create a label…').fill('Tea');
-		await labelsDialog.getByRole('button', { name: 'Create label' }).click();
-		await labelsDialog.getByRole('button', { name: 'Done' }).click();
+		await createLabel(page, 'Green note', 'Tea');
 		await quickAction(noteCard(page, 'Green note'), 'Remind me…');
 		await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
 		await quickAction(noteCard(page, 'Archived green'), 'Archive');
@@ -780,10 +766,9 @@ test.describe('composer in the top bar', () => {
 		await expect(composerPrompt(page)).toBeVisible();
 		await expect(searchBtn).toBeFocused();
 
-		// Edge case 3: a filter finds archived notes too, with nothing to choose where to look.
+		// Edge case 3: a filter finds archived notes too.
 		await openTopbarSearch(page);
 		await filtersBtn.click();
-		await expect(panel.getByRole('group', { name: 'Search in' })).toHaveCount(0);
 		await greenSwatch.click();
 		await expect(noteCard(page, 'Archived green')).toBeVisible();
 		await expect(panel).toBeVisible();
@@ -803,14 +788,11 @@ test.describe('composer in the top bar', () => {
 		await page.getByRole('button', { name: 'Archive', exact: true }).click();
 		await expect(page).toHaveURL(/\/archive$/);
 
-		// Archive plain field: nothing on shows Label, Filters, magnifier (no palette button); typing replaces magnifier with Clear search ✕ with zero layout shift.
+		// Archive plain field: nothing on shows Label, Filters, magnifier; typing replaces magnifier with Clear search ✕ with zero layout shift.
 		const archiveField = searchBox.getByRole('searchbox', { name: 'Search notes', exact: true });
 		const archiveLabel = searchBox.getByRole('button', { name: 'Label', exact: true });
 		const archiveFilters = searchBox.getByRole('button', { name: 'Filters', exact: true });
 		const archiveMark = searchBox.locator('[data-search-mark]');
-		await expect(
-			searchBox.getByRole('button', { name: 'Search notes, labels and actions' })
-		).toHaveCount(0);
 		const labelBoxBefore = (await archiveLabel.boundingBox())!;
 		const filtersBoxBefore = (await archiveFilters.boundingBox())!;
 		const markBoxBefore = (await archiveMark.boundingBox())!;

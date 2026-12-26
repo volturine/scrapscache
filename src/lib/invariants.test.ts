@@ -1,23 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { assertNoteInvariants, assertOpaqueDeltaPayload, InvariantError } from '#lib/invariants.js';
 import type { Note } from '#lib/types.js';
+import { testNote } from '../tests/notes';
 
 function baseNote(overrides: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Hello',
 		body: 'World',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
 		createdAt: 100,
 		updatedAt: 100,
-		reminder: null,
-		labels: [],
 		...overrides
-	};
+	});
 }
 
 describe('runtime invariants', () => {

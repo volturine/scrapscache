@@ -91,8 +91,6 @@ MCP_SECRET=generate-with-openssl-rand-hex-32
 
 # Optional when a reverse proxy publishes the server at a stable HTTPS origin
 # MCP_PUBLIC_ORIGIN=https://mcp.example.com
-
-PORT=3001
 ```
 
 > [!TIP]

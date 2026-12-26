@@ -9,7 +9,7 @@
 	const d = dialog({ presentation: 'appOverlay' });
 </script>
 
-<AppDialog {onClose} classes={d} lazyMount unmountOnExit>
+<AppDialog {onClose} classes={d}>
 	<div class={d.header}>
 		<Dialog.Title class={d.title}>Sync settings</Dialog.Title>
 	</div>

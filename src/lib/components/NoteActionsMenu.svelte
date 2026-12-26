@@ -8,7 +8,7 @@
 		pickerDialogStyles as picker,
 		popover
 	} from '$panda/styles';
-	import { css, cx } from 'styled-system/css';
+	import { cx } from 'styled-system/css';
 	import { iconButton, menuItem } from 'styled-system/recipes';
 	import { Menu } from '@ark-ui/svelte/menu';
 	import { getAppOverlayHost, portalToAppOverlay } from '#lib/appViewport.js';
@@ -142,7 +142,6 @@
 		class={cx(iconButton({ variant: 'ghost', size: 'compact' }), styles.trigger)}
 		title="Actions"
 		aria-label="Note actions"
-		data-note-actions-trigger
 		onpointerdown={keepToMenu}
 		onclick={keepToMenu}
 	>
@@ -269,12 +268,7 @@
 		open
 		onClose={() => (labelDialogOpen = false)}
 		label="Labels"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
+		classes={picker}
 		panel={{ onclick: (e) => e.stopPropagation() }}
 		initialFocusEl={() => labelMenu?.initialFocus() ?? null}
 		onEscapeKeyDown={(event) => labelMenu?.onEscapeKeyDown(event)}
@@ -294,12 +288,7 @@
 		open
 		onClose={() => (reminderDialogOpen = false)}
 		label="Reminder"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
+		classes={picker}
 		panel={{ onclick: (e) => e.stopPropagation() }}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
 	>
@@ -307,10 +296,7 @@
 			bind:this={reminderPicker}
 			reminder={note.reminder}
 			repeat={note.repeat}
-			onApply={(r, repeat) => {
-				notesStore.setReminder(note.id, r, repeat);
-				reminderDialogOpen = false;
-			}}
+			onApply={(r, repeat) => notesStore.setReminder(note.id, r, repeat)}
 			onClose={() => {
 				reminderDialogOpen = false;
 			}}

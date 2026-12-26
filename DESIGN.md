@@ -61,8 +61,8 @@ with the block they live in, using one shared ladder (h1 1.35em → h3 1.05em).
 ## Controls
 
 Every button comes from `styled-system/recipes`: `button` (primary, secondary,
-quiet, subtle, ghost, danger, destructive, dashed — sizes xs/sm/md) or
-`iconButton` (haze variants over media, ghost, danger — sizes xs→lg). No
+quiet, ghost, danger, destructive, dashed — sizes xs/sm/md) or
+`iconButton` (haze variants over media, ghost, danger — sizes xs→standard). No
 hand-rolled lookalikes: if a control looks like a button, it uses the recipe,
 and its hover, pressed (`_active` scale), disabled and focus-visible states come
 with it. Icon buttons keep their compact visual size and grow to a ~44px touch
@@ -89,7 +89,7 @@ backdrop fade and panel rise).
 
 ## Motion
 
-Shared keyframes: `cardIn`, `swapIn`/`swapOut`, `fadeIn`/`fadeOut`,
+Shared keyframes: `cardIn`, `swapIn`, `fadeIn`/`fadeOut`,
 `shadeIn` (a scrim under something already on screen). Dialog
 panels rise and scale from 0.96 over 200ms with a decelerating curve; backdrops
 fade 180ms; popovers use `swapIn` at 140ms. Transitions name the properties they

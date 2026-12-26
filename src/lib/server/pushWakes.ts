@@ -15,37 +15,9 @@ const PUSH_KEY = /^[A-Za-z0-9_-]+={0,2}$/;
 export type PushKeys = { p256dh: string; auth: string };
 export type PushSubscriptionBody = { endpoint: string; keys: PushKeys };
 
-function ipVersion(hostname: string): 4 | 6 | null {
-	if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
-		const octets = hostname.split('.');
-		const valid = octets.every((octet) => {
-			if (octet.length > 1 && octet.startsWith('0')) return false;
-			const value = Number(octet);
-			return Number.isInteger(value) && value >= 0 && value <= 255;
-		});
-		return valid ? 4 : null;
-	}
-	if (hostname.includes(':') && /^[0-9a-fA-F:.]+$/.test(hostname)) return 6;
-	return null;
-}
-
-function isPrivateIp(hostname: string): boolean {
-	const normalized = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-	if (ipVersion(normalized) === 4) {
-		const [first, second] = normalized.split('.').map(Number);
-		return (
-			first === 0 ||
-			first === 10 ||
-			first === 127 ||
-			(first === 100 && second >= 64 && second <= 127) ||
-			(first === 169 && second === 254) ||
-			(first === 172 && second >= 16 && second <= 31) ||
-			(first === 192 && second === 168) ||
-			(first === 198 && (second === 18 || second === 19)) ||
-			first >= 224
-		);
-	}
-	if (ipVersion(normalized) === 6) {
+function isPrivateIp(address: string): boolean {
+	const normalized = address.toLowerCase();
+	if (normalized.includes(':'))
 		return (
 			normalized === '::' ||
 			normalized === '::1' ||
@@ -55,8 +27,18 @@ function isPrivateIp(hostname: string): boolean {
 			/^fe[89ab]/.test(normalized) ||
 			normalized.startsWith('::ffff:')
 		);
-	}
-	return false;
+	const [first, second] = normalized.split('.').map(Number);
+	return (
+		first === 0 ||
+		first === 10 ||
+		first === 127 ||
+		(first === 100 && second >= 64 && second <= 127) ||
+		(first === 169 && second === 254) ||
+		(first === 172 && second >= 16 && second <= 31) ||
+		(first === 192 && second === 168) ||
+		(first === 198 && (second === 18 || second === 19)) ||
+		first >= 224
+	);
 }
 
 /**
@@ -191,12 +173,7 @@ const decodeWakes = Schema.decodeUnknownOption(
 	Schema.Array(
 		Schema.Struct({
 			id: Schema.String.pipe(Schema.check(Schema.isPattern(WAKE_ID_RE))),
-			fireAt: Schema.Number.pipe(
-				Schema.check(
-					Schema.isInt(),
-					Schema.isBetween({ minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER })
-				)
-			)
+			fireAt: Schema.Number.pipe(Schema.check(Schema.isInt()))
 		})
 	)
 );

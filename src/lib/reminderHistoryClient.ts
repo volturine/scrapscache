@@ -131,7 +131,6 @@ export class ReminderHistoryClient {
 			(error: unknown) => {
 				// A full relay stays full: the next receipt, focus or reconnect tries again.
 				if (!this.attached || error instanceof ReminderStorageFullError) return;
-				// Failure retries only. Successful idle streams never fetch on a timer.
 				this.retries.failed(pid, () => this.requestExchange(pid));
 			}
 		);

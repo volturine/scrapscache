@@ -25,17 +25,11 @@ import { GET } from './+server';
 
 async function get(query = ''): Promise<Response> {
 	const url = new URL(`http://localhost/api/sync/history${query}`);
-	return (
-		GET as unknown as (event: {
-			request: Request;
-			url: URL;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return GET({
 		request: new Request(url, { headers: { authorization: 'Bearer token' } }),
 		url,
 		getClientAddress: () => '127.0.0.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('sync history route', () => {

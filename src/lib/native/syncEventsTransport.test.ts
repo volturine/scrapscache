@@ -23,8 +23,7 @@ function connection(reply: () => Response) {
 	const account = {
 		syncKey: 'sync-key',
 		accountId: 'account-1',
-		authPublicKey: 'key',
-		pairingCode: ''
+		authPublicKey: 'key'
 	};
 	const value: SyncEventsConnection = {
 		relay,

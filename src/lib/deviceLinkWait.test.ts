@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const poll = vi.hoisted(() => vi.fn());
 vi.mock('#lib/deviceLink.js', () => ({ pollDeviceLink: poll }));
@@ -19,8 +19,6 @@ describe('waiting for the other device of a link', () => {
 		vi.useFakeTimers();
 		poll.mockReset();
 	});
-
-	afterEach(() => vi.useRealTimers());
 
 	it('asks again a moment after each answer, never while one is awaited', async () => {
 		let answer: (value: { success: boolean }) => void = () => undefined;

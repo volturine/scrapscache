@@ -14,12 +14,6 @@ import { relay, type SyncAccount } from '#lib/relayClient.js';
 
 export type NoteHistoryEntry = { historyId: number; savedAt: number; note: SyncNote };
 
-async function read<T>(path: string, account: SyncAccount, signal?: AbortSignal): Promise<T> {
-	const response = await relay.authorizedFetch(path, { cache: 'no-store', signal }, account);
-	if (!response.ok) throw new Error('Could not load sync history.');
-	return response.json() as Promise<T>;
-}
-
 async function readOptional<T>(
 	path: string,
 	account: SyncAccount,
@@ -48,12 +42,14 @@ function decode(account: SyncAccount, ciphertext: string, slot: string) {
 	return payload;
 }
 
-function listVersions(
+async function listVersions(
 	account: SyncAccount,
 	slot: string,
 	signal?: AbortSignal
 ): Promise<HistoryList> {
-	return read<HistoryList>(`/api/sync/history?slot=${slot}`, account, signal);
+	const list = await readOptional<HistoryList>(`/api/sync/history?slot=${slot}`, account, signal);
+	if (!list) throw new Error('Could not load sync history.');
+	return list;
 }
 
 /** A note's retained versions, newest first, in one request. */

@@ -15,11 +15,9 @@ import type { Label, Note, NoteColor, NoteImage } from '#lib/model/types.js';
 import {
 	currentRecordKeys,
 	emptyRelayAttachments,
-	fingerprintMapFrom,
 	noteRecordForRelay,
 	planDeletableKeys,
 	reconcileBaseline,
-	referencedAttachmentIds,
 	relayHeldVersions,
 	type RelayAttachments
 } from '#lib/syncEngine.js';
@@ -27,6 +25,7 @@ import { sha256 } from '#lib/syncHash.js';
 import { createSyncIdentity, decryptSyncPayload, encryptSyncPayload } from '#lib/syncPairing.js';
 import {
 	buildSyncRecords,
+	fingerprintMap,
 	hydrateNoteImages,
 	syncRecordKey,
 	syncSnapshot,
@@ -35,6 +34,7 @@ import {
 	type SyncSnapshot
 } from '#lib/syncRecords.js';
 import { newestTombstones, type Tombstones } from '#lib/syncTombstones.js';
+import { testNote } from '../tests/notes';
 
 /** Deterministic Mulberry32 PRNG so any failing simulation seed replays bit-for-bit. */
 class SeededRng {
@@ -233,22 +233,17 @@ class VirtualDevice {
 				writer: this.id
 			});
 			const note = stampNewNote(
-				{
+				testNote({
 					id,
 					title: `T-${this.seq}`,
 					body: bodyState.body,
 					bodyDoc: bodyState.bodyDoc,
 					color: rng.pick(COLORS),
 					pinned: rng.chance(0.3),
-					archived: false,
-					trashed: false,
-					trashedAt: null,
 					createdAt: now,
 					updatedAt: now,
-					reminder: null,
-					labels: [],
 					images: []
-				},
+				}),
 				this.id
 			);
 			this.snapshot.notes = [...this.snapshot.notes, note];
@@ -500,9 +495,8 @@ class VirtualDevice {
 			previous: this.baseline,
 			uploaded,
 			remote: remoteFingerprints,
-			merged: fingerprintMapFrom(mergedRecords),
+			merged: fingerprintMap(mergedRecords),
 			currentKeys: currentRecordKeys(this.snapshot),
-			referencedAttachments: referencedAttachmentIds(this.snapshot.notes, this.snapshot.tombstones),
 			catchUpComplete: !response.hasMore
 		});
 		this.baseline = reconciled.baseline;

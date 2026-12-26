@@ -4,6 +4,7 @@ import { topbarPlan, type ComposerDock, type Screen } from '../src/lib/topbarPla
 import {
 	DUO_COLUMN_INSETS,
 	composerPrompt,
+	createLabel,
 	createNote,
 	editor,
 	noteCard,
@@ -111,13 +112,7 @@ async function seedWorkspace(page: Page, device: DeviceShape): Promise<void> {
 		await createNote(page, 'Plain note');
 	}
 
-	await quickAction(noteCard(page, 'Tagged note'), 'Add label…');
-	const labelsDialog = page.getByRole('dialog').filter({ hasText: 'Labels' });
-	await labelsDialog.getByPlaceholder('Search or create a label…').fill(LABEL_NAME);
-	await labelsDialog.getByRole('button', { name: 'Create label' }).click();
-	await expect(labelsDialog.getByRole('checkbox', { name: LABEL_NAME })).toBeChecked();
-	await labelsDialog.getByRole('button', { name: 'Done' }).click();
-	await expect(labelsDialog).toHaveCount(0);
+	await createLabel(page, 'Tagged note', LABEL_NAME);
 	await expect(noteCard(page, 'Tagged note')).toContainText(LABEL_NAME);
 }
 

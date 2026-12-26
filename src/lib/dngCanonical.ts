@@ -1,12 +1,8 @@
 const TYPE_SIZE: Record<number, number> = {
 	1: 1, // BYTE
-	2: 1, // ASCII
 	3: 2, // SHORT
 	4: 4, // LONG
-	5: 8, // RATIONAL
-	7: 1, // UNDEFINED
-	9: 4, // SLONG
-	10: 8 // SRATIONAL
+	7: 1 // UNDEFINED
 };
 
 type Candidate = {
@@ -76,7 +72,7 @@ export function extractDngJpeg(source: ArrayBuffer | Uint8Array): Uint8Array {
 		if (!typeSize || count > 100_000) return [];
 		const byteLength = count * typeSize;
 		const start = byteLength <= 4 ? entryOffset + 8 : u32(entryOffset + 8);
-		if (start < 0 || start + byteLength > bytes.length) return [];
+		if (start + byteLength > bytes.length) return [];
 		const values: number[] = [];
 		for (let index = 0; index < count; index += 1) {
 			const offset = start + index * typeSize;
@@ -96,7 +92,6 @@ export function extractDngJpeg(source: ArrayBuffer | Uint8Array): Uint8Array {
 			const offset = offsets[index];
 			const length = lengths[index];
 			if (
-				offset < 0 ||
 				length < 4 ||
 				offset + length > bytes.length ||
 				bytes[offset] !== 0xff ||

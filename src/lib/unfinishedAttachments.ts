@@ -15,6 +15,7 @@ import { isTombstoned, uid } from './model/index.js';
 import { fileToNoteImage, MAX_ATTACHMENT_BYTES } from './noteImages.js';
 import { NOTE_IDB, sanitizeTombstones } from './syncTombstones.js';
 import type { NoteImage } from './types.js';
+import { isLockHeld } from './webLock.js';
 
 const LOCK_PREFIX = 'scrapscache-unfinished-attachments:';
 /** A photo that stops the app each time it is converted is let go after this many starts. */
@@ -86,12 +87,7 @@ function holdWindowLock(): void {
 }
 
 async function isWindowLive(owner: string): Promise<boolean> {
-	if (owner === windowId) return true;
-	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-	if (!locks?.request) return false;
-	return locks
-		.request(`${LOCK_PREFIX}${owner}`, { ifAvailable: true }, (lock) => !lock)
-		.catch(() => false);
+	return owner === windowId || isLockHeld(`${LOCK_PREFIX}${owner}`);
 }
 
 function begin(noteId: string): { key: string; owner: string; at: number } {
@@ -194,11 +190,6 @@ export async function abandonedAttachments(
 		if (!(await isWindowLive(item.owner))) abandoned.push({ key, item });
 	}
 	return abandoned.sort((a, b) => a.item.at - b.item.at);
-}
-
-/** Whether the device still holds something for this note, whichever window is at work on it. */
-export async function hasUnfinished(pid: string, noteId: string): Promise<boolean> {
-	return (await getSyncStateEntries(pid, `${UNFINISHED_PREFIX}${noteId}:`)).length > 0;
 }
 
 /**

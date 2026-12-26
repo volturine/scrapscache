@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import NoteCard from './NoteCard.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Wide table',
 		body: [
@@ -13,25 +14,16 @@ function note(): Note {
 			'| --- | --- | --- | --- | --- |',
 			'| a | b | c | d | e |'
 		].join('\n'),
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: []
-	};
+	});
 }
 
-function pointer(type: string, x: number, y: number) {
+function pointer(type: string, x: number, y: number, pointerType = 'touch') {
 	return new PointerEvent(type, {
 		bubbles: true,
 		cancelable: true,
 		pointerId: 1,
-		pointerType: 'touch',
+		pointerType,
 		clientX: x,
 		clientY: y
 	});
@@ -45,7 +37,6 @@ describe('NoteCard gallery table scroll', () => {
 
 	afterEach(() => {
 		notesStore.notes = [];
-		vi.restoreAllMocks();
 	});
 
 	it('scrolls a wide table sideways and does not open the note', () => {
@@ -162,4 +153,31 @@ describe('NoteCard gallery table scroll', () => {
 
 		expect(scroll.scrollLeft).toBe(0);
 	});
+
+	it.each([
+		{ pointerType: 'mouse', panned: 40, opened: 0 },
+		// The browser pans the row itself, and takes the click with it.
+		{ pointerType: 'touch', panned: 0, opened: 1 }
+	])(
+		'keeps a $pointerType drag on a wide tag row off the card',
+		({ pointerType, panned, opened }) => {
+			const onOpen = vi.fn();
+			const archive = vi.spyOn(notesStore, 'toggleArchive').mockImplementation(() => {});
+			notesStore.labels = [{ id: 'work', name: 'Work' }] as typeof notesStore.labels;
+			render(NoteCard, { props: { note: { ...note(), secret: true, labels: ['work'] }, onOpen } });
+			const tag = screen.getByText('Work');
+			const row = tag.closest('[data-card-hscroll]') as HTMLElement;
+			Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => 400 });
+			Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 120 });
+
+			tag.dispatchEvent(pointer('pointerdown', 180, 40, pointerType));
+			tag.dispatchEvent(pointer('pointermove', 140, 42, pointerType));
+			tag.dispatchEvent(pointer('pointerup', 40, 42, pointerType));
+			fireEvent.click(tag);
+
+			expect(row.scrollLeft).toBe(panned);
+			expect(onOpen).toHaveBeenCalledTimes(opened);
+			expect(archive).not.toHaveBeenCalled();
+		}
+	);
 });

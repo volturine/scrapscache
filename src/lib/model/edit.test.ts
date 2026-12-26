@@ -9,6 +9,7 @@ import {
 } from './edit';
 import { BodyAuthor } from './bodyDoc';
 import { mergeTwoNotes, NOTE_FIELDS } from './merge';
+import { testNote } from '../../tests/notes';
 
 const context = (at: number, writer = 'me'): EditContext => ({
 	now: () => at,
@@ -17,22 +18,13 @@ const context = (at: number, writer = 'me'): EditContext => ({
 });
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note',
 		title: 'Title',
 		body: 'Body',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		fieldTimes: { title: 1, body: 1, pinned: 1, images: 1, linkPreviews: 1 },
 		...partial
-	};
+	});
 }
 
 function image(id: string, partial: Partial<NoteImage> = {}): NoteImage {

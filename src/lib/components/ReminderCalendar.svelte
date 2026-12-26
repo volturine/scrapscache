@@ -102,7 +102,6 @@
 		if (!selected) return [];
 		const from = parseDate(selected.from);
 		if (selected.to == null) return [from];
-		if (selected.from === selected.to) return [from, from];
 		return [from, parseDate(selected.to)];
 	});
 
@@ -112,9 +111,7 @@
 		pressTimer = setTimeout(() => {
 			pressTimer = null;
 			longPressed = true;
-			try {
-				navigator.vibrate?.(10);
-			} catch {}
+			navigator.vibrate?.(10);
 			const key = day.toString();
 			selected = { from: key, to: null };
 		}, LONG_PRESS_MS);

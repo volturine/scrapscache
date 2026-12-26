@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { testDb, cleanupTestDbs } from './testDb';
 import { SyncStore } from './syncStore';
-import { exchangeReminderHistory, reminderMaxAccountBytes } from './reminderHistoryRelay';
-import { DEFAULT_REMINDER_MAX_ACCOUNT_BYTES } from './operatorConfig';
+import { exchangeReminderHistory } from './reminderHistoryRelay';
 import { REMINDER_BATCH_SIZE, type ReminderPacket } from '#lib/reminderChannel.js';
 
 afterEach(cleanupTestDbs);
@@ -143,10 +142,6 @@ describe('encrypted reminder relay', () => {
 		expect((await exchangeReminderHistory('a', 0, [packet(4, true)], db, quota)).refused).toEqual([
 			packet(4).note
 		]);
-	});
-	it('defaults the receipt quota to 10 MB', () => {
-		expect(DEFAULT_REMINDER_MAX_ACCOUNT_BYTES).toBe(10_000_000);
-		expect(reminderMaxAccountBytes()).toBe(DEFAULT_REMINDER_MAX_ACCOUNT_BYTES);
 	});
 	it('asks a device ahead of the relay to rebuild', async () => {
 		const db = await setup();

@@ -1,5 +1,5 @@
 import type { HLJSApi, LanguageFn } from 'highlight.js';
-import { highlightCodeLine, type CodeToken } from './markdown.js';
+import { addCodeToken, highlightCodeLine, type CodeToken } from './markdown.js';
 
 export type CodeLanguageId =
 	| 'bash'
@@ -174,36 +174,26 @@ function decodeHtmlEntities(text: string): string {
 	return text.replace(HTML_ENTITY_RE, (entity) => HTML_ENTITIES[entity] ?? entity);
 }
 
-function appendToken(line: CodeToken[], text: string, kind: CodeToken['kind']) {
-	if (!text) return;
-	const previous = line.at(-1);
-	if (previous?.kind === kind) {
-		previous.text += text;
-		return;
-	}
-	line.push({ kind, text });
-}
-
 function splitShellFlags(line: CodeToken[]): CodeToken[] {
 	const result: CodeToken[] = [];
 	for (const token of line) {
 		if (token.kind === 'type' && SHELL_FLAG_TOKEN_RE.test(token.text)) {
-			appendToken(result, token.text, 'flag');
+			addCodeToken(result, token.text, 'flag');
 			continue;
 		}
 		if (token.kind !== 'plain' || !token.text.includes('--')) {
-			appendToken(result, token.text, token.kind);
+			addCodeToken(result, token.text, token.kind);
 			continue;
 		}
 		let cursor = 0;
 		for (const match of token.text.matchAll(SHELL_FLAG_RE)) {
 			const index = match.index ?? 0;
-			appendToken(result, token.text.slice(cursor, index), 'plain');
+			addCodeToken(result, token.text.slice(cursor, index), 'plain');
 			const value = match[0] ?? '';
-			appendToken(result, value, 'flag');
+			addCodeToken(result, value, 'flag');
 			cursor = index + value.length;
 		}
-		appendToken(result, token.text.slice(cursor), 'plain');
+		addCodeToken(result, token.text.slice(cursor), 'plain');
 	}
 	return result;
 }
@@ -224,7 +214,7 @@ export function tokensFromHighlightHtml(html: string, shellFlags: boolean): Code
 		for (let i = 0; i < parts.length; i++) {
 			if (i > 0) lines.push([]);
 			const segment = parts[i];
-			if (segment) appendToken(lines[lines.length - 1], segment, kind);
+			if (segment) addCodeToken(lines[lines.length - 1], segment, kind);
 		}
 	};
 

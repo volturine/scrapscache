@@ -8,7 +8,6 @@
 	// Workers Logs keeps console output and exceptions so failures can be read afterwards.
 	// Issues groups those failures. Invocation logs stay off: they record request details,
 	// including the admin token's bearer header, and nothing here may log secrets.
-	// Environments do not inherit this.
 	"observability": {
 		"enabled": true,
 		"logs": { "invocation_logs": false },
@@ -35,11 +34,6 @@
 	],
 	"env": {
 		"dev": {
-			"observability": {
-				"enabled": true,
-				"logs": { "invocation_logs": false },
-				"issues": { "enabled": true }
-			},
 			"routes": [
 				{
 					"pattern": "admin-dev.scrapscache.com",

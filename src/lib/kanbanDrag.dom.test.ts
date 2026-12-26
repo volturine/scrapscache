@@ -41,16 +41,21 @@ function pointerEvent(type: string, y: number, x = 50): PointerEvent {
 	}) as unknown as PointerEvent;
 }
 
-/** Pick the hidden card up, then move the finger to `y`. */
-function carry(carried: HTMLElement, y: number) {
-	kanbanDrag.press(pointerEvent('pointerdown', 10), {
+/** Press the card at `grabY` until it is picked up. */
+function lift(card: HTMLElement, grabY = 10) {
+	kanbanDrag.press(pointerEvent('pointerdown', grabY), {
 		noteId: 'carried',
 		columnId: 'todo',
-		card: carried,
+		card,
 		index: 0,
 		onDrop: vi.fn()
 	});
 	vi.advanceTimersByTime(300);
+}
+
+/** Pick the hidden card up, then move the finger to `y`. */
+function carry(carried: HTMLElement, y: number) {
+	lift(carried);
 	window.dispatchEvent(pointerEvent('pointermove', y));
 }
 
@@ -60,7 +65,6 @@ beforeEach(() => {
 
 afterEach(() => {
 	kanbanDrag.cancel();
-	vi.useRealTimers();
 	document.body.innerHTML = '';
 	document.elementFromPoint = () => null;
 });
@@ -85,14 +89,7 @@ function feed(child: HTMLElement): { feed: HTMLElement; scrollTop: () => number 
 
 /** Carry a card from `grabY` to `toY` and let a few frames run. */
 function drag(card: HTMLElement, grabY: number, toY: number) {
-	kanbanDrag.press(pointerEvent('pointerdown', grabY), {
-		noteId: 'carried',
-		columnId: 'todo',
-		card,
-		index: 0,
-		onDrop: vi.fn()
-	});
-	vi.advanceTimersByTime(300);
+	lift(card, grabY);
 	window.dispatchEvent(pointerEvent('pointermove', toY));
 	vi.advanceTimersByTime(100);
 }
@@ -280,14 +277,7 @@ describe('what the drop aims by', () => {
 	}
 
 	function aimAt(card: HTMLElement, grabY: number, fingerY: number) {
-		kanbanDrag.press(pointerEvent('pointerdown', grabY), {
-			noteId: 'carried',
-			columnId: 'todo',
-			card,
-			index: 0,
-			onDrop: vi.fn()
-		});
-		vi.advanceTimersByTime(300);
+		lift(card, grabY);
 		window.dispatchEvent(pointerEvent('pointermove', fingerY));
 		return kanbanDrag.target;
 	}
@@ -457,22 +447,11 @@ describe('carrying a card to the phone column tabs', () => {
 		return carried;
 	}
 
-	function lift(card: HTMLElement) {
-		kanbanDrag.press(pointerEvent('pointerdown', 310), {
-			noteId: 'carried',
-			columnId: 'todo',
-			card,
-			index: 0,
-			onDrop: vi.fn()
-		});
-		vi.advanceTimersByTime(300);
-	}
-
 	it('stops the card below the tab row while the finger goes on into it', () => {
 		tabRow();
 		const card = held();
 		document.elementFromPoint = () => null;
-		lift(card);
+		lift(card, 310);
 
 		window.dispatchEvent(pointerEvent('pointermove', 90));
 
@@ -486,7 +465,7 @@ describe('carrying a card to the phone column tabs', () => {
 		const todo = card.closest<HTMLElement>('[data-kanban-column]')!;
 		// The finger is on the Done tab; the card's middle is over the To-Do column.
 		document.elementFromPoint = (_x, y) => (y < 120 ? done : todo);
-		lift(card);
+		lift(card, 310);
 
 		window.dispatchEvent(pointerEvent('pointermove', 90));
 
@@ -497,7 +476,7 @@ describe('carrying a card to the phone column tabs', () => {
 		const { tabs } = tabRow();
 		const card = held();
 		document.elementFromPoint = () => null;
-		lift(card);
+		lift(card, 310);
 
 		window.dispatchEvent(pointerEvent('pointermove', 90, 310));
 		vi.advanceTimersByTime(100);
@@ -509,7 +488,7 @@ describe('carrying a card to the phone column tabs', () => {
 		const { tabs } = tabRow();
 		const card = held();
 		document.elementFromPoint = () => null;
-		lift(card);
+		lift(card, 310);
 
 		window.dispatchEvent(pointerEvent('pointermove', 90, 166));
 		vi.advanceTimersByTime(100);

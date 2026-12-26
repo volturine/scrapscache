@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getAllNotesMetadata, putNote } from '#lib/db/idb.js';
 import { applyNoteEdit, BodyAuthor, type EditContext } from '#lib/model/index.js';
 import { noteForLocalStorage, NOTES_MIRROR_KEY } from '#lib/noteStorage.js';
@@ -6,25 +6,12 @@ import type { Note } from '#lib/types.js';
 import { notesStore } from './notes.svelte.js';
 import { syncStore } from './sync.svelte.js';
 import { emptyWorkspace, seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 const MIRROR = `${NOTES_MIRROR_KEY}:${TEST_WORKSPACE}`;
 
 function note(): Note {
-	return {
-		id: 'body-merge',
-		title: 'Original title',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id: 'body-merge', title: 'Original title', images: [] });
 }
 
 function context(at: number, writer: string): EditContext {
@@ -53,7 +40,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 	notesStore.loaded = false;

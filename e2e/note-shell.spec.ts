@@ -7,6 +7,17 @@ async function waitForAnimations(locator: Locator): Promise<void> {
 	);
 }
 
+/** Open the app on one new note, with its sheet at rest. */
+async function openSheet(page: Page, title: string, body: string): Promise<Locator> {
+	await openEmptyApp(page);
+	await createNote(page, title, body);
+	await noteCard(page, title).click();
+	const sheet = editor(page);
+	await expect(sheet).toBeVisible();
+	await waitForAnimations(sheet);
+	return sheet;
+}
+
 /**
  * Emulate an overlaid software keyboard the way attachAppViewport publishes it:
  * `keyboard-open` on <html> and `--app-keyboard-bottom` set to the keyboard height.
@@ -51,12 +62,7 @@ test.describe('open note shell on touch devices', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 393, height: 852 });
-		await openEmptyApp(page);
-		await createNote(page, 'Morning notes', 'Plain line of text');
-		await noteCard(page, 'Morning notes').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, 'Morning notes', 'Plain line of text');
 
 		// Keyboard down: #473 holds (below 56px top bar, card-wide with side gutters, meta visible).
 		const topBar = (await page.locator('header').first().boundingBox())!;
@@ -81,19 +87,7 @@ test.describe('open note shell on touch devices', () => {
 		expect(Math.abs(up.y)).toBeLessThanOrEqual(1);
 		expect(Math.abs(up.y + up.height - (852 - 336))).toBeLessThanOrEqual(1);
 
-		const radii = await sheet.evaluate((el) => {
-			const style = getComputedStyle(el);
-			return {
-				topLeft: parseFloat(style.borderTopLeftRadius),
-				topRight: parseFloat(style.borderTopRightRadius),
-				bottomLeft: parseFloat(style.borderBottomLeftRadius),
-				bottomRight: parseFloat(style.borderBottomRightRadius)
-			};
-		});
-		expect(radii.topLeft).toBe(0);
-		expect(radii.topRight).toBe(0);
-		expect(radii.bottomLeft).toBe(0);
-		expect(radii.bottomRight).toBe(0);
+		await expect(sheet).toHaveCSS('border-radius', '0px');
 
 		await expect(sheet.locator('[data-note-meta]')).toBeHidden();
 		const scrollerMetrics = await sheet
@@ -113,15 +107,7 @@ test.describe('open note shell on touch devices', () => {
 			Math.abs(scrollerMetrics.paddingLeft - scrollerMetrics.paddingRight)
 		).toBeLessThanOrEqual(1);
 
-		const edgesUp = await sheet.evaluate((dialog) => {
-			const title = dialog.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
-			const line = dialog.querySelector<HTMLElement>('[data-body-editor] [data-line-text]')!;
-			const titleStyle = getComputedStyle(title);
-			return {
-				titleTextLeft: title.getBoundingClientRect().left + parseFloat(titleStyle.paddingLeft),
-				bodyLeft: line.getBoundingClientRect().left
-			};
-		});
+		const edgesUp = await measureLeftEdges(sheet);
 		expect(Math.abs(edgesUp.titleTextLeft - edgesDown.titleTextLeft)).toBeLessThanOrEqual(1);
 		expect(Math.abs(edgesUp.bodyLeft - edgesDown.bodyLeft)).toBeLessThanOrEqual(1);
 
@@ -133,12 +119,7 @@ test.describe('open note shell on touch devices', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 393, height: 852 });
-		await openEmptyApp(page);
-		await createNote(page, 'Filled sheet', 'Typing fills the display');
-		await noteCard(page, 'Filled sheet').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, 'Filled sheet', 'Typing fills the display');
 
 		// Give the note a colour distinct from the app background so band matching is unambiguous.
 		await sheet.getByRole('button', { name: 'Colour' }).click();
@@ -267,12 +248,7 @@ test.describe('open note shell on touch devices', () => {
 	]) {
 		test(`keyboard-up text room meets target on ${target.name}`, async ({ page }) => {
 			await page.setViewportSize({ width: target.width, height: target.height });
-			await openEmptyApp(page);
-			await createNote(page, 'Draft', 'Line one\nLine two');
-			await noteCard(page, 'Draft').click();
-			const sheet = editor(page);
-			await expect(sheet).toBeVisible();
-			await waitForAnimations(sheet);
+			const sheet = await openSheet(page, 'Draft', 'Line one\nLine two');
 
 			await setEmulatedKeyboard(page, target.keyboard);
 			const box = (await sheet.boundingBox())!;
@@ -310,12 +286,7 @@ test.describe('open note shell on touch devices', () => {
 	]) {
 		test(`${tablet.name} keeps a centred card-wide sheet above the keyboard`, async ({ page }) => {
 			await page.setViewportSize({ width: tablet.width, height: tablet.height });
-			await openEmptyApp(page);
-			await createNote(page, 'Tablet note', 'Body text');
-			await noteCard(page, 'Tablet note').click();
-			const sheet = editor(page);
-			await expect(sheet).toBeVisible();
-			await waitForAnimations(sheet);
+			const sheet = await openSheet(page, 'Tablet note', 'Body text');
 
 			await setEmulatedKeyboard(page, tablet.keyboard);
 			const box = (await sheet.boundingBox())!;
@@ -366,12 +337,7 @@ test.describe('open note shell on touch devices', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 393, height: 852 });
-		await openEmptyApp(page);
-		await createNote(page, 'Links', 'See https://example.com/one');
-		await noteCard(page, 'Links').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, 'Links', 'See https://example.com/one');
 
 		const hitBoxes = await sheet.evaluate((dialog) => {
 			const rectWithBefore = (el: HTMLElement) => {
@@ -409,8 +375,7 @@ test.describe('open note shell on touch devices', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 393, height: 659 });
-		await openEmptyApp(page);
-		await createNote(
+		const sheet = await openSheet(
 			page,
 			'Many links',
 			[
@@ -424,10 +389,6 @@ test.describe('open note shell on touch devices', () => {
 				'https://example.com/8'
 			].join('\n')
 		);
-		await noteCard(page, 'Many links').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
 
 		await setEmulatedKeyboard(page, 336);
 		await sheet.getByRole('button', { name: 'Show previews' }).tap();
@@ -454,12 +415,7 @@ test.describe('open note shell on touch devices', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 393, height: 852 });
-		await openEmptyApp(page);
-		await createNote(page, 'Tagged note', 'Writing here');
-		await noteCard(page, 'Tagged note').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, 'Tagged note', 'Writing here');
 
 		const body = sheet.getByRole('textbox', { name: 'Note body' });
 		await body.focus();
@@ -586,16 +542,11 @@ test.describe('open note shell on desktop', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await openEmptyApp(page);
-		await createNote(
+		const sheet = await openSheet(
 			page,
 			'Release checklist',
 			'Ship on Thursday after the review so every line aligns on one left edge.'
 		);
-		await noteCard(page, 'Release checklist').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
 
 		// Also verify one left edge in non-expanded card mode.
 		const cardEdges = await measureLeftEdges(sheet);
@@ -626,14 +577,9 @@ test.describe('open note shell on desktop', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await openEmptyApp(page);
 		const longTitle =
 			'A very long weekly planning title that wraps cleanly across several lines when the note sheet shrinks back down';
-		await createNote(page, longTitle, 'Body line');
-		await noteCard(page, longTitle).click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, longTitle, 'Body line');
 
 		await sheet.getByRole('button', { name: 'Expand note' }).click();
 		await expect(page.locator('html')).toHaveClass(/editor-expanded/);
@@ -653,12 +599,7 @@ test.describe('open note shell on desktop', () => {
 		page
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 800 });
-		await openEmptyApp(page);
-		await createNote(page, 'Palette check', 'See https://example.com');
-		await noteCard(page, 'Palette check').click();
-		const sheet = editor(page);
-		await expect(sheet).toBeVisible();
-		await waitForAnimations(sheet);
+		const sheet = await openSheet(page, 'Palette check', 'See https://example.com');
 
 		const titleCount = await sheet.evaluate(
 			(dialog) =>

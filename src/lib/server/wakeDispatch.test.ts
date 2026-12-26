@@ -38,7 +38,7 @@ async function account(store: SyncStore, id: string, wakes: { id: string; fireAt
 		p256dh: 'p'.repeat(20),
 		auth: 'a'.repeat(16)
 	});
-	await store.replaceReminderWakes(id, wakes);
+	await store.replaceReminderWakes(id, wakes, 1);
 }
 
 describe('delivering reminder wakes', () => {

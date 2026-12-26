@@ -129,7 +129,7 @@ export function matchRanges(text: string, query: string): MatchRange[] {
 	if (!folded.includes(needle)) return [];
 	// Per folded unit, the original character's bounds. Each character folds to as
 	// many units on its own as in the whole, so the per-character lengths lay out the
-	// whole-string fold; should they ever disagree, units map one to one.
+	// whole-string fold.
 	const starts: number[] = [];
 	const ends: number[] = [];
 	let at = 0;
@@ -141,15 +141,13 @@ export function matchRanges(text: string, query: string): MatchRange[] {
 		}
 		at += character.length;
 	}
-	const aligned = starts.length === folded.length;
 	const ranges: MatchRange[] = [];
 	let from = 0;
 	for (;;) {
 		const hit = folded.indexOf(needle, from);
 		if (hit < 0) break;
-		const last = hit + needle.length - 1;
-		const start = aligned ? starts[hit] : hit;
-		const end = aligned ? ends[last] : last + 1;
+		const start = starts[hit];
+		const end = ends[hit + needle.length - 1];
 		const previous = ranges[ranges.length - 1];
 		if (previous && start < previous.end) previous.end = Math.max(previous.end, end);
 		else ranges.push({ start, end });

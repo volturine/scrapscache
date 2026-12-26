@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { listIndentPrefix, parseCheckLine } from '#lib/checklistBody.js';
 import { dataUrlToBlob } from '#lib/imageBlob.js';
-import { isClosingCodeFence, matchOpeningCodeFence } from '#lib/markdown.js';
+import { isClosingCodeFence, matchOpeningCodeFence } from '#lib/codeFence.js';
 import { parsePhotoMarker } from '#lib/photoMarker.js';
 import type { Note, NoteImage } from '#lib/types.js';
 
@@ -228,7 +228,7 @@ async function noteFiles(
 }
 
 /** Create a readable Markdown export with attachment bytes in a separate folder. */
-export async function buildNotesMarkdownZip(notes: Note[]): Promise<Uint8Array> {
+export async function buildNotesMarkdownZip(notes: Note[]): Promise<Uint8Array<ArrayBuffer>> {
 	const files: Record<string, Uint8Array> = {};
 	const usedNoteNames = new Set<string>();
 	const usedAttachmentNames = new Set<string>();
@@ -265,8 +265,5 @@ export async function buildNoteMarkdownFile(note: Note): Promise<File> {
 	for (const attachment of exported.attachments) {
 		files[`${stem}/attachments/${attachment.name}`] = attachment.bytes;
 	}
-	const archive = zipSync(files);
-	const buffer = new ArrayBuffer(archive.byteLength);
-	new Uint8Array(buffer).set(archive);
-	return new File([buffer], `${stem}.zip`, { type: 'application/zip' });
+	return new File([zipSync(files)], `${stem}.zip`, { type: 'application/zip' });
 }

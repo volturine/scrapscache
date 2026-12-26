@@ -12,3 +12,12 @@ export function plainLine(line: string): string {
 	if (photo) return photo.name.trim() || 'photo';
 	return line.replace(MARKER, '').trim();
 }
+
+/** The first line of a body with text in it, or nothing. */
+export function firstLine(body: string): string {
+	for (const raw of body.split('\n')) {
+		const line = plainLine(raw);
+		if (line) return line;
+	}
+	return '';
+}

@@ -89,9 +89,6 @@ const ANIMALS = [
 	'Wren'
 ] as const;
 
-/** Every pair the lists can produce, for tests and for sizing the retry budget. */
-export const WORKSPACE_NAME_COMBINATIONS = ADJECTIVES.length * ANIMALS.length;
-
 function pick(list: readonly string[]): string {
 	return list[Math.floor(Math.random() * list.length)];
 }

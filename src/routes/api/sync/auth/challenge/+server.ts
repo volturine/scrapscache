@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { getSyncAuth } from '#lib/server/syncAuth.js';
 import { getSyncStore } from '#lib/server/syncStore.js';
+import { ACCOUNT_ID_RE } from '#lib/server/pushWakes.js';
 import { readJsonBody } from '#lib/server/request.js';
 import { clientAddress, getPublicApiLimiter, rateLimitResponse } from '#lib/server/rateLimit.js';
 import { retiredKeyResponse } from '#lib/server/retiredKey.js';
@@ -17,7 +18,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	} catch {
 		return Response.json({ error: 'Invalid request' }, { status: 400 });
 	}
-	if (typeof body.accountId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(body.accountId)) {
+	if (typeof body.accountId !== 'string' || !ACCOUNT_ID_RE.test(body.accountId)) {
 		return Response.json({ error: 'Sync account not found' }, { status: 404 });
 	}
 	const store = getSyncStore();

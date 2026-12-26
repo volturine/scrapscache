@@ -32,7 +32,6 @@
 
 	const card = noteCard();
 	const titleOnly = $derived(note.title.trim().length > 0 && !(note.body ?? '').trim());
-	let labelsOwnsPointer: number | null = null;
 </script>
 
 <div
@@ -101,7 +100,6 @@
 				     caption over it. -->
 				<div
 					class={cx(
-						css({}),
 						note.secret &&
 							css({
 								filter: 'blur(4px)',
@@ -153,22 +151,7 @@
 				const el = e.currentTarget as HTMLElement;
 				if (el.scrollWidth > el.clientWidth + 1 && !(e.pointerType === 'mouse' && e.button !== 0)) {
 					e.stopPropagation();
-					labelsOwnsPointer = e.pointerId;
 				}
-			}}
-			onpointermove={(e) => {
-				if (labelsOwnsPointer !== e.pointerId) return;
-				e.stopPropagation();
-			}}
-			onpointerup={(e) => {
-				if (labelsOwnsPointer !== e.pointerId) return;
-				labelsOwnsPointer = null;
-				e.stopPropagation();
-			}}
-			onpointercancel={(e) => {
-				if (labelsOwnsPointer !== e.pointerId) return;
-				labelsOwnsPointer = null;
-				e.stopPropagation();
 			}}
 		>
 			{#each labelsForNote as label (label.id)}

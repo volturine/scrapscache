@@ -8,8 +8,6 @@
 import {
 	DEVICE_DB_NAME,
 	DEVICE_DB_VERSION,
-	DEVICE_STATE_STORE,
-	LINK_PREVIEWS_STORE,
 	NOTES_STORE,
 	resolveDbName,
 	SYNC_STATE_STORE,
@@ -17,7 +15,7 @@ import {
 } from '#lib/db/names.js';
 import { isReminderTime, normalizeRepeat } from '#lib/model/reminderRepeat.js';
 import { reminderWakeId } from '#lib/model/reminderWakes.js';
-import { plainLine } from '#lib/noteLine.js';
+import { firstLine } from '#lib/noteLine.js';
 
 /** What one build of the app needs offline. */
 export interface Build {
@@ -86,11 +84,7 @@ function reminderPreview(note: StoredNote): string {
 	if (title) return title;
 	// A hidden preview keeps its text off the lock screen too.
 	if (note.secret) return 'Untitled note';
-	for (const raw of String(note.body || '').split('\n')) {
-		const line = plainLine(raw);
-		if (line) return line.slice(0, 80);
-	}
-	return 'Untitled note';
+	return firstLine(String(note.body || '')).slice(0, 80) || 'Untitled note';
 }
 
 function formatWhen(ts: number): string {
@@ -291,10 +285,6 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 			const db = request.result;
 			if (!db.objectStoreNames.contains(WORKSPACES_STORE))
 				db.createObjectStore(WORKSPACES_STORE, { keyPath: 'id' });
-			if (!db.objectStoreNames.contains(LINK_PREVIEWS_STORE))
-				db.createObjectStore(LINK_PREVIEWS_STORE, { keyPath: 'url' });
-			if (!db.objectStoreNames.contains(DEVICE_STATE_STORE))
-				db.createObjectStore(DEVICE_STATE_STORE);
 		};
 		return idbRequest(request);
 	}
@@ -444,7 +434,6 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 		} finally {
 			db.close();
 		}
-		if (!sw.clients?.matchAll) return;
 		const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
 		for (const client of clients)
 			client.postMessage({ type: 'reminder-history-pending', workspaceId: data.workspaceId });
@@ -475,11 +464,6 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 			await showGenericReminder(wake.id);
 			void sw.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
 				for (const client of clients) {
-					try {
-						if (new URL(client.url).origin !== sw.location.origin) continue;
-					} catch {
-						continue;
-					}
 					client.postMessage({
 						type: 'reminder-wake',
 						wakeId: wake.id,
@@ -549,11 +533,6 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 				.then(() => sw.clients.matchAll({ type: 'window', includeUncontrolled: true }))
 				.then((clients) => {
 					for (const client of clients) {
-						try {
-							if (new URL(client.url).origin !== sw.location.origin) continue;
-						} catch {
-							continue;
-						}
 						client.postMessage({
 							type: 'open-note',
 							noteId: text(data.noteId),

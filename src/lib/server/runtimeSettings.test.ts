@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { privateEnv } from '../../tests/env';
 
 import { cleanupTestDbs, testDb } from './testDb';
@@ -8,10 +8,7 @@ import {
 	updateRuntimeSettings
 } from './runtimeSettings';
 
-afterEach(() => {
-	for (const key of Object.keys(privateEnv)) delete privateEnv[key];
-	cleanupTestDbs();
-});
+afterEach(cleanupTestDbs);
 
 describe('runtime settings', () => {
 	it('uses deployment defaults until an operator saves overrides', async () => {

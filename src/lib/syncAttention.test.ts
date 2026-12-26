@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	friendlySyncError,
 	OFFLINE_ATTENTION_MS,
-	resolveSyncAttention,
 	syncAttentions,
 	SyncAttentionKind,
 	type SyncAttentionInput
@@ -25,10 +24,12 @@ const quiet: SyncAttentionInput = {
 const stopped = (message: string) => ({ kind: 'stopped' as const, message });
 const notReached = { kind: 'unreachable' as const, message: 'Sync network error' };
 
-describe('resolveSyncAttention', () => {
+const firstAttention = (input: SyncAttentionInput) => syncAttentions(input)[0] ?? null;
+
+describe('syncAttentions', () => {
 	// The notes are saved here and the sync is tried again by itself: nothing to do.
 	it('says nothing when the server could only not be reached', () => {
-		expect(resolveSyncAttention({ ...quiet, issue: notReached })).toBeNull();
+		expect(firstAttention({ ...quiet, issue: notReached })).toBeNull();
 		// What does need the user still speaks up beside it.
 		expect(
 			syncAttentions({
@@ -45,21 +46,21 @@ describe('resolveSyncAttention', () => {
 			SyncAttentionKind.DeviceSave,
 			SyncAttentionKind.Error
 		]);
-		expect(resolveSyncAttention({ ...input, synced: false, deviceReadFailed: true })?.kind).toBe(
+		expect(firstAttention({ ...input, synced: false, deviceReadFailed: true })?.kind).toBe(
 			SyncAttentionKind.DeviceRead
 		);
 	});
 
 	it('warns that a workspace the keyring could not take is lost with the window', () => {
-		const attention = resolveSyncAttention({ ...quiet, synced: false, workspaceUnsaved: true });
+		const attention = firstAttention({ ...quiet, synced: false, workspaceUnsaved: true });
 		expect(attention?.kind).toBe(SyncAttentionKind.WorkspaceUnsaved);
 		expect(attention?.dismissible).toBe(false);
 	});
 
 	it('says nothing while sync is quiet, and nothing at all for a private workspace', () => {
-		expect(resolveSyncAttention(quiet)).toBeNull();
+		expect(firstAttention(quiet)).toBeNull();
 		expect(
-			resolveSyncAttention({
+			firstAttention({
 				...quiet,
 				synced: false,
 				issue: stopped('Failed to fetch'),
@@ -69,7 +70,7 @@ describe('resolveSyncAttention', () => {
 	});
 
 	it('asks for a new key when the workspace key was retired, with no way to dismiss', () => {
-		const attention = resolveSyncAttention({ ...quiet, keyRetired: true });
+		const attention = firstAttention({ ...quiet, keyRetired: true });
 		expect(attention).toMatchObject({
 			kind: SyncAttentionKind.KeyRetired,
 			tone: 'danger',
@@ -80,7 +81,7 @@ describe('resolveSyncAttention', () => {
 	});
 
 	it('offers a retry for a sync error, in plain words for a dead connection', () => {
-		const attention = resolveSyncAttention({
+		const attention = firstAttention({
 			...quiet,
 			issue: stopped('TypeError: Failed to fetch')
 		});
@@ -98,25 +99,23 @@ describe('resolveSyncAttention', () => {
 		// These are set on the success path, so the sync did not stop. Their kind says so,
 		// not their wording: the same words from a sync that stopped read as an error.
 		expect(
-			resolveSyncAttention({ ...quiet, issue: stopped('Skipped 2 unreadable sync records') })?.tone
+			firstAttention({ ...quiet, issue: stopped('Skipped 2 unreadable sync records') })?.tone
 		).toBe('danger');
 		for (const message of [
 			'Skipped 2 unreadable sync records',
 			'Sync incomplete: account storage quota prevented some uploads',
 			'Synced, but some photos could not be prepared for upload. They will retry on the next sync.'
 		]) {
-			expect(resolveSyncAttention({ ...quiet, issue: { kind: 'warning', message } })).toMatchObject(
-				{
-					kind: SyncAttentionKind.Error,
-					tone: 'warning',
-					title: message,
-					body: '',
-					action: 'retry'
-				}
-			);
+			expect(firstAttention({ ...quiet, issue: { kind: 'warning', message } })).toMatchObject({
+				kind: SyncAttentionKind.Error,
+				tone: 'warning',
+				title: message,
+				body: '',
+				action: 'retry'
+			});
 		}
 		expect(
-			resolveSyncAttention({ ...quiet, issue: stopped('Encrypted sync failed: bad key') })
+			firstAttention({ ...quiet, issue: stopped('Encrypted sync failed: bad key') })
 		).toMatchObject({
 			tone: 'danger',
 			title: 'Sync stopped: Encrypted sync failed: bad key.'
@@ -124,38 +123,34 @@ describe('resolveSyncAttention', () => {
 	});
 
 	it('warns from 80% of cloud storage and insists at 100%', () => {
-		expect(
-			resolveSyncAttention({ ...quiet, usage: { storageBytes: 79, maxBytes: 100 } })
-		).toBeNull();
-		expect(
-			resolveSyncAttention({ ...quiet, usage: { storageBytes: 85, maxBytes: 100 } })
-		).toMatchObject({
+		expect(firstAttention({ ...quiet, usage: { storageBytes: 79, maxBytes: 100 } })).toBeNull();
+		expect(firstAttention({ ...quiet, usage: { storageBytes: 85, maxBytes: 100 } })).toMatchObject({
 			kind: SyncAttentionKind.StorageNearlyFull,
 			tone: 'warning',
 			title: 'Cloud storage is 85% full.',
 			actionLabel: 'Open workspaces',
 			dismissible: true
 		});
-		expect(
-			resolveSyncAttention({ ...quiet, usage: { storageBytes: 100, maxBytes: 100 } })
-		).toMatchObject({ kind: SyncAttentionKind.StorageFull, tone: 'danger', dismissible: false });
+		expect(firstAttention({ ...quiet, usage: { storageBytes: 100, maxBytes: 100 } })).toMatchObject(
+			{ kind: SyncAttentionKind.StorageFull, tone: 'danger', dismissible: false }
+		);
 	});
 
 	it('mentions being offline only after a day without a sync', () => {
 		const offline = { ...quiet, online: false };
-		expect(resolveSyncAttention(offline)).toBeNull();
+		expect(firstAttention(offline)).toBeNull();
 		expect(
-			resolveSyncAttention({ ...offline, now: offline.lastSync + OFFLINE_ATTENTION_MS })
+			firstAttention({ ...offline, now: offline.lastSync + OFFLINE_ATTENTION_MS })
 		).toMatchObject({
 			kind: SyncAttentionKind.Offline,
 			tone: 'muted',
 			title: 'Offline for a day.'
 		});
-		expect(resolveSyncAttention({ ...offline, now: offline.lastSync + 2.5 * DAY })?.title).toBe(
+		expect(firstAttention({ ...offline, now: offline.lastSync + 2.5 * DAY })?.title).toBe(
 			'Offline for 2 days.'
 		);
 		// A workspace that never synced has no last sync to count from.
-		expect(resolveSyncAttention({ ...offline, lastSync: 0, now: 5 * DAY })).toBeNull();
+		expect(firstAttention({ ...offline, lastSync: 0, now: 5 * DAY })).toBeNull();
 	});
 
 	it('ranks what needs attention most: key, then error, then storage, then offline', () => {
@@ -167,11 +162,11 @@ describe('resolveSyncAttention', () => {
 			online: false,
 			now: quiet.lastSync + 3 * DAY
 		};
-		expect(resolveSyncAttention(everything)?.kind).toBe(SyncAttentionKind.KeyRetired);
-		expect(resolveSyncAttention({ ...everything, keyRetired: false })?.kind).toBe(
+		expect(firstAttention(everything)?.kind).toBe(SyncAttentionKind.KeyRetired);
+		expect(firstAttention({ ...everything, keyRetired: false })?.kind).toBe(
 			SyncAttentionKind.Error
 		);
-		expect(resolveSyncAttention({ ...everything, keyRetired: false, issue: null })?.kind).toBe(
+		expect(firstAttention({ ...everything, keyRetired: false, issue: null })?.kind).toBe(
 			SyncAttentionKind.StorageFull
 		);
 		// Every active state is reported, so a dismissed one can be told from a cleared one.

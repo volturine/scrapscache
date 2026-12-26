@@ -11,6 +11,7 @@ import {
 import { sha256 } from '#lib/syncHash.js';
 import type { Note, NoteImage } from '#lib/types.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 function image(id: string, dataUrl: string): NoteImage {
 	return {
@@ -23,21 +24,7 @@ function image(id: string, dataUrl: string): NoteImage {
 }
 
 function note(id: string, images: NoteImage[]): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images
-	};
+	return testNote({ id, images });
 }
 
 async function storedImageKeys(): Promise<string[]> {

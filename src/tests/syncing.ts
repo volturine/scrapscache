@@ -10,8 +10,8 @@ import { TEST_WORKSPACE } from './workspace';
  */
 export function showOpenWorkspaceSyncing(on: boolean): void {
 	const { flights } = syncScheduler as unknown as { flights: Map<string, Promise<boolean>> };
-	if (on) flights.set(syncStore.activePid, new Promise(() => undefined));
-	else flights.delete(syncStore.activePid);
+	if (on) flights.set(syncStore.activeId, new Promise(() => undefined));
+	else flights.delete(syncStore.activeId);
 }
 
 /**
@@ -21,7 +21,7 @@ export function showOpenWorkspaceSyncing(on: boolean): void {
  */
 export function linkTestWorkspace(syncKey: string = createSyncIdentity().syncKey): SyncAccount {
 	const profile = { id: TEST_WORKSPACE, name: 'Test workspace', syncKey, createdAt: 0 };
-	forgetSyncStates();
+	syncStore.forgetSync();
 	syncStore.profiles = [profile];
 	syncStore.activateProfile(profile);
 	if (!syncStore.account) throw new Error('The test workspace did not link');
@@ -32,10 +32,5 @@ export function linkTestWorkspace(syncKey: string = createSyncIdentity().syncKey
 export function unlinkTestWorkspace(): void {
 	syncStore.profiles = [];
 	syncStore.activateLocalWorkspace(TEST_WORKSPACE);
-	forgetSyncStates();
-}
-
-/** What earlier cases learned of each workspace's sync is not the next one's. */
-export function forgetSyncStates(): void {
 	syncStore.forgetSync();
 }

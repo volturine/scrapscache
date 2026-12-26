@@ -45,26 +45,20 @@ const server = http.createServer(
 
 			let body: Uint8Array | undefined;
 			if (nodeReq.method !== 'GET' && nodeReq.method !== 'HEAD') {
-				const declaredLength = Number(nodeReq.headers['content-length'] || 0);
-				if (declaredLength > MAX_HTTP_BODY_BYTES) {
+				const rejectTooLarge = () => {
 					nodeReq.resume();
-					nodeRes.statusCode = 413;
-					nodeRes.setHeader('Content-Type', 'application/json');
+					nodeRes.writeHead(413, { 'Content-Type': 'application/json' });
 					nodeRes.end(JSON.stringify({ error: 'Request body is too large' }));
-					return;
+				};
+				if (Number(nodeReq.headers['content-length'] || 0) > MAX_HTTP_BODY_BYTES) {
+					return rejectTooLarge();
 				}
 				const chunks: Buffer[] = [];
 				let total = 0;
 				for await (const chunk of nodeReq) {
 					const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
 					total += buffer.byteLength;
-					if (total > MAX_HTTP_BODY_BYTES) {
-						nodeReq.resume();
-						nodeRes.statusCode = 413;
-						nodeRes.setHeader('Content-Type', 'application/json');
-						nodeRes.end(JSON.stringify({ error: 'Request body is too large' }));
-						return;
-					}
+					if (total > MAX_HTTP_BODY_BYTES) return rejectTooLarge();
 					chunks.push(buffer);
 				}
 				body = Buffer.concat(chunks);

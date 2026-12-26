@@ -18,6 +18,9 @@ import { sha256 } from '#lib/syncHash.js';
 import type { CanvasLibraryEntry } from '#lib/canvasLibrary.js';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
+import { testNote } from '../../tests/notes';
+
+type Requests = Array<{ envelopes: unknown[]; deleteSlots: Array<{ id: string; slot: string }> }>;
 
 afterEach(() => cleanupTestDbs());
 
@@ -32,19 +35,8 @@ function photo(id: string, dataUrl: string): NoteImage {
 }
 
 function noteWithPhoto(image: NoteImage): Note {
-	return {
+	return testNote({
 		id: 'note-1',
-		title: 'note-1',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [image],
 		fieldTimes: {
 			title: 1,
@@ -58,7 +50,7 @@ function noteWithPhoto(image: NoteImage): Note {
 			images: 1,
 			linkPreviews: 1
 		}
-	};
+	});
 }
 
 async function wipeDevice(): Promise<void> {
@@ -66,45 +58,35 @@ async function wipeDevice(): Promise<void> {
 	await dropDatabase(resolveDbName(TEST_WORKSPACE));
 }
 
-function wire(
-	client: SyncStore,
-	relay: RelayStore,
-	requests: Array<{ envelopes: unknown[]; deleteSlots: Array<{ id: string; slot: string }> }>
-): void {
-	vi.spyOn(
-		syncParts(client).relay as unknown as {
-			sendSyncRequest(
-				path: string,
-				payload: string
-			): Promise<{ success: boolean; data?: unknown; error?: string }>;
-		},
-		'sendSyncRequest'
-	).mockImplementation(async (_path, payload) => {
-		const body = JSON.parse(payload) as {
-			cursor: number;
-			envelopes: unknown[];
-			deleteSlots: Array<{ id: string; slot: string }>;
-			limit?: number;
-		};
-		requests.push({ envelopes: body.envelopes, deleteSlots: body.deleteSlots });
-		try {
-			return {
-				success: true,
-				data: await relay.sync(
-					client.account!.accountId,
-					body.cursor,
-					body.envelopes as never,
-					body.deleteSlots,
-					body.limit ?? 12
-				)
+function wire(client: SyncStore, relay: RelayStore, requests: Requests): void {
+	vi.spyOn(syncParts(client).relay, 'sendSyncRequest').mockImplementation(
+		async (_path, payload) => {
+			const body = JSON.parse(payload) as {
+				cursor: number;
+				envelopes: unknown[];
+				deleteSlots: Array<{ id: string; slot: string }>;
+				limit?: number;
 			};
-		} catch (error) {
-			if (error instanceof SyncQuotaExceededError) {
-				return { success: false, status: 507, error: 'Sync account storage quota exceeded' };
+			requests.push({ envelopes: body.envelopes, deleteSlots: body.deleteSlots });
+			try {
+				return {
+					success: true,
+					data: await relay.sync(
+						client.account!.accountId,
+						body.cursor,
+						body.envelopes as never,
+						body.deleteSlots,
+						body.limit ?? 12
+					)
+				};
+			} catch (error) {
+				if (error instanceof SyncQuotaExceededError) {
+					return { success: false, status: 507, error: 'Sync account storage quota exceeded' };
+				}
+				throw error;
 			}
-			throw error;
 		}
-	});
+	);
 }
 
 async function applyToDevice(snapshot: SyncSnapshot): Promise<SyncSnapshot> {
@@ -116,7 +98,6 @@ describe('client sync against the sqlite relay', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 	});
 
 	it('lets a second device download photos after the first device is wiped', async () => {
@@ -128,10 +109,7 @@ describe('client sync against the sqlite relay', () => {
 
 		const deviceA = new SyncStore();
 		deviceA.account = identity;
-		const requestsA: Array<{
-			envelopes: unknown[];
-			deleteSlots: Array<{ id: string; slot: string }>;
-		}> = [];
+		const requestsA: Requests = [];
 		wire(deviceA, relay, requestsA);
 		await putNote(TEST_WORKSPACE, local, [`note:${local.id}`, `attachment:${image.id}`]);
 		const uploaded = await syncOpen(deviceA, syncSnapshot({ notes: [local] }), applyToDevice);
@@ -140,10 +118,7 @@ describe('client sync against the sqlite relay', () => {
 		await wipeDevice();
 		const deviceB = new SyncStore();
 		deviceB.account = identity;
-		const requestsB: Array<{
-			envelopes: unknown[];
-			deleteSlots: Array<{ id: string; slot: string }>;
-		}> = [];
+		const requestsB: Requests = [];
 		wire(deviceB, relay, requestsB);
 		const pulled = await syncOpen(deviceB, syncSnapshot(), applyToDevice);
 		expect(pulled.success, pulled.error).toBe(true);
@@ -162,10 +137,7 @@ describe('client sync against the sqlite relay', () => {
 		const local = noteWithPhoto(image);
 		const client = new SyncStore();
 		client.account = identity;
-		const requests: Array<{
-			envelopes: unknown[];
-			deleteSlots: Array<{ id: string; slot: string }>;
-		}> = [];
+		const requests: Requests = [];
 		wire(client, relay, requests);
 		await putNote(TEST_WORKSPACE, local, [`note:${local.id}`, `attachment:${image.id}`]);
 
@@ -188,7 +160,6 @@ describe('client sync against the sqlite relay', () => {
 });
 
 describe('workspace library and reminder history across devices', () => {
-	type Requests = Array<{ envelopes: unknown[]; deleteSlots: Array<{ id: string; slot: string }> }>;
 	const passthrough = async (snapshot: SyncSnapshot) => snapshot;
 
 	/** Two devices on one account, each with its own device database. */
@@ -221,7 +192,6 @@ describe('workspace library and reminder history across devices', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 	});
 
 	it('adds a library item on one device and removes it from the other', async () => {

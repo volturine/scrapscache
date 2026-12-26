@@ -16,18 +16,13 @@ vi.mock('#lib/server/cronTick.js', () => ({ runCronTick: mocks.runCronTick }));
 import { POST } from './+server';
 
 function post(token?: string, address = '203.0.113.9'): Promise<Response> {
-	return (
-		POST as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return POST({
 		request: new Request('https://example.test/api/cron/tick', {
 			method: 'POST',
 			...(token ? { headers: { authorization: `Bearer ${token}` } } : {})
 		}),
 		getClientAddress: () => address
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('cron tick endpoint', () => {

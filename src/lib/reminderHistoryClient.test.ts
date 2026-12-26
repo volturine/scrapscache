@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReminderHistoryStore } from '#lib/stores/reminderHistory.js';
 import { ReminderHistoryClient, ReminderStorageFullError } from '#lib/reminderHistoryClient.js';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
-import { syncStore } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { getSyncOutboxKeys, getSyncState, setSyncState } from '#lib/db/idb.js';
 import { readReminderHistory, RECEIPTS_PER_NOTE } from '#lib/reminderHistory.js';
@@ -17,7 +16,6 @@ import { SyncStore } from '#lib/server/syncStore.js';
 import { testDb, cleanupTestDbs } from '#lib/server/testDb.js';
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	cleanupTestDbs();
 });
 async function setup() {

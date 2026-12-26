@@ -75,8 +75,6 @@
 	closeOnEscape={!busy}
 	closeOnInteractOutside={!busy}
 	initialFocusEl={() => passphraseInput}
-	lazyMount
-	unmountOnExit
 >
 	<div class={d.header}>
 		<p class={backupStyles.eyebrow}>Encrypted on this device</p>

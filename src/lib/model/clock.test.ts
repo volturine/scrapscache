@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MAX_CLOCK_OFFSET_MS, SyncClock } from './clock';
-
-afterEach(() => {
-	vi.restoreAllMocks();
-});
 
 describe('SyncClock', () => {
 	it('stamps on the relay clock as of halfway through the round trip', () => {

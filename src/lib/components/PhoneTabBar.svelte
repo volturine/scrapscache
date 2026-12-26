@@ -10,7 +10,6 @@
 	import { selectionStore } from '#lib/stores/selection.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import { pathForView } from '#lib/viewRoutes.js';
-	import { cx } from 'styled-system/css';
 
 	/**
 	 * In iPhone Duo's status column the places stand in one pill of the column's
@@ -54,7 +53,6 @@
 		if (!target) return;
 		leavePalette();
 		await closeNote();
-		uiStore.labelsOpen = false;
 		uiStore.setView(view);
 		void goto(target);
 	}
@@ -68,7 +66,7 @@
 	}
 </script>
 
-<nav class={cx(barClass)} aria-label="Main" data-phone-tabs={rail ? undefined : true}>
+<nav class={barClass} aria-label="Main" data-phone-tabs={rail ? undefined : true}>
 	{#each tabs as tab (tab.view)}
 		<button
 			type="button"

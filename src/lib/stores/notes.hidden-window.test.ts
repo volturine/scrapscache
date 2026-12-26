@@ -11,6 +11,7 @@ import { relaySync, syncStore } from './sync.svelte';
 import { syncScheduler } from './syncScheduler';
 import { linkTestWorkspace, unlinkTestWorkspace } from '../../tests/syncing';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 type Internals = {
 	show(pid: unknown, synced?: unknown): Promise<void>;
@@ -21,21 +22,7 @@ type Internals = {
 const internals = notesStore as unknown as Internals;
 
 function note(id: string, title: string, updatedAt: number): Note {
-	return {
-		id,
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title, updatedAt, images: [] });
 }
 
 function setVisibility(state: DocumentVisibilityState): void {
@@ -61,7 +48,6 @@ describe('a hidden window while another window syncs', () => {
 	});
 
 	afterEach(() => {
-		vi.restoreAllMocks();
 		internals.staleWhileHidden = null;
 		internals.rewrittenWhileHidden = null;
 	});

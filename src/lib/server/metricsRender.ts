@@ -29,9 +29,9 @@ export type MetricsUsage = {
 	accounts: number;
 	envelopeCount: number;
 	ciphertextBytes: number;
-	gigabytes?: number;
-	activeByWindowDays?: Record<string, number>;
-	staleAccounts?: number;
+	gigabytes: number;
+	activeByWindowDays: Record<string, number>;
+	staleAccounts: number;
 };
 
 export type MetricsRetention = {
@@ -47,8 +47,8 @@ function line(name: string, value: number, labels = ''): string {
 
 export function renderMetrics(
 	usage: MetricsUsage,
-	retention?: MetricsRetention,
-	snapshot: MetricsSnapshot = null
+	retention: MetricsRetention,
+	snapshot: MetricsSnapshot
 ): string {
 	const lines: string[] = [];
 	if (snapshot) {
@@ -91,29 +91,25 @@ export function renderMetrics(
 		'# TYPE scrapscache_sync_ciphertext_bytes gauge',
 		line('scrapscache_sync_ciphertext_bytes', usage.ciphertextBytes),
 		'# TYPE scrapscache_sync_storage_gigabytes gauge',
-		line('scrapscache_sync_storage_gigabytes', usage.gigabytes ?? 0),
+		line('scrapscache_sync_storage_gigabytes', usage.gigabytes),
 		'# TYPE scrapscache_sync_stale_accounts gauge',
-		line('scrapscache_sync_stale_accounts', usage.staleAccounts ?? 0)
+		line('scrapscache_sync_stale_accounts', usage.staleAccounts),
+		'# TYPE scrapscache_sync_accounts_active gauge'
 	);
-	if (usage.activeByWindowDays) {
-		lines.push('# TYPE scrapscache_sync_accounts_active gauge');
-		for (const [windowDays, count] of Object.entries(usage.activeByWindowDays)) {
-			lines.push(
-				line('scrapscache_sync_accounts_active', count, `window_days=${JSON.stringify(windowDays)}`)
-			);
-		}
-	}
-	if (retention) {
+	for (const [windowDays, count] of Object.entries(usage.activeByWindowDays)) {
 		lines.push(
-			'# TYPE scrapscache_retention_enabled gauge',
-			line('scrapscache_retention_enabled', retention.enabled ? 1 : 0),
-			'# TYPE scrapscache_retention_inactive_days gauge',
-			line('scrapscache_retention_inactive_days', retention.inactiveDays),
-			'# TYPE scrapscache_retention_last_run_timestamp_seconds gauge',
-			line('scrapscache_retention_last_run_timestamp_seconds', retention.lastRunAt / 1000),
-			'# TYPE scrapscache_retention_deleted_accounts_total counter',
-			line('scrapscache_retention_deleted_accounts_total', retention.deletedAccountsTotal)
+			line('scrapscache_sync_accounts_active', count, `window_days=${JSON.stringify(windowDays)}`)
 		);
 	}
+	lines.push(
+		'# TYPE scrapscache_retention_enabled gauge',
+		line('scrapscache_retention_enabled', retention.enabled ? 1 : 0),
+		'# TYPE scrapscache_retention_inactive_days gauge',
+		line('scrapscache_retention_inactive_days', retention.inactiveDays),
+		'# TYPE scrapscache_retention_last_run_timestamp_seconds gauge',
+		line('scrapscache_retention_last_run_timestamp_seconds', retention.lastRunAt / 1000),
+		'# TYPE scrapscache_retention_deleted_accounts_total counter',
+		line('scrapscache_retention_deleted_accounts_total', retention.deletedAccountsTotal)
+	);
 	return `${lines.join('\n')}\n`;
 }

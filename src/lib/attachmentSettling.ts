@@ -6,13 +6,12 @@ import {
 	hydrateNoteAttachments,
 	notesAwaitingAttachments
 } from '#lib/db/idb.js';
-import { applyNoteEdit } from '#lib/model/index.js';
+import { applyNoteEdit, copyNote } from '#lib/model/index.js';
 import { editContext } from '#lib/editContext.js';
 import { loadCurrentAttachment } from '#lib/historyClient.js';
 import { stripPhotoMarkers } from '#lib/photoMarker.js';
 import { attachmentToImage, recordKey } from '#lib/syncRecords.js';
 import { sha256 } from '#lib/syncHash.js';
-import { cloneNote } from '#lib/utils.js';
 import type { SyncAccount } from '#lib/relayClient.js';
 import type { PulledRelayState } from '#lib/relaySync.js';
 
@@ -69,7 +68,7 @@ export function withAttachmentDecisions(note: Note, decisions: AttachmentDecisio
 export async function settleAttachments(input: {
 	notes: Note[];
 	pid: string;
-	account: SyncAccount | null;
+	account: SyncAccount;
 	relay: PulledRelayState;
 	signal?: AbortSignal;
 	unreadable: (noteId: string) => void;
@@ -77,7 +76,6 @@ export async function settleAttachments(input: {
 	const { notes, pid, account, relay, signal, unreadable } = input;
 	const decisions: AttachmentDecisions = new Map();
 	const persist = new Set<string>();
-	if (!account) return { notes, decisions, persist };
 	const awaiting = await notesAwaitingAttachments(pid);
 	// A write of bytes that keeps failing holds this wait up for as long as it is
 	// retried. A sync that gives up its round gives the wait up with it, so the sync
@@ -87,7 +85,7 @@ export async function settleAttachments(input: {
 	/** An attachment with the bytes stored for it, to travel with its note. */
 	const withStoredBytes = async (note: Note, image: NoteImage): Promise<NoteImage> => {
 		const dataUrl = await hydrateNoteAttachments(pid, {
-			...cloneNote(note),
+			...copyNote(note),
 			images: [image]
 		}).then(
 			(read) => read.images?.[0]?.dataUrl ?? '',

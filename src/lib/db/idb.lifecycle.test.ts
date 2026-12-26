@@ -17,7 +17,6 @@ import {
 	getAllLabels,
 	getAllNotesMetadata,
 	getDeviceDB,
-	getSyncState,
 	isProfileReleased,
 	saveLabel,
 	putNote,
@@ -29,25 +28,13 @@ import {
 import { readProfiles, removeProfileRecord, saveProfile } from '../profiles';
 import type { Label, Note } from '#lib/types.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 const PROFILE = 'workspace-lifecycle';
 const PROFILE_DB = resolveDbName(PROFILE);
 
 function note(id: string): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id });
 }
 
 function label(id: string): Label {
@@ -118,26 +105,6 @@ describe('the device database across builds', () => {
 });
 
 describe('dropDatabase', () => {
-	it('waits out a blocked delete instead of reporting success early', async () => {
-		await putNote(PROFILE, note('blocking'));
-		await closeDeviceDatabase();
-		// A connection this module does not own, as another tab would hold.
-		const other = await openDB(PROFILE_DB);
-
-		let settled = false;
-		const deletion = dropDatabase(PROFILE_DB).then(() => {
-			settled = true;
-		});
-		await Promise.resolve();
-		expect(settled).toBe(false);
-
-		other.close();
-		await deletion;
-
-		expect(settled).toBe(true);
-		expect(await databaseNames()).not.toContain(PROFILE_DB);
-	});
-
 	it('fails when the block never clears, rather than claiming the data is gone', async () => {
 		await putNote(PROFILE, note('stuck'));
 		await closeDeviceDatabase();

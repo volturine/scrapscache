@@ -262,10 +262,10 @@ function inNextWeek(today: Date, weekday: number): Date {
 	return addDays(today, 7 - weekdayIndex(today) + weekday);
 }
 
-/** "za hodinu" is one; a number word this grammar does not know is no number at all. */
-function count(words: Words, value: string | undefined): number | null {
+/** "za hodinu" is one. */
+function count(words: Words, value: string | undefined): number {
 	if (value === undefined) return 1;
-	return /^\d+$/.test(value) ? Number(value) : (words.numbers[value] ?? null);
+	return /^\d+$/.test(value) ? Number(value) : words.numbers[value];
 }
 
 /** A calendar date, or null when the day does not exist (31. 2.). */
@@ -338,8 +338,6 @@ function readPart(
 		const groups = match.groups;
 		const unit = UNITS.find((name) => groups[name] !== undefined)!;
 		const amount = groups.half ? 0.5 : count(g.words, groups.digits ?? groups.word);
-		// Unreadable beats a wrong time: "za dvacet minut" must not become one minute.
-		if (amount === null) return null;
 		if (unit === 'minute' || unit === 'hour') {
 			const ms = amount * (unit === 'hour' ? 3_600_000 : 60_000);
 			return [{ kind: 'moment', at: new Date(now.getTime() + ms) }, match[0].length];

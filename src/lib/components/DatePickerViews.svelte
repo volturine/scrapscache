@@ -16,8 +16,7 @@
 		onDayPointerDown,
 		onDayPointerUp,
 		onDayPointerLeave,
-		onDayPointerCancel,
-		onDayContextMenu
+		onDayPointerCancel
 	}: {
 		/** A day to bring up the month of, each time it is set anew. */
 		at?: DateValue;
@@ -30,7 +29,6 @@
 		onDayPointerUp?: (day: DateValue, e: PointerEvent) => void;
 		onDayPointerLeave?: (day: DateValue, e: PointerEvent) => void;
 		onDayPointerCancel?: (day: DateValue, e: PointerEvent) => void;
-		onDayContextMenu?: (day: DateValue, e: MouseEvent) => void;
 	} = $props();
 
 	/** The date picker looks at the clock only when it draws a day, so past midnight it is late. */
@@ -63,7 +61,7 @@
 						<ChevronRight size={16} />
 					</DatePicker.NextTrigger>
 				</DatePicker.ViewControl>
-				<DatePicker.Table class={['calendar-table', styles.table]}>
+				<DatePicker.Table class={styles.table}>
 					<DatePicker.TableHead>
 						<DatePicker.TableRow class={styles.weekHeader}>
 							{#each datePicker().weekDays as weekDay (weekDay.value.toString())}
@@ -95,10 +93,7 @@
 													onpointerup={(e) => onDayPointerUp?.(day, e)}
 													onpointerleave={(e) => onDayPointerLeave?.(day, e)}
 													onpointercancel={(e) => onDayPointerCancel?.(day, e)}
-													oncontextmenu={(e) => {
-														e.preventDefault();
-														onDayContextMenu?.(day, e);
-													}}
+													oncontextmenu={(e) => e.preventDefault()}
 													onclick={(e) => {
 														e.preventDefault();
 														onDayClick(day, e);
@@ -140,7 +135,7 @@
 						<ChevronRight size={16} />
 					</DatePicker.NextTrigger>
 				</DatePicker.ViewControl>
-				<DatePicker.Table class={['calendar-table', 'calendar-table-fill', styles.table]}>
+				<DatePicker.Table class={['calendar-table-fill', styles.table]}>
 					<DatePicker.TableBody>
 						{#each datePicker().getMonthsGrid({ columns: 4, format: 'short' }) as months, row (row)}
 							<DatePicker.TableRow>
@@ -173,7 +168,7 @@
 						<ChevronRight size={16} />
 					</DatePicker.NextTrigger>
 				</DatePicker.ViewControl>
-				<DatePicker.Table class={['calendar-table', 'calendar-table-fill', styles.table]}>
+				<DatePicker.Table class={['calendar-table-fill', styles.table]}>
 					<DatePicker.TableBody>
 						{#each datePicker().getYearsGrid({ columns: 4 }) as years, row (row)}
 							<DatePicker.TableRow>

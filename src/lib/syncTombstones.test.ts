@@ -26,7 +26,7 @@ describe('kanban board persistence', () => {
 		await expect(
 			writeKanbanState(TEST_WORKSPACE, proxied, {}, [], (_stored, mine) => mine)
 		).resolves.toBeUndefined();
-		const stored = await loadBoardsFromDevice(TEST_WORKSPACE, null);
+		const stored = await loadBoardsFromDevice(TEST_WORKSPACE);
 		expect(stored).toEqual(boards);
 		expect(structuredClone(stored)).toEqual(boards);
 	});
@@ -39,9 +39,7 @@ describe('saves made while a sync has saved meanwhile', () => {
 		// Saved by a sync after this window loaded.
 		await setSyncState(TEST_WORKSPACE, NOTE_IDB, { 'deleted-elsewhere': 40 });
 
-		const all = await addTombstones(TEST_WORKSPACE, { 'deleted-here': 50 }, [
-			'note-tombstone:deleted-here'
-		]);
+		const all = await addTombstones(TEST_WORKSPACE, { 'deleted-here': 50 }, new Map());
 
 		expect(all).toEqual({ 'deleted-elsewhere': 40, 'deleted-here': 50 });
 		expect((await readStoredTombstones(TEST_WORKSPACE)).notes).toEqual(all);
@@ -69,7 +67,7 @@ describe('saves made while a sync has saved meanwhile', () => {
 			merge
 		);
 
-		expect(await loadBoardsFromDevice(TEST_WORKSPACE, null)).toEqual([
+		expect(await loadBoardsFromDevice(TEST_WORKSPACE)).toEqual([
 			{ id: 'mine', name: 'Edited here' },
 			{ id: 'pulled', name: 'Saved by a sync' }
 		]);

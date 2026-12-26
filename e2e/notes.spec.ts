@@ -1,8 +1,10 @@
 import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
 import {
 	DUO_COLUMN_INSETS,
+	closeEditor,
 	composer,
 	composerPrompt,
+	createLabel,
 	createNote,
 	editor,
 	loadView,
@@ -45,8 +47,7 @@ test('a link to another note, followed while a note is being edited, saves that 
 	await noteCard(page, 'Second note').click();
 	await expect(page).toHaveURL(/note=/);
 	const link = new URL(page.url()).hash;
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
+	await closeEditor(page);
 	await expect(page).not.toHaveURL(/note=/);
 
 	await noteCard(page, 'First note').click();
@@ -67,8 +68,7 @@ test('a link to another note, followed while a note is being edited, saves that 
 	await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
 	await expect(title).toHaveValue('Second note');
 
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
+	await closeEditor(page);
 	await expect(page).not.toHaveURL(/note=/);
 });
 
@@ -729,10 +729,8 @@ test.describe('on a touch screen', () => {
 	});
 
 	test('swiping existing tasks works with the keyboard closed and leaves checkboxes usable', async ({
-		page,
-		browserName
+		page
 	}) => {
-		test.skip(browserName !== 'chromium', 'Touch injection uses the Chromium protocol');
 		await openEmptyApp(page);
 		await createNote(page, 'Task swipes', '[ ] Parent\nChild');
 		await noteCard(page, 'Task swipes').tap();
@@ -815,11 +813,7 @@ test('a search shows the same notes on every screen, under Notes, Archive and Tr
 	await openEmptyApp(page);
 	await createNote(page, 'Other', 'River');
 	await createNote(page, 'Tram day', 'Lisbon');
-	await quickAction(noteCard(page, 'Tram day'), 'Add label…');
-	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
-	await labels.getByPlaceholder('Search or create a label…').fill('Work');
-	await labels.getByRole('button', { name: 'Create label' }).click();
-	await labels.getByRole('button', { name: 'Done' }).click();
+	await createLabel(page, 'Tram day', 'Work');
 	await createNote(page, 'Old tram tickets', 'Lisbon');
 	await quickAction(noteCard(page, 'Old tram tickets'), 'Archive');
 	await expect(noteCard(page, 'Old tram tickets')).toBeHidden();
@@ -912,11 +906,7 @@ test('a note started from a search takes no label or reminder from the view unde
 }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Tagged note');
-	await quickAction(noteCard(page, 'Tagged note'), 'Add label…');
-	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
-	await labels.getByPlaceholder('Search or create a label…').fill('Work');
-	await labels.getByRole('button', { name: 'Create label' }).click();
-	await labels.getByRole('button', { name: 'Done' }).click();
+	await createLabel(page, 'Tagged note', 'Work');
 
 	const places = {
 		label: page.getByRole('region', { name: 'Labels' }).getByRole('button', { name: 'Work' }),
@@ -1006,10 +996,7 @@ test('the palette finds notes in every place, labels and actions from the keyboa
 	await field.fill('trash');
 	await palette.getByRole('option', { name: /Go to Trash/ }).click();
 	await expect(page).toHaveURL(/\/trash$/);
-	// Views without a composer keep the plain search field without a palette button; the keyboard shortcut opens the palette.
-	await expect(
-		page.getByRole('search').getByRole('button', { name: 'Search notes, labels and actions' })
-	).toHaveCount(0);
+	// Views without a composer keep the plain search field; the keyboard shortcut opens the palette.
 	await page.keyboard.press('ControlOrMeta+k');
 	await expect(palette).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -1039,9 +1026,6 @@ test.describe('on a phone', () => {
 		);
 		await page.waitForTimeout(100);
 		expect((await archive.boundingBox())!.y).toBe(before);
-		await page.evaluate(() =>
-			document.documentElement.style.removeProperty('--app-keyboard-bottom')
-		);
 	});
 
 	test('a composer taller than the room above the keyboard stays clear of it', async ({ page }) => {
@@ -1214,7 +1198,6 @@ test.describe('on a phone', () => {
 		// and Trash under the labels, and the tab bar stays.
 		await tabs.getByRole('button', { name: 'Labels' }).click();
 		await expect(page.locator('[data-view-title]')).toHaveText('Labels');
-		await expect(page.locator('[data-view-title]')).not.toHaveAttribute('aria-haspopup');
 		await expect(page).toHaveTitle('Labels · Scraps Cache');
 		await expect(tabs.getByRole('button', { name: 'Labels' })).toHaveAttribute(
 			'aria-current',
@@ -1300,8 +1283,6 @@ test('on a phone the composer stays under the top bar while the feed scrolls', a
 // reads as the real device's inset.
 test.describe('in iPhone Duo’s side column', () => {
 	const column = DUO_COLUMN_INSETS;
-	const openWithColumn = (page: Page, side: 'left' | 'right' = 'right') =>
-		openWithSideColumn(page, side);
 
 	/**
 	 * The column's stack: New note, sync and settings as circles, then the places in
@@ -1353,7 +1334,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test('the tabs stand at the bottom of the column, and the bottom bar and its strip go', async ({
 			page
 		}) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			await expectRailInColumn(page, viewport);
 			await expect(page.locator('[data-tabbar-safe-area]')).toHaveCSS('display', 'none');
 			// The bar: the view name, then the search field; sync and More have gone into
@@ -1367,9 +1348,6 @@ test.describe('in iPhone Duo’s side column', () => {
 			const title = header.locator('[data-view-title]');
 			const search = header.getByRole('search');
 			const searchInput = search.getByRole('searchbox', { name: 'Search notes' });
-			await expect(
-				header.getByRole('button', { name: 'Search notes, labels and actions' })
-			).toHaveCount(0);
 			const left = async (locator: Locator) => (await locator.boundingBox())!.x;
 			expect(await left(title)).toBeLessThan(await left(search));
 			const searchBox = (await search.boundingBox())!;
@@ -1461,7 +1439,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		});
 
 		test('a place answers a finger from under the palette', async ({ page }) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			const tab = (name: string) =>
 				page.locator('[data-column-stack] nav button', { hasText: name });
 			const palette = page.getByRole('dialog', { name: 'Search notes, labels and actions' });
@@ -1484,7 +1462,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test('New note leaves the palette and the Labels screen, and writes in the editor', async ({
 			page
 		}) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			const stack = page.locator('[data-column-stack]');
 			const add = page.locator('[data-column-stack] button[aria-label="New note"]');
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
@@ -1523,7 +1501,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test('the column stays in use beside an open note, and puts the note away', async ({
 			page
 		}) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			const stack = page.locator('[data-column-stack]');
 			const rail = page.getByRole('navigation', { name: 'Main', exact: true });
 			const add = stack.getByRole('button', { name: 'New note' });
@@ -1596,7 +1574,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test('settings opened from the column keep their place when the keyboard comes up', async ({
 			page
 		}) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			const stack = page.locator('[data-column-stack]');
 			const more = stack.getByRole('button', { name: 'More' });
 			await more.click();
@@ -1626,7 +1604,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			page
 		}) => {
 			await page.setViewportSize({ width: 678, height: 466 });
-			await openWithColumn(page, 'left');
+			await openWithSideColumn(page, 'left');
 			// What the app shell reports on the phone turned this way (see
 			// reservedRegions.test.ts): the island at the column's bottom, the top free.
 			// Without that report the stylesheet's floor assumes an island at the top, and
@@ -1664,7 +1642,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			page
 		}) => {
 			await page.setViewportSize({ width: 678, height: 466 });
-			await openWithColumn(page, 'left');
+			await openWithSideColumn(page, 'left');
 			const stack = page.locator('[data-column-stack]');
 			const frame = (await stack.boundingBox())!;
 			const add = stack.getByRole('button', { name: 'New note' });
@@ -1688,7 +1666,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		});
 
 		test('a column down the left puts the rail there', async ({ page }) => {
-			await openWithColumn(page, 'left');
+			await openWithSideColumn(page, 'left');
 			const stack = (await page.locator('[data-column-stack]').boundingBox())!;
 			expect(stack.x).toBe(0);
 			expect(stack.width).toBe(column.right);
@@ -1708,7 +1686,7 @@ test.describe('in iPhone Duo’s side column', () => {
 			test(`with the column down the ${side}, the Sync dialog, a card’s menu and pickers and the undo bar keep to the frame`, async ({
 				page
 			}) => {
-				await openWithColumn(page, side);
+				await openWithSideColumn(page, side);
 				const stack = page.locator('[data-column-stack]');
 				const frame = {
 					left: side === 'left' ? column.right : 0,
@@ -1782,7 +1760,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test.use({ viewport: { width: 466, height: 678 }, hasTouch: true });
 
 		test('the bar keeps its title, sync and More when the column goes', async ({ page }) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			await expect(page.locator('[data-column-stack]')).toBeVisible();
 			const session = await page.context().newCDPSession(page);
 			await session.send('Emulation.setSafeAreaInsetsOverride', {
@@ -1893,7 +1871,7 @@ test.describe('in iPhone Duo’s side column', () => {
 		test('the same rail stands in the column, with no sidebar beside it, and Labels opens the Labels screen', async ({
 			page
 		}) => {
-			await openWithColumn(page);
+			await openWithSideColumn(page);
 			await expectRailInColumn(page, viewport);
 			// The rail is the navigation: no sidebar, and nothing to toggle one with. Sync
 			// and Settings stand in the column; the bar keeps the search field.

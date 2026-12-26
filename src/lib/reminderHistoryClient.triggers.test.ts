@@ -1,12 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReminderHistoryClient, ReminderStorageFullError } from './reminderHistoryClient';
 import { ReminderHistoryStore } from './stores/reminderHistory';
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
 function setup() {
 	let profiles = [
 		{ id: 'open', syncKey: 'open-key' },

@@ -448,7 +448,6 @@
 				aria-label="New label"
 				aria-expanded={creating}
 				onclick={toggleCreating}
-				data-sidebar-stay-open
 			>
 				<span class={sidebarIcon({ iconTone: 'nav' })} aria-hidden="true">
 					<Plus size={18} strokeWidth={1.75} />
@@ -466,7 +465,6 @@
 					aria-label="New label"
 					aria-expanded={creating}
 					onclick={toggleCreating}
-					data-sidebar-stay-open
 				>
 					<Plus size={16} strokeWidth={1.75} aria-hidden="true" />
 				</button>
@@ -488,7 +486,7 @@
 		{/if}
 
 		{#if creating}
-			<div class={css({ flexShrink: 0, mb: '3xs' })} data-sidebar-stay-open data-label-create>
+			<div class={css({ flexShrink: 0, mb: '3xs' })} data-label-create>
 				<div class={[menuRow, sidebarRow({ editing: true })]}>
 					<span class={sidebarIcon({ iconTone: 'muted' })} aria-hidden="true">
 						<Tag size={16} strokeWidth={1.75} />
@@ -540,7 +538,7 @@
 		>
 			{#each filteredLabels as label (label.id)}
 				{#if renamingId === label.id}
-					<div class={[menuRow, sidebarRow({ editing: true })]} data-sidebar-stay-open>
+					<div class={[menuRow, sidebarRow({ editing: true })]}>
 						<span class={sidebarIcon({ iconTone: 'muted' })} aria-hidden="true">
 							<Tag size={16} strokeWidth={1.75} />
 						</span>
@@ -646,7 +644,7 @@
 									e.stopPropagation();
 								}}
 							>
-								<div class={noteCardHazeGroup.compact}>
+								<div class={noteCardHazeGroup}>
 									<button
 										type="button"
 										class={iconButton({ size: 'xs', variant: 'haze' })}
@@ -654,7 +652,6 @@
 										aria-label={`Rename ${label.name}`}
 										onclick={(e) => {
 											e.stopPropagation();
-											closeHaze();
 											startRename(label);
 										}}
 									>
@@ -667,7 +664,6 @@
 										aria-label={`Delete ${label.name}`}
 										onclick={(e) => {
 											e.stopPropagation();
-											closeHaze();
 											requestDelete(label);
 										}}
 									>

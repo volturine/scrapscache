@@ -5,6 +5,7 @@ import { p256 } from '@noble/curves/nist.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes } from '@noble/hashes/utils.js';
+import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 import { getMeta, getDb, setMetaIfAbsent, type Db } from '#lib/server/db.js';
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
 import { getSyncStore, type DueWake } from '#lib/server/syncStore.js';
@@ -20,19 +21,6 @@ const VAPID_TTL_SECONDS = 12 * 60 * 60;
 
 let warnedDefaultSubject = false;
 let warnedKeyRegeneration = false;
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
-	const padded =
-		value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (value.length % 4)) % 4);
-
-	return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
-}
 
 async function vapidSubject(): Promise<string> {
 	const subject = (await getRuntimeSettings()).vapidSubject;
@@ -79,8 +67,8 @@ function parseVapidKeyPair(value: string): { publicKey: string; privateKey: stri
 function generateVapidKeyPair(): { publicKey: string; privateKey: string } {
 	const privateKey = p256.utils.randomSecretKey();
 	return {
-		publicKey: bytesToBase64Url(p256.getPublicKey(privateKey, false)),
-		privateKey: bytesToBase64Url(privateKey)
+		publicKey: bytesToBase64url(p256.getPublicKey(privateKey, false)),
+		privateKey: bytesToBase64url(privateKey)
 	};
 }
 
@@ -167,8 +155,8 @@ function vapidAuthorization(
 	subject: string,
 	keys: { publicKey: string; privateKey: string }
 ): string {
-	const header = bytesToBase64Url(encoder.encode('{"typ":"JWT","alg":"ES256"}'));
-	const payload = bytesToBase64Url(
+	const header = bytesToBase64url(encoder.encode('{"typ":"JWT","alg":"ES256"}'));
+	const payload = bytesToBase64url(
 		encoder.encode(
 			JSON.stringify({
 				aud: audience,
@@ -178,11 +166,11 @@ function vapidAuthorization(
 		)
 	);
 	const signingInput = `${header}.${payload}`;
-	const signature = p256.sign(encoder.encode(signingInput), base64UrlToBytes(keys.privateKey), {
+	const signature = p256.sign(encoder.encode(signingInput), base64urlToBytes(keys.privateKey), {
 		prehash: true,
 		format: 'compact'
 	});
-	return `vapid t=${signingInput}.${bytesToBase64Url(signature)}, k=${bytesToBase64Url(base64UrlToBytes(keys.publicKey))}`;
+	return `vapid t=${signingInput}.${bytesToBase64url(signature)}, k=${bytesToBase64url(base64urlToBytes(keys.publicKey))}`;
 }
 
 /** The encrypted push that wakes a device for one reminder. */
@@ -191,8 +179,8 @@ function wakeRequest(
 	keys: { publicKey: string; privateKey: string },
 	subject: string
 ): RequestInit {
-	const userPublicKey = base64UrlToBytes(device.p256dh);
-	const authSecret = base64UrlToBytes(device.auth);
+	const userPublicKey = base64urlToBytes(device.p256dh);
+	const authSecret = base64urlToBytes(device.auth);
 	if (userPublicKey.length !== 65 || authSecret.length < 16) {
 		throw new Error('Push subscription keys are invalid');
 	}

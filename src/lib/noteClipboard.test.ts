@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Note, NoteImage } from './types';
 import {
 	clipboardPhotos,
@@ -6,6 +6,7 @@ import {
 	readCopiedNotePaste,
 	writeNoteToClipboard
 } from './noteClipboard';
+import { testNote } from '../tests/notes';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const WEBP = 'data:image/webp;base64,UklGRg==';
@@ -24,21 +25,7 @@ function photo(partial: Partial<NoteImage> = {}): NoteImage {
 }
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'n',
-		title: 'Trip',
-		body: 'packing list',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'n', title: 'Trip', body: 'packing list', ...partial });
 }
 
 class FakeClipboardItem {
@@ -56,11 +43,6 @@ function installClipboard(write: (items: FakeClipboardItem[]) => Promise<void>) 
 	vi.stubGlobal('ClipboardItem', FakeClipboardItem);
 	return { write: navigator.clipboard.write as ReturnType<typeof vi.fn>, writeText };
 }
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
-});
 
 describe('noteToClipboardHtml', () => {
 	it('renders the title, paragraphs with line breaks, and the photos', () => {

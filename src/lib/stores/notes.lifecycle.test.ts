@@ -27,7 +27,6 @@ afterEach(async () => {
 	notesStore.saving.cancelScheduledMirror();
 	await syncScheduler.reset();
 	actionUndo.clear();
-	vi.restoreAllMocks();
 });
 
 describe('editing a note while the workspace changes', () => {
@@ -257,7 +256,7 @@ describe('editing a note while the workspace changes', () => {
 		clock.mockReturnValue(30);
 		notesStore.togglePin(old.id);
 		notesStore.togglePin(old.id);
-		notesStore.setColor(old.id, 'yellow');
+		notesStore.updateNote(old.id, { color: 'yellow' });
 		await notesStore.waitForPendingProfileWrites();
 		await notesStore.reloadForProfile();
 		expect(notesStore.notes.map((n) => n.id)).toEqual([recent.id, old.id]);

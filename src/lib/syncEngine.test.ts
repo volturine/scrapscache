@@ -6,32 +6,21 @@ import {
 	noteRecordForRelay,
 	planDeletableKeys,
 	reconcileBaseline,
-	relayHeldVersions,
-	syncRoundHasMore
+	relayHeldVersions
 } from './syncEngine';
-import { syncSnapshot, type SyncRecord } from './syncRecords';
+import { PROFILE_META_KEY, syncSnapshot, type SyncRecord } from './syncRecords';
+import { testNote } from '../tests/notes';
 
 function note(id: string, imageIds: string[] = []): Note {
-	return {
+	return testNote({
 		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: imageIds.map((imageId) => ({
 			id: imageId,
 			mime: 'image/jpeg',
 			dataUrl: '',
 			createdAt: 1
 		}))
-	};
+	});
 }
 
 describe('incremental sync engine', () => {
@@ -97,32 +86,14 @@ describe('incremental sync engine', () => {
 		expect(planned).toEqual([]);
 	});
 
-	it('runs another round when catch-up reveals an orphaned photo slot', () => {
-		const pendingDeletes =
-			planDeletableKeys({
-				recordIds: { 'attachment:pic': 'env-1', 'note:n1': 'env-2' },
-				snapshot: syncSnapshot({ tombstones: { n1: 2 } }),
-				pullOnly: false,
-				catchUpComplete: true
-			}).length > 0;
-
-		expect(
-			syncRoundHasMore({
-				remoteHasMore: false,
-				remainingUploads: false,
-				pendingDeletes
-			})
-		).toBe(true);
-	});
-
-	it('stops after the cleanup round removes the orphaned slot id', () => {
-		expect(
-			syncRoundHasMore({
-				remoteHasMore: false,
-				remainingUploads: false,
-				pendingDeletes: false
-			})
-		).toBe(false);
+	it('deletes the photo slot a deleted note left behind, with the note', () => {
+		const planned = planDeletableKeys({
+			recordIds: { 'attachment:pic': 'env-1', 'note:n1': 'env-2' },
+			snapshot: syncSnapshot({ tombstones: { n1: 2 } }),
+			pullOnly: false,
+			catchUpComplete: true
+		});
+		expect(planned).toEqual(['attachment:pic', 'note:n1']);
 	});
 
 	it('re-uploads when local merge beats a stale remote fingerprint', () => {
@@ -132,7 +103,6 @@ describe('incremental sync engine', () => {
 			remote: { 'note:n1': 'stale-fp' },
 			merged: { 'note:n1': 'local-fp' },
 			currentKeys: new Set(['note:n1']),
-			referencedAttachments: new Set(),
 			catchUpComplete: true
 		});
 		expect(result.dirtyKeys).toEqual(['note:n1']);
@@ -147,7 +117,6 @@ describe('incremental sync engine', () => {
 			remote: { 'attachment:a1': 'cloud-fp' },
 			merged: {},
 			currentKeys: new Set(),
-			referencedAttachments: new Set(),
 			catchUpComplete: false
 		});
 		expect(early.baseline).toEqual({ 'attachment:a1': 'cloud-fp' });
@@ -160,7 +129,6 @@ describe('incremental sync engine', () => {
 			remote: { 'note:n1': 'note-fp' },
 			merged: { 'note:n1': 'note-fp' },
 			currentKeys: new Set(['note:n1', 'attachment:a1']),
-			referencedAttachments: new Set(['a1']),
 			catchUpComplete: true
 		});
 		expect(withNote.baseline).toEqual({ 'note:n1': 'note-fp', 'attachment:a1': 'cloud-fp' });
@@ -172,7 +140,6 @@ describe('incremental sync engine', () => {
 			remote: {},
 			merged: {},
 			currentKeys: new Set(),
-			referencedAttachments: new Set(),
 			catchUpComplete: true
 		});
 		expect(orphan.baseline).toEqual({});
@@ -185,7 +152,6 @@ describe('incremental sync engine', () => {
 			remote: {},
 			merged: { 'note:n1': 'sent-fp' },
 			currentKeys: new Set(['note:n1']),
-			referencedAttachments: new Set(),
 			catchUpComplete: true
 		});
 		expect(result.ackKeys).toEqual(['note:n1']);
@@ -193,19 +159,15 @@ describe('incremental sync engine', () => {
 		expect(result.baseline['note:n1']).toBe('sent-fp');
 	});
 
-	it('deletes library slots without touching the independent reminder channel', () => {
-		const wake = 'd'.repeat(43);
+	it('deletes library slots and leaves the slot of the workspace’s name', () => {
 		const recordIds = {
 			'library-item:star': 'env-1',
 			'library-item:kept': 'env-2',
-			[`reminder-history:gone:${wake}`]: 'env-3',
-			[`reminder-history:kept:${wake}`]: 'env-4'
+			[PROFILE_META_KEY]: 'env-3'
 		};
 		const planned = planDeletableKeys({
 			recordIds,
 			snapshot: syncSnapshot({
-				notes: [note('kept')],
-				tombstones: { gone: 2 },
 				libraryItems: [
 					{ id: 'kept', updatedAt: 1, item: { id: 'kept', created: 1, elements: [] } }
 				],
@@ -214,7 +176,7 @@ describe('incremental sync engine', () => {
 			pullOnly: false,
 			catchUpComplete: true
 		});
-		expect(planned.sort()).toEqual(['library-item:star']);
+		expect(planned).toEqual(['library-item:star']);
 	});
 });
 

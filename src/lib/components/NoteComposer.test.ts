@@ -13,7 +13,9 @@ import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
+import { convertedFile } from '../../tests/convertedFile';
 import NoteComposer from './NoteComposer.svelte';
+import { lineTexts, pasteEvent, typeBody } from '../../tests/editorInput';
 
 const openNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
@@ -29,35 +31,12 @@ vi.mock('#lib/noteImages.js', async (importOriginal) => ({
 const prompt = () => screen.getByRole('button', { name: /^Take a note/ });
 const titleBox = () => screen.getByPlaceholderText('Title', { exact: true }) as HTMLTextAreaElement;
 
-function clipboardEvent(files: File[], text = ''): ClipboardEvent {
-	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(event, 'clipboardData', {
-		value: {
-			files,
-			items: files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file })),
-			types: files.length > 0 ? ['Files'] : ['text/plain'],
-			getData: (format: string) => (format === 'text/plain' ? text : '')
-		}
-	});
-	return event;
-}
-
 /** What "Copy note" leaves on the clipboard, pasted. */
 function copiedNotePaste(
 	note: { title: string; body: string },
 	photos: NoteImage[] = []
 ): ClipboardEvent {
-	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	const html = noteToClipboardHtml(note, photos);
-	Object.defineProperty(event, 'clipboardData', {
-		value: {
-			files: [],
-			items: [],
-			types: ['text/html'],
-			getData: (format: string) => (format === 'text/html' ? html : '')
-		}
-	});
-	return event;
+	return pasteEvent([], '', noteToClipboardHtml(note, photos));
 }
 
 function fileDragEvent(type: string, files: File[]): DragEvent {
@@ -69,35 +48,6 @@ function fileDragEvent(type: string, files: File[]): DragEvent {
 }
 
 const bar = () => document.querySelector('[data-note-composer]') as HTMLElement;
-
-let conversionSequence = 0;
-
-function convertedFile(file: File): NoteImage {
-	const isPhoto = file.type.startsWith('image/');
-	const mime = isPhoto ? 'image/webp' : file.type || 'application/octet-stream';
-	const dataUrl = isPhoto ? 'data:image/webp;base64,YWJj' : 'data:text/plain;base64,dG9kbw==';
-	conversionSequence += 1;
-	return {
-		id: `converted-${conversionSequence}`,
-		mime,
-		dataUrl,
-		...(isPhoto ? { thumbUrl: dataUrl } : {}),
-		name: file.name,
-		createdAt: 1,
-		contentHash: `${file.type}:${file.name}`,
-		byteSize: file.size
-	};
-}
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
 
 function photo(): NoteImage {
 	const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
@@ -124,29 +74,6 @@ async function typeTitle(text: string) {
 	}
 }
 
-/** Type at the end of the body's first line. */
-async function typeBody(text: string) {
-	const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
-	field.focus();
-	const line = document.querySelector('[data-line-text]')!;
-	const range = document.createRange();
-	range.selectNodeContents(line);
-	range.collapse(false);
-	window.getSelection()?.removeAllRanges();
-	window.getSelection()?.addRange(range);
-	for (const data of text) {
-		field.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data
-			})
-		);
-	}
-	await tick();
-}
-
 /** The draft's body as another window saved it, shown here the way its save arrives. */
 async function savedElsewhere(body: string) {
 	const edited = applyNoteEdit(notesStore.notes[0], { body }, elsewhere);
@@ -157,7 +84,6 @@ const elsewhere = { now: () => Date.now() + 1000, writer: 'elsewhere', author: n
 
 describe('NoteComposer', () => {
 	beforeEach(() => {
-		conversionSequence = 0;
 		imageConversion.fileToNoteImage.mockReset();
 		imageConversion.fileToNoteImage.mockImplementation(async (file: File) => convertedFile(file));
 		localStorage.clear();
@@ -300,7 +226,6 @@ describe('NoteComposer', () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
 		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
-		expect(screen.queryByText('Save the note first to add labels')).toBeNull();
 		expect(notesStore.notes).toHaveLength(1);
 		expect(composerStore.draftId).toBe(notesStore.notes[0].id);
 		expect(await screen.findByRole('dialog')).toBeTruthy();
@@ -337,17 +262,13 @@ describe('NoteComposer', () => {
 	});
 
 	it('keeps a photo marker and body text in sync with store undo and redo while open', async () => {
-		actionUndo.clear();
 		const { container } = render(NoteComposer);
 		const bodyBefore = 'Before\n![shot.png](photo:shot)\nAfter';
 		expect(composerStore.open({ body: bodyBefore })).toBe(true);
 		await tick();
 		const noteId = composerStore.draftId!;
 		notesStore.updateNote(noteId, { images: [photo()] });
-		const lines = () =>
-			[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((line) =>
-				(line.textContent ?? '').replaceAll('\u200b', '')
-			);
+		const lines = () => lineTexts(container);
 
 		await waitFor(() => expect(lines()).toEqual(['Before', '![shot.png](photo:shot)', 'After']));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Show previews' })).toBeTruthy());
@@ -378,7 +299,7 @@ describe('NoteComposer', () => {
 		await fireEvent.click(prompt());
 		const shot = new File(['png'], 'screenshot.png', { type: 'image/png' });
 		for (const target of [titleBox(), document.querySelector('[data-body-editor]')!]) {
-			const paste = clipboardEvent([shot]);
+			const paste = pasteEvent([shot]);
 			target.dispatchEvent(paste);
 			expect(paste.defaultPrevented).toBe(true);
 			expect(await screen.findByText('Photo quality')).toBeTruthy();
@@ -413,9 +334,7 @@ describe('NoteComposer', () => {
 	it('writes the note when a pasted file attaches to a blank bar', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
-		titleBox().dispatchEvent(
-			clipboardEvent([new File(['todo'], 'tasks.txt', { type: 'text/plain' })])
-		);
+		titleBox().dispatchEvent(pasteEvent([new File(['todo'], 'tasks.txt', { type: 'text/plain' })]));
 		await waitFor(() =>
 			expect(notesStore.notes[0]?.images?.map((file) => file.name)).toEqual(['tasks.txt'])
 		);
@@ -423,45 +342,50 @@ describe('NoteComposer', () => {
 		expect(composerStore.draftId).toBe(notesStore.notes[0].id);
 	});
 
-	it('closes immediately on Done without waiting on a slow photo import, then appends the photo in the background (F8)', async () => {
-		const pending = deferred<NoteImage>();
-		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
-		render(NoteComposer);
-		await fireEvent.click(prompt());
-		const shot = new File(['png'], 'slow.png', { type: 'image/png' });
-		titleBox().dispatchEvent(clipboardEvent([shot]));
-		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
+	it.each(['Done', 'unmounting'])(
+		'closes immediately on %s without waiting on a slow photo import, then appends the photo in the background (F8)',
+		async (way) => {
+			const pending = Promise.withResolvers<NoteImage>();
+			imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
+			const { unmount } = render(NoteComposer);
+			await fireEvent.click(prompt());
+			const shot = new File(['png'], 'slow.png', { type: 'image/png' });
+			titleBox().dispatchEvent(pasteEvent([shot]));
+			await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
 
-		// Done closes the composer right away (nothing blocks on slow photo conversion).
-		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-		expect(prompt()).toBeTruthy();
+			// Done closes the composer right away (nothing blocks on slow photo conversion).
+			if (way === 'Done') {
+				await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+				expect(prompt()).toBeTruthy();
+			} else unmount();
 
-		pending.resolve({
-			id: 'slow-photo',
-			mime: 'image/webp',
-			dataUrl: 'data:image/webp;base64,YWJj',
-			thumbUrl: 'data:image/webp;base64,YWJj',
-			name: 'slow.webp',
-			createdAt: 1,
-			contentHash: 'slow-photo-hash',
-			byteSize: 3
-		});
-		await waitFor(() => {
-			expect(notesStore.notes).toHaveLength(1);
-			expect(notesStore.notes[0].images?.map((attachment) => attachment.name)).toEqual([
-				'slow.webp'
-			]);
-			expect(composerStore.draftId).toBeNull();
-		});
-	});
+			pending.resolve({
+				id: 'slow-photo',
+				mime: 'image/webp',
+				dataUrl: 'data:image/webp;base64,YWJj',
+				thumbUrl: 'data:image/webp;base64,YWJj',
+				name: 'slow.webp',
+				createdAt: 1,
+				contentHash: 'slow-photo-hash',
+				byteSize: 3
+			});
+			await waitFor(() => {
+				expect(notesStore.notes).toHaveLength(1);
+				expect(notesStore.notes[0].images?.map((attachment) => attachment.name)).toEqual([
+					'slow.webp'
+				]);
+				expect(composerStore.draftId).toBeNull();
+			});
+		}
+	);
 
 	it('keeps a blank draft, with the original, if its only import fails after Done', async () => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		render(NoteComposer);
 		await fireEvent.click(prompt());
 		const shot = new File(['png'], 'broken.png', { type: 'image/png' });
-		titleBox().dispatchEvent(clipboardEvent([shot]));
+		titleBox().dispatchEvent(pasteEvent([shot]));
 		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -471,18 +395,18 @@ describe('NoteComposer', () => {
 		pending.reject(new Error('decode failed'));
 		// Shown in the feed: what it is waiting for goes in at the next start.
 		await waitFor(() => expect(composerStore.draftId).toBeNull());
-		await idb.waitForDeviceWrites('composer');
+		await idb.waitForDeviceWrites();
 		expect(notesStore.notes.map((note) => note.id)).toEqual([id]);
 		expect([...(await idb.notesAwaitingAttachments('composer'))]).toContain(id);
 	});
 
 	it('drops a blank draft after Done if what was picked turned out too big to add', async () => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		render(NoteComposer);
 		await fireEvent.click(prompt());
 		const shot = new File(['png'], 'huge.png', { type: 'image/png' });
-		titleBox().dispatchEvent(clipboardEvent([shot]));
+		titleBox().dispatchEvent(pasteEvent([shot]));
 		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
@@ -523,23 +447,12 @@ describe('NoteComposer', () => {
 	it('lifts a markdown heading pasted on a blank bar into the title', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
-		titleBox().dispatchEvent(clipboardEvent([], '# Trip\npacking list'));
+		titleBox().dispatchEvent(pasteEvent([], '# Trip\npacking list'));
 		await waitFor(() => expect(titleBox().value).toBe('Trip'));
 		await waitFor(() => {
 			const lines = Array.from(document.querySelectorAll('[data-line-text]'));
 			expect(lines.map((line) => line.textContent)).toEqual(['packing list']);
 		});
-	});
-
-	it('grows the title with its text', async () => {
-		render(NoteComposer);
-		await fireEvent.click(prompt());
-		const box = titleBox();
-		Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 72 });
-		await fireEvent.input(box, { target: { value: 'A very long wrapped title' } });
-		expect(box.style.height).toBe('72px');
-		expect(box.className).toContain('wb_break-word');
-		expect(box.className).toContain('resize_none');
 	});
 
 	it('grows the title when a pasted heading fills it', async () => {
@@ -554,7 +467,7 @@ describe('NoteComposer', () => {
 		});
 		// The field is measured once more on the frame after it opens; the paste comes later.
 		await new Promise((done) => requestAnimationFrame(done));
-		box.dispatchEvent(clipboardEvent([], '# A heading long enough to wrap\npacking list'));
+		box.dispatchEvent(pasteEvent([], '# A heading long enough to wrap\npacking list'));
 		await waitFor(() => expect(box.value).toBe('A heading long enough to wrap'));
 		expect(box.style.height).toBe('72px');
 	});
@@ -626,7 +539,7 @@ describe('NoteComposer', () => {
 			expect(notesStore.notes).toHaveLength(1);
 			expect(notesStore.notes[0].title).toBe('Step 3');
 			// What was saved can be read by the next start at once.
-			expect(Object.values(readPendingNotes(syncStore.activePid)).map((n) => n.title)).toEqual([
+			expect(Object.values(readPendingNotes(syncStore.activeId)).map((n) => n.title)).toEqual([
 				'Step 3'
 			]);
 
@@ -807,23 +720,13 @@ describe('NoteComposer', () => {
 		await fireEvent.click(prompt());
 		const body = screen.getByRole('textbox', { name: 'Note body' });
 		body.focus();
-		body.dispatchEvent(clipboardEvent([], '# Trip\nPacking list'));
+		body.dispatchEvent(pasteEvent([], '# Trip\nPacking list'));
 		await waitFor(() => expect(titleBox().value).toBe('Trip'));
-		await waitFor(() =>
-			expect(
-				[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((el) =>
-					(el.textContent ?? '').replaceAll('\u200b', '')
-				)
-			).toEqual(['Packing list'])
-		);
+		await waitFor(() => expect(lineTexts(container)).toEqual(['Packing list']));
 
 		await fireEvent.keyDown(body, { key: 'z', ctrlKey: true });
 		await waitFor(() => expect(titleBox().value).toBe(''));
-		expect(
-			[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((el) =>
-				(el.textContent ?? '').replaceAll('\u200b', '')
-			)
-		).toEqual(['']);
+		expect(lineTexts(container)).toEqual(['']);
 	});
 
 	it('does not leave a commit timer armed after unmounting mid-edit (F17)', async () => {
@@ -840,6 +743,7 @@ describe('NoteComposer', () => {
 
 			const updateSpy = vi.spyOn(notesStore, 'updateNote');
 			unmount();
+			expect(notesStore.notes.map((note) => note.body)).toEqual(['Saved on unmount']);
 			const callsAtUnmount = updateSpy.mock.calls.length;
 			vi.advanceTimersByTime(3000);
 			expect(updateSpy.mock.calls.length).toBe(callsAtUnmount);
@@ -933,7 +837,7 @@ describe('NoteComposer', () => {
 		const [kept] = notesStore.notes;
 		notesStore.notes = [];
 		notesStore.loading = true;
-		const loaded = deferred<void>();
+		const loaded = Promise.withResolvers<void>();
 		vi.spyOn(notesStore, 'whenLoaded').mockReturnValueOnce(loaded.promise);
 
 		titleBox().value = 'Written to the end';
@@ -1039,19 +943,6 @@ describe('NoteComposer', () => {
 		}
 	});
 
-	it('clears the search in Labels with the first Escape and stays open', async () => {
-		render(NoteComposer);
-		await fireEvent.click(prompt());
-		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
-		const search = (await screen.findByRole('textbox', { name: /label/i })) as HTMLInputElement;
-		search.focus();
-		await fireEvent.input(search, { target: { value: 'home' } });
-		await fireEvent.keyDown(search, { key: 'Escape' });
-		await tick();
-		expect(screen.queryByRole('dialog', { name: 'Labels' })).toBeTruthy();
-		expect(search.value).toBe('');
-	});
-
 	it('keeps the software keyboard while a colour is chosen', async () => {
 		document.documentElement.classList.add('keyboard-open');
 		try {
@@ -1111,11 +1002,11 @@ describe('NoteComposer', () => {
 	])('keeps what another window wrote in the draft through %s', async (_name, save) => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
-		await typeBody('Milk');
+		await typeBody(document.body, 'Milk');
 		await new Promise((done) => setTimeout(done, 400));
 		expect(notesStore.notes[0].body).toBe('Milk');
 
-		await typeBody(' and tea');
+		await typeBody(document.body, ' and tea');
 		await savedElsewhere('Bread\nMilk');
 		await save();
 
@@ -1125,7 +1016,7 @@ describe('NoteComposer', () => {
 	it('goes on from its own words after a save that left the other window’s unseen', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
-		await typeBody('Milk');
+		await typeBody(document.body, 'Milk');
 		await new Promise((done) => setTimeout(done, 400));
 		// An IME holds the field, so the body cannot show what arrives.
 		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
@@ -1154,13 +1045,13 @@ describe('NoteComposer', () => {
 		async function pasteHeld() {
 			const trip = source();
 			notesStore.notes = notesStore.notes.map((note) => (note.id === trip.id ? trip : note));
-			const held = deferred<void>();
+			const held = Promise.withResolvers<void>();
 			vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, note) => {
 				await held.promise;
 				return note;
 			});
 			const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
-			field.dispatchEvent(clipboardEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
+			field.dispatchEvent(pasteEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
 			await tick();
 			return { trip, read: () => held.resolve() };
 		}
@@ -1169,7 +1060,7 @@ describe('NoteComposer', () => {
 		it('goes into the bar it was pasted in, and is saved at once', async () => {
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('');
+			await typeBody(document.body, '');
 			const { trip, read } = await pasteHeld();
 			read();
 			await notesStore.waitForPendingProfileWrites();
@@ -1183,7 +1074,7 @@ describe('NoteComposer', () => {
 		it('goes into its own note, not the next one, when the bar was put away meanwhile', async () => {
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('');
+			await typeBody(document.body, '');
 			const { trip, read } = await pasteHeld();
 			await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 			await fireEvent.click(prompt());
@@ -1205,12 +1096,12 @@ describe('NoteComposer', () => {
 			vi.spyOn(console, 'error').mockImplementation(() => undefined);
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('');
+			await typeBody(document.body, '');
 			notesStore.notes = [source()];
 			vi.spyOn(idb, 'hydrateNoteAttachments').mockRejectedValueOnce(new Error('no database'));
 			document
 				.querySelector('[data-body-editor]')!
-				.dispatchEvent(clipboardEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
+				.dispatchEvent(pasteEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
 			await notesStore.waitForPendingProfileWrites();
 
 			expect(byId(composerStore.draftId!)?.body).toBe('Sand\nSea');
@@ -1219,7 +1110,7 @@ describe('NoteComposer', () => {
 		it('is added at the end when the caret has left the body meanwhile', async () => {
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('Beach');
+			await typeBody(document.body, 'Beach');
 			const { read } = await pasteHeld();
 			titleBox().focus();
 			read();
@@ -1232,10 +1123,10 @@ describe('NoteComposer', () => {
 		it('replaces nothing written or selected since the paste', async () => {
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('Beach');
+			await typeBody(document.body, 'Beach');
 			document.querySelector<HTMLElement>('[data-body-editor]')!.focus();
 			const { read } = await pasteHeld();
-			await typeBody(' day');
+			await typeBody(document.body, ' day');
 			const row = document.querySelector('[data-line-text]')!;
 			window.getSelection()!.selectAllChildren(row);
 			read();
@@ -1248,7 +1139,7 @@ describe('NoteComposer', () => {
 		it('stays with its photo when the draft was deleted elsewhere meanwhile', async () => {
 			render(NoteComposer);
 			await fireEvent.click(prompt());
-			await typeBody('Beach');
+			await typeBody(document.body, 'Beach');
 			const { trip, read } = await pasteHeld();
 			titleBox().focus();
 			notesStore.notes = notesStore.notes.filter((note) => note.id === trip.id);

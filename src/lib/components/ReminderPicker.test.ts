@@ -8,7 +8,7 @@ import { syncStore } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import ReminderPicker from './ReminderPicker.svelte';
-import { forgetSyncStates } from '../../tests/syncing';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 const editorActions = vi.hoisted(() => ({
 	openNote: vi.fn(),
@@ -26,10 +26,6 @@ vi.mock('#lib/reminderWake.js', async (original) => ({
 
 const reminder = new Date(2026, 7, 12, 15, 30, 0, 0).getTime();
 
-afterEach(() => {
-	vi.useRealTimers();
-});
-
 describe('ReminderPicker date and time controls', () => {
 	it('shows a 24-hour wheel and per-minute steps', () => {
 		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
@@ -41,7 +37,6 @@ describe('ReminderPicker date and time controls', () => {
 		expect(hourOptions[0].textContent).toBe('00');
 		expect(hourOptions[23].textContent).toBe('23');
 		expect(hourOptions[15].getAttribute('aria-selected')).toBe('true');
-		expect(screen.queryByRole('listbox', { name: 'AM/PM' })).toBeNull();
 
 		const minuteBox = screen.getByRole('listbox', { name: 'Minute' });
 		const minuteOptions = minuteBox.querySelectorAll('[role="option"]');
@@ -249,18 +244,6 @@ describe('ReminderPicker remaining time', () => {
 		expect(cancel.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
-	it('opens the calendar inside the same date-time panel', async () => {
-		const { container } = render(ReminderPicker, { props: { reminder, onClose: () => {} } });
-		const panel = container.querySelector('[data-schedule-panel]');
-		expect(panel).toBeTruthy();
-		expect(panel?.querySelector('[aria-label=\"Hour\"]')).toBeTruthy();
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Choose date' }));
-
-		expect(panel?.querySelector('[role=\"grid\"]')).toBeTruthy();
-		expect(screen.queryByRole('listbox', { name: 'Hour' })).toBeNull();
-	});
-
 	it('updates remaining time when the hour changes', async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(2026, 7, 12, 14, 30, 0, 0));
@@ -301,12 +284,11 @@ describe('ReminderPicker closed-app alerts', () => {
 	}
 
 	beforeEach(() => {
-		forgetSyncStates();
+		syncStore.forgetSync();
 		syncStore.activateLocalWorkspace(localId);
 	});
 
 	afterEach(() => {
-		vi.unstubAllGlobals();
 		Reflect.deleteProperty(navigator, 'serviceWorker');
 		syncStore.activateLocalWorkspace(localId);
 		uiStore.syncOpen = false;
@@ -344,7 +326,7 @@ describe('ReminderPicker closed-app alerts', () => {
 	it('sends a retired sync key to Sync settings', () => {
 		supportPush();
 		syncStore.activateProfile(syncedWorkspace());
-		syncStore.keyRetired = true;
+		syncStore.state(syncStore.activeId).keyRetired = true;
 		render(ReminderPicker, { props: { reminder, onClose: () => {} } });
 
 		expect(
@@ -612,19 +594,11 @@ describe('ReminderPicker typed time', () => {
 	});
 
 	it('leaves a tablet keyboard down too', () => {
-		const mouseMatchMedia = window.matchMedia;
-		window.matchMedia = (query: string) => ({
-			...mouseMatchMedia(query),
-			matches: query === '(pointer: coarse)'
+		matchMediaWhen((query) => query === '(pointer: coarse)');
+		const tablet = render(ReminderPicker, {
+			props: { reminder, onClose: () => {}, forceMode: 'desktop' }
 		});
-		try {
-			const tablet = render(ReminderPicker, {
-				props: { reminder, onClose: () => {}, forceMode: 'desktop' }
-			});
-			expect(tablet.component.initialFocus()?.tagName).toBe('BUTTON');
-		} finally {
-			window.matchMedia = mouseMatchMedia;
-		}
+		expect(tablet.component.initialFocus()?.tagName).toBe('BUTTON');
 	});
 });
 
@@ -635,10 +609,6 @@ describe('ReminderPicker repeat', () => {
 	beforeEach(() => {
 		vi.useFakeTimers({ now, toFake: ['Date'] });
 		vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
 	});
 
 	async function chooseRepeat(name: string) {

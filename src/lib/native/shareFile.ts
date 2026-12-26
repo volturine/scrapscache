@@ -1,5 +1,6 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { blobToDataUrl } from '#lib/imageBlob.js';
 
 /** Bytes written per call, so a large backup never crosses to the shell as one string. */
 const CHUNK_BYTES = 768 * 1024;
@@ -51,14 +52,7 @@ export function fileName(name: string): string {
 	return safe && safe !== '.' && safe !== '..' ? safe : 'file';
 }
 
-function base64(part: Blob): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onerror = () => reject(reader.error ?? new Error('Could not read the file.'));
-		reader.onload = () => {
-			const url = String(reader.result);
-			resolve(url.slice(url.indexOf(',') + 1));
-		};
-		reader.readAsDataURL(part);
-	});
+async function base64(part: Blob): Promise<string> {
+	const url = await blobToDataUrl(part);
+	return url.slice(url.indexOf(',') + 1);
 }

@@ -35,7 +35,7 @@ export async function syncOpen(
 	if (!account) return { success: false, error: 'Not linked' };
 	// The keyring loads once a store exists, and would replace the entry added here.
 	await store.ensureProfilesLoaded();
-	const pid = store.activePid;
+	const pid = store.activeId;
 	let profile = store.profiles.find(
 		(entry) => entry.id === pid && entry.syncKey === account.syncKey
 	);

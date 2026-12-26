@@ -52,13 +52,13 @@
 			menuApi().reposition();
 			requestAnimationFrame(reveal);
 		};
-		const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
-		resize?.observe(menu);
+		const resize = new ResizeObserver(reveal);
+		resize.observe(menu);
 		field.addEventListener('focus', reveal);
 		viewport?.addEventListener('resize', refit);
 		viewport?.addEventListener('scroll', refit);
 		return () => {
-			resize?.disconnect();
+			resize.disconnect();
 			field.removeEventListener('focus', reveal);
 			viewport?.removeEventListener('resize', refit);
 			viewport?.removeEventListener('scroll', refit);

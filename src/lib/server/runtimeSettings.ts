@@ -5,6 +5,11 @@ import {
 	SCRAPSCACHE_RETENTION_INACTIVE_DAYS,
 	SCRAPSCACHE_ALLOW_INDEXING
 } from '$app/env/private';
+import type {
+	RuntimeSettings,
+	RuntimeSettingsPatch,
+	RuntimeSettingsState
+} from '#lib/operatorTypes.js';
 import { getDb, type Db } from '#lib/server/db.js';
 import { configuredOrigin } from '#lib/server/publicOrigin.js';
 import {
@@ -14,25 +19,6 @@ import {
 } from '#lib/server/operatorConfig.js';
 
 export const DEFAULT_MAX_CONCURRENT_SYNC_REQUESTS = 8;
-
-export type RuntimeSettings = {
-	maxAccountBytes: number;
-	syncPerMinute: number;
-	maxConcurrentSyncRequests: number;
-	retentionInactiveDays: number;
-	allowIndexing: boolean;
-	vapidSubject: string;
-};
-
-export type RuntimeSettingsPatch = Partial<{
-	[Key in keyof RuntimeSettings]: RuntimeSettings[Key] | null;
-}>;
-
-export type RuntimeSettingsState = {
-	values: RuntimeSettings;
-	defaults: RuntimeSettings;
-	overrides: Partial<RuntimeSettings>;
-};
 
 const PREFIX = 'runtime-setting:';
 const SETTING_NAMES = [

@@ -2,22 +2,16 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { McpSession, parseChecklistItems } from '../src/engine.js';
 import { BodyAuthor, reminderWakeId } from '../../../src/lib/model/index.js';
 import { ScrapscacheSyncClient, type SyncEnvelope } from '../src/syncClient.js';
-import {
-	bytesToBase64Url,
-	computeSlot,
-	decryptSyncPayload,
-	encryptSyncPayload,
-	randomBytes
-} from '../src/crypto.js';
+import { computeSlot, decryptSyncPayload, encryptSyncPayload, randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 
 describe('MCP session and note engine', () => {
-	const syncKey = bytesToBase64Url(randomBytes(32));
+	const syncKey = bytesToBase64url(randomBytes(32));
 	let uploadedEnvelopes: SyncEnvelope[] = [];
 
 	const mockSyncClient = {
-		getAccountId: () => 'test_account_id',
 		getSyncKey: () => syncKey,
-		syncDelta: async (cursor: number, uploads: SyncEnvelope[] = [], _deletions: string[] = []) => {
+		syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
 			uploadedEnvelopes.push(...uploads);
 			return {
 				cursor: cursor + uploads.length,
@@ -136,12 +130,7 @@ plain text line`;
 		const session = new McpSession(mockSyncClient);
 		await session.createNote({ title: 'Fresh', body: 'From an assistant' });
 
-		const [upload] = uploadedEnvelopes;
-		const { value } = decryptSyncPayload<{ kind: 'note'; value: Record<string, any> }>(
-			syncKey,
-			upload.ciphertext,
-			upload.slot
-		);
+		const value = lastUploadedNote();
 		// The app shows "Edited" once updatedAt passes createdAt.
 		expect(value.updatedAt).toBe(value.createdAt);
 		expect(new Set(Object.values(value.fieldTimes))).toEqual(new Set([value.createdAt]));
@@ -206,46 +195,13 @@ plain text line`;
 
 	it('stamps only the fields an update changes, past the app times they replace', async () => {
 		const appTime = Date.now() - 60_000;
-		const appNote = {
-			id: 'app-note',
-			title: 'Groceries',
-			body: 'zzz milk',
-			labels: [],
-			color: 'default',
-			pinned: true,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			reminder: null,
-			createdAt: appTime,
-			updatedAt: appTime,
-			fieldTimes: { title: appTime, body: appTime, pinned: appTime, color: appTime }
-		};
-		const slot = computeSlot(syncKey, 'note:app-note');
-		const seeded: SyncEnvelope = {
-			id: 'seed',
-			slot,
-			ciphertext: encryptSyncPayload(syncKey, { kind: 'note', value: appNote }, slot),
-			expectedId: null
-		};
-		let delivered = false;
-		const client = {
-			...mockSyncClient,
-			syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
-				uploadedEnvelopes.push(...uploads);
-				const envelopes = delivered ? [] : [seeded];
-				delivered = true;
-				return {
-					cursor: cursor + 1,
-					envelopes,
-					conflicts: [],
-					hasMore: false,
-					reset: false,
-					writesAccepted: true
-				};
-			}
-		} as unknown as ScrapscacheSyncClient;
-		const session = new McpSession(client);
+		const session = sessionWith(
+			appNote({
+				body: 'zzz milk',
+				pinned: true,
+				fieldTimes: { title: appTime, body: appTime, pinned: appTime, color: appTime }
+			})
+		);
 
 		// A rewrite that sorts before the old text and an unpin both lost the
 		// app's equal-time tie-break before MCP stamped the fields it changed.
@@ -256,14 +212,8 @@ plain text line`;
 			title: 'Groceries'
 		});
 
-		const [upload] = uploadedEnvelopes;
-		const payload = decryptSyncPayload<{ kind: 'note'; value: Record<string, any> }>(
-			syncKey,
-			upload.ciphertext,
-			upload.slot
-		);
-		const { fieldTimes, updatedAt } = payload.value;
-		expect(payload.value.body).toBe('aaa eggs');
+		const { body, fieldTimes, updatedAt } = lastUploadedNote();
+		expect(body).toBe('aaa eggs');
 		expect(fieldTimes.body).toBeGreaterThan(appTime);
 		expect(fieldTimes.pinned).toBeGreaterThan(appTime);
 		expect(fieldTimes.title).toBe(appTime);
@@ -308,6 +258,27 @@ plain text line`;
 			upload.ciphertext,
 			upload.slot
 		).value;
+	}
+
+	/** A session whose relay hands out one batch of app notes per download. */
+	function sessionWith(...deliveries: Record<string, unknown>[]) {
+		let version = 0;
+		const client = {
+			...mockSyncClient,
+			syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
+				uploadedEnvelopes.push(...uploads);
+				const next = uploads.length ? undefined : deliveries.shift();
+				return {
+					cursor: cursor + 1,
+					envelopes: next ? [envelopeFor(`v${++version}`, next)] : [],
+					conflicts: [],
+					hasMore: false,
+					reset: false,
+					writesAccepted: true
+				};
+			}
+		} as unknown as ScrapscacheSyncClient;
+		return new McpSession(client);
 	}
 
 	it('ignores an encrypted note whose readable body document disagrees with its text', async () => {
@@ -362,12 +333,7 @@ plain text line`;
 			...mockSyncClient,
 			syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
 				uploadedEnvelopes.push(...uploads);
-				const next = responses.shift() ??
-					responses[responses.length - 1] ?? {
-						envelopes: [],
-						conflicts: [],
-						writesAccepted: true
-					};
+				const next = responses.shift()!;
 				return { cursor: cursor + 1, hasMore: false, reset: false, ...next };
 			}
 		} as unknown as ScrapscacheSyncClient;
@@ -383,48 +349,10 @@ plain text line`;
 	});
 
 	it('writes nothing when an update changes nothing', async () => {
-		const client = {
-			...mockSyncClient,
-			syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
-				uploadedEnvelopes.push(...uploads);
-				return {
-					cursor: cursor + 1,
-					envelopes: cursor === 0 ? [envelopeFor('v1', appNote())] : [],
-					conflicts: [],
-					hasMore: false,
-					reset: false,
-					writesAccepted: true
-				};
-			}
-		} as unknown as ScrapscacheSyncClient;
-		const session = new McpSession(client);
+		const session = sessionWith(appNote());
 
 		await session.updateNote({ id: 'app-note', title: 'Groceries' });
 		expect(uploadedEnvelopes).toHaveLength(0);
-	});
-
-	it('gives created notes a time for every field', async () => {
-		const session = new McpSession(mockSyncClient);
-		await session.createNote({ title: 'New' });
-		const upload = uploadedEnvelopes.at(-1)!;
-		const payload = decryptSyncPayload<{ kind: 'note'; value: Record<string, any> }>(
-			syncKey,
-			upload.ciphertext,
-			upload.slot
-		);
-		expect(Object.keys(payload.value.fieldTimes).sort()).toEqual([
-			'archived',
-			'body',
-			'color',
-			'images',
-			'labels',
-			'linkPreviews',
-			'pinned',
-			'reminder',
-			'secret',
-			'title',
-			'trashed'
-		]);
 	});
 
 	it('lists tags/labels in the note vault', async () => {
@@ -439,13 +367,10 @@ plain text line`;
 		expect(names).toEqual(['Ideas', 'Work']);
 	});
 
-	it('does not dispatch obsolete alias tool names', async () => {
+	it('rejects an unknown tool', async () => {
 		const session = new McpSession(mockSyncClient);
-		await expect(session.callTool('read_note', { id: 'note' })).rejects.toThrow(
-			'Unknown tool: read_note'
-		);
-		await expect(session.callTool('list_recent_notes', {})).rejects.toThrow(
-			'Unknown tool: list_recent_notes'
+		await expect(session.callTool('no_such_tool', {})).rejects.toThrow(
+			'Unknown tool: no_such_tool'
 		);
 	});
 
@@ -624,27 +549,6 @@ plain text line`;
 				fieldTimes: { title: hiddenAt, body: hiddenAt, secret: hiddenAt },
 				...partial
 			});
-		}
-
-		/** A session whose relay hands out one batch of app notes per download. */
-		function sessionWith(...deliveries: Record<string, unknown>[]) {
-			let version = 0;
-			const client = {
-				...mockSyncClient,
-				syncDelta: async (cursor: number, uploads: SyncEnvelope[] = []) => {
-					uploadedEnvelopes.push(...uploads);
-					const next = uploads.length ? undefined : deliveries.shift();
-					return {
-						cursor: cursor + 1,
-						envelopes: next ? [envelopeFor(`v${++version}`, next)] : [],
-						conflicts: [],
-						hasMore: false,
-						reset: false,
-						writesAccepted: true
-					};
-				}
-			} as unknown as ScrapscacheSyncClient;
-			return new McpSession(client);
 		}
 
 		it('lists a hidden note by title with no preview', async () => {

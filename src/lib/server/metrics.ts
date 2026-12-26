@@ -72,10 +72,6 @@ export function recordSyncBatch(uploadCount: number, deleteCount: number): void 
 	syncDeleteSlots += deleteCount;
 }
 
-export function recordSqliteBusy(): void {
-	sqliteBusy += 1;
-}
-
 export function recordReminderWake(result: 'sent' | 'gone' | 'failed'): void {
 	if (result === 'sent') reminderWakesSent += 1;
 	else if (result === 'gone') reminderWakesGone += 1;
@@ -87,5 +83,5 @@ export function recordSqliteError(error: unknown): void {
 		error instanceof Error &&
 		(error.message.includes('SQLITE_BUSY') || error.message.includes('database is locked'))
 	)
-		recordSqliteBusy();
+		sqliteBusy += 1;
 }

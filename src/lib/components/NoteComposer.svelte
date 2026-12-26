@@ -8,7 +8,7 @@
 	// headings the way the editor does.
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { css, cx } from 'styled-system/css';
+	import { cx } from 'styled-system/css';
 	import { button, iconButton, noteSurface } from 'styled-system/recipes';
 	import {
 		iconSizeMd as iconMd,
@@ -52,7 +52,7 @@
 	import type { Note, NoteColor, NoteImage } from '#lib/types.js';
 	import { plainLine } from '#lib/noteLine.js';
 	import { growWithText, keepOnOneLine, singleLineTitle } from '#lib/titleField.js';
-	import { keepFieldUnderPopup } from '#lib/touchPress.js';
+	import { keepFieldUnderPopup, popupFocusOver, type PopupFocus } from '#lib/touchPress.js';
 	import { reminderTimeForDay } from '#lib/utils.js';
 	import { AlarmClock, Image, Maximize2, PenLine, SquareCheck } from '@lucide/svelte';
 
@@ -143,8 +143,7 @@
 
 	/** End an active IME composition and pull the current body string from BodyEditor. */
 	function settleBody(): string {
-		const settled = bodyEditor?.finishInput?.();
-		return typeof settled === 'string' ? settled : body;
+		return bodyEditor?.finishInput() ?? body;
 	}
 
 	/** Keep the focused title or active body row visible inside the composer's scroller. */
@@ -197,12 +196,7 @@
 	function ensureNote(bodyOverride?: string): string {
 		letGoOfMissingDraft();
 		if (draftId) return draftId;
-		if (bodyOverride !== undefined) {
-			body = bodyOverride;
-		} else {
-			const synced = bodyEditor?.syncBodyNow?.();
-			if (typeof synced === 'string') body = synced;
-		}
+		body = bodyOverride ?? bodyEditor?.syncBodyNow() ?? body;
 		const note = notesStore.createNote({
 			title,
 			body,
@@ -231,7 +225,7 @@
 
 	/** Save what was typed since the last time, plus any explicit change; `typing` while more may come. */
 	function commitDraft(patch: NotePatch = {}, typing = false) {
-		bodyEditor?.syncBodyNow?.();
+		bodyEditor?.syncBodyNow();
 		clearCommitTimer();
 		const next: NotePatch = { ...heldPatch, ...patch };
 		if (notesStore.loading && draftMissing()) {
@@ -259,21 +253,6 @@
 		if (authored && patch.body !== undefined) bodyBase = authored;
 	}
 
-	/** Capture where the caret currently sits so "Open in the editor" keeps it. */
-	function captureCaret(): HandOffCaret {
-		if (titleInput && document.activeElement === titleInput) {
-			return {
-				field: 'title',
-				start: titleInput.selectionStart ?? title.length,
-				end: titleInput.selectionEnd ?? title.length
-			};
-		}
-		const point = bodyEditor?.caretPoint?.() ?? null;
-		if (point) return { field: 'body', line: point.line, offset: point.offset };
-		if (lastCaret) return lastCaret;
-		return { field: 'body', line: null, offset: null };
-	}
-
 	function rememberTitleCaret() {
 		if (!titleInput) return;
 		lastCaret = {
@@ -284,7 +263,7 @@
 	}
 
 	function rememberBodyCaret() {
-		const point = bodyEditor?.caretPoint?.() ?? null;
+		const point = bodyEditor?.caretPoint();
 		if (point) lastCaret = { field: 'body', line: point.line, offset: point.offset };
 	}
 
@@ -313,7 +292,7 @@
 
 	/** With a mouse, writing goes on after photos land. A touch keyboard must not come up by itself. */
 	function writeOnAfterPhotos() {
-		if (!open || !lastCaret || !window.matchMedia?.('(pointer: fine)').matches) return;
+		if (!open || !lastCaret || !window.matchMedia('(pointer: fine)').matches) return;
 		const active = document.activeElement;
 		if (active === document.body || (root?.contains(active) && !isKeyboardField(active))) {
 			returnToText();
@@ -325,19 +304,6 @@
 		const work = [...pastes];
 		if (footer?.hasPendingAttachments()) work.push(footer.waitForPendingAttachments());
 		return work.length > 0 ? Promise.all(work) : null;
-	}
-
-	function anchorElementForRect(
-		anchor: Element | undefined,
-		rect: DOMRect | null
-	): Element | undefined {
-		if (anchor?.isConnected) return anchor;
-		if (rect && (rect.width > 0 || rect.height > 0)) {
-			const proxy = document.createElement('span');
-			proxy.getBoundingClientRect = () => rect;
-			return proxy;
-		}
-		return undefined;
 	}
 
 	function openWith(seed: ComposerSeed = {}, anchor?: Element) {
@@ -354,14 +320,14 @@
 			repeat = null;
 			reminderEdited = false;
 			draftLabels = [...labels];
-			draftProfileId = syncStore.activePid;
+			draftProfileId = syncStore.activeId;
 			openedView = uiStore.view;
 			openedLabelId = uiStore.activeLabelId;
 			lastCaret = null;
 			open = true;
 		} else if (seed.title || seed.body || seed.images?.length) {
 			// Already open: what is handed over joins what is there rather than being lost.
-			bodyEditor?.syncBodyNow?.();
+			bodyEditor?.syncBodyNow();
 			let incoming = seed.body ?? '';
 			if (seed.title) {
 				if (title.trim() === '') {
@@ -398,19 +364,18 @@
 			}
 			if (seed.attach === 'drawing') void footer?.openCanvas();
 			else if (seed.attach === 'photo') {
-				footer?.openAttach(anchorElementForRect(anchor, anchorRect), { accept: 'image/*' });
+				// The button pressed is gone by now; its place is not.
+				footer?.openAttach(anchorRect && { getBoundingClientRect: () => anchorRect }, {
+					accept: 'image/*'
+				});
 			}
 			if (seed.files?.length) footer?.handlePickedFiles(seed.files);
 		} else {
 			void tick().then(() => {
 				// Asked again with nothing new, an open bar leaves the writer wherever they are in it.
 				if (seed.title || seed.body || seed.checklist) bodyEditor?.focusDefault();
-				else if (!seed.attach && !seed.files && !root?.contains(document.activeElement)) {
+				else if (!seed.files && !root?.contains(document.activeElement)) {
 					returnToText();
-				}
-				if (seed.attach === 'drawing') void footer?.openCanvas();
-				else if (seed.attach === 'photo') {
-					footer?.openAttach(anchorElementForRect(anchor, anchorRect), { accept: 'image/*' });
 				}
 				if (seed.files?.length) footer?.handlePickedFiles(seed.files);
 			});
@@ -459,7 +424,7 @@
 		void notesStore
 			.whenLoaded()
 			.then(async () => {
-				if (pid !== syncStore.activePid) return;
+				if (pid !== syncStore.activeId) return;
 				if (notesStore.notes.some((note) => note.id === id)) {
 					notesStore.updateNote(id, patch, base);
 					await notesStore.discardIfEmpty(id);
@@ -497,8 +462,8 @@
 	}
 
 	/** Put the bar away at once: text commits now; any pending import finishes in the background. */
-	function finish(): Promise<void> {
-		if (!open || transitioning) return Promise.resolve();
+	function finish(): void {
+		if (!open || transitioning) return;
 		transitioning = true;
 		try {
 			const pending = pendingWork();
@@ -514,43 +479,24 @@
 			if (draftId && draftMissing()) {
 				saveOnceLoaded(draftId, ...lastWords(cleanedBody));
 				reset();
-				return Promise.resolve();
+				return;
 			}
 			const hasWrittenContent = hasContent(cleanedBody);
-			let id = draftId;
-			if (!id) {
-				if (hasWrittenContent) {
-					id = ensureNote(cleanedBody);
-				}
-			} else {
-				const patch: NotePatch = { ...heldPatch };
-				if (titleEdited) patch.title = title;
-				if (bodyEdited) patch.body = cleanedBody;
-				titleEdited = false;
-				bodyEdited = false;
-				saveDraft(id, patch);
-			}
+			const id = draftId || hasWrittenContent ? ensureNote(cleanedBody) : null;
+			if (id) saveDraft(id, lastWords(cleanedBody)[0]);
 			reset();
-			if (pending) {
-				// If the note already has content, show it in the feed at once; if it is
-				// still blank, keep it hidden until the import settles and is checked.
-				if (id && hasWrittenContent && composerStore.draftId === id) {
-					composerStore.draftId = null;
-				}
-				void pending.finally(async () => {
-					if (id) await notesStore.discardIfEmpty(id);
-					if (id && composerStore.draftId === id) composerStore.draftId = null;
-					if (id) void notePutAway();
-				});
-				return Promise.resolve();
+			if (!id) return;
+			// If the note already has content, show it in the feed at once; if it is
+			// still blank, keep it hidden until the import settles and is checked.
+			if (pending && hasWrittenContent && composerStore.draftId === id) {
+				composerStore.draftId = null;
 			}
-			if (id) {
-				void notesStore.discardIfEmpty(id).finally(() => {
+			const release = () =>
+				notesStore.discardIfEmpty(id).finally(() => {
 					if (composerStore.draftId === id) composerStore.draftId = null;
 					void notePutAway();
 				});
-			}
-			return Promise.resolve();
+			void (pending ? pending.finally(release) : release());
 		} finally {
 			transitioning = false;
 		}
@@ -560,11 +506,7 @@
 	 * On a touch layout Back puts the open bar away, as it does a note. With a mouse the
 	 * bar is a part of the view, and Back goes to the one before.
 	 */
-	layerWhile(
-		() => open && (layout.kind !== 'wide' || touch.current),
-		'composer',
-		() => void finish()
-	);
+	layerWhile(() => open && (layout.kind !== 'wide' || touch.current), 'composer', finish);
 
 	/** Carry what was typed into the full editor. */
 	function completeHandOff(caret: HandOffCaret) {
@@ -582,10 +524,10 @@
 	function openInEditor() {
 		// While the list is read again there is no note to open for a moment.
 		if (!open || transitioning || (notesStore.loading && draftMissing())) return;
-		const caret = captureCaret();
+		rememberCurrentCaret();
 		transitioning = true;
 		try {
-			completeHandOff(caret);
+			completeHandOff(lastCaret ?? { field: 'body', line: null, offset: null });
 		} finally {
 			transitioning = false;
 		}
@@ -667,7 +609,7 @@
 		if (copied) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			bodyEditor?.syncBodyNow?.();
+			bodyEditor?.syncBodyNow();
 			const text = [copied.title ? `# ${copied.title}` : '', copied.body]
 				.filter(Boolean)
 				.join('\n');
@@ -764,7 +706,7 @@
 		// Another field on the page, the search or a label's name, has its own use for it.
 		if (!inside && isKeyboardField(event.target)) return;
 		event.preventDefault();
-		void finish();
+		finish();
 		if (inside || document.activeElement === document.body) void focusPrompt();
 	}
 
@@ -784,7 +726,7 @@
 
 	function closeFromDone() {
 		const press = clickedBy;
-		void finish();
+		finish();
 		if (press) ignoreSecondPress(press);
 		else void focusPrompt();
 	}
@@ -823,29 +765,9 @@
 		};
 	}
 
-	/**
-	 * Focus around a popup, as in the note editor: with the software keyboard up it stays in
-	 * the field, so the keyboard does too. With a mouse it goes back to the field being
-	 * written in, not to the button; a key that opened the popup goes back to its button.
-	 */
-	let popupFocus = $state<{
-		trapFocus?: boolean;
-		restoreFocus?: boolean;
-		initialFocusEl?: () => HTMLElement | null;
-		finalFocusEl?: () => HTMLElement | null;
-	}>({});
+	let popupFocus = $state<PopupFocus>({});
 	function openPopup(show: () => void, keepKeyboard = true) {
-		const active = document.activeElement;
-		const field = clickedBy?.field ?? null;
-		if (
-			keepKeyboard &&
-			document.documentElement.classList.contains('keyboard-open') &&
-			active instanceof HTMLElement &&
-			isKeyboardField(active) &&
-			root?.contains(active)
-		) {
-			popupFocus = { trapFocus: false, restoreFocus: false, initialFocusEl: () => active };
-		} else popupFocus = field ? { finalFocusEl: () => field } : {};
+		popupFocus = popupFocusOver(root, clickedBy?.field ?? null, keepKeyboard);
 		show();
 	}
 
@@ -855,10 +777,7 @@
 	}
 
 	const popupTouch = {
-		[createAttachmentKey()]: keepFieldUnderPopup(closePopups),
-		onpointerdown: (event: PointerEvent) => {
-			if (event.pointerType === 'touch' && !isKeyboardField(event.target)) event.preventDefault();
-		}
+		[createAttachmentKey()]: keepFieldUnderPopup(closePopups)
 	};
 
 	/** Store-owned attachment undo/redo and remote edits update untouched fields. */
@@ -885,15 +804,14 @@
 		const viewChanged =
 			(openedView !== null && uiStore.view !== openedView) ||
 			(openedLabelId !== null && uiStore.activeLabelId !== openedLabelId) ||
-			(openedView === 'label' && uiStore.activeLabelId !== openedLabelId) ||
 			uiStore.labelsOpen;
-		if (viewChanged) untrack(() => void finish());
+		if (viewChanged) untrack(finish);
 	});
 
 	// An external workspace switch must not leave an old draftId pointed at the new store.
 	$effect(() => {
 		if (!open) return;
-		const pid = syncStore.activePid;
+		const pid = syncStore.activeId;
 		if (draftProfileId && pid !== draftProfileId) {
 			untrack(() => {
 				const staleId = draftId;
@@ -907,82 +825,17 @@
 	$effect(() => {
 		if (!open || !bodyScroller) return;
 		const el = bodyScroller;
-		const observer =
-			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => queueCaretReveal());
-		observer?.observe(el);
+		const observer = new ResizeObserver(queueCaretReveal);
+		observer.observe(el);
 		const viewport = window.visualViewport;
 		viewport?.addEventListener('resize', queueCaretReveal);
 		window.addEventListener('resize', queueCaretReveal);
 		return () => {
-			observer?.disconnect();
+			observer.disconnect();
 			viewport?.removeEventListener('resize', queueCaretReveal);
 			window.removeEventListener('resize', queueCaretReveal);
 		};
 	});
-
-	/**
-	 * The bar went with what it was writing, the view changed under it from the
-	 * palette, say. The draft is saved as it stands and let go, so the feed shows it
-	 * again. A file still coming in goes with the bar's footer.
-	 */
-	function putAwayOnUnmount() {
-		unmounting = true;
-		// A press elsewhere (a place's tab) has already begun putting it away.
-		if (!open || transitioning) {
-			clearCommitTimer();
-			if (revealFrame !== null) {
-				cancelAnimationFrame(revealFrame);
-				revealFrame = null;
-			}
-			return;
-		}
-		const pending = pendingWork();
-		// The body's own editor goes after this teardown, so its last keys and active
-		// IME composition still count; taken from what it hands back.
-		const synced = settleBody();
-		clearCommitTimer();
-		letGoOfMissingDraft();
-		if (revealFrame !== null) {
-			cancelAnimationFrame(revealFrame);
-			revealFrame = null;
-		}
-		const hasBodyWords = bodyHasText(synced);
-		const text = hasBodyWords ? synced : '';
-		if (draftId && draftMissing()) {
-			saveOnceLoaded(draftId, ...lastWords(text));
-			return;
-		}
-		if (!draftId) {
-			if (title.trim() === '' && text === '' && images.length === 0) {
-				return;
-			}
-			const id = ensureNote(text);
-			void notesStore.discardIfEmpty(id).finally(() => {
-				if (composerStore.draftId === id) composerStore.draftId = null;
-				void notePutAway();
-			});
-			return;
-		}
-		const id = draftId;
-		const patch: NotePatch = { ...heldPatch };
-		if (titleEdited) patch.title = title;
-		if (bodyEdited || (!hasBodyWords && synced !== '')) patch.body = text;
-		titleEdited = false;
-		bodyEdited = false;
-		saveDraft(id, patch);
-		if (pending) {
-			void pending.finally(async () => {
-				await notesStore.discardIfEmpty(id);
-				if (composerStore.draftId === id) composerStore.draftId = null;
-				void notePutAway();
-			});
-			return;
-		}
-		void notesStore.discardIfEmpty(id).finally(() => {
-			if (composerStore.draftId === id) composerStore.draftId = null;
-			void notePutAway();
-		});
-	}
 
 	$effect(() => {
 		composerStore.writing = open;
@@ -992,10 +845,7 @@
 	});
 
 	onMount(() => {
-		const detach = composerStore.attach(
-			(seed) => openWith(seed),
-			() => finish()
-		);
+		const detach = composerStore.attach((seed) => openWith(seed), finish);
 		const flushOnHide = () => {
 			if (!open) return;
 			settleBody();
@@ -1012,7 +862,11 @@
 			window.removeEventListener('pagehide', flushOnHide, true);
 			detach();
 			stopIgnoring();
-			putAwayOnUnmount();
+			// The bar went with what it was writing, the view changed under it from the
+			// palette, say. The body's own editor goes after this teardown, so its last keys
+			// and active IME composition still count.
+			unmounting = true;
+			finish();
 		};
 	});
 
@@ -1037,18 +891,8 @@
 	// that do not emit keyup/mouseup) so "Open in the editor" always has the last caret.
 	$effect(() => {
 		if (!open) return;
-		const onSelectionChange = () => {
-			if (titleInput && document.activeElement === titleInput) {
-				rememberTitleCaret();
-				return;
-			}
-			const anchor = window.getSelection()?.anchorNode;
-			if (anchor && root?.contains(anchor)) {
-				rememberBodyCaret();
-			}
-		};
-		document.addEventListener('selectionchange', onSelectionChange);
-		return () => document.removeEventListener('selectionchange', onSelectionChange);
+		document.addEventListener('selectionchange', rememberCurrentCaret);
+		return () => document.removeEventListener('selectionchange', rememberCurrentCaret);
 	});
 
 	// Only a tap on the feed/content area closes the composer and is swallowed so no card
@@ -1092,7 +936,7 @@
 			}
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			void finish();
+			finish();
 			ignoreSecondPress(current);
 		};
 
@@ -1295,12 +1139,7 @@
 		open
 		onClose={() => (paletteOpen = false)}
 		label="Colour"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
+		classes={picker}
 		positioner={popupTouch}
 		{...popupFocus}
 	>
@@ -1321,12 +1160,7 @@
 		open
 		onClose={() => (labelOpen = false)}
 		label="Labels"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
+		classes={picker}
 		positioner={popupTouch}
 		initialFocusEl={() => labelMenu?.initialFocus() ?? null}
 		onEscapeKeyDown={(event) => labelMenu?.onEscapeKeyDown(event)}
@@ -1341,13 +1175,7 @@
 		open
 		onClose={() => (reminderOpen = false)}
 		label="Reminder"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
-		{...popupFocus}
+		classes={picker}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
 		finalFocusEl={() =>
 			// The chip that opened it goes with the reminder; the bell stays.

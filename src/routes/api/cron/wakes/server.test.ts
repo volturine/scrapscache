@@ -24,19 +24,14 @@ import { POST } from './+server';
 const ACCOUNT = 'account-aaaaaaaaaaaa';
 
 function post(token?: string, body: unknown = { accountId: ACCOUNT }): Promise<Response> {
-	return (
-		POST as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return POST({
 		request: new Request('https://example.test/api/cron/wakes', {
 			method: 'POST',
 			body: JSON.stringify(body),
 			...(token ? { headers: { authorization: `Bearer ${token}` } } : {})
 		}),
 		getClientAddress: () => '203.0.113.9'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('wake delivery endpoint', () => {

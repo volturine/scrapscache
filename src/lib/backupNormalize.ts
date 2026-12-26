@@ -3,73 +3,12 @@
 import { Schema } from 'effect';
 import type { ScrapsCacheBackup } from '#lib/backup.js';
 import { normalizeBoard } from '#lib/kanban.js';
-import { copyLabel, isReadableBodyDoc, NOTE_FIELDS } from './model';
-import type { LinkPreview } from '#lib/linkPreview.js';
-import type { Label, Note, NoteFieldTimes, NoteImage } from '#lib/types.js';
-import { cloneNote } from '#lib/utils.js';
+import { copyLabel, copyNote, isReadableBodyDoc } from './model';
+import type { LinkPreview } from './model/types';
+import { sanitizeTombstones } from '#lib/syncTombstones.js';
+import { NOTE_COLOR_ORDER, type Label, type Note } from '#lib/types.js';
 import { isCanvasLibraryItem } from '#lib/canvasLibrary.js';
 import { isReminderHistoryEntry } from '#lib/reminderHistory.js';
-
-const NOTE_COLORS = new Set<Note['color']>([
-	'default',
-	'red',
-	'orange',
-	'yellow',
-	'green',
-	'teal',
-	'blue',
-	'darkblue',
-	'purple',
-	'pink',
-	'brown',
-	'gray'
-]);
-
-function asTombstoneMap(value: unknown): Record<string, number> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).flatMap(([id, timestamp]) => {
-			const parsed = Number(timestamp);
-			return typeof id === 'string' && Number.isFinite(parsed) && parsed > 0 ? [[id, parsed]] : [];
-		})
-	);
-}
-
-function asFieldTimes(value: unknown): NoteFieldTimes {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).flatMap(([field, time]) => {
-			const parsed = Number(time);
-			return (NOTE_FIELDS as string[]).includes(field) && Number.isFinite(parsed) && parsed > 0
-				? [[field, parsed]]
-				: [];
-		})
-	);
-}
-
-function normalizeImage(value: unknown): NoteImage | null {
-	if (!value || typeof value !== 'object') return null;
-	const image = value as Partial<NoteImage>;
-	if (typeof image.id !== 'string') return null;
-	return {
-		id: image.id,
-		mime: String(image.mime || 'application/octet-stream'),
-		dataUrl: typeof image.dataUrl === 'string' ? image.dataUrl : '',
-		createdAt: Number(image.createdAt) || 0,
-		...(typeof image.name === 'string' && image.name ? { name: image.name } : {}),
-		...(typeof image.thumbUrl === 'string' && image.thumbUrl ? { thumbUrl: image.thumbUrl } : {}),
-		...(Number.isFinite(image.width) ? { width: Number(image.width) } : {}),
-		...(Number.isFinite(image.height) ? { height: Number(image.height) } : {}),
-		...(Number.isFinite(image.byteSize) ? { byteSize: Number(image.byteSize) } : {}),
-		...(typeof image.contentHash === 'string' && image.contentHash
-			? { contentHash: image.contentHash }
-			: {}),
-		...(Number.isFinite(image.encodingVersion)
-			? { encodingVersion: Number(image.encodingVersion) }
-			: {}),
-		...(Number.isFinite(image.editedAt) ? { editedAt: Number(image.editedAt) } : {})
-	};
-}
 
 function normalizeLinkPreview(value: unknown): LinkPreview | null {
 	if (!value || typeof value !== 'object') return null;
@@ -129,42 +68,19 @@ export function normalizeBackup(data: unknown): ScrapsCacheBackup | null {
 	const raw = data;
 	const notes = raw.notes.flatMap((item): Note[] => {
 		if (!item || typeof item !== 'object') return [];
-		const note = item as Partial<Note>;
+		const note = item as Note;
 		if (typeof note.id !== 'string') return [];
-		const color = NOTE_COLORS.has(note.color as Note['color'])
-			? (note.color as Note['color'])
-			: 'default';
-		const images = Array.isArray(note.images)
-			? note.images.flatMap((image) => {
-					const normalized = normalizeImage(image);
-					return normalized ? [normalized] : [];
-				})
-			: [];
 		return [
-			cloneNote({
-				id: note.id,
-				title: String(note.title ?? ''),
-				body: String(note.body ?? ''),
-				...(isReadableBodyDoc(note.bodyDoc, String(note.body ?? ''))
-					? { bodyDoc: note.bodyDoc }
-					: {}),
-				color,
-				pinned: Boolean(note.pinned),
-				archived: Boolean(note.archived),
-				trashed: Boolean(note.trashed),
-				...(note.secret ? { secret: true } : {}),
-				trashedAt: note.trashedAt == null ? null : Number(note.trashedAt),
-				createdAt: Number(note.createdAt) || 0,
-				updatedAt: Number(note.updatedAt) || 0,
-				reminder: note.reminder == null ? null : Number(note.reminder),
-				repeat: note.repeat,
-				labels: Array.isArray(note.labels) ? note.labels.map(String) : [],
-				images,
-				...(note.fieldTimes && typeof note.fieldTimes === 'object'
-					? { fieldTimes: asFieldTimes(note.fieldTimes) }
-					: {}),
-				...(note.fieldWriters ? { fieldWriters: note.fieldWriters } : {}),
-				...(note.imageTombstones ? { imageTombstones: note.imageTombstones } : {}),
+			copyNote({
+				...note,
+				bodyDoc: isReadableBodyDoc(note.bodyDoc, String(note.body ?? ''))
+					? note.bodyDoc
+					: undefined,
+				color: NOTE_COLOR_ORDER.includes(note.color) ? note.color : 'default',
+				labels: Array.isArray(note.labels) ? note.labels : [],
+				images: Array.isArray(note.images)
+					? note.images.filter((image) => typeof image?.id === 'string')
+					: [],
 				linkPreviews: Array.isArray(note.linkPreviews)
 					? note.linkPreviews.flatMap((preview) => {
 							const normalized = normalizeLinkPreview(preview);
@@ -189,9 +105,9 @@ export function normalizeBackup(data: unknown): ScrapsCacheBackup | null {
 			return normalized ? [normalized] : [];
 		}),
 		activeBoardId: raw.activeBoardId,
-		tombstones: asTombstoneMap(raw.tombstones),
-		labelTombstones: asTombstoneMap(raw.labelTombstones),
-		boardTombstones: asTombstoneMap(raw.boardTombstones),
+		tombstones: sanitizeTombstones(raw.tombstones),
+		labelTombstones: sanitizeTombstones(raw.labelTombstones),
+		boardTombstones: sanitizeTombstones(raw.boardTombstones),
 		canvasLibrary: (raw.canvasLibrary ?? []).filter(isCanvasLibraryItem),
 		reminderHistory: (raw.reminderHistory ?? []).filter(isReminderHistoryEntry),
 		ui: {

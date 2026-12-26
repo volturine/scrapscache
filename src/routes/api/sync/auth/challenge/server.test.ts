@@ -20,19 +20,14 @@ vi.mock('#lib/server/rateLimit.js', () => ({
 import { POST } from './+server';
 
 async function post(): Promise<Response> {
-	return (
-		POST as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return POST({
 		request: new Request('https://example.test/api/sync/auth/challenge', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ accountId: 'account-123456789' })
 		}),
 		getClientAddress: () => '127.0.0.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('POST /api/sync/auth/challenge', () => {

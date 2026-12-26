@@ -10,6 +10,7 @@ import { reminderStore } from '#lib/stores/reminders.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import Layout from './+layout.svelte';
+import { pasteEvent } from '../../tests/editorInput';
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(),
@@ -23,14 +24,6 @@ vi.mock('$app/state', () => ({
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 
 const empty = createRawSnippet(() => ({ render: () => '<div></div>' }));
-
-function pasteEvent(text: string): ClipboardEvent {
-	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(event, 'clipboardData', {
-		value: { files: [], items: [], getData: () => text }
-	});
-	return event;
-}
 
 /** The notes a paste of `text` started. */
 function pasted(text: string) {
@@ -47,7 +40,6 @@ describe('a paste on the gallery', () => {
 	});
 
 	afterEach(() => {
-		vi.restoreAllMocks();
 		notesStore.notes = [];
 		document.body.replaceChildren();
 	});
@@ -57,7 +49,7 @@ describe('a paste on the gallery', () => {
 		await waitFor(() => expect(booted).toHaveBeenCalled());
 		const card = document.body.appendChild(document.createElement('div'));
 
-		card.dispatchEvent(pasteEvent('pasted text'));
+		card.dispatchEvent(pasteEvent([], 'pasted text'));
 
 		expect(pasted('pasted text')).toHaveLength(1);
 		unmount();
@@ -68,7 +60,7 @@ describe('a paste on the gallery', () => {
 		await waitFor(() => expect(booted).toHaveBeenCalled());
 		document.body
 			.appendChild(document.createElement('div'))
-			.dispatchEvent(pasteEvent('one\r\ntwo\rthree'));
+			.dispatchEvent(pasteEvent([], 'one\r\ntwo\rthree'));
 
 		expect(pasted('one\ntwo\nthree')).toHaveLength(1);
 		unmount();
@@ -87,7 +79,7 @@ describe('a paste on the gallery', () => {
 			row.remove();
 		});
 
-		row.dispatchEvent(pasteEvent('`x`'));
+		row.dispatchEvent(pasteEvent([], '`x`'));
 
 		expect(pasted('`x`')).toEqual([]);
 		unmount();
@@ -110,7 +102,7 @@ describe('a paste on the gallery', () => {
 				return load(pid, note);
 			});
 			const card = document.body.appendChild(document.createElement('div'));
-			card.dispatchEvent(pasteEvent('Sand\n![beach.webp](photo:beach)'));
+			card.dispatchEvent(pasteEvent([], 'Sand\n![beach.webp](photo:beach)'));
 			await Promise.resolve();
 			return read;
 		}
@@ -145,7 +137,7 @@ describe('a paste on the gallery', () => {
 		it('stays in the workspace it was pasted in when that one is left meanwhile', async () => {
 			const { unmount } = render(Layout, { props: { children: empty } });
 			await waitFor(() => expect(booted).toHaveBeenCalled());
-			const from = syncStore.activePid;
+			const from = syncStore.activeId;
 			const other: StoredProfile = { id: 'paste-other', name: 'Other', syncKey: '', createdAt: 2 };
 			await syncStore.addKeyringEntry(other);
 			const read = await pasteHeld();
@@ -157,7 +149,7 @@ describe('a paste on the gallery', () => {
 			expect(await switched).toEqual({ success: true });
 			// Not in a bar that the switch then takes away.
 			expect(opened).not.toHaveBeenCalled();
-			expect(syncStore.activePid).toBe(other.id);
+			expect(syncStore.activeId).toBe(other.id);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(sand()).toEqual([]);
 			const bodies = async (pid: string) =>

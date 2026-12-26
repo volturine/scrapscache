@@ -16,7 +16,6 @@ export default defineConfig({
 		}
 	},
 	include: ['./src/**/*.{js,jsx,ts,tsx,svelte}', './panda/styles.ts'],
-	exclude: [],
 	staticCss: {
 		recipes: {
 			// These values are selected from persisted or reactive state and need all generated variants.
@@ -50,6 +49,5 @@ export default defineConfig({
 			recipes,
 			slotRecipes
 		}
-	},
-	outdir: 'styled-system'
+	}
 });

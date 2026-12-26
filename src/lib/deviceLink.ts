@@ -77,7 +77,6 @@ export async function pollDeviceLink(
 ): Promise<{
 	success: boolean;
 	linked?: boolean;
-	matched?: boolean;
 	expired?: boolean;
 	receivedSyncKey?: string;
 	error?: string;
@@ -94,7 +93,7 @@ export async function pollDeviceLink(
 		if (data.state === PairingState.Expired || data.state === PairingState.NotFound)
 			return { success: true, expired: true };
 		if (data.state === PairingState.Matched && typeof data.peerPublicKey === 'string') {
-			if (link.role === PairingRole.New) return { success: true, matched: true };
+			if (link.role === PairingRole.New) return { success: true };
 			if (!account) return { success: false, error: 'Sync is not set up on this device' };
 			const grant = sealSyncKeyForPeer(
 				account.syncKey,
@@ -114,7 +113,7 @@ export async function pollDeviceLink(
 		if (data.state !== PairingState.Connected || !data.grant || typeof data.grant !== 'object')
 			return { success: false, error: 'Invalid device rendezvous response' };
 		if (link.role !== PairingRole.New) return { success: true, linked: true };
-		const grant = data.grant as { existingPublicKey?: unknown; ciphertext?: unknown };
+		const grant = data.grant as { ciphertext?: unknown };
 		if (typeof grant.ciphertext !== 'string')
 			return { success: false, error: 'Invalid encrypted sync key' };
 		const receivedSyncKey = openSyncKeyFromPeer(

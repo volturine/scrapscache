@@ -41,7 +41,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			status: page.refused ? 507 : 200,
 			headers: { 'cache-control': 'no-store' }
 		});
-	} catch {
+	} catch (error) {
+		console.error('[sync] reminders failed:', error);
 		return Response.json({ error: 'Reminder history is temporarily unavailable' }, { status: 503 });
 	}
 };

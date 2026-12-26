@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
 	NOTES_MIRROR_KEY,
 	noteForLocalStorage,
@@ -8,27 +8,18 @@ import {
 import { mergeNoteLists } from './model';
 import type { Note } from './types';
 import { TEST_WORKSPACE } from '../tests/workspace';
+import { testNote } from '../tests/notes';
 
 describe('fast-boot note mirror', () => {
 	afterEach(() => {
 		localStorage.clear();
-		vi.restoreAllMocks();
 	});
 
 	it('keeps image refs and drops only the bytes', () => {
-		const note: Note = {
+		const note: Note = testNote({
 			id: 'n1',
 			title: 'Photo',
-			body: '',
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
 			updatedAt: 2,
-			reminder: null,
-			labels: [],
 			images: [
 				{
 					id: 'pic',
@@ -39,7 +30,7 @@ describe('fast-boot note mirror', () => {
 					thumbUrl: 'data:image/jpeg;base64,thumb'
 				}
 			]
-		};
+		});
 		const mirrored = noteForLocalStorage(note);
 		expect(mirrored.images).toEqual([
 			expect.objectContaining({
@@ -50,23 +41,14 @@ describe('fast-boot note mirror', () => {
 		]);
 		expect(mirrored.images?.[0]).not.toHaveProperty('thumbUrl');
 		expect(JSON.stringify(mirrored).includes('data:image/jpeg;base64')).toBe(false);
+		writeNotesMirror([note], TEST_WORKSPACE);
+		expect(readNotesMirror(TEST_WORKSPACE)[0].images).toMatchObject([{ id: 'pic', dataUrl: '' }]);
 	});
 
 	it('mirrors every note, not a recent subset', () => {
-		const notes = Array.from({ length: 51 }, (_, index) => ({
-			id: `n${index}`,
-			title: `Note ${index}`,
-			body: '',
-			color: 'default' as const,
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: index,
-			updatedAt: index,
-			reminder: null,
-			labels: []
-		}));
+		const notes = Array.from({ length: 51 }, (_, index) =>
+			testNote({ id: `n${index}`, title: `Note ${index}`, createdAt: index, updatedAt: index })
+		);
 		writeNotesMirror(notes, TEST_WORKSPACE);
 		expect(readNotesMirror(TEST_WORKSPACE).map((item) => item.id)).toEqual(
 			notes.map((item) => item.id)
@@ -74,39 +56,18 @@ describe('fast-boot note mirror', () => {
 	});
 
 	it('reads a note saved twice in the copy as one note', () => {
-		const note = (id: string): Note => ({
-			id,
-			title: '',
-			body: id,
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
-			updatedAt: 1,
-			reminder: null,
-			labels: []
-		});
+		const note = (id: string): Note => testNote({ id, title: '', body: id });
 		writeNotesMirror([note('a'), note('b'), note('b'), note('c')], TEST_WORKSPACE);
 
 		expect(readNotesMirror(TEST_WORKSPACE, {}).map((item) => item.id)).toEqual(['a', 'b', 'c']);
 	});
 
 	it('strips link-preview media from the notes mirror but keeps text fields', () => {
-		const note: Note = {
+		const note: Note = testNote({
 			id: 'n1',
 			title: 'Link',
 			body: 'https://example.com',
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
 			updatedAt: 2,
-			reminder: null,
-			labels: [],
 			images: [],
 			fieldTimes: { linkPreviews: 2, title: 2 },
 			linkPreviews: [
@@ -119,7 +80,7 @@ describe('fast-boot note mirror', () => {
 					icon: 'data:image/png;base64,BBBB'
 				}
 			]
-		};
+		});
 		writeNotesMirror([note], TEST_WORKSPACE);
 		expect(readNotesMirror(TEST_WORKSPACE)[0]?.linkPreviews?.[0]).toEqual({
 			url: 'https://example.com',

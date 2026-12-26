@@ -1,28 +1,11 @@
 import { describe, expect, it, afterEach } from 'vitest';
-import { createClient, type Client } from '@libsql/client/node';
 import { PairingSessions } from './pairingSessions';
-import { createDb, type Db } from './db';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { cleanupTestDbs, testDb } from './testDb';
 
 const key = 'k'.repeat(43);
 const grant = { ciphertext: 'cipher' };
 
-let cleanup: (() => void)[] = [];
-
-afterEach(() => {
-	for (const fn of cleanup) fn();
-	cleanup = [];
-});
-
-function testDb(): Db {
-	const dir = mkdtempSync(join(tmpdir(), 'scraps-test-'));
-	cleanup.push(() => rmSync(dir, { recursive: true }));
-	const relay = createClient({ url: 'file:' + join(dir, 'relay.db') });
-	const ops = createClient({ url: 'file:' + join(dir, 'ops.db') });
-	return createDb({ relay, ops });
-}
+afterEach(cleanupTestDbs);
 
 describe('anonymous pairing rendezvous', () => {
 	it('matches two independently-started devices and relays only an opaque grant', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { privateEnv, publicEnv } from '../../tests/env';
 
 import { GET } from './+server';
@@ -29,11 +29,6 @@ beforeEach(() => {
 	publicEnv.PUBLIC_TURNSTILE_ORIGIN = CHALLENGE;
 	privateEnv.TURNSTILE_SITEKEY = 'sitekey-1';
 	privateEnv.SCRAPSCACHE_ORIGIN = APP;
-});
-
-afterEach(() => {
-	for (const key of Object.keys(privateEnv)) delete privateEnv[key];
-	for (const key of Object.keys(publicEnv)) delete publicEnv[key];
 });
 
 describe('the Turnstile challenge page', () => {

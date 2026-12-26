@@ -13,7 +13,7 @@ import { dropNotesMirror } from '#lib/noteStorage.js';
 import { PendingJournal, type Pending, type PendingChange } from '#lib/pendingJournal.js';
 import { UnsavedChanges } from '#lib/unsavedChanges.js';
 import { trackLocalWrites } from '#lib/localWrites.js';
-import { sanitizeTombstones } from '#lib/syncTombstones.js';
+import { newestTombstones, sanitizeTombstones } from '#lib/syncTombstones.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 
 /** Library items whose save has not landed: the item, or the time it was removed. */
@@ -125,10 +125,7 @@ export class CanvasLibraryStore {
 
 	/** Merge what a sync pulled without scheduling another upload. */
 	applySync(remote: CanvasLibraryEntry[], remoteTombstones: Record<string, number>): void {
-		const tombstones = { ...this.tombstones };
-		for (const [id, deletedAt] of Object.entries(sanitizeTombstones(remoteTombstones))) {
-			if (deletedAt > (tombstones[id] || 0)) tombstones[id] = deletedAt;
-		}
+		const tombstones = newestTombstones(this.tombstones, sanitizeTombstones(remoteTombstones));
 		this.set(mergeCanvasLibrary(this.entries, remote, tombstones), tombstones);
 	}
 

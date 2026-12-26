@@ -1,18 +1,19 @@
-/** The wide table under a gallery card. The card shield covers it, so hit testing has to look through the shield. */
-export function overflowingTable(root: HTMLElement, x: number, y: number): HTMLElement | null {
-	const stack = document.elementsFromPoint(x, y);
-	for (const el of stack) {
-		if (!root.contains(el)) continue;
-		const scroll = el.closest('[data-markdown-table-container]');
-		if (
-			scroll instanceof HTMLElement &&
-			root.contains(scroll) &&
-			scroll.scrollWidth > scroll.clientWidth + 1
-		) {
-			return scroll;
-		}
-	}
-	return null;
+/**
+ * Take hold of a table's scrollbar at `clientX`, its thumb where it was pressed or else by
+ * the middle. Returns what scrolls the table to where the pointer has moved.
+ */
+export function dragTableScrollbar(node: HTMLElement, bar: HTMLElement, clientX: number) {
+	const thumb = bar.firstElementChild as HTMLElement;
+	const overflow = node.scrollWidth - node.clientWidth;
+	const track = Math.max(1, bar.clientWidth - thumb.offsetWidth);
+	const origin = bar.getBoundingClientRect().left;
+	const { left, right } = thumb.getBoundingClientRect();
+	const offset = clientX >= left && clientX <= right ? clientX - left : thumb.offsetWidth / 2;
+	const move = (x: number) => {
+		node.scrollLeft = Math.min(1, Math.max(0, (x - origin - offset) / track)) * overflow;
+	};
+	move(clientX);
+	return move;
 }
 
 /** A visible bar for a table wider than the note. System scrollbars stay hidden until a gesture starts. */
@@ -44,21 +45,11 @@ export function tableScroll(node: HTMLElement, enabled = true) {
 	}
 
 	function onPointerDown(event: PointerEvent) {
-		if (!bar || !thumb) return;
+		if (!bar) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const overflow = node.scrollWidth - node.clientWidth;
-		const track = Math.max(1, bar.clientWidth - thumb.offsetWidth);
-		const origin = bar.getBoundingClientRect().left;
-		const grabbed = event.target === thumb;
-		const offset = grabbed
-			? event.clientX - thumb.getBoundingClientRect().left
-			: thumb.offsetWidth / 2;
-		const move = (ev: PointerEvent) => {
-			const ratio = Math.min(1, Math.max(0, (ev.clientX - origin - offset) / track));
-			node.scrollLeft = ratio * overflow;
-		};
-		move(event);
+		const drag = dragTableScrollbar(node, bar, event.clientX);
+		const move = (ev: PointerEvent) => drag(ev.clientX);
 		const stop = () => {
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', stop);

@@ -8,36 +8,19 @@ import { kanbanStore } from '#lib/stores/kanban.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import KanbanView from './KanbanView.svelte';
+import { testNote } from '../../../tests/notes';
+import { matchMediaWhen } from '../../../tests/matchMedia';
 
 vi.mock('#lib/editorContext.js', () => ({
 	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote: vi.fn() })
 }));
 
 function note(id: string, labels: string[] = [], partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels,
-		...partial
-	};
+	return testNote({ id, labels, ...partial });
 }
 
-const desktopMatchMedia = window.matchMedia;
-
 function phone() {
-	window.matchMedia = (query: string) => ({
-		...desktopMatchMedia(query),
-		matches: query === '(max-width: 767px)'
-	});
+	matchMediaWhen((query) => query === '(max-width: 767px)');
 }
 
 let boardId = '';
@@ -74,7 +57,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	window.matchMedia = desktopMatchMedia;
 	notesStore.loaded = false;
 	notesStore.notes = [];
 	notesStore.labels = [];
@@ -493,7 +475,6 @@ describe('the board filter', () => {
 
 		await fireEvent.click(screen.getByRole('radio', { name: 'Hide' }));
 		expect(cardTitles(column('Unsorted'))).toEqual(['Plain']);
-		expect(screen.queryAllByRole('region', { name: 'Backlog filter options' })).toHaveLength(0);
 	});
 
 	it('is off while its label is deleted, and back with an undone delete', async () => {
@@ -703,9 +684,10 @@ describe('on a phone', () => {
 	it('returns to the lit column when the phone is turned on its side and back', async () => {
 		const listeners = new Set<(event: Event) => void>();
 		let narrow = true;
+		const unmatched = window.matchMedia;
 		window.matchMedia = (query: string) =>
 			({
-				...desktopMatchMedia(query),
+				...unmatched(query),
 				get matches() {
 					return query === '(max-width: 767px)' && narrow;
 				},

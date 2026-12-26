@@ -1,7 +1,7 @@
 import type { Note } from '#lib/types.js';
 import { reminderShownAt, reminderTimesBetween, repeatShortLabel } from '#lib/model/index.js';
-import { plainLine } from '#lib/noteLine.js';
-import { dayKey, dayKeySpan } from '#lib/utils.js';
+import { firstLine } from '#lib/noteLine.js';
+import { dayKeySpan, startOfDay } from '#lib/utils.js';
 
 const DAY_MS = 86_400_000;
 
@@ -18,11 +18,6 @@ export type AgendaGroup = {
 	date?: string;
 	entries: AgendaEntry[];
 };
-
-function startOfDay(ms: number): number {
-	const d = new Date(ms);
-	return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
 
 function daysFrom(from: number, days: number): number {
 	const d = new Date(from);
@@ -52,11 +47,6 @@ function byTime(entries: AgendaEntry[]): AgendaEntry[] {
 	return entries.toSorted((a, b) => a.at - b.at);
 }
 
-function entryOf(note: Note, now: number): AgendaEntry | null {
-	const at = reminderShownAt(note, now);
-	return at == null ? null : { note, at };
-}
-
 /**
  * The agenda's groups, soonest first: Overdue, Today, Tomorrow, the rest of this
  * week, next week, and later. Weeks run Monday to Sunday like the calendar. An
@@ -78,9 +68,9 @@ export function agendaGroups(notes: Note[], now: number): AgendaGroup[] {
 		later: []
 	};
 	for (const note of notes) {
-		const entry = entryOf(note, now);
-		if (!entry) continue;
-		const { at } = entry;
+		const at = reminderShownAt(note, now);
+		if (at == null) continue;
+		const entry = { note, at };
 		if (at < now) buckets.overdue.push(entry);
 		else if (at < tomorrow) buckets.today.push(entry);
 		else if (at < dayAfter) buckets.tomorrow.push(entry);
@@ -181,10 +171,5 @@ export function agendaTime(
 
 /** The first line of the body, for a row under its title; nothing for a hidden preview. */
 export function agendaPreview(note: Note): string {
-	if (note.secret) return '';
-	for (const raw of note.body.split('\n')) {
-		const line = plainLine(raw);
-		if (line) return line;
-	}
-	return '';
+	return note.secret ? '' : firstLine(note.body);
 }

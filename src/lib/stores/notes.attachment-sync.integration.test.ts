@@ -12,13 +12,7 @@ vi.mock('#lib/imageThumb.js', async (importOriginal) => {
 
 import { testDb, cleanupTestDbs } from '#lib/server/testDb.js';
 import { SyncStore as RelayStore } from '#lib/server/syncStore.js';
-import {
-	createSyncIdentity,
-	decryptSyncPayload,
-	encryptSyncPayload,
-	randomOpaqueId,
-	type SyncIdentity
-} from '#lib/syncPairing.js';
+import { createSyncIdentity, type SyncIdentity } from '#lib/syncPairing.js';
 import { openDB } from 'idb';
 import {
 	attachmentWritesLock,
@@ -38,7 +32,6 @@ import {
 	splitNoteForSync,
 	syncSnapshot,
 	type SyncNote,
-	type SyncRecordPayload,
 	type SyncSnapshot
 } from '#lib/syncRecords.js';
 import { syncControlKeys } from '#lib/syncEngine.js';
@@ -46,7 +39,8 @@ import { photoMarker } from '#lib/photoMarker.js';
 import { createCanvasAttachment } from '#lib/canvasAttachment.js';
 import { keepFiles } from '#lib/unfinishedAttachments.js';
 import type { Note, NoteImage } from '#lib/types.js';
-import { sha256 } from '#lib/syncHash.js';
+import { testNote, testPhoto } from '../../tests/notes';
+import { readRelayRecords, writeRelayRecord } from '../../tests/relayRecords';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
 import { relay as appRelay } from '#lib/relayClient.js';
@@ -61,37 +55,11 @@ function bytes(text: string): string {
 	return `data:image/png;base64,${btoa(text)}`;
 }
 
-/** A photo as the app makes one: its hash is the hash of its bytes. */
-async function photo(
-	id: string,
-	dataUrl: string,
-	extra: Partial<NoteImage> = {}
-): Promise<NoteImage> {
-	return {
+const note = (id: string, images: NoteImage[], at = 1): Note =>
+	testNote({
 		id,
-		mime: 'image/png',
-		dataUrl,
-		createdAt: 1,
-		contentHash: await sha256(dataUrl),
-		...extra
-	};
-}
-
-function note(id: string, images: NoteImage[], at = 1): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: at,
-		reminder: null,
-		labels: [],
 		images,
+		updatedAt: at,
 		fieldTimes: {
 			title: 1,
 			body: 1,
@@ -104,13 +72,7 @@ function note(id: string, images: NoteImage[], at = 1): Note {
 			images: at,
 			linkPreviews: 1
 		}
-	};
-}
-
-type Send = (
-	path: string,
-	payload: string
-) => Promise<{ success: boolean; data?: unknown; error?: string }>;
+	});
 
 /** Route one client's rounds to the relay; `afterUpload` runs once a round's uploads are stored. */
 function wire(
@@ -120,26 +82,24 @@ function wire(
 ): void {
 	// The app's own store syncs through the app's relay client; any other through its own.
 	const sender = client === syncStore ? appRelay : syncParts(client).relay;
-	vi.spyOn(sender as unknown as { sendSyncRequest: Send }, 'sendSyncRequest').mockImplementation(
-		async (_path, payload) => {
-			const body = JSON.parse(payload) as {
-				cursor: number;
-				envelopes: unknown[];
-				deleteSlots: Array<{ id: string; slot: string }>;
-				limit?: number;
-			};
-			options.cursors?.push(body.cursor);
-			const data = await relay.sync(
-				client.account!.accountId,
-				body.cursor,
-				body.envelopes as never,
-				body.deleteSlots,
-				options.limit ?? body.limit ?? 12
-			);
-			if (data.writesAccepted && body.envelopes.length > 0) await options.afterUpload?.();
-			return { success: true, data };
-		}
-	);
+	vi.spyOn(sender, 'sendSyncRequest').mockImplementation(async (_path, payload) => {
+		const body = JSON.parse(payload) as {
+			cursor: number;
+			envelopes: unknown[];
+			deleteSlots: Array<{ id: string; slot: string }>;
+			limit?: number;
+		};
+		options.cursors?.push(body.cursor);
+		const data = await relay.sync(
+			client.account!.accountId,
+			body.cursor,
+			body.envelopes as never,
+			body.deleteSlots,
+			options.limit ?? body.limit ?? 12
+		);
+		if (data.writesAccepted && body.envelopes.length > 0) await options.afterUpload?.();
+		return { success: true, data };
+	});
 }
 
 /** The other device: it holds every photo in full and uploads as the app does. */
@@ -269,23 +229,7 @@ describe('attachments across devices', () => {
 	let phoneCursors: number[];
 
 	/** Every record the relay holds, decrypted. */
-	async function relayRecords(): Promise<SyncRecordPayload[]> {
-		const records: SyncRecordPayload[] = [];
-		let cursor = 0;
-		for (;;) {
-			const page = await relay.sync(identity.accountId, cursor, [], [], 50);
-			for (const envelope of page.envelopes)
-				records.push(
-					decryptSyncPayload(
-						identity.syncKey,
-						envelope.ciphertext,
-						envelope.slot
-					) as SyncRecordPayload
-				);
-			cursor = page.cursor;
-			if (!page.hasMore) return records;
-		}
-	}
+	const relayRecords = () => readRelayRecords(relay, identity);
 
 	/** The rule every request has to keep: the relay lists no attachment version it lacks. */
 	async function expectRelayHoldsWhatItLists(): Promise<void> {
@@ -320,33 +264,13 @@ describe('attachments across devices', () => {
 
 	/** Write note records to the relay as an app version from before this rule did. */
 	async function olderVersionUploads(notes: SyncNote[]): Promise<void> {
-		for (const value of notes) {
-			const payload: SyncRecordPayload = { kind: 'note', value };
-			const key = `note:${value.id}`;
-			const slot = await sha256(`${identity.syncKey}\u0000${key}`);
-			const caughtUp = (await relay.sync(identity.accountId, 0, [], [], 50)).cursor;
-			const written = await relay.sync(
-				identity.accountId,
-				caughtUp,
-				[
-					{
-						id: randomOpaqueId(),
-						slot,
-						expectedId: null,
-						ciphertext: encryptSyncPayload(identity.syncKey, payload, slot)
-					}
-				],
-				[],
-				50
-			);
-			expect(written.writesAccepted).toBe(true);
-		}
+		for (const value of notes)
+			await writeRelayRecord(relay, identity, { kind: 'note', value }, `note:${value.id}`);
 	}
 
 	beforeEach(async () => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		relay = new RelayStore(testDb());
 		identity = createSyncIdentity();
@@ -388,7 +312,7 @@ describe('attachments across devices', () => {
 
 	describe('uploading', () => {
 		it('sends a photo in the same request as the note that lists it', async () => {
-			const shot = await photo('shot', bytes('the photo'));
+			const shot = await testPhoto('shot', bytes('the photo'));
 			// The phone syncs after every request of the other device that stored something.
 			const seenByPhone: Array<Record<string, string> | 'no note yet'> = [];
 			const other = await otherDevice(relay, identity, async () => {
@@ -410,7 +334,7 @@ describe('attachments across devices', () => {
 
 		it("lists a note's photos on the relay only as their bytes arrive", async () => {
 			const shots = await Promise.all(
-				['a', 'b', 'c', 'd', 'e'].map((id) => photo(id, bytes(`photo ${id}`)))
+				['a', 'b', 'c', 'd', 'e'].map((id) => testPhoto(id, bytes(`photo ${id}`)))
 			);
 			const seenByPhone: number[] = [];
 			const other = await otherDevice(relay, identity, async () => {
@@ -436,7 +360,7 @@ describe('attachments across devices', () => {
 
 		it('replaces an edited photo and its note together', async () => {
 			const other = await otherDevice(relay, identity);
-			await other.save(note('trip', [await photo('shot', bytes('first crop'))]));
+			await other.save(note('trip', [await testPhoto('shot', bytes('first crop'))]));
 			await other.sync();
 			await phoneSync();
 			expect(photoBytes(await phoneStored('trip'))).toEqual({ shot: bytes('first crop') });
@@ -448,7 +372,7 @@ describe('attachments across devices', () => {
 			});
 			edited.notes = other.notes;
 			await edited.save(
-				note('trip', [await photo('shot', bytes('second crop'), { editedAt: 20 })], 20)
+				note('trip', [await testPhoto('shot', bytes('second crop'), { editedAt: 20 })], 20)
 			);
 			await edited.sync();
 			expect(photoBytes(await phoneStored('trip'))).toEqual({ shot: bytes('second crop') });
@@ -465,7 +389,9 @@ describe('attachments across devices', () => {
 		});
 
 		it('keeps both devices whole when one edits a note the other is still uploading', async () => {
-			const shots = await Promise.all(['a', 'b', 'c'].map((id) => photo(id, bytes(`photo ${id}`))));
+			const shots = await Promise.all(
+				['a', 'b', 'c'].map((id) => testPhoto(id, bytes(`photo ${id}`)))
+			);
 			let edited = false;
 			const other = await otherDevice(relay, identity, async () => {
 				await phoneSync();
@@ -521,7 +447,7 @@ describe('attachments across devices', () => {
 			});
 
 			await phoneSync();
-			await idb.waitForDeviceWrites(TEST_WORKSPACE);
+			await idb.waitForDeviceWrites();
 
 			expect(editedBetween).toBe(true);
 			const shown = notesStore.notes.find((item) => item.id === 'trip');
@@ -561,7 +487,7 @@ describe('attachments across devices', () => {
 			});
 
 			await phoneSync();
-			await idb.waitForDeviceWrites(TEST_WORKSPACE);
+			await idb.waitForDeviceWrites();
 
 			expect(deletedMeanwhile).toBe(true);
 			expect(await phoneStored('trip')).toBeNull();
@@ -576,7 +502,7 @@ describe('attachments across devices', () => {
 		// What a sync saves and then shows is the same thing: showing it must not
 		// queue anything, or every sync would be followed by another for ever.
 		it('queues nothing again once a workspace with photos has settled', async () => {
-			const shot = await photo('shot', bytes('the photo'));
+			const shot = await testPhoto('shot', bytes('the photo'));
 			const other = await otherDevice(relay, identity);
 			await other.save(note('trip', [shot]));
 			await other.sync();
@@ -584,12 +510,12 @@ describe('attachments across devices', () => {
 			await notesStore.flushNote(mine.id);
 			await phoneSync();
 			await phoneSync();
-			await idb.waitForDeviceWrites(TEST_WORKSPACE);
+			await idb.waitForDeviceWrites();
 
 			expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
 			const before = phoneCursors.length;
 			await phoneSync();
-			await idb.waitForDeviceWrites(TEST_WORKSPACE);
+			await idb.waitForDeviceWrites();
 
 			expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
 			// One request to ask what is new, and nothing to send after it.
@@ -597,7 +523,7 @@ describe('attachments across devices', () => {
 		});
 
 		it('sends a photo taken on the phone to the other device', async () => {
-			const shot = await photo('shot', bytes('taken here'));
+			const shot = await testPhoto('shot', bytes('taken here'));
 			const created = notesStore.createNote({ title: 'From the phone' });
 			await notesStore.flushNote(created.id, { images: [shot] });
 			await phoneSync();
@@ -617,7 +543,7 @@ describe('attachments across devices', () => {
 		it('stores every note and photo when a new device downloads over many pages', async () => {
 			const other = await otherDevice(relay, identity);
 			const ids = Array.from({ length: 9 }, (_, index) => `note-${index}`);
-			for (const id of ids) await other.save(note(id, [await photo(`${id}-shot`, bytes(id))]));
+			for (const id of ids) await other.save(note(id, [await testPhoto(`${id}-shot`, bytes(id))]));
 			await other.sync();
 
 			// Three records a page: a note and its photo land on different pages.
@@ -630,7 +556,7 @@ describe('attachments across devices', () => {
 		});
 
 		it('fetches by name a photo whose bytes it lost', async () => {
-			const shot = await photo('shot', bytes('the photo'));
+			const shot = await testPhoto('shot', bytes('the photo'));
 			const other = await otherDevice(relay, identity);
 			await other.save(note('trip', [shot]));
 			await other.sync();
@@ -650,10 +576,10 @@ describe('attachments across devices', () => {
 
 		it('replaces bytes that are not the version the note lists, before anything uploads', async () => {
 			const other = await otherDevice(relay, identity);
-			await other.save(note('trip', [await photo('shot', bytes('first crop'))]));
+			await other.save(note('trip', [await testPhoto('shot', bytes('first crop'))]));
 			await other.sync();
 			await other.save(
-				note('trip', [await photo('shot', bytes('second crop'), { editedAt: 20 })], 20)
+				note('trip', [await testPhoto('shot', bytes('second crop'), { editedAt: 20 })], 20)
 			);
 			await other.sync();
 			await phoneSync();
@@ -680,7 +606,7 @@ describe('attachments across devices', () => {
 		});
 
 		it('stops the sync when the relay cannot be asked, and sends nothing', async () => {
-			const shot = await photo('shot', bytes('the photo'));
+			const shot = await testPhoto('shot', bytes('the photo'));
 			const other = await otherDevice(relay, identity);
 			await other.save(note('trip', [shot]));
 			await other.sync();
@@ -702,7 +628,7 @@ describe('attachments across devices', () => {
 		// A rewrite of the workspace takes its sync lock from a sync that is still
 		// asking, however long the relay would take to answer.
 		it('gives up the request for a rewrite, sends nothing, and goes again after it', async () => {
-			const shot = await photo('shot', bytes('the photo'));
+			const shot = await testPhoto('shot', bytes('the photo'));
 			const other = await otherDevice(relay, identity);
 			await other.save(note('trip', [shot]));
 			await other.sync();
@@ -745,7 +671,7 @@ describe('attachments across devices', () => {
 	describe('an attachment that was never uploaded', () => {
 		it('is dropped where it has no bytes, and comes back from a device that holds it', async () => {
 			// An older version uploaded the note and never the photo it lists.
-			const shot = await photo('shot', bytes('only on one device'));
+			const shot = await testPhoto('shot', bytes('only on one device'));
 			const listing = note('trip', [shot]);
 			await olderVersionUploads([(await splitNoteForSync(listing)).note]);
 
@@ -772,13 +698,13 @@ describe('attachments across devices', () => {
 
 		it('gives way to the version the relay holds when only an edit was lost', async () => {
 			const other = await otherDevice(relay, identity);
-			const first = await photo('shot', bytes('first crop'));
+			const first = await testPhoto('shot', bytes('first crop'));
 			await other.save(note('trip', [first]));
 			await other.sync();
 			await phoneSync();
 			// The app was closed before a crop finished saving: the note lists the
 			// crop, the bytes of it were never written, and nothing was uploaded.
-			const lost = await photo('shot', bytes('second crop'), { editedAt: 20 });
+			const lost = await testPhoto('shot', bytes('second crop'), { editedAt: 20 });
 			const listing = note('trip', [{ ...lost, dataUrl: '' }], 20);
 			await putNote(TEST_WORKSPACE, listing, ['note:trip']);
 			notesStore.notes = [listing];
@@ -796,7 +722,7 @@ describe('attachments across devices', () => {
 		});
 
 		it('leaves no trace in the note when a new photo was lost before it was saved', async () => {
-			const ghost = await photo('ghost', bytes('never saved'), { name: 'ghost.png' });
+			const ghost = await testPhoto('ghost', bytes('never saved'), { name: 'ghost.png' });
 			const listing = {
 				...note('trip', [{ ...ghost, dataUrl: '' }]),
 				body: `before\n${photoMarker(ghost)}\nafter`
@@ -815,7 +741,7 @@ describe('attachments across devices', () => {
 
 		it('goes on listing one the device has yet to finish putting in', async () => {
 			// Listed and journaled, its bytes not stored: another window finishes it at this moment.
-			const shot = await photo('shot', bytes('being finished'), { name: 'shot.png' });
+			const shot = await testPhoto('shot', bytes('being finished'), { name: 'shot.png' });
 			const listing = {
 				...note('trip', [{ ...shot, dataUrl: '' }]),
 				body: `before\n${photoMarker(shot)}\nafter`
@@ -850,9 +776,9 @@ describe('attachments across devices', () => {
 
 	it('keeps a photo no relay holds when the device holds another version of it', async () => {
 		// A photo that never synced, and a crop of it that was lost before it was saved.
-		const first = await photo('shot', bytes('first crop'));
+		const first = await testPhoto('shot', bytes('first crop'));
 		await putNote(TEST_WORKSPACE, note('trip', [first]));
-		const lost = await photo('shot', bytes('second crop'), { editedAt: 20 });
+		const lost = await testPhoto('shot', bytes('second crop'), { editedAt: 20 });
 		const listing = note('trip', [{ ...lost, dataUrl: '' }], 20);
 		await putNote(TEST_WORKSPACE, listing, ['note:trip']);
 		notesStore.notes = [listing];
@@ -894,16 +820,15 @@ describe('attachments across devices', () => {
 			unlinkTestWorkspace();
 			await putNote(TEST_WORKSPACE, listing);
 			notesStore.notes = [];
-			notesStore.loaded = true;
 			notesStore.loaded = false;
 			await notesStore.init();
 			return phoneStored(listing.id);
 		}
 
 		it('lists the version it holds when an edit was lost before it was saved', async () => {
-			const first = await photo('shot', bytes('first crop'));
+			const first = await testPhoto('shot', bytes('first crop'));
 			await putNote(TEST_WORKSPACE, note('trip', [first]));
-			const lost = await photo('shot', bytes('second crop'), { editedAt: 20 });
+			const lost = await testPhoto('shot', bytes('second crop'), { editedAt: 20 });
 
 			const stored = await boot(note('trip', [{ ...lost, dataUrl: '' }], 20));
 
@@ -913,7 +838,7 @@ describe('attachments across devices', () => {
 
 		it('waits for a photo another window is still saving before deciding it is absent', async () => {
 			vi.stubGlobal('navigator', { ...navigator, locks: sharedLocks() });
-			const shot = await photo('shot', bytes('being saved'));
+			const shot = await testPhoto('shot', bytes('being saved'));
 			const listing = note('trip', [{ ...shot, dataUrl: '' }]);
 			// The other window has asked to save the photo: it holds the lock every
 			// write of bytes holds until it lands.
@@ -947,7 +872,7 @@ describe('attachments across devices', () => {
 
 		it('opens while another window keeps failing to save a photo, and settles at the next load', async () => {
 			vi.stubGlobal('navigator', { ...navigator, locks: sharedLocks() });
-			const ghost = await photo('shot', bytes('never saved'));
+			const ghost = await testPhoto('shot', bytes('never saved'));
 			let givenUp!: () => void;
 			void navigator.locks.request(
 				attachmentWritesLock(TEST_WORKSPACE),
@@ -993,7 +918,7 @@ describe('attachments across devices', () => {
 				if (key.startsWith('scrapscache-notes-pending')) order.push('journal');
 				publish.call(this, key, value);
 			});
-			const shot = await photo('shot', bytes('being saved'));
+			const shot = await testPhoto('shot', bytes('being saved'));
 
 			// The app's own write path: the note is journaled, then written.
 			notesStore.updateNote(created.id, { images: [shot] });
@@ -1009,7 +934,7 @@ describe('attachments across devices', () => {
 			vi.stubGlobal('navigator', { ...navigator, locks: sharedLocks() });
 			const created = notesStore.createNote({ title: 'trip' });
 			await notesStore.flushNote(created.id);
-			const shot = await photo('shot', bytes('saved on the second try'));
+			const shot = await testPhoto('shot', bytes('saved on the second try'));
 			vi.spyOn(idb, 'saveNote').mockRejectedValueOnce(
 				new DOMException('Storage full', 'QuotaExceededError')
 			);
@@ -1029,8 +954,8 @@ describe('attachments across devices', () => {
 		});
 
 		it('stops listing a photo whose bytes were never saved', async () => {
-			const ghost = await photo('ghost', bytes('never saved'), { name: 'ghost.png' });
-			const kept = await photo('kept', bytes('saved'));
+			const ghost = await testPhoto('ghost', bytes('never saved'), { name: 'ghost.png' });
+			const kept = await testPhoto('kept', bytes('saved'));
 			await putNote(TEST_WORKSPACE, note('trip', [kept]));
 
 			const stored = await boot({
@@ -1047,7 +972,7 @@ describe('attachments across devices', () => {
 	});
 
 	it('downloads everything once on a device that never recorded what the relay holds', async () => {
-		const shot = await photo('shot', bytes('the photo'));
+		const shot = await testPhoto('shot', bytes('the photo'));
 		const other = await otherDevice(relay, identity);
 		await other.save(note('trip', [shot]));
 		await other.sync();
@@ -1067,7 +992,7 @@ describe('attachments across devices', () => {
 	});
 
 	it('gets a photo a restored backup lists without its bytes from the relay', async () => {
-		const shot = await photo('shot', bytes('the photo'));
+		const shot = await testPhoto('shot', bytes('the photo'));
 		const other = await otherDevice(relay, identity);
 		await other.save(note('trip', [shot]));
 		await other.sync();
@@ -1088,8 +1013,8 @@ describe('attachments across devices', () => {
 	});
 
 	it('does not put an older photo it holds over the one a restored backup lists', async () => {
-		const before = await photo('shot', bytes('first crop'));
-		const after = await photo('shot', bytes('second crop'));
+		const before = await testPhoto('shot', bytes('first crop'));
+		const after = await testPhoto('shot', bytes('second crop'));
 		const other = await otherDevice(relay, identity);
 		await other.save(note('trip', [before]));
 		await other.sync();
@@ -1112,10 +1037,10 @@ describe('attachments across devices', () => {
 
 	it('opens an earlier version of a note with the photo as it was then', async () => {
 		const other = await otherDevice(relay, identity);
-		await other.save(note('trip', [await photo('shot', bytes('first crop'))]));
+		await other.save(note('trip', [await testPhoto('shot', bytes('first crop'))]));
 		await other.sync();
 		await other.save(
-			note('trip', [await photo('shot', bytes('second crop'), { editedAt: 20 })], 20)
+			note('trip', [await testPhoto('shot', bytes('second crop'), { editedAt: 20 })], 20)
 		);
 		await other.sync();
 		// The phone only ever received the latest.

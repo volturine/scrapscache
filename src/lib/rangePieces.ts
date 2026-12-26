@@ -1,5 +1,6 @@
 import diff from 'fast-diff';
-import { isClosingCodeFence, markdownTableCellRanges, matchOpeningCodeFence } from './markdown.js';
+import { isClosingCodeFence, matchOpeningCodeFence } from './codeFence.js';
+import { markdownTableCellRanges } from './markdown.js';
 
 export type RowPoint = { line: number; offset: number };
 export type RowSpan = { start: RowPoint; end: RowPoint };
@@ -9,7 +10,7 @@ export type DrawnBlock = { type: 'code' | 'table'; lineIndex: number; end: numbe
 /** What a row inside a block gives a range: nothing, code that joins its block's code, or cells. */
 type Role = 'hidden' | { code: DrawnBlock } | { cells: { start: number; end: number }[] };
 
-function compare(a: RowPoint, b: RowPoint): number {
+export function compare(a: RowPoint, b: RowPoint): number {
 	return a.line - b.line || a.offset - b.offset;
 }
 

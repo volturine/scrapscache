@@ -7,6 +7,8 @@ import {
 	SCRAPSCACHE_OPS_DB_AUTH_TOKEN
 } from '$app/env/private';
 
+export { getMeta, setMeta, setMetaIfAbsent } from './meta';
+
 /** Server-side storage split: the relay DB holds account-scoped sync state worth
  * backing up (credentials, ciphertext envelopes); the ops DB holds disposable
  * high-churn operational state (rate limits, auth sessions, pairing rendezvous,
@@ -244,34 +246,4 @@ export async function withTxn<T>(
 		await tx.rollback().catch(() => undefined);
 		throw error;
 	}
-}
-
-export async function getMeta(db: Db, key: string): Promise<string | null> {
-	await db.ready;
-	const result = await db.ops.execute({
-		sql: 'SELECT value FROM meta WHERE key = ?',
-		args: [key]
-	});
-	return (result.rows[0] as unknown as { value: string } | undefined)?.value ?? null;
-}
-
-export async function setMeta(db: Db, key: string, value: string): Promise<void> {
-	await db.ready;
-	await db.ops.execute({
-		sql: 'INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-		args: [key, value]
-	});
-}
-
-/** Persist a generated value exactly once and return the winning value when
- * multiple processes initialize the same metadata concurrently. */
-export async function setMetaIfAbsent(db: Db, key: string, value: string): Promise<string> {
-	await db.ready;
-	const result = await db.ops.execute({
-		sql: `INSERT INTO meta(key, value) VALUES (?, ?)
-			ON CONFLICT(key) DO UPDATE SET value = meta.value
-			RETURNING value`,
-		args: [key, value]
-	});
-	return (result.rows[0] as unknown as { value: string }).value;
 }

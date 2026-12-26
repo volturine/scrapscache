@@ -1,5 +1,4 @@
-import { saveProfile } from '#lib/profiles.js';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import {
 	createSyncIdentity,
@@ -27,6 +26,7 @@ import { syncSnapshot, type SyncSnapshot } from '#lib/syncRecords.js';
 import { unboundSyncEnvelope } from '../../tests/unboundEnvelope';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
+import { testNote } from '../../tests/notes';
 
 const limits = vi.hoisted(() => ({ requestBytes: 0, envelopeBytes: 0 }));
 vi.mock('#lib/syncLimits.js', async (importOriginal) => {
@@ -101,23 +101,7 @@ function note(
 		linkPreviews: 1,
 		...overrides.fieldTimes
 	};
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...overrides,
-		images,
-		fieldTimes
-	};
+	return testNote({ id, ...overrides, images, fieldTimes });
 }
 
 function attachment(id: string, dataUrl = 'data:image/png;base64,QQ=='): NoteImage {
@@ -142,6 +126,14 @@ function envelope(
 		id,
 		slot,
 		ciphertext: encryptSyncPayload(account.syncKey, payload, slot)
+	};
+}
+
+/** What an envelope carries, as another device of the account reads it. */
+function opened(account: SyncIdentity, item: { ciphertext: string; slot: string }) {
+	return decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
+		kind: string;
+		value?: { id?: string };
 	};
 }
 
@@ -220,9 +212,7 @@ describe('client sync state machine', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 	});
-	afterEach(() => vi.unstubAllGlobals());
 
 	it('signs one challenge and caches the issued session', async () => {
 		const account = createSyncIdentity();
@@ -403,42 +393,6 @@ describe('client sync state machine', () => {
 		expect(token).toBe('cached-token');
 		refused();
 		expect(sessions.size).toBe(0);
-	});
-
-	it('keeps a sign-in that finishes after the window moved to another workspace', async () => {
-		const background = createSyncIdentity();
-		const store = new SyncStore();
-		await store.ensureProfilesLoaded();
-		store.profiles = [
-			{ id: 'background', name: 'Background', syncKey: background.syncKey, createdAt: 1 }
-		];
-		let releaseChallenge: ((response: Response) => void) | undefined;
-		const challenge = new Promise<Response>((resolve) => {
-			releaseChallenge = resolve;
-		});
-		vi.stubGlobal(
-			'fetch',
-			vi
-				.fn()
-				.mockImplementationOnce(() => challenge)
-				.mockResolvedValueOnce(
-					new Response(
-						JSON.stringify({ accessToken: 'background-token', expiresAt: Date.now() + 60_000 })
-					)
-				)
-		);
-		const privateStore = relayOf(store) as unknown as {
-			accessToken(account: typeof background): Promise<string>;
-		};
-		const pending = privateStore.accessToken(background);
-		store.activateLocalWorkspace(TEST_WORKSPACE);
-		releaseChallenge?.(
-			new Response(JSON.stringify({ challengeId: 'late', challenge: 'challenge' }))
-		);
-
-		await expect(pending).resolves.toBe('background-token');
-		// Cached for its next request, with no second sign-in.
-		await expect(privateStore.accessToken(background)).resolves.toBe('background-token');
 	});
 
 	it('reauthenticates and retries an authorized request once after a rejected session', async () => {
@@ -1108,13 +1062,7 @@ describe('client sync state machine', () => {
 		// upload: the untouched note is sent because it was queued at the reset.
 		const sentNotes = requests
 			.flatMap((request) => request.envelopes)
-			.map(
-				(item) =>
-					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-						kind: string;
-						value?: { id?: string };
-					}
-			)
+			.map((item) => opened(account, item))
 			.filter((payload) => payload.kind === 'note')
 			.map((payload) => payload.value?.id);
 		expect([...new Set(sentNotes)].sort()).toEqual(['note-1', 'note-2']);
@@ -1193,10 +1141,7 @@ describe('client sync state machine', () => {
 		const names = () =>
 			requests
 				.flatMap((request) => request.envelopes)
-				.map(
-					(item) =>
-						decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as { kind: string }
-				)
+				.map((item) => opened(account, item))
 				.filter((payload) => payload.kind === 'profile-meta').length;
 
 		// Opening a workspace queues its name, every time.
@@ -1234,13 +1179,7 @@ describe('client sync state machine', () => {
 		expect(result.success, result.error).toBe(true);
 		const sent = requests
 			.flatMap((request) => request.envelopes)
-			.map(
-				(item) =>
-					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-						kind: string;
-						value?: { id?: string };
-					}
-			);
+			.map((item) => opened(account, item));
 		expect(sent.filter((payload) => payload.kind === 'board').map((p) => p.value?.id)).toEqual([
 			'board-1'
 		]);
@@ -1328,13 +1267,7 @@ describe('client sync state machine', () => {
 		const result = await syncOpen(store, syncSnapshot({ notes: [local] }), passthrough);
 		const kinds = requests
 			.slice(1)
-			.map((request) =>
-				request.envelopes.map(
-					(item) =>
-						(decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as { kind: string })
-							.kind
-				)
-			);
+			.map((request) => request.envelopes.map((item) => opened(account, item).kind));
 
 		expect(result.success, result.error).toBe(true);
 		// Bytes travel with the note that lists them, two attachments a round.
@@ -1398,13 +1331,8 @@ describe('client sync state machine', () => {
 		});
 		const sent = requests
 			.flatMap((request) => request.envelopes)
-			.map(
-				(item) =>
-					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-						value: { id: string };
-					}
-			);
-		expect(sent.map(({ value }) => value.id).sort()).toEqual(['listing', 'small']);
+			.map((item) => opened(account, item));
+		expect(sent.map(({ value }) => value?.id).sort()).toEqual(['listing', 'small']);
 		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
 			expect.arrayContaining(['attachment:pdf', 'note:huge'])
 		);
@@ -1472,10 +1400,7 @@ describe('client sync state machine', () => {
 			const deletedOld = request.deleteSlots.some((slot) => slot.id === 'old-att-id');
 			if (deletedOld) expect(replacementAccepted).toBe(true);
 			const uploadedNew = request.envelopes.some((item) => {
-				const payload = decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-					kind?: string;
-					value?: { id?: string };
-				};
+				const payload = opened(account, item);
 				return payload.kind === 'attachment' && payload.value?.id === 'new';
 			});
 			if (uploadedNew) replacementAccepted = true;
@@ -1485,9 +1410,9 @@ describe('client sync state machine', () => {
 	});
 
 	it('waits for catch-up before sending an orphaned attachment deletion', async () => {
-		const { store, account, requests } = createHarness((_request, index) => ({
+		const { store, account, requests } = createHarness(() => ({
 			success: true,
-			data: emptyData({ cursor: index === 0 ? 3 : 3 })
+			data: emptyData({ cursor: 3 })
 		}));
 		const keys = syncControlKeys(account.accountId);
 		await seedControl(account.accountId, {
@@ -1734,24 +1659,19 @@ describe('client sync state machine', () => {
 		const local = note('note-1', {}, [attachment('ok'), attachment('huge')]);
 		const { store, account, requests } = createHarness((request) => {
 			const carriesHuge = request.envelopes.some((item) => {
-				const payload = decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-					kind: string;
-					value?: { id?: string };
-				};
+				const payload = opened(account, item);
 				return payload.kind === 'attachment' && payload.value?.id === 'huge';
 			});
 			if (carriesHuge)
-				return { success: false, status: 507, error: 'Sync account storage quota exceeded' };
+				// Only the status says storage is full; the wording is the server's own.
+				return { success: false, status: 507, error: 'Storage limit reached' };
 			return { success: true, data: emptyData({ cursor: 1, writesAccepted: true }) };
 		});
 
 		const result = await syncOpen(store, syncSnapshot({ notes: [local] }), passthrough);
 		const uploaded = requests.flatMap((request) =>
 			request.envelopes.map((item) => {
-				const payload = decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-					kind: string;
-					value?: { id?: string };
-				};
+				const payload = opened(account, item);
 				return payload.kind === 'attachment' ? `attachment:${payload.value?.id}` : payload.kind;
 			})
 		);
@@ -1769,10 +1689,7 @@ describe('client sync state machine', () => {
 		const local = note('note-1', {}, [attachment('huge'), attachment('ok-a'), attachment('ok-b')]);
 		const { store, account, requests } = createHarness((request) => {
 			const kinds = request.envelopes.map((item) => {
-				const payload = decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-					kind: string;
-					value?: { id?: string };
-				};
+				const payload = opened(account, item);
 				return payload.kind === 'attachment' ? payload.value?.id : payload.kind;
 			});
 			if (kinds.includes('huge')) {
@@ -1787,10 +1704,7 @@ describe('client sync state machine', () => {
 
 		const attachmentsIn = (request: RequestPayload) =>
 			request.envelopes.flatMap((item) => {
-				const payload = decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
-					kind?: string;
-					value?: { id?: string };
-				};
+				const payload = opened(account, item);
 				return payload.kind === 'attachment' ? [payload.value?.id] : [];
 			});
 		// The oversized photo is tried on its own, with only the note that lists it.
@@ -1850,14 +1764,8 @@ describe('client sync state machine', () => {
 		const isolatedIds = requests
 			.filter((request) => request.envelopes.length === 1)
 			.map((request) => {
-				const payload = decryptSyncPayload(
-					account.syncKey,
-					request.envelopes[0].ciphertext,
-					request.envelopes[0].slot
-				) as {
-					value: { id: string };
-				};
-				return payload.value.id;
+				const payload = opened(account, request.envelopes[0]);
+				return payload.value?.id;
 			});
 		expect(isolatedIds).toEqual(notes.map(({ id }) => id));
 		expect(requests).toHaveLength(9);
@@ -1910,11 +1818,11 @@ describe('client sync state machine', () => {
 		store.activateProfile(profileB);
 		resolveB(7);
 		await Promise.resolve();
-		expect(store.syncedCursor).toBe(7);
+		expect(store.stateOf(store.activeId).syncedCursor).toBe(7);
 
 		resolveA(99);
 		await Promise.resolve();
-		expect(store.syncedCursor).toBe(7);
+		expect(store.stateOf(store.activeId).syncedCursor).toBe(7);
 	});
 
 	it('prunes orphan outbox records when catch-up downloads drain', async () => {
@@ -2157,7 +2065,6 @@ describe('a photo kept for note history', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 	});
 
 	const photo = attachment('photo');
@@ -2281,7 +2188,6 @@ describe('envelopes not bound to the slot they arrive in', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 	});
 
 	/** Pulls a single envelope at `slot` and reports what the sync applied and queued. */

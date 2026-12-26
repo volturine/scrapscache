@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPendingJournals, PendingJournal } from './pendingJournal';
 
 describe('the journal of changes whose save has not landed', () => {
@@ -8,8 +8,6 @@ describe('the journal of changes whose save has not landed', () => {
 		localStorage.clear();
 		journal = new PendingJournal('test-pending');
 	});
-
-	afterEach(() => vi.restoreAllMocks());
 
 	it('holds a change from before its save starts until that save has landed', () => {
 		expect(journal.add('ws', { a: { name: 'first' }, b: 7 })).toBe(true);

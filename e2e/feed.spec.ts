@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+	closeEditor,
 	composer,
 	composerPrompt,
 	createNote,
@@ -20,8 +21,7 @@ test('C7: clicking the top-left corner of a card opens the note instead of start
 
 	await expect(editor(page)).toBeVisible();
 	await expect(page.getByRole('toolbar', { name: 'Selected notes' })).toHaveCount(0);
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
+	await closeEditor(page);
 });
 
 test('C9: creating additional notes keeps existing cards mounted without replaying entrance animation', async ({
@@ -31,7 +31,6 @@ test('C9: creating additional notes keeps existing cards mounted without replayi
 	await createNote(page, 'First card', 'Stays mounted');
 
 	const firstHandle = await noteCard(page, 'First card').elementHandle();
-	expect(firstHandle).not.toBeNull();
 
 	// Count animationstart events on the first card and its outer wrapper from BEFORE new notes are added.
 	await noteCard(page, 'First card').evaluate((el) => {
@@ -143,8 +142,7 @@ test('C13: untitled card clears the corner actions button on its first body line
 	await expect(card).toBeVisible();
 
 	const actionsBtn = card.getByRole('button', { name: 'Note actions' });
-	const actionsBox = await actionsBtn.boundingBox();
-	expect(actionsBox).not.toBeNull();
+	const actionsBox = (await actionsBtn.boundingBox())!;
 
 	const lineRights = await card
 		.locator('[data-note-body-display] p')
@@ -164,9 +162,9 @@ test('C13: untitled card clears the corner actions button on its first body line
 		});
 
 	expect(lineRights.first).toBeGreaterThan(0);
-	expect(lineRights.first).toBeLessThanOrEqual(actionsBox!.x + 1);
+	expect(lineRights.first).toBeLessThanOrEqual(actionsBox.x + 1);
 	// F14: subsequent lines of the same wrapped paragraph use the full card width past the "…" button.
-	expect(lineRights.later).toBeGreaterThan(actionsBox!.x);
+	expect(lineRights.later).toBeGreaterThan(actionsBox.x);
 });
 
 test('C25: title-only card ends right under the title and long cards clip with a fade without trapping vertical scroll', async ({
@@ -176,12 +174,10 @@ test('C25: title-only card ends right under the title and long cards clip with a
 	await createNote(page, 'Buy milk');
 
 	const titleCard = noteCard(page, 'Buy milk');
-	const cardBox = await titleCard.boundingBox();
-	const headingBox = await titleCard.getByRole('heading', { name: 'Buy milk' }).boundingBox();
-	expect(cardBox).not.toBeNull();
-	expect(headingBox).not.toBeNull();
+	const cardBox = (await titleCard.boundingBox())!;
+	const headingBox = (await titleCard.getByRole('heading', { name: 'Buy milk' }).boundingBox())!;
 	// Normal top+bottom card padding (~24px) plus hairline borders; never a ~50px blank void.
-	expect(cardBox!.height - headingBox!.height).toBeLessThanOrEqual(36);
+	expect(cardBox.height - headingBox.height).toBeLessThanOrEqual(36);
 
 	const longLines = Array.from({ length: 28 }, (_, i) => `Long note line ${i + 1}`).join('\n');
 	await createNote(page, 'Long note', longLines);
@@ -213,18 +209,12 @@ test.describe('phone feed ergonomics (390×844 touch)', () => {
 		await expect(undoBar).toBeVisible();
 		await expect(tabBar).toBeVisible();
 
-		const undoBox = await undoBar.boundingBox();
-		const tabBox = await tabBar.boundingBox();
-		expect(undoBox).not.toBeNull();
-		expect(tabBox).not.toBeNull();
-		expect(undoBox!.y + undoBox!.height).toBeLessThanOrEqual(tabBox!.y);
+		const undoBox = (await undoBar.boundingBox())!;
+		const tabBox = (await tabBar.boundingBox())!;
+		expect(undoBox.y + undoBox.height).toBeLessThanOrEqual(tabBox.y);
 	});
 
-	test('C3: touch swiping a card in Trash never permanently deletes the note', async ({
-		page,
-		browserName
-	}) => {
-		test.skip(browserName !== 'chromium', 'Touch injection uses the Chromium protocol');
+	test('C3: touch swiping a card in Trash never permanently deletes the note', async ({ page }) => {
 		await openEmptyApp(page);
 		await createNote(page, 'Keep safe', 'Do not purge on swipe');
 

@@ -25,29 +25,22 @@ const ACCOUNT = 'account-abcdefghij';
 
 function get(query = ''): Promise<Response> {
 	const url = new URL(`https://example.test/api/admin/accounts${query}`);
-	return (
-		GET as unknown as (event: {
-			request: Request;
-			url: URL;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({ request: new Request(url), url, getClientAddress: () => '203.0.113.1' });
+	return GET({
+		request: new Request(url),
+		url,
+		getClientAddress: () => '203.0.113.1'
+	} as never) as Promise<Response>;
 }
 
 function patch(body: unknown): Promise<Response> {
-	return (
-		PATCH as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return PATCH({
 		request: new Request('https://example.test/api/admin/accounts', {
 			method: 'PATCH',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body)
 		}),
 		getClientAddress: () => '203.0.113.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 afterEach(() => {

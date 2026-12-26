@@ -4,24 +4,16 @@ import type { Note } from '#lib/types.js';
 import { kanbanDrag } from '#lib/kanbanDrag.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import KanbanCard from './KanbanCard.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Ship it',
 		body: 'https://webassembly.org/',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [],
 		...partial
-	};
+	});
 }
 
 function card(props: Partial<Record<string, unknown>> = {}) {
@@ -63,7 +55,6 @@ beforeEach(() => {
 afterEach(() => {
 	// cancel() also clears the post-drop click guard, so the next test's tap lands.
 	kanbanDrag.cancel();
-	vi.useRealTimers();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });

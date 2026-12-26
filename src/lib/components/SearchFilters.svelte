@@ -48,11 +48,6 @@
 	let filtersHighlighted = $state<string | null>(null);
 
 	const filters = $derived(uiStore.searchFilters);
-	const labels = $derived(
-		notesStore.labels.toSorted((a, b) =>
-			a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-		)
-	);
 	const labelName = $derived(
 		filters.label === null ? null : (notesStore.labelsById.get(filters.label)?.name ?? null)
 	);
@@ -154,7 +149,7 @@
 							{@render check()}
 							<Menu.ItemText>Any label</Menu.ItemText>
 						</Menu.RadioItem>
-						{#each labels as label (label.id)}
+						{#each notesStore.labels as label (label.id)}
 							<Menu.RadioItem value={label.id} class={itemClass}>
 								{@render check()}
 								<Menu.ItemText>{label.name}</Menu.ItemText>

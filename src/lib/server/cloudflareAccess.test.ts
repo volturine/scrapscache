@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 import { privateEnv } from '../../tests/env';
 import { passedCloudflareAccess } from './cloudflareAccess';
@@ -50,11 +50,6 @@ function request(assertion?: string): Request {
 }
 
 describe('Cloudflare Access', () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	it('admits a request Access signed for this application', async () => {
 		const { issuer } = useTeam('admits');
 		expect(await passedCloudflareAccess(request(await token(issuer)))).toBe(true);

@@ -6,24 +6,10 @@ import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import NoteCard from './NoteCard.svelte';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { noteActionsStyles } from '$panda/styles';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Trip',
-		body: 'packing list',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: [],
-		...partial
-	};
+	return testNote({ id: 'note-1', title: 'Trip', body: 'packing list', images: [], ...partial });
 }
 
 /** The card itself: the article around the open control and the actions. */
@@ -74,7 +60,6 @@ describe('NoteCard actions menu', () => {
 	afterEach(() => {
 		notesStore.notes = [];
 		actionUndo.clear();
-		vi.restoreAllMocks();
 	});
 
 	it('offers every action behind a visible … button, with the preview readable', async () => {

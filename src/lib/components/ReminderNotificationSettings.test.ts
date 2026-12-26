@@ -1,15 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pwaInstallStore } from '#lib/stores/pwaInstall.svelte.js';
-import ReminderNotificationSettings from './ReminderNotificationSettingsMenuHost.svelte';
+import ReminderNotificationSettings from './ReminderNotificationSettings.svelte';
+import SettingsMenuHost from './SettingsMenuHost.svelte';
 
 afterEach(() => {
-	vi.unstubAllGlobals();
 	pwaInstallStore.isStandalone = false;
 });
 
 async function openMenu() {
-	render(ReminderNotificationSettings);
+	render(SettingsMenuHost, { settings: ReminderNotificationSettings });
 	await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 }
 
@@ -90,7 +90,7 @@ describe('ReminderNotificationSettings', () => {
 			requestPermission: vi.fn()
 		};
 		vi.stubGlobal('Notification', notification);
-		render(ReminderNotificationSettings);
+		render(SettingsMenuHost, { settings: ReminderNotificationSettings });
 		await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 
 		notification.permission = 'granted';

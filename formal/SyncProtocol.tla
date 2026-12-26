@@ -10,36 +10,28 @@ VARIABLES
   devTime,
   \* Per-device local attachment presence (Boolean: live note lists attachment)
   devHasAtt,
-  \* Per-device relay sync cursor (monotonic sequence number)
-  devCursor,
-  \* Per-device catch-up status (TRUE once cursor reached relaySeq)
+  \* Per-device catch-up status (TRUE once it has synced)
   devDrained,
-  \* Relay monotonic sequence number
-  relaySeq,
   \* Relay note slot: "absent" | "live" | "tombstoned"
   relayNote,
-  \* Relay note LWW timestamp and seq
+  \* Relay note LWW timestamp
   relayNoteTime,
-  relayNoteSeq,
   \* Relay note lists attachment (Boolean)
   relayNoteListsAtt,
   \* Relay attachment slot exists (Boolean)
   relayAttExists
 
-vars == <<devNote, devTime, devHasAtt, devCursor, devDrained,
-          relaySeq, relayNote, relayNoteTime, relayNoteSeq,
+vars == <<devNote, devTime, devHasAtt, devDrained,
+          relayNote, relayNoteTime,
           relayNoteListsAtt, relayAttExists>>
 
 Init ==
   /\ devNote = [d \in Devices |-> "absent"]
   /\ devTime = [d \in Devices |-> 0]
   /\ devHasAtt = [d \in Devices |-> FALSE]
-  /\ devCursor = [d \in Devices |-> 0]
   /\ devDrained = [d \in Devices |-> FALSE]
-  /\ relaySeq = 0
   /\ relayNote = "absent"
   /\ relayNoteTime = 0
-  /\ relayNoteSeq = 0
   /\ relayNoteListsAtt = FALSE
   /\ relayAttExists = FALSE
 
@@ -49,15 +41,15 @@ LocalEdit(d, withAtt) ==
   /\ devNote' = [devNote EXCEPT ![d] = "live"]
   /\ devTime' = [devTime EXCEPT ![d] = @ + 1]
   /\ devHasAtt' = [devHasAtt EXCEPT ![d] = withAtt]
-  /\ UNCHANGED <<devCursor, devDrained, relaySeq, relayNote, relayNoteTime,
-                 relayNoteSeq, relayNoteListsAtt, relayAttExists>>
+  /\ UNCHANGED <<devDrained, relayNote, relayNoteTime,
+                 relayNoteListsAtt, relayAttExists>>
 
 LocalDelete(d) ==
   /\ devNote[d] = "live"
   /\ devNote' = [devNote EXCEPT ![d] = "tombstoned"]
   /\ devHasAtt' = [devHasAtt EXCEPT ![d] = FALSE]
-  /\ UNCHANGED <<devTime, devCursor, devDrained, relaySeq, relayNote, relayNoteTime,
-                 relayNoteSeq, relayNoteListsAtt, relayAttExists>>
+  /\ UNCHANGED <<devTime, devDrained, relayNote, relayNoteTime,
+                 relayNoteListsAtt, relayAttExists>>
 
 SyncRound(d) ==
   LET mergedNote ==
@@ -74,17 +66,13 @@ SyncRound(d) ==
       uploadAtt == mergedHasAtt \/ relayAttExists
       canGcAtt == devDrained[d] /\ ~mergedHasAtt /\ relayAttExists
       nextAttExists == IF canGcAtt THEN FALSE ELSE uploadAtt
-      nextSeq == relaySeq + 1
   IN
   /\ devNote' = [devNote EXCEPT ![d] = mergedNote]
   /\ devTime' = [devTime EXCEPT ![d] = mergedTime]
   /\ devHasAtt' = [devHasAtt EXCEPT ![d] = mergedHasAtt]
-  /\ devCursor' = [devCursor EXCEPT ![d] = nextSeq]
   /\ devDrained' = [devDrained EXCEPT ![d] = TRUE]
-  /\ relaySeq' = nextSeq
   /\ relayNote' = mergedNote
   /\ relayNoteTime' = mergedTime
-  /\ relayNoteSeq' = nextSeq
   /\ relayNoteListsAtt' = mergedHasAtt
   /\ relayAttExists' = nextAttExists
 

@@ -102,7 +102,6 @@ export async function createNote(page: Page, title: string, body?: string): Prom
 	);
 }
 
-/** Open the quick actions of a card and press one of them. */
 /** Run one of a card's actions from its "…" menu. */
 export async function quickAction(card: Locator, name: string): Promise<void> {
 	await card.getByRole('button', { name: 'Note actions' }).click();
@@ -111,6 +110,59 @@ export async function quickAction(card: Locator, name: string): Promise<void> {
 		.getByRole('menu', { name: 'Note actions' })
 		.getByRole('menuitem', { name, exact: true })
 		.click();
+}
+
+/** Create a label from a card's "Add label…" dialog, which tags the note with it. */
+export async function createLabel(page: Page, title: string, name: string): Promise<void> {
+	await quickAction(noteCard(page, title), 'Add label…');
+	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
+	await labels.getByPlaceholder('Search or create a label…').fill(name);
+	await labels.getByRole('button', { name: 'Create label' }).click();
+	await expect(labels.getByRole('checkbox', { name })).toBeChecked();
+	await labels.getByRole('button', { name: 'Done' }).click();
+	await expect(labels).toHaveCount(0);
+}
+
+/** Open a note from its card. */
+export async function openCard(page: Page, title: string) {
+	const openButton = noteCardOpen(page, title);
+	await expect(openButton).toBeVisible();
+	// Keyboard activation avoids the card's image/preview hit area while using
+	// its real accessible open control.
+	await openButton.focus();
+	await page.keyboard.press('Enter');
+	await expect(editor(page)).toBeVisible();
+}
+
+export async function closeEditor(page: Page) {
+	await editor(page).getByRole('button', { name: 'Close note' }).click();
+	await expect(editor(page)).toBeHidden();
+}
+
+/** A 512×256 PNG in two colours, large enough to crop. */
+export async function createPng(
+	page: Page,
+	leftColor: string,
+	rightColor: string
+): Promise<Buffer> {
+	const base64 = await page.evaluate(
+		([left, right]) => {
+			const canvas = document.createElement('canvas');
+			canvas.width = 512;
+			canvas.height = 256;
+			const context = canvas.getContext('2d');
+			if (!context) throw new Error('2D canvas is unavailable');
+			context.fillStyle = left;
+			context.fillRect(0, 0, 256, 256);
+			context.fillStyle = right;
+			context.fillRect(256, 0, 256, 256);
+			context.fillStyle = '#ffffff';
+			context.fillRect(200, 80, 112, 96);
+			return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
+		},
+		[leftColor, rightColor]
+	);
+	return Buffer.from(base64, 'base64');
 }
 
 function escape(text: string): string {

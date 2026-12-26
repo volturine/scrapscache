@@ -277,12 +277,7 @@ describe('reminder wake registration', () => {
 	});
 
 	it('fetches wakes for the authenticated account', async () => {
-		const response = await (GET as Handler)({
-			request: new Request('https://example.test/api/sync/push/wakes', {
-				method: 'GET'
-			}),
-			getClientAddress: () => '203.0.113.9'
-		});
+		const response = await get();
 		expect(response.status).toBe(200);
 		const data = await response.json();
 		expect(data.revision).toBe(1);

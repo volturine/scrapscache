@@ -50,13 +50,10 @@
 
 	function wrapIndex(visual: number): number {
 		const n = items.length;
-		if (n === 0) return 0;
 		return ((visual % n) + n) % n;
 	}
 
 	function stepValue(from: T, delta: number): T {
-		const n = items.length;
-		if (n === 0) return from;
 		return items[wrapIndex(indexOf(from) + delta)].value;
 	}
 
@@ -69,7 +66,6 @@
 	const looped = $derived.by(() => {
 		const result: { visual: number; item: { value: T; label: string }; primary: boolean }[] = [];
 		const n = items.length;
-		if (n === 0) return result;
 		for (let c = 0; c < COPIES; c++) {
 			for (let i = 0; i < n; i++) {
 				const visual = c * n + i;
@@ -84,7 +80,6 @@
 	}
 
 	function wrapOffset(px: number): number {
-		if (copyH === 0) return px;
 		let top = px;
 		const span = copyH;
 		while (top < minTop) top += span;
@@ -112,8 +107,7 @@
 	}
 
 	function setIndex(index: number) {
-		const item = items[wrapIndex(index)];
-		if (item) setValue(item.value);
+		setValue(items[wrapIndex(index)].value);
 	}
 
 	/** Take the row nearest the middle. */

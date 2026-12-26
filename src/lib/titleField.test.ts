@@ -13,7 +13,6 @@ function lines(node: HTMLTextAreaElement, scrollHeight: number) {
 }
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	document.body.replaceChildren();
 });
 

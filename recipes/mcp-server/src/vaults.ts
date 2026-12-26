@@ -34,7 +34,6 @@ function annotate(result: unknown, workspace: string): unknown {
 
 export class VaultSession {
 	private readonly vaults: Vault[];
-	private operationQueue: Promise<void> = Promise.resolve();
 
 	constructor(scrapscacheUrl: string, workspaces: GrantedWorkspace[]) {
 		this.vaults = workspaces.map((workspace) => ({
@@ -59,18 +58,8 @@ export class VaultSession {
 		for (const vault of this.vaults) vault.session.dispose();
 	}
 
-	async runExclusive<T>(operation: () => Promise<T>): Promise<T> {
-		const previous = this.operationQueue;
-		let release!: () => void;
-		this.operationQueue = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		await previous;
-		try {
-			return await operation();
-		} finally {
-			release();
-		}
+	runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+		return this.vaults[0].session.runExclusive(operation);
 	}
 
 	addSseListener(listener: (event: string, data: unknown) => void): () => void {
@@ -84,8 +73,7 @@ export class VaultSession {
 		return this.vaults.map((vault) => vault.name).join(', ');
 	}
 
-	private pick(name: string | undefined): Vault | null {
-		if (!name) return this.vaults.length === 1 ? this.vaults[0] : null;
+	private pick(name: string): Vault {
 		const found = this.vaults.find((vault) => vault.name === name);
 		if (!found)
 			throw new Error(`Unknown workspace "${name}". Granted workspaces: ${this.names()}.`);
@@ -97,10 +85,9 @@ export class VaultSession {
 		if (name === 'list_workspaces') return this.listWorkspaces();
 		const requested = workspaceArg(args);
 		const rest = withoutWorkspace(args);
-		const target = this.pick(requested);
-		if (target) {
-			const result = await target.session.callTool(name, rest);
-			return this.vaults.length === 1 ? result : annotate(result, target.name);
+		if (requested) {
+			const target = this.pick(requested);
+			return annotate(await target.session.callTool(name, rest), target.name);
 		}
 		if (ACROSS_VAULTS.has(name)) return this.across(name, rest);
 		if (BY_NOTE_ID.has(name)) return this.byNoteId(name, rest);
@@ -166,9 +153,6 @@ export class VaultSession {
 			};
 		});
 		for (const item of settled) {
-			if (item.error) {
-				continue;
-			}
 			const found =
 				item.result && typeof item.result === 'object' && 'notes' in item.result
 					? (item.result as { notes?: unknown }).notes
@@ -182,13 +166,7 @@ export class VaultSession {
 		}
 		notes.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 		const capped = notes.slice(0, limit);
-		const total = settled.reduce((count, item) => {
-			if (!item.result || typeof item.result !== 'object' || !('total' in item.result)) {
-				return count;
-			}
-			const value = (item.result as { total: unknown }).total;
-			return count + (typeof value === 'number' ? value : 0);
-		}, 0);
+		const total = workspaces.reduce((count, item) => count + item.noteCount, 0);
 		return {
 			notes: capped,
 			total,
@@ -250,7 +228,6 @@ export class VaultSession {
 	async listResources(): Promise<{
 		resources: { uri: string; name: string; mimeType: string }[];
 	}> {
-		if (this.vaults.length === 1) return this.vaults[0].session.listResources();
 		const groups = await Promise.all(
 			this.vaults.map(async (vault) => ({
 				name: vault.name,
@@ -271,12 +248,9 @@ export class VaultSession {
 	async readResource(uri: string): Promise<unknown> {
 		const named = uri.match(/^scrapscache:\/\/workspace\/([^/]+)\/notes\/([^/]+)$/);
 		if (named) {
-			const name = decodeURIComponent(named[1]);
-			const target = this.pick(name);
-			if (!target) throw new Error(`Unknown workspace "${name}".`);
+			const target = this.pick(decodeURIComponent(named[1]));
 			return target.session.readResource(`scrapscache://notes/${named[2]}`);
 		}
-		if (this.vaults.length === 1) return this.vaults[0].session.readResource(uri);
 		const vault = await this.vaultWithNote(noteIdFromUri(uri), 'Use a workspace URI.');
 		return vault.session.readResource(uri);
 	}

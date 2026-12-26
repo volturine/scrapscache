@@ -6,35 +6,20 @@ import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import SearchFilters from './SearchFilters.svelte';
 import SearchResults from './SearchResults.svelte';
+import { testNote } from '../../tests/notes';
 
-const startNewNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
-	useEditorActions: () => ({ startNewNote, openNote: vi.fn(), closeNote: vi.fn() })
+	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote: vi.fn() })
 }));
 
 function note(id: string, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: 'tram 28',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: Date.now(),
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, body: 'tram 28', updatedAt: Date.now(), ...partial });
 }
 
 afterEach(() => {
 	notesStore.notes = [];
 	notesStore.labels = [];
 	uiStore.setView('notes');
-	startNewNote.mockClear();
 });
 
 /** Open a root filter button's menu and pick a radio item directly (e.g. Label). */
@@ -79,7 +64,6 @@ describe('SearchFilters label menu', () => {
 			{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }
 		];
 	});
-	afterEach(() => (notesStore.loaded = false));
 
 	it('is walked with the arrow keys, from Any label on', async () => {
 		render(SearchFilters);

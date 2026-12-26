@@ -12,22 +12,18 @@
 	import { reminderPreview } from '#lib/reminderNotify.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { Repeat } from '@lucide/svelte';
-	import type { Snippet } from 'svelte';
 
 	let {
 		entry,
 		group,
 		multiDay = false,
-		onOpen,
-		actions
+		onOpen
 	}: {
 		entry: AgendaEntry;
 		group: AgendaGroupId;
 		/** The picked days span more than one, so a time names its weekday. */
 		multiDay?: boolean;
 		onOpen: (id: string) => void;
-		/** Controls at the end of the row; a press on them is theirs, not the row's. */
-		actions?: Snippet;
 	} = $props();
 
 	const note = $derived(entry.note);
@@ -80,10 +76,4 @@
 			</span>
 		{/if}
 	</span>
-	{#if actions}
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<span class={styles.actions} onclick={(event) => event.stopPropagation()}>
-			{@render actions()}
-		</span>
-	{/if}
 </li>

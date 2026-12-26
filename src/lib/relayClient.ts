@@ -24,7 +24,6 @@ export interface SyncAccount {
 	syncKey: string;
 	accountId: string;
 	authPublicKey: string;
-	pairingCode: string;
 }
 
 /** A protocol refusal cannot tell whether the app or the relay needs updating. */
@@ -415,28 +414,8 @@ export class RelayClient {
 		});
 	}
 
-	/**
-	 * Sign an account in afresh, recreating it on the relay when it is missing.
-	 * Aborting `signal` gives it up, and so does a relay that goes silent: what runs
-	 * it holds the workspace's sync lock meanwhile.
-	 */
-	async reauthenticate(
-		account: SyncAccount,
-		turnstileToken?: string,
-		signal?: AbortSignal
-	): Promise<void> {
-		// Only this account starts over: a sign-in under way for another workspace is its own.
-		this.sessions.delete(account.accountId);
-		this.pendingSessions.delete(account.accountId);
-		try {
-			await untilAborted(this.accessToken(account), signal);
-			return;
-		} catch (error) {
-			if (signal?.aborted) throw error;
-			// A missing relay account can only be recreated during explicit recovery.
-		}
-		// Explicit recovery may recreate a missing relay account with the same signed identity.
-		const response = await withinTime(RELAY_SILENCE_MS, signal ?? null, (limited) =>
+	private register(account: SyncAccount, turnstileToken?: string): Promise<Response> {
+		return withinTime(RELAY_SILENCE_MS, null, (signal) =>
 			fetch(serverUrl('/api/sync/register'), {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -450,9 +429,27 @@ export class RelayClient {
 					),
 					turnstileToken
 				}),
-				signal: limited
+				signal
 			})
 		);
+	}
+
+	/**
+	 * Sign an account in afresh, recreating it on the relay when it is missing.
+	 * A relay that goes silent is given up.
+	 */
+	async reauthenticate(account: SyncAccount, turnstileToken?: string): Promise<void> {
+		// Only this account starts over: a sign-in under way for another workspace is its own.
+		this.sessions.delete(account.accountId);
+		this.pendingSessions.delete(account.accountId);
+		try {
+			await this.accessToken(account);
+			return;
+		} catch {
+			// A missing relay account can only be recreated during explicit recovery.
+		}
+		// Explicit recovery may recreate a missing relay account with the same signed identity.
+		const response = await this.register(account, turnstileToken);
 		if (!response.ok && response.status !== 409) {
 			const data = await response.json().catch(() => ({}));
 			if (response.status === 410 && data.retired === true) throw this.retired(account);
@@ -460,7 +457,7 @@ export class RelayClient {
 				typeof data.error === 'string' ? data.error : 'Could not recover sync authentication'
 			);
 		}
-		await untilAborted(this.accessToken(account), signal);
+		await this.accessToken(account);
 	}
 
 	/**
@@ -473,23 +470,7 @@ export class RelayClient {
 	): Promise<{ success: boolean; account?: SyncAccount; error?: string }> {
 		const account = createSyncIdentity();
 		try {
-			const res = await withinTime(RELAY_SILENCE_MS, null, (signal) =>
-				fetch(serverUrl('/api/sync/register'), {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						accountId: account.accountId,
-						authPublicKey: account.authPublicKey,
-						signature: signSyncRegistration(
-							account.syncKey,
-							account.accountId,
-							account.authPublicKey
-						),
-						turnstileToken
-					}),
-					signal
-				})
-			);
+			const res = await this.register(account, turnstileToken);
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok)
 				return {

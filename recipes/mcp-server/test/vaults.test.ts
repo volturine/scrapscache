@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bytesToBase64Url, computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
+import { computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { McpSession } from '../src/engine.js';
 import { ScrapscacheSyncClient, type SyncEnvelope } from '../src/syncClient.js';
 import { VaultSession } from '../src/vaults.js';
 
 function workspace(name: string) {
-	const syncKey = bytesToBase64Url(randomBytes(32));
+	const syncKey = bytesToBase64url(randomBytes(32));
 	return {
 		name,
 		syncKey,

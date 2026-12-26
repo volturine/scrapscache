@@ -10,23 +10,10 @@ import {
 	noteCount,
 	noteHasType
 } from './search.js';
+import { testNote } from '../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'n',
-		title: 'Trip',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'n', title: 'Trip', ...partial });
 }
 
 describe('noteHasType', () => {

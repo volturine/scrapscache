@@ -26,10 +26,7 @@ const mocks = vi.hoisted(() => {
 		settings: {
 			maxAccountBytes: 5_000,
 			syncPerMinute: 12,
-			maxConcurrentSyncRequests: 3,
-			retentionInactiveDays: 365,
-			allowIndexing: false,
-			vapidSubject: 'mailto:test@example.com'
+			maxConcurrentSyncRequests: 3
 		},
 		limitChecks: vi.fn<(key: string, policy?: unknown) => { allowed: true }>(() => ({
 			allowed: true
@@ -80,12 +77,7 @@ const validEnvelope = {
 };
 
 function handle(request: Request): Promise<Response> {
-	return (
-		POST as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({ request, getClientAddress: () => '127.0.0.1' });
+	return POST({ request, getClientAddress: () => '127.0.0.1' } as never) as Promise<Response>;
 }
 
 function deltaRequest(
@@ -431,7 +423,6 @@ describe('sync delta route', () => {
 		);
 		expect((await post({ envelopes: [] })).status).toBe(429);
 		mocks.limitChecks.mockImplementation(() => ({ allowed: true }));
-		mocks.chargeSyncChurn.mockImplementation(async () => ({ allowed: true }));
 
 		expect((await post({ envelopes: [{ ...validEnvelope, id: '' }] })).status).toBe(400);
 		expect((await postRaw('{not json')).status).toBe(400);

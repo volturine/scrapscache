@@ -9,13 +9,9 @@ import {
 	getSyncOutboxKeys,
 	getSyncState,
 	isProfileReleased,
-	markSyncOutbox,
 	setRegisteredWorkspaces
 } from '#lib/db/idb.js';
 import {
-	getLastActiveProfileId,
-	isLocalWorkspace,
-	loadProfiles,
 	readProfiles,
 	nextProfileName,
 	pickBootProfile,
@@ -39,14 +35,10 @@ import { identityFromSyncKey, randomOpaqueId } from '#lib/syncPairing.js';
 
 const LS_SYNC_STATUS_PREFIX = 'scrapscache-sync-status';
 
-interface SyncStatus {
-	lastSync: number;
-}
-
 function parseLastSync(raw: string | null): number {
 	if (!raw) return 0;
 	try {
-		return Number((JSON.parse(raw) as SyncStatus).lastSync) || 0;
+		return Number((JSON.parse(raw) as { lastSync: number }).lastSync) || 0;
 	} catch {
 		return 0;
 	}
@@ -90,46 +82,22 @@ export class SyncStore implements SyncHost {
 	get lastSync(): number {
 		return this.stateOf(this.activeId).lastSync;
 	}
-	set lastSync(value: number) {
-		this.state(this.activeId).lastSync = value;
-	}
 	/** What the open workspace's last sync has to say, and what kind of thing it is. */
 	get issue(): SyncIssue | null {
 		return this.stateOf(this.activeId).issue;
 	}
-	set issue(value: SyncIssue | null) {
-		this.state(this.activeId).issue = value;
-	}
-	/** The words of `issue`. Set, they are those of a sync that stopped. */
+	/** The words of `issue`. */
 	get lastError(): string | null {
 		return this.issue?.message ?? null;
-	}
-	set lastError(value: string | null) {
-		this.issue = value === null ? null : { kind: 'stopped', message: value };
 	}
 	get keyRetired(): boolean {
 		return this.stateOf(this.activeId).keyRetired;
 	}
-	set keyRetired(value: boolean) {
-		this.state(this.activeId).keyRetired = value;
-	}
 	get progress(): SyncProgress | null {
 		return this.stateOf(this.activeId).progress;
 	}
-	set progress(value: SyncProgress | null) {
-		this.state(this.activeId).progress = value;
-	}
 	get usage(): SyncUsage | null {
 		return this.stateOf(this.activeId).usage;
-	}
-	set usage(value: SyncUsage | null) {
-		this.state(this.activeId).usage = value;
-	}
-	get syncedCursor(): number {
-		return this.stateOf(this.activeId).syncedCursor;
-	}
-	set syncedCursor(value: number) {
-		this.state(this.activeId).syncedCursor = value;
 	}
 
 	/**
@@ -162,11 +130,7 @@ export class SyncStore implements SyncHost {
 	private initFromLocalStorage(): void {
 		try {
 			this.profiles = readProfiles();
-			const pointerId = getLastActiveProfileId();
-			const pointed = pointerId
-				? (this.profiles.find((entry) => entry.id === pointerId) ?? null)
-				: null;
-			const chosen = pointed ?? pickBootProfile(this.profiles);
+			const chosen = pickBootProfile(this.profiles);
 			if (chosen) this.activateProfile(chosen);
 		} catch (err) {
 			console.error('[sync] could not restore profiles on boot:', err);
@@ -186,11 +150,6 @@ export class SyncStore implements SyncHost {
 		return this.unsavedId !== '' && this.unsavedId === this.activeId;
 	}
 
-	/** Namespace this window reads and writes right now. */
-	get activePid(): string {
-		return this.activeId;
-	}
-
 	/**
 	 * Per-window boot: restore the keyring and activate the last-used profile.
 	 * A device with no workspace gets a private one. Windows opened later start
@@ -199,7 +158,7 @@ export class SyncStore implements SyncHost {
 	ensureProfilesLoaded(): Promise<void> {
 		this.profilesReady ??= (async () => {
 			try {
-				let profiles = await loadProfiles();
+				let profiles = readProfiles();
 				if (profiles.length === 0) {
 					const workspace: StoredProfile = {
 						id: randomOpaqueId(),
@@ -218,11 +177,7 @@ export class SyncStore implements SyncHost {
 				void setRegisteredWorkspaces(profiles).catch(() => undefined);
 				this.profiles = profiles.sort((a, b) => a.createdAt - b.createdAt);
 
-				const pointerId = getLastActiveProfileId();
-				const pointed = pointerId
-					? (this.profiles.find((entry) => entry.id === pointerId) ?? null)
-					: null;
-				const chosen = pointed ?? pickBootProfile(this.profiles);
+				const chosen = pickBootProfile(this.profiles);
 				if (chosen && chosen.id !== this.activeId) this.activateProfile(chosen);
 			} catch (err) {
 				console.error('[sync] could not load saved profiles:', err);
@@ -312,28 +267,21 @@ export class SyncStore implements SyncHost {
 		this.profiles = this.profiles.filter((entry) => entry.id !== id);
 		delete this.states[id];
 		this.unfinishedRemovals.delete(id);
-		try {
-			localStorage.removeItem(`${LS_SYNC_STATUS_PREFIX}:${id}`);
-		} catch {
-			/* status is only a display cache */
-		}
-	}
-
-	private readStatus(pid: string): SyncStatus {
-		if (typeof localStorage === 'undefined') return { lastSync: 0 };
-		return { lastSync: parseLastSync(localStorage.getItem(`${LS_SYNC_STATUS_PREFIX}:${pid}`)) };
+		localStorage.removeItem(`${LS_SYNC_STATUS_PREFIX}:${id}`);
 	}
 
 	/** When a workspace last synced is kept across starts; the rest is learned from its next sync. */
 	private restoreStatus(pid: string): void {
 		const state = this.state(pid);
 		// Another window may have synced it since.
-		state.lastSync = Math.max(state.lastSync, this.readStatus(pid).lastSync);
+		state.lastSync = Math.max(
+			state.lastSync,
+			parseLastSync(localStorage.getItem(`${LS_SYNC_STATUS_PREFIX}:${pid}`))
+		);
 	}
 
 	/** A workspace settled with the relay: when is kept across starts. */
 	settled(pid: string, lastSync: number): void {
-		if (typeof localStorage === 'undefined') return;
 		try {
 			localStorage.setItem(`${LS_SYNC_STATUS_PREFIX}:${pid}`, JSON.stringify({ lastSync }));
 		} catch (err) {
@@ -401,13 +349,8 @@ export class SyncStore implements SyncHost {
 	private async replaceKeyringEntry(profile: StoredProfile): Promise<void> {
 		await this.saveKeyringEntry(profile);
 		const previous = this.profiles.find((entry) => entry.id === profile.id);
-		if (previous && previous.syncKey !== profile.syncKey && typeof localStorage !== 'undefined') {
-			try {
-				localStorage.removeItem(`${LS_SYNC_STATUS_PREFIX}:${profile.id}`);
-			} catch {
-				/* status is only a display cache */
-			}
-		}
+		if (previous && previous.syncKey !== profile.syncKey)
+			localStorage.removeItem(`${LS_SYNC_STATUS_PREFIX}:${profile.id}`);
 		this.profiles = this.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
 	}
 
@@ -458,7 +401,7 @@ export class SyncStore implements SyncHost {
 		return Number.isSafeInteger(cursor) && Number(cursor) >= 0 ? Number(cursor) : null;
 	}
 
-	async clearAccountControlPlane(accountId: string, pid: string = this.activePid): Promise<void> {
+	async clearAccountControlPlane(accountId: string, pid: string): Promise<void> {
 		const keys = syncControlKeys(accountId);
 		await Promise.all([
 			deleteSyncState(pid, keys.cursor),
@@ -472,16 +415,13 @@ export class SyncStore implements SyncHost {
 	 * Stop syncing a workspace on this device. It keeps its id and notes and
 	 * becomes a private workspace; the cloud copy is left alone.
 	 */
-	async unlinkProfile(profile: StoredProfile): Promise<StoredProfile> {
-		if (isLocalWorkspace(profile)) return profile;
+	async unlinkProfile(profile: StoredProfile): Promise<void> {
 		const { accountId } = identityFromSyncKey(profile.syncKey);
-		const unlinked: StoredProfile = { ...profile, syncKey: '' };
-		await this.replaceKeyringEntry(unlinked);
+		await this.replaceKeyringEntry({ ...profile, syncKey: '' });
 		if (this.activeId === profile.id) this.activateLocalWorkspace(profile.id);
 		await this.clearAccountControlPlane(accountId, profile.id);
 		const pending = await getSyncOutboxKeys(profile.id).catch(() => []);
 		await clearSyncOutbox(profile.id, pending);
-		return unlinked;
 	}
 }
 

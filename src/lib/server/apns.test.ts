@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { p256 } from '@noble/curves/nist.js';
+import { base64urlToBytes } from '#lib/model/base64url.js';
 import { wakeNotificationId } from '#lib/model/reminderWakes.js';
 import { privateEnv } from '../../tests/env';
 
@@ -33,18 +34,6 @@ const NOW = Date.UTC(2030, 0, 7, 9, 10);
 /** The reminder's own time: the send under test is a retry, hours late. */
 const FIRED = NOW - 5 * 60 * 60_000;
 
-function base64(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary);
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
-	return Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), (character) =>
-		character.charCodeAt(0)
-	);
-}
-
 /** A key as Apple hands it out: a PKCS#8 PEM, with the public half to check signatures. */
 async function appleKey(): Promise<{ pem: string; publicKey: Uint8Array }> {
 	const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
@@ -52,7 +41,10 @@ async function appleKey(): Promise<{ pem: string; publicKey: Uint8Array }> {
 		'verify'
 	]);
 	const der = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
-	const lines = base64(der).match(/.{1,64}/g) ?? [];
+	const lines =
+		Buffer.from(der)
+			.toString('base64')
+			.match(/.{1,64}/g) ?? [];
 	return {
 		pem: `-----BEGIN PRIVATE KEY-----\n${lines.join('\n')}\n-----END PRIVATE KEY-----`,
 		publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))
@@ -91,10 +83,6 @@ function answers(...responses: Array<[number, string?]>) {
 beforeEach(() => {
 	vi.spyOn(console, 'info').mockImplementation(() => undefined);
 	vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-});
-
-afterEach(() => {
-	vi.restoreAllMocks();
 });
 
 describe('the relay’s Apple push settings', () => {
@@ -137,17 +125,17 @@ describe('the token that names the sender to Apple', () => {
 		if (!config) throw new Error('not configured');
 		const token = await providerToken(config, NOW);
 		const [header, claims, signature] = token.split('.');
-		expect(JSON.parse(new TextDecoder().decode(base64UrlToBytes(header)))).toEqual({
+		expect(JSON.parse(new TextDecoder().decode(base64urlToBytes(header)))).toEqual({
 			alg: 'ES256',
 			kid: 'KEY1234567'
 		});
-		const { iss, iat } = JSON.parse(new TextDecoder().decode(base64UrlToBytes(claims)));
+		const { iss, iat } = JSON.parse(new TextDecoder().decode(base64urlToBytes(claims)));
 		expect(iss).toBe('TEAM123456');
 		expect(iat).toBeLessThanOrEqual(NOW / 1000);
 		expect(iat).toBeGreaterThan(NOW / 1000 - 30 * 60);
 		expect(
 			p256.verify(
-				base64UrlToBytes(signature),
+				base64urlToBytes(signature),
 				new TextEncoder().encode(`${header}.${claims}`),
 				publicKey,
 				{ prehash: true, format: 'compact' }

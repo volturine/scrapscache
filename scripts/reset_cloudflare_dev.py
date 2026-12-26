@@ -72,12 +72,12 @@ def is_missing_worker(output: str) -> bool:
     )
 
 
-def wrangler(args: Sequence[str], env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def wrangler(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["npx", "wrangler", *args],
         capture_output=True,
         text=True,
-        env={**os.environ, **(env or {}), "CI": "true"},
+        env={**os.environ, "CI": "true"},
     )
 
 
@@ -86,19 +86,19 @@ def echo(result: subprocess.CompletedProcess[str]) -> None:
     sys.stderr.write(result.stderr)
 
 
-def delete_worker(args: Sequence[str], env: Mapping[str, str] | None = None) -> None:
-    result = wrangler(["delete", *args], env)
+def delete_worker(args: Sequence[str]) -> None:
+    result = wrangler(["delete", *args])
     echo(result)
     if result.returncode == 0 or is_missing_worker(result.stdout + result.stderr):
         return
     raise SystemExit(result.returncode)
 
 
-def detach_queue_consumer(env: Mapping[str, str] | None = None) -> None:
+def detach_queue_consumer() -> None:
     """Detach the development app before deleting it; tolerate a fresh/reset account."""
     # The script name already includes the deployment suffix. --env would select
     # a service environment rather than this independently deployed Worker.
-    result = wrangler(["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER], env)
+    result = wrangler(["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER])
     echo(result)
     output = result.stdout + result.stderr
     missing = (
@@ -109,17 +109,17 @@ def detach_queue_consumer(env: Mapping[str, str] | None = None) -> None:
         raise SystemExit(result.returncode)
 
 
-def ensure_queue(name: str, env: Mapping[str, str] | None = None) -> None:
+def ensure_queue(name: str) -> None:
     """Queues outlive Workers; create it only when this account lacks it."""
-    if wrangler(["queues", "info", name], env).returncode == 0:
+    if wrangler(["queues", "info", name]).returncode == 0:
         return
-    created = wrangler(["queues", "create", name], env)
+    created = wrangler(["queues", "create", name])
     echo(created)
     if created.returncode != 0:
         raise SystemExit(created.returncode)
 
 
-def wipe_d1(env: Mapping[str, str] | None = None) -> None:
+def wipe_d1() -> None:
     listed = wrangler(
         [
             "d1",
@@ -132,8 +132,7 @@ def wipe_d1(env: Mapping[str, str] | None = None) -> None:
             "--yes",
             "--command",
             LIST_OBJECTS,
-        ],
-        env,
+        ]
     )
     echo(listed)
     if listed.returncode != 0:
@@ -156,8 +155,7 @@ def wipe_d1(env: Mapping[str, str] | None = None) -> None:
             "--yes",
             "--command",
             sql,
-        ],
-        env,
+        ]
     )
     echo(dropped)
     if dropped.returncode != 0:

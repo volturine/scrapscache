@@ -7,29 +7,17 @@ import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { sectionHeaderStyles, viewHeading } from '$panda/styles';
 import LabelView from './LabelView.svelte';
+import { testNote } from '../../../tests/notes';
+import { matchMediaWhen } from '../../../tests/matchMedia';
 
 vi.mock('#lib/editorContext.js', () => ({
 	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote: vi.fn() })
 }));
 
 function note(id: string, label: string, pinned = false): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [label]
-	};
+	return testNote({ id, pinned, labels: [label] });
 }
 
-const originalMatchMedia = window.matchMedia;
 const titles = () => screen.queryAllByRole('article').map((card) => card.textContent?.trim());
 
 beforeEach(() => {
@@ -43,7 +31,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	window.matchMedia = originalMatchMedia;
 	publishSideColumn(null);
 	notesStore.loaded = false;
 	notesStore.notes = [];
@@ -104,10 +91,7 @@ describe('LabelView', () => {
 	});
 
 	it('leaves its name to the top bar on a folded iPhone Duo only', () => {
-		window.matchMedia = (query: string) => ({
-			...originalMatchMedia(query),
-			matches: query === '(max-width: 767px)'
-		});
+		matchMediaWhen((query) => query === '(max-width: 767px)');
 		render(LabelView);
 		const heading = screen.getByRole('heading', { level: 1, name: 'Work' });
 		expect(heading.className).not.toBe(viewHeading);

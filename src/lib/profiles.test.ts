@@ -17,33 +17,18 @@ import {
 	buildProfileMarkdownNotes,
 	getLastActiveProfileId,
 	isLocalWorkspace,
-	loadProfiles,
 	nextProfileName,
 	pickBootProfile,
 	profileForSyncKey,
 	saveProfile,
 	setLastActiveProfileId,
-	type StoredProfile,
-	mcpWorkspaceGrant
+	type StoredProfile
 } from './profiles';
 import { addTombstones, readStoredTombstones, NOTE_IDB } from './syncTombstones';
+import { testNote } from '../tests/notes';
 
 function note(id: string): Note {
-	return {
-		id,
-		title: `title-${id}`,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title: `title-${id}`, images: [] });
 }
 
 function label(id: string): Label {
@@ -56,7 +41,7 @@ describe('profile namespaces', () => {
 		await putNote('p-two', note('other-note'));
 		await saveLabel('p-one', label('label-1'));
 		await markSyncOutbox('p-one', ['note:shared-id']);
-		await addTombstones('p-one', { gone: 5 });
+		await addTombstones('p-one', { gone: 5 }, new Map());
 		await addFiredReminderKeys('p-one', ['wake-1']);
 
 		expect((await getAllNotesMetadata('p-one')).map(({ id }) => id)).toEqual(['shared-id']);
@@ -66,7 +51,6 @@ describe('profile namespaces', () => {
 		expect(await getSyncState('p-two', NOTE_IDB)).toBeUndefined();
 		expect(await getFiredReminderKeys('p-two')).toEqual([]);
 		expect((await readStoredTombstones('p-two')).notes).toEqual({});
-		expect(await getFiredReminderKeys('p-two')).toEqual([]);
 	});
 });
 
@@ -135,12 +119,6 @@ describe('local workspaces', () => {
 		expect(profileForSyncKey([local, synced], '')).toBeNull();
 		expect(profileForSyncKey([local, synced], 'k-cloud')).toBe(synced);
 	});
-	it('formats a single synced workspace grant and ignores local workspaces', () => {
-		const local: StoredProfile = { id: 'local', name: 'Studio', syncKey: '', createdAt: 1 };
-		const cloud: StoredProfile = { id: 'cloud', name: 'Cloud', syncKey: 'k-cloud', createdAt: 2 };
-
-		expect(mcpWorkspaceGrant([cloud, local])).toEqual([{ name: 'Cloud', syncKey: 'k-cloud' }]);
-	});
 });
 
 describe('keyring boot selection', () => {
@@ -163,8 +141,6 @@ describe('keyring boot selection', () => {
 		const generated = nextProfileName([first, second]);
 		expect(generated).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
 		expect([first.name, second.name]).not.toContain(generated);
-		void saveProfile;
-		void loadProfiles;
 	});
 });
 
@@ -223,7 +199,7 @@ describe('saving the keyring', () => {
 	});
 });
 
-describe('readProfiles and clearNotesMirror', () => {
+describe('readProfiles', () => {
 	it('synchronously loads stored profiles from localStorage', () => {
 		localStorage.clear();
 		expect(readProfiles()).toEqual([]);

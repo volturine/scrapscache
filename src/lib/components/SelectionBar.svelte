@@ -71,11 +71,6 @@
 		if (ids.length !== selectionStore.ids.length) selectionStore.ids = ids;
 	});
 	const allPinned = $derived(notes.length > 0 && notes.every((note) => note.pinned));
-	const labels = $derived(
-		notesStore.labels.toSorted((a, b) =>
-			a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-		)
-	);
 	/** A label every picked note carries is on; one some carry is off, and a pick puts it on all. */
 	function labelOn(labelId: string): boolean {
 		return notes.length > 0 && notes.every((note) => note.labels.includes(labelId));
@@ -187,10 +182,10 @@
 				<div {@attach portalToAppOverlay}>
 					<Menu.Positioner>
 						<Menu.Content class={cx(popover, styles.menu)} aria-label="Labels">
-							{#if labels.length === 0}
+							{#if notesStore.labels.length === 0}
 								<p class={cx(itemClass, css({ cursor: 'default' }))}>No labels yet</p>
 							{/if}
-							{#each labels as label (label.id)}
+							{#each notesStore.labels as label (label.id)}
 								<Menu.CheckboxItem
 									value={label.id}
 									checked={labelOn(label.id)}
@@ -303,22 +298,14 @@
 		open
 		onClose={() => (reminderOpen = false)}
 		label="Reminder"
-		classes={{
-			portal: picker.layer,
-			backdrop: picker.backdrop,
-			positioner: picker.positioner,
-			panel: css({ outline: 'none' })
-		}}
+		classes={picker}
 		panel={{ onclick: (e) => e.stopPropagation() }}
 		initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
 	>
 		<ReminderPicker
 			bind:this={reminderPicker}
 			reminder={null}
-			onApply={(reminder, repeat) => {
-				notesStore.setReminderMany(ids, reminder, repeat);
-				reminderOpen = false;
-			}}
+			onApply={(reminder, repeat) => notesStore.setReminderMany(ids, reminder, repeat)}
 			onClose={() => (reminderOpen = false)}
 		/>
 	</AppDialog>

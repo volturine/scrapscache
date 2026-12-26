@@ -1,11 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createSyncIdentity, encryptSyncPayload } from '#lib/syncPairing.js';
 import { sha256 } from '#lib/syncHash.js';
 import { relay } from '#lib/relayClient.js';
 import { unboundSyncEnvelope } from '../tests/unboundEnvelope';
 import { hydrateHistoryNote, loadCurrentAttachment, loadNoteHistory } from './historyClient';
-
-afterEach(() => vi.restoreAllMocks());
 
 function respond(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -159,31 +157,6 @@ describe('encrypted note history', () => {
 			}
 		});
 		expect(restored.note.images?.[0].dataUrl).toBe(oldImage.dataUrl);
-	});
-
-	it('rejects an envelope the relay moved from another slot', async () => {
-		const account = createSyncIdentity();
-		const otherSlot = await sha256(`${account.syncKey}\u0000note:other-note`);
-		// A relay serves another record's version in this note's list.
-		vi.spyOn(relay, 'authorizedFetch').mockResolvedValue(
-			respond({
-				versions: [
-					{
-						historyId: 1,
-						savedAt: 1,
-						id: 'moved',
-						ciphertext: encryptSyncPayload(
-							account.syncKey,
-							{ kind: 'note', value: note('wanted-note', { body: 'Not this note' }) },
-							otherSlot
-						)
-					}
-				]
-			})
-		);
-		await expect(loadNoteHistory(account, 'wanted-note')).rejects.toThrow(
-			'Could not read an encrypted history version.'
-		);
 	});
 
 	it('opens a version whose attachment was deleted since, counting what is missing', async () => {

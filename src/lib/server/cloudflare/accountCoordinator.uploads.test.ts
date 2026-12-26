@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from '@libsql/client/node';
 import type { D1Database, DurableObjectState, R2Bucket } from '@cloudflare/workers-types';
-import { applyMigrations, testD1, testR2 } from './testBindings';
+import { applyMigrations, testD1, testR2, UpgradeResponse } from './testBindings';
 import {
 	AccountCoordinator,
 	MAX_WRITE_ROUND_MS,
@@ -326,21 +326,7 @@ describe('download pages', () => {
 			"UPDATE envelopes SET ciphertext_bytes = 10000000 WHERE id LIKE 'photo-%'"
 		);
 		const pull = async (cursor: number) =>
-			(await (
-				await coordinator.fetch(
-					new Request('https://coordinator/sync', {
-						method: 'POST',
-						body: JSON.stringify({
-							accountId: ACCOUNT,
-							cursor,
-							uploads: [],
-							deletions: [],
-							downloadLimit: 50,
-							maxAccountBytes: 100_000_000
-						})
-					}) as never
-				)
-			).json()) as {
+			(await (await sync([], 100_000_000, cursor)).json()) as {
 				cursor: number;
 				envelopes: { id: string; ciphertext: string }[];
 				hasMore: boolean;
@@ -475,12 +461,32 @@ describe('overlapping rounds', () => {
 	});
 });
 
-describe('a write round that never finishes', () => {
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.restoreAllMocks();
+describe('a retried upload sent with a new one', () => {
+	it('keeps the older versions of the retried record counted', async () => {
+		const other = 'c'.repeat(64);
+		await sync([{ id: 'one', slot: SLOT, ciphertext: 'one-bytes' }]);
+		const saved = await sync(
+			[{ id: 'two', slot: SLOT, ciphertext: 'two-bytes', expectedId: 'one' }],
+			100_000_000,
+			1
+		);
+		const { cursor } = (await saved.json()) as { cursor: number };
+		await sync(
+			[
+				{ id: 'two', slot: SLOT, ciphertext: 'two-bytes', expectedId: 'one' },
+				{ id: 'other', slot: other, ciphertext: 'other-bytes' }
+			],
+			100_000_000,
+			cursor
+		);
+		const usage = await client.execute('SELECT versions, bytes FROM account_history_usage');
+		expect(usage.rows.map(({ versions, bytes }) => [Number(versions), Number(bytes)])).toEqual([
+			[1, 'one-bytes'.length]
+		]);
 	});
+});
 
+describe('a write round that never finishes', () => {
 	it('resets the object once the round has held the lock too long', async () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -513,20 +519,6 @@ describe('a write round that never finishes', () => {
 });
 
 describe('change sockets', () => {
-	/** Node's Response refuses status 101, which the Workers runtime allows for upgrades. */
-	class UpgradeResponse extends Response {
-		private readonly upgrade?: number;
-		readonly webSocket?: unknown;
-		constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: unknown }) {
-			super(body, init?.status === 101 ? { ...init, status: 200 } : init);
-			if (init?.status === 101) this.upgrade = 101;
-			this.webSocket = init?.webSocket;
-		}
-		override get status() {
-			return this.upgrade ?? super.status;
-		}
-	}
-
 	beforeEach(() => {
 		vi.stubGlobal('Response', UpgradeResponse);
 		vi.stubGlobal(
@@ -547,7 +539,6 @@ describe('change sockets', () => {
 		);
 		coordinator = new AccountCoordinator(state, bindings);
 	});
-	afterEach(() => vi.unstubAllGlobals());
 
 	function connect(
 		clientId = 'tab',

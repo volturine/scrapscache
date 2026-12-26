@@ -10,8 +10,8 @@ export function trackLocalWrites(drain: () => Promise<void>): void {
 	drains.add(drain);
 }
 
-/** Everything this window was writing for a workspace has reached its database. */
-export async function localWritesLanded(pid: string): Promise<void> {
+/** Everything this window was writing has reached its databases. */
+export async function localWritesLanded(): Promise<void> {
 	await Promise.all([...drains].map((drain) => drain()));
-	await waitForDeviceWrites(pid);
+	await waitForDeviceWrites();
 }

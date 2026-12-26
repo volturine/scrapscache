@@ -21,7 +21,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, NoReturn, Sequence
 
 
 MIGRATION_META_KEY = "cloudflare-sqlite-migration-v1"
@@ -84,7 +84,7 @@ class Snapshot:
     digest: str
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     raise MigrationError(message)
 
 
@@ -245,7 +245,6 @@ def sql_value(value: object) -> str:
     if isinstance(value, str):
         return sql_text(value)
     fail(f"Unsupported SQL value type: {type(value).__name__}")
-    raise AssertionError
 
 
 def insert(table: str, columns: Sequence[str], values: Sequence[object]) -> str:

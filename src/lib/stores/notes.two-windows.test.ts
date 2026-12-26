@@ -40,7 +40,6 @@ describe('two windows on a workspace that does not sync', () => {
 
 	afterEach(async () => {
 		await Promise.all([one, two].map(closeWindow));
-		vi.restoreAllMocks();
 	});
 
 	it('shows in one what was written in the other, and keeps a label each of them put', async () => {

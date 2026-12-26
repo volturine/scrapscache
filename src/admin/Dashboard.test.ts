@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { adminClient, type AccountSummary } from './adminClient.svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountSummary } from '#lib/operatorTypes.js';
+import { adminClient } from './adminClient.svelte';
 import Dashboard from './Dashboard.svelte';
 
 const account = (accountId: string): AccountSummary => ({
@@ -53,7 +54,6 @@ describe('the account table', () => {
 		});
 		vi.spyOn(adminClient, 'account').mockImplementation(async (id) => account(id));
 	});
-	afterEach(() => vi.restoreAllMocks());
 
 	it('starts the next account with its own limits, not text typed for the one before', async () => {
 		vi.spyOn(adminClient, 'accounts').mockResolvedValue({

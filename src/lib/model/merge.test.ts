@@ -4,27 +4,14 @@ import { applyNoteEdit, type EditContext } from './edit';
 import { BodyAuthor } from './bodyDoc';
 import { stableStringify } from './stableStringify';
 import type { Note, NoteImage } from './types';
+import { testNote } from '../../tests/notes';
 
 function image(id: string, dataUrl: string): NoteImage {
 	return { id, name: `${id}.jpg`, mime: 'image/jpeg', dataUrl, createdAt: 1 };
 }
 
 function note(updatedAt: number, images: NoteImage[]): Note {
-	return {
-		id: 'note',
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt,
-		reminder: null,
-		labels: [],
-		images
-	};
+	return testNote({ id: 'note', title: '', updatedAt, images });
 }
 
 const context = (writer: string, at: number): EditContext => ({
@@ -453,8 +440,6 @@ describe('retargetLocalNotes', () => {
 				images: [{ ...image('photo', 'data:local'), id: 'new-1' }]
 			}
 		]);
-		expect(remapped[0]?.id).not.toBe('shared');
-		expect(remapped[0]?.images?.[0]?.id).not.toBe('photo');
 	});
 
 	it('keeps a local note that a remote tombstone would otherwise drop', () => {

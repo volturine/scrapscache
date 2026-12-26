@@ -181,8 +181,3 @@ export function syncAttentions(input: SyncAttentionInput): SyncAttention[] {
 	}
 	return all;
 }
-
-/** The one state to show when nothing has been dismissed. */
-export function resolveSyncAttention(input: SyncAttentionInput): SyncAttention | null {
-	return syncAttentions(input)[0] ?? null;
-}

@@ -226,8 +226,8 @@ async function saveToWorkspace(
 export async function syncWorkspace(
 	profile: StoredProfile,
 	signal: AbortSignal,
-	saved: SyncSaved = async () => undefined,
-	committed: (notes: Note[]) => void = () => undefined
+	saved: SyncSaved,
+	committed: (notes: Note[]) => void
 ): Promise<SyncOutcome> {
 	const pid = profile.id;
 	const account = identityFromSyncKey(profile.syncKey);
@@ -235,7 +235,7 @@ export async function syncWorkspace(
 	let notes: Note[] | null = null;
 	// A relay that was reset asks for this device's whole copy: one more pass sends it.
 	for (let pass = 0; pass < 2; pass += 1) {
-		await localWritesLanded(pid);
+		await localWritesLanded();
 		const baseline = await getSyncState<Record<string, string>>(
 			pid,
 			syncControlKeys(account.accountId).baseline

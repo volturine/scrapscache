@@ -18,7 +18,6 @@ vi.mock('#lib/deviceLink.js', async (importOriginal) => ({
 
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import type { StartedDeviceLink } from '#lib/deviceLink.js';
-import { notesStore } from '#lib/stores/notes.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { showOpenWorkspaceSyncing, unlinkTestWorkspace } from '../../tests/syncing';
 import { uiStore } from '#lib/stores/ui.svelte.js';
@@ -31,14 +30,11 @@ beforeAll(() => import('./SyncModal.svelte'), 30_000);
 afterEach(async () => {
 	uiStore.syncOpen = false;
 	history.replaceState({}, '', '/');
-	syncStore.lastError = null;
-	syncStore.usage = null;
+	syncStore.state(syncStore.activeId).issue = null;
+	syncStore.state(syncStore.activeId).usage = null;
 	unlinkTestWorkspace();
-	syncScheduler.onSyncStart = null;
-	syncScheduler.onSyncEnd = null;
 	showOpenWorkspaceSyncing(false);
 	await syncScheduler.reset();
-	vi.restoreAllMocks();
 });
 
 describe('Topbar sync status', () => {
@@ -99,7 +95,7 @@ describe('Topbar sync status', () => {
 	});
 
 	it('uses only the cloud color and accessible label to surface persistent sync attention', async () => {
-		syncStore.usage = {
+		syncStore.state(syncStore.activeId).usage = {
 			ciphertextBytes: 700,
 			envelopeCount: 1,
 			storageBytes: 850,
@@ -111,7 +107,7 @@ describe('Topbar sync status', () => {
 		expect(screen.getByRole('button', { name: 'Sync settings, storage nearly full' })).toBeTruthy();
 		expect(icon?.getAttribute('class')).toContain('c_scrapscache.warning');
 
-		syncStore.lastError = 'Sync network error';
+		syncStore.state(syncStore.activeId).issue = { kind: 'stopped', message: 'Sync network error' };
 		await vi.waitFor(() =>
 			expect(
 				screen.getByRole('button', { name: 'Sync settings, sync needs attention' })

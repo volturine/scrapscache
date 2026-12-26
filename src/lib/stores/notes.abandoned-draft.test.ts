@@ -38,7 +38,7 @@ describe('the bar’s draft after its window went away', () => {
 		notesStore.updateNote(written.id, { body: 'Milk' });
 		await notesStore.flushNote(empty.id);
 		await notesStore.flushNote(written.id);
-		await waitForDeviceWrites(PID);
+		await waitForDeviceWrites();
 
 		// The window was killed with the label picker's draft open: nothing typed.
 		localStorage.setItem(DRAFT_KEY, empty.id);
@@ -62,7 +62,7 @@ describe('the bar’s draft after its window went away', () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const note = notesStore.createNote({ title: '', body: '' });
 		await notesStore.flushNote(note.id);
-		await waitForDeviceWrites(PID);
+		await waitForDeviceWrites();
 		notesStore.lastPersistError = null;
 		releaseProfile(PID);
 		await expect(notesStore.discardIfEmpty(note.id)).resolves.toBeUndefined();

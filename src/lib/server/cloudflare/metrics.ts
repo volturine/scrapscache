@@ -24,8 +24,6 @@ export function recordRateLimit(): void {}
 
 export function recordSyncBatch(_uploadCount: number, _deleteCount: number): void {}
 
-export function recordSqliteBusy(): void {}
-
 export function recordReminderWake(_result: 'sent' | 'gone' | 'failed'): void {}
 
 export function recordSqliteError(_error: unknown): void {}

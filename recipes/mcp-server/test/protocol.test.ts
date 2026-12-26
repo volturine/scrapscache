@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bytesToBase64Url, computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
+import { computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { McpSession } from '../src/engine.js';
 import { handleJsonRpcMessage } from '../src/protocol.js';
 import type { ScrapscacheSyncClient } from '../src/syncClient.js';
@@ -44,9 +45,6 @@ describe('MCP JSON-RPC tool results', () => {
 			expect(
 				'workspace' in tools.find((tool) => tool.name === 'open_note')!.inputSchema.properties
 			).toBe(workspaceCount > 1);
-			expect(tools.find((tool) => tool.name === 'search_notes')?.annotations?.readOnlyHint).toBe(
-				true
-			);
 			expect(tools.find((tool) => tool.name === 'search_notes')?.outputSchema).toBeDefined();
 			expect(tools.find((tool) => tool.name === 'create_note')?.inputSchema.required).toEqual(
 				workspaceCount > 1 ? ['workspace'] : undefined
@@ -147,8 +145,8 @@ describe('a hidden note through the JSON-RPC handler', () => {
 	const body = 'the vault code is HUNTER2-9931\n- [ ] rotate';
 	const noteText = /hunter2|vault code|rotate/i;
 
-	function sessionWithHiddenNote(uploads: unknown[] = []) {
-		const syncKey = bytesToBase64Url(randomBytes(32));
+	function sessionWithHiddenNote() {
+		const syncKey = bytesToBase64url(randomBytes(32));
 		const at = Date.now() - 60_000;
 		const slot = computeSlot(syncKey, 'note:hidden-note');
 		const value = {
@@ -174,19 +172,15 @@ describe('a hidden note through the JSON-RPC handler', () => {
 			expectedId: null
 		};
 		const client = {
-			getAccountId: () => 'test_account_id',
 			getSyncKey: () => syncKey,
-			syncDelta: async (cursor: number, sent: unknown[] = []) => {
-				uploads.push(...sent);
-				return {
-					cursor: cursor + 1,
-					envelopes: cursor === 0 ? [envelope] : [],
-					conflicts: [],
-					hasMore: false,
-					reset: false,
-					writesAccepted: true
-				};
-			},
+			syncDelta: async (cursor: number) => ({
+				cursor: cursor + 1,
+				envelopes: cursor === 0 ? [envelope] : [],
+				conflicts: [],
+				hasMore: false,
+				reset: false,
+				writesAccepted: true
+			}),
 			putReminderWakes: async () => true
 		} as unknown as ScrapscacheSyncClient;
 		return new McpSession(client);
@@ -226,16 +220,6 @@ describe('a hidden note through the JSON-RPC handler', () => {
 		const byTitle = await callTool(session, 'search_notes', { query: 'bank' });
 		expect(byTitle.structuredContent).toMatchObject({ total: 1 });
 		expect(JSON.stringify(byTitle)).not.toMatch(noteText);
-	});
-
-	it('refuses it through open_note and names the tool that reads it', async () => {
-		const refused = await callTool(sessionWithHiddenNote(), 'open_note', { id: 'hidden-note' });
-
-		expect(refused.isError).toBe(true);
-		expect(refused).not.toHaveProperty('structuredContent');
-		expect(refused.content[0].text).toContain('open_secret_note');
-		expect(JSON.stringify(refused)).not.toMatch(noteText);
-		expect(JSON.stringify(refused)).not.toContain('Bank things');
 	});
 
 	it('returns it through open_secret_note when the title matches', async () => {

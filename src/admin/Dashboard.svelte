@@ -3,15 +3,13 @@
 	import { adminPageStyles as styles } from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
 	import { button, input } from 'styled-system/recipes';
+	import type { AccountSummary, RuntimeSettingsState } from '#lib/operatorTypes.js';
 	import {
 		adminClient,
 		AdminUnauthorized,
 		formatAgo,
 		formatBytes,
-		type AccountDetail,
-		type AccountSummary,
 		type OperatorSnapshot,
-		type RuntimeSettingsState,
 		type TelemetryReport
 	} from './adminClient.svelte.js';
 
@@ -47,7 +45,7 @@
 	let accountTotal = $state(0);
 	let offset = $state(0);
 	let search = $state('');
-	let selected = $state<AccountDetail | null>(null);
+	let selected = $state<AccountSummary | null>(null);
 
 	async function guard(run: () => Promise<void>) {
 		pendingRuns += 1;
@@ -124,11 +122,11 @@
 	}
 
 	/** Empty means "back to the shared default", which the API reads as null. */
-	function limitFrom(value: string): number | null | undefined {
+	function limitFrom(value: string, min = 1): number | null | undefined {
 		const trimmed = value.trim();
 		if (!trimmed) return null;
 		const parsed = Number(trimmed);
-		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+		return Number.isSafeInteger(parsed) && parsed >= min ? parsed : undefined;
 	}
 
 	async function saveLimits(form: HTMLFormElement) {
@@ -154,13 +152,6 @@
 		});
 	}
 
-	function nonNegativeFrom(value: string): number | null | undefined {
-		const trimmed = value.trim();
-		if (!trimmed) return null;
-		const parsed = Number(trimmed);
-		return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
-	}
-
 	async function saveRuntimeSettings(form: HTMLFormElement) {
 		const data = new FormData(form);
 		const maxAccountBytes = limitFrom(String(data.get('maxAccountBytes') ?? ''));
@@ -168,7 +159,7 @@
 		const maxConcurrentSyncRequests = limitFrom(
 			String(data.get('maxConcurrentSyncRequests') ?? '')
 		);
-		const retentionInactiveDays = nonNegativeFrom(String(data.get('retentionInactiveDays') ?? ''));
+		const retentionInactiveDays = limitFrom(String(data.get('retentionInactiveDays') ?? ''), 0);
 		if (
 			maxAccountBytes === undefined ||
 			syncPerMinute === undefined ||
@@ -482,7 +473,7 @@
 			</section>
 
 			{#if selected}
-				<section class={styles.selected}>
+				<section class={styles.section}>
 					<div class={styles.selectedHeader}>
 						<h2 class={styles.selectedId}>{selected.accountId}</h2>
 						<button class={secondaryButton} onclick={() => (selected = null)}>Close</button>

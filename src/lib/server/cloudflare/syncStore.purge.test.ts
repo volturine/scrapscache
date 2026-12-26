@@ -50,6 +50,14 @@ async function addEnvelope(id: string, slot: string, key: string): Promise<void>
 	});
 }
 
+async function addDeleted(slot: string, id: string, key: string): Promise<void> {
+	objects.set(key, 'ciphertext');
+	await client.execute({
+		sql: 'INSERT INTO deleted_envelopes(account_id,slot,id,r2_key,ciphertext_bytes,deleted_at) VALUES (?,?,?,?,?,?)',
+		args: [ACCOUNT, slot, id, key, 10, NOW]
+	});
+}
+
 async function pendingIds(): Promise<string[]> {
 	return (await client.execute('SELECT id FROM pending_envelopes ORDER BY id')).rows.map((row) =>
 		String(row.id)
@@ -105,12 +113,7 @@ describe('reclaiming storage nothing points at', () => {
 	});
 
 	it('finishes staged deletions whatever their age, counting both kinds', async () => {
-		objects.set('v1/prefix/deleted', 'ciphertext');
-		await client.execute({
-			sql: `INSERT INTO deleted_envelopes(account_id,slot,id,r2_key,ciphertext_bytes,deleted_at)
-				VALUES (?,?,?,?,?,?)`,
-			args: [ACCOUNT, 'b'.repeat(64), 'deleted', 'v1/prefix/deleted', 10, NOW]
-		});
+		await addDeleted('b'.repeat(64), 'deleted', 'v1/prefix/deleted');
 		await addPending('abandoned', 'v1/prefix/abandoned', NOW - PENDING_UPLOAD_GRACE_MS - 1);
 
 		expect(await store.reclaimStorage(NOW)).toBe(2);
@@ -119,21 +122,11 @@ describe('reclaiming storage nothing points at', () => {
 });
 
 describe('history of records deleted for good', () => {
-	const DELETED_AT = NOW;
-
 	async function addHistory(id: string, slot: string, key: string): Promise<void> {
 		objects.set(key, 'ciphertext');
 		await client.execute({
 			sql: 'INSERT INTO envelope_history(account_id,slot,id,r2_key,ciphertext_bytes,saved_at) VALUES (?,?,?,?,?,?)',
 			args: [ACCOUNT, slot, id, key, 10, 1]
-		});
-	}
-
-	async function addDeleted(slot: string, id: string, key: string, deletedAt: number) {
-		objects.set(key, 'ciphertext');
-		await client.execute({
-			sql: 'INSERT INTO deleted_envelopes(account_id,slot,id,r2_key,ciphertext_bytes,deleted_at) VALUES (?,?,?,?,?,?)',
-			args: [ACCOUNT, slot, id, key, 10, deletedAt]
 		});
 	}
 
@@ -147,11 +140,11 @@ describe('history of records deleted for good', () => {
 		const gone = 'a'.repeat(64);
 		await addHistory('gone-1', gone, 'v1/prefix/gone-1');
 		await addHistory('gone-2', gone, 'v1/prefix/gone-2');
-		await addDeleted(gone, 'gone-2', 'v1/prefix/gone-2', DELETED_AT);
+		await addDeleted(gone, 'gone-2', 'v1/prefix/gone-2');
 		// Deleted, then written again: its history belongs to the live record now.
 		const back = 'c'.repeat(64);
 		await addHistory('back-old', back, 'v1/prefix/back-old');
-		await addDeleted(back, 'back-old', 'v1/prefix/back-old', DELETED_AT);
+		await addDeleted(back, 'back-old', 'v1/prefix/back-old');
 		await addEnvelope('back-new', back, 'v1/prefix/back-new');
 
 		await store.reclaimStorage(NOW);
@@ -164,7 +157,7 @@ describe('history of records deleted for good', () => {
 	it('never leaves an object that no row points at when a sweep is cut short', async () => {
 		const gone = 'a'.repeat(64);
 		await addHistory('gone-1', gone, 'v1/prefix/gone-1');
-		await addDeleted(gone, 'gone-2', 'v1/prefix/gone-2', DELETED_AT);
+		await addDeleted(gone, 'gone-2', 'v1/prefix/gone-2');
 		const bucket = (
 			bindings.value as {
 				SCRAPSCACHE_ENVELOPES: { delete(keys: string | string[]): Promise<void> };

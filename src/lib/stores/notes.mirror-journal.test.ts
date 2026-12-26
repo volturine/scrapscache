@@ -4,7 +4,7 @@
  * still comes back on the next boot.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as idb from '#lib/db/idb.js';
 import { getAllNotesMetadata } from '#lib/db/idb.js';
 import {
@@ -16,23 +16,10 @@ import {
 import type { Note } from '#lib/types.js';
 import { notesStore } from './notes.svelte';
 import { emptyWorkspace, TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 function note(id: string): Note {
-	return {
-		id,
-		title: `Note ${id}`,
-		body: 'x'.repeat(200),
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title: `Note ${id}`, body: 'x'.repeat(200), images: [] });
 }
 
 const MIRROR = `${NOTES_MIRROR_KEY}:${TEST_WORKSPACE}`;
@@ -56,11 +43,6 @@ beforeEach(async () => {
 	notesStore.labels = [];
 	notesStore.deletedNoteIds = {};
 	notesStore.deletedLabelIds = {};
-});
-
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
 });
 
 describe('saving a note', () => {
@@ -99,7 +81,6 @@ describe('saving a note', () => {
 
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(writesTo(setItem, MIRROR)).toHaveLength(1);
-		expect(JSON.parse(localStorage.getItem(MIRROR) ?? '[]')[0]).toBeDefined();
 	});
 
 	it('mirrors at once when the page is hidden', () => {

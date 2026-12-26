@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { bytesToBase64Url, randomBytes } from '../src/crypto.js';
+import { randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { validateRuntimeSecrets } from '../src/config.js';
 
 describe('MCP runtime secret configuration', () => {
 	it('requires an independent MCP_SECRET', () => {
-		const syncKey = bytesToBase64Url(randomBytes(32));
+		const syncKey = bytesToBase64url(randomBytes(32));
 		expect(validateRuntimeSecrets({ SCRAPSCACHE_SYNC_KEY: syncKey })).toContain('MCP_SECRET');
 	});
 

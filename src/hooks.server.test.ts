@@ -119,11 +119,6 @@ function page(policy = APP_POLICY) {
 }
 
 describe('the Turnstile challenge origin', () => {
-	afterEach(() => {
-		for (const key of Object.keys(privateEnv)) delete privateEnv[key];
-		for (const key of Object.keys(publicEnv)) delete publicEnv[key];
-	});
-
 	function configure() {
 		publicEnv.PUBLIC_TURNSTILE_ORIGIN = CHALLENGE;
 		privateEnv.TURNSTILE_SITEKEY = 'sitekey';
@@ -277,8 +272,6 @@ describe('link previews', () => {
 });
 
 describe('request logs', () => {
-	afterEach(() => vi.restoreAllMocks());
-
 	it('logs client errors but leaves refusals to Cloudflare’s request analytics', async () => {
 		const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
 		await visit(

@@ -2,22 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { CANVAS_MIME } from '#lib/canvasAttachment.js';
 import { noteName, openNoteLabel } from './noteName';
+import { testNote } from '../tests/notes';
 
-const note = (partial: Partial<Note>): Note => ({
-	id: 'n1',
-	title: '',
-	body: '',
-	color: 'default',
-	pinned: false,
-	archived: false,
-	trashed: false,
-	trashedAt: null,
-	createdAt: 1,
-	updatedAt: 1,
-	reminder: null,
-	labels: [],
-	...partial
-});
+const note = (partial: Partial<Note>): Note => testNote({ id: 'n1', title: '', ...partial });
 const attachment = (mime: string) => ({ id: 'a', name: 'a', mime, dataUrl: '', createdAt: 1 });
 
 describe('noteName', () => {

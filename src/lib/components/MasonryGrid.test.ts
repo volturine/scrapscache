@@ -5,22 +5,10 @@ import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import MasonryGrid from './MasonryGrid.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(id: string, updatedAt = 1): Note {
-	return {
-		id,
-		title: id,
-		body: 'Body',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id, body: 'Body', updatedAt });
 }
 
 const notes = [note('a'), note('b'), note('c')];
@@ -81,8 +69,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
-	vi.unstubAllGlobals();
 	delete (document as { fonts?: unknown }).fonts;
 	notesStore.notes = [];
 });

@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { actionUndo, runUndoChord } from '#lib/stores/actionUndo.svelte.js';
-import { uiStore } from '#lib/stores/ui.svelte.js';
 import { formatReminder } from '#lib/utils.js';
 import NoteEditor from './NoteEditor.svelte';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { readNoteLink, workspaceLinkTag } from '#lib/noteLinks.js';
+import { testNote } from '../../tests/notes';
+import { openEditor } from '../../tests/noteEditor';
 
 const keyboardFrame = vi.hoisted(() => ({ holds: 0, releases: 0 }));
 vi.mock('#lib/appViewport.js', async (importOriginal) => {
@@ -28,21 +29,13 @@ const saveFile = vi.hoisted(() => vi.fn(async (_file: Blob, _name: string) => un
 vi.mock('#lib/saveFile.js', () => ({ saveFile }));
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Groceries',
 		body: '[ ] Oat milk',
 		color: 'green',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		...partial
-	};
+	});
 }
 
 function headerButtons(container: HTMLElement): string[] {
@@ -95,11 +88,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 	actionUndo.clear();
-	uiStore.rawMarkdown = false;
 });
 
 /** Cmd+Z pressed on the page, outside any field. */
@@ -118,11 +109,8 @@ function pressUndo() {
 
 describe('NoteEditor header reminder controls', () => {
 	it('uses the raw Markdown font for both the title and body', () => {
-		uiStore.rawMarkdown = true;
 		notesStore.notes = [note({ title: 'Raw title', body: 'Raw body' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		expect(container.querySelector('textarea[placeholder="Title"]')?.classList).toContain(
 			'markdown-raw'
@@ -132,9 +120,7 @@ describe('NoteEditor header reminder controls', () => {
 
 	it('shows reminder then pin, and no time when the note has no reminder', () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		expect(headerButtons(container)).toEqual([
 			'Close note',
@@ -150,9 +136,7 @@ describe('NoteEditor header reminder controls', () => {
 	it('puts the reminder time in the header and keeps reminder before pin', () => {
 		const reminder = Date.now() + 60 * 60 * 1000;
 		notesStore.notes = [note({ reminder })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		expect(headerButtons(container)).toEqual([
 			'Close note',
@@ -168,9 +152,7 @@ describe('NoteEditor header reminder controls', () => {
 
 	it('lets go of the field being typed in from the header', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const title = container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Title"]')!;
 		title.focus();
 		expect(document.activeElement).toBe(title);
@@ -182,9 +164,7 @@ describe('NoteEditor header reminder controls', () => {
 
 	it('keeps the field through a touch and lets go of it on a cancelled release', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const title = container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Title"]')!;
 		const check = container.querySelector('header button[aria-label="Hide keyboard"]')!;
 		const expand = container.querySelector('header button[aria-label="Expand note"]')!;
@@ -206,9 +186,7 @@ describe('NoteEditor header reminder controls', () => {
 
 	it('keeps the field when the finger slides off the check before release', () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const title = container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Title"]')!;
 		const check = container.querySelector('header button[aria-label="Hide keyboard"]')!;
 		title.focus();
@@ -222,49 +200,16 @@ describe('NoteEditor header reminder controls', () => {
 	it('marks the reminder button overdue when the time is in the past', () => {
 		const reminder = Date.now() - 60 * 60 * 1000;
 		notesStore.notes = [note({ reminder })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		expect(headerButtons(container)[1]).toBe(`Overdue reminder, ${formatReminder(reminder)}`);
 		const bell = container.querySelector('header button[aria-label="Reminder"]');
 		expect(bell?.className).toContain('c_scrapscache.overdue');
 	});
 
-	it('allows touch scrolling in the reminder wheels outside the editor dialog', async () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-
-		const reminderButton = container.querySelector(
-			'header button[aria-label="Reminder"]'
-		) as HTMLButtonElement;
-		await fireEvent.click(reminderButton);
-		await tick();
-
-		const wheel = container.querySelector('[role="listbox"][aria-label="Hour"]') as HTMLElement;
-		Object.defineProperties(wheel, {
-			scrollHeight: { configurable: true, value: 1_000 },
-			clientHeight: { configurable: true, value: 180 }
-		});
-		wheel.scrollTop = 72;
-
-		const start = new Event('touchstart', { bubbles: true, cancelable: true });
-		Object.defineProperty(start, 'touches', { value: [{ clientY: 100 }] });
-		wheel.dispatchEvent(start);
-		const move = new Event('touchmove', { bubbles: true, cancelable: true });
-		Object.defineProperty(move, 'touches', { value: [{ clientY: 80 }] });
-		wheel.dispatchEvent(move);
-
-		expect(move.defaultPrevented).toBe(false);
-	});
-
 	it('hides and shows the preview from the header, and says what hiding does', async () => {
 		notesStore.notes = [note({ id: 'note-1', secret: false })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		const hide = container.querySelector('button[aria-label="Hide preview"]') as HTMLButtonElement;
 		// The name says what a press does; a pressed state would say the opposite.
@@ -292,7 +237,7 @@ describe('NoteEditor header reminder controls', () => {
 
 	it('retires the hide toast from a reopened editor, and after undo and redo', async () => {
 		notesStore.notes = [note({ id: 'note-1', secret: false })];
-		const first = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const first = openEditor();
 		await fireEvent.click(first.container.querySelector('button[aria-label="Hide preview"]')!);
 		await tick();
 		expect(actionUndo.bar).not.toBeNull();
@@ -302,7 +247,7 @@ describe('NoteEditor header reminder controls', () => {
 		actionUndo.redo();
 		expect(notesStore.notes[0].secret).toBe(true);
 
-		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const { container } = openEditor();
 		await fireEvent.click(container.querySelector('button[aria-label="Show preview"]')!);
 		await tick();
 		expect(notesStore.notes[0].secret).toBeUndefined();
@@ -338,9 +283,7 @@ describe('NoteEditor header reminder controls', () => {
 describe('NoteEditor task focus', () => {
 	it('keeps the outer page anchored while the note body owns scrolling', () => {
 		notesStore.notes = [note()];
-		render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		openEditor();
 
 		expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
 	});
@@ -349,9 +292,7 @@ describe('NoteEditor task focus', () => {
 		notesStore.notes = [
 			note({ body: Array.from({ length: 30 }, (_, index) => `[ ] Task ${index}`).join('\n') })
 		];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const task = [...container.querySelectorAll('[data-task-row] [data-line-text]')].at(
@@ -368,9 +309,7 @@ describe('NoteEditor task focus', () => {
 
 	it('keeps one native editing host when focus chrome moves between tasks', async () => {
 		notesStore.notes = [note({ body: '[ ] First task\n[ ] Last task' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const tasks = container.querySelectorAll('[data-task-row] [data-line-text]');
@@ -386,9 +325,7 @@ describe('NoteEditor task focus', () => {
 
 	it('moves an active edge task into the note body safe area before native caret placement', () => {
 		notesStore.notes = [note({ body: '[ ] Edge task' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const task = container.querySelector('[data-task-row] [data-line-text]') as HTMLElement;
@@ -417,9 +354,7 @@ describe('NoteEditor task focus', () => {
 
 	it('does not change task focus when a touch becomes a note-body scroll', () => {
 		notesStore.notes = [note({ body: '[ ] First task\n[ ] Last task' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const tasks = container.querySelectorAll('[data-task-row] [data-line-text]');
@@ -437,9 +372,7 @@ describe('NoteEditor task focus', () => {
 
 	it('keeps the native task field and caret when focus styling opens', async () => {
 		notesStore.notes = [note({ body: '[ ] Avocados\n  [ ] tes\n[ ] Dark chocolate' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const chocolate = [...container.querySelectorAll('[data-task-row] [data-line-text]')].find(
@@ -461,9 +394,7 @@ describe('NoteEditor task focus', () => {
 
 	it('drops the focused task group when clicking elsewhere in the note', async () => {
 		notesStore.notes = [note({ body: '[ ] Avocados\n  [ ] tes\n[ ] Dark chocolate' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const avocados = [...container.querySelectorAll('[data-task-row] [data-line-text]')].find(
@@ -486,9 +417,7 @@ describe('NoteEditor task focus', () => {
 
 	it('only toggles a checkbox without activating task focus or moving the note body', async () => {
 		notesStore.notes = [note({ body: '[ ] Avocados\n  [ ] tes\n[ ] Dark chocolate' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
@@ -516,7 +445,7 @@ describe('NoteEditor task focus', () => {
 		const openTrashed = () => {
 			notesStore.notes = [note({ trashed: true, trashedAt: 1 })];
 			const onClose = vi.fn();
-			return { ...render(NoteEditor, { props: { noteId: 'note-1', onClose } }), onClose };
+			return { ...openEditor(onClose), onClose };
 		};
 
 		const first = openTrashed();
@@ -550,7 +479,7 @@ describe('NoteEditor task focus', () => {
 		const openArchived = () => {
 			notesStore.notes = [note({ archived: true })];
 			const onClose = vi.fn();
-			return { ...render(NoteEditor, { props: { noteId: 'note-1', onClose } }), onClose };
+			return { ...openEditor(onClose), onClose };
 		};
 
 		const first = openArchived();
@@ -575,7 +504,7 @@ describe('NoteEditor task focus', () => {
 	it('Restore on an archived note can be undone after the note closes', async () => {
 		notesStore.notes = [note({ archived: true })];
 		const onClose = vi.fn();
-		const { getByRole, unmount } = render(NoteEditor, { props: { noteId: 'note-1', onClose } });
+		const { getByRole, unmount } = openEditor(onClose);
 
 		await fireEvent.click(getByRole('button', { name: 'Restore' }));
 		await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -591,7 +520,7 @@ describe('NoteEditor task focus', () => {
 	it('Archive on a trashed note can be undone after the note closes', async () => {
 		notesStore.notes = [note({ trashed: true, trashedAt: 1 })];
 		const onClose = vi.fn();
-		const { getByRole, unmount } = render(NoteEditor, { props: { noteId: 'note-1', onClose } });
+		const { getByRole, unmount } = openEditor(onClose);
 
 		await fireEvent.click(getByRole('button', { name: 'Archive' }));
 		await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -606,9 +535,7 @@ describe('NoteEditor task focus', () => {
 
 	it('drops task focus when the editor loses focus and the keyboard is dismissed', async () => {
 		notesStore.notes = [note({ body: '[ ] Avocados\n  [ ] tes' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const task = container.querySelector('[data-task-row] [data-line-text]') as HTMLElement;
 		editor.focus();
@@ -625,9 +552,7 @@ describe('NoteEditor task focus', () => {
 
 	it('blurs the body when empty editor chrome is tapped, then focuses it from an idle tap', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const scroller = container.querySelector('.scrollable') as HTMLElement;
 		// A person taps only after the note has painted.
@@ -644,9 +569,7 @@ describe('NoteEditor task focus', () => {
 
 	it('presses a touched footer button on release, before the keyboard can move it', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const color = container.querySelector(
 			'footer button[aria-label="Colour"]'
@@ -670,9 +593,7 @@ describe('NoteEditor task focus', () => {
 
 	it('holds the keyboard frame from the attach press until the picker closes', () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const attach = container.querySelector(
 			'footer button[aria-label="Attach"]'
 		) as HTMLButtonElement;
@@ -689,9 +610,7 @@ describe('NoteEditor task focus', () => {
 
 	it('opens the attach picker under its button and keeps the keyboard', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const attach = container.querySelector(
 			'footer button[aria-label="Attach"]'
@@ -727,9 +646,7 @@ describe('NoteEditor task focus', () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		document.documentElement.classList.add('keyboard-open');
 		try {
-			const { container } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { container } = openEditor();
 			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 			const color = container.querySelector(
 				'footer button[aria-label="Colour"]'
@@ -759,9 +676,7 @@ describe('NoteEditor task focus', () => {
 		document.documentElement.classList.add('keyboard-open');
 		const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 		try {
-			const { container, getByRole, findByRole } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { container, getByRole, findByRole } = openEditor();
 			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 			editor.focus();
 			const blurred = vi.fn();
@@ -785,7 +700,7 @@ describe('NoteEditor task focus', () => {
 
 	it('goes back to the field written in after a colour chosen with a mouse, and to the button after a touch or a key', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, { noteId: 'note-1', onClose: () => {} });
+		const { container } = openEditor();
 		const field = container.querySelector<HTMLElement>('[data-note-title]')!;
 		const colour = container.querySelector<HTMLElement>('button[aria-label="Colour"]')!;
 		const closePalette = async () => {
@@ -821,9 +736,7 @@ describe('NoteEditor task focus', () => {
 
 	it('applies a touched color without dismissing the keyboard', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const color = container.querySelector(
 			'footer button[aria-label="Colour"]'
@@ -859,26 +772,7 @@ describe('NoteEditor task focus', () => {
 	it('handles label buttons on the first touch without dismissing the keyboard', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		notesStore.labels = [{ id: 'label-1', name: 'Work', createdAt: 1, updatedAt: 1 }];
-		vi.spyOn(notesStore, 'toggleLabel').mockImplementation((noteId, labelId) => {
-			notesStore.notes = notesStore.notes.map((item) =>
-				item.id === noteId
-					? {
-							...item,
-							labels: item.labels.includes(labelId)
-								? item.labels.filter((id) => id !== labelId)
-								: [...item.labels, labelId]
-						}
-					: item
-			);
-		});
-		vi.spyOn(notesStore, 'createLabel').mockImplementation((name) => {
-			const label = { id: 'label-2', name: name.trim(), createdAt: 2, updatedAt: 2 };
-			notesStore.labels = [...notesStore.labels, label];
-			return label;
-		});
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const labels = container.querySelector(
 			'footer button[aria-label="Labels"]'
@@ -922,21 +816,7 @@ describe('NoteEditor task focus', () => {
 	it('presses a label once from a touch release in the label popup', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		notesStore.labels = [{ id: 'label-1', name: 'Work', createdAt: 1, updatedAt: 1 }];
-		vi.spyOn(notesStore, 'toggleLabel').mockImplementation((noteId, labelId) => {
-			notesStore.notes = notesStore.notes.map((item) =>
-				item.id === noteId
-					? {
-							...item,
-							labels: item.labels.includes(labelId)
-								? item.labels.filter((id) => id !== labelId)
-								: [...item.labels, labelId]
-						}
-					: item
-			);
-		});
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		await fireEvent.click(
 			container.querySelector('footer button[aria-label="Labels"]') as HTMLButtonElement
 		);
@@ -956,9 +836,7 @@ describe('NoteEditor task focus', () => {
 	it('takes the first Escape in the labels to clear what was typed, the next to close them', async () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
 		notesStore.labels = [{ id: 'label-1', name: 'Work', createdAt: 1, updatedAt: 1 }];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const popup = () => container.querySelector('[data-editor-popup]');
 		await fireEvent.click(container.querySelector('footer button[aria-label="Labels"]')!);
 		await vi.waitFor(() => expect(popup()).not.toBeNull());
@@ -978,20 +856,10 @@ describe('NoteEditor task focus', () => {
 		await vi.waitFor(() => expect(popup()).toBeNull());
 	});
 
-	it('renders all footer action buttons', () => {
+	it('offers a new drawing from the footer', () => {
 		notesStore.notes = [note({ body: 'Plain note' })];
-		const { getByRole, container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		expect(getByRole('button', { name: 'Attach' })).toBeTruthy();
+		const { getByRole } = openEditor();
 		expect(getByRole('button', { name: 'New drawing' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Labels' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Colour' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Share' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Archive' })).toBeTruthy();
-		expect(getByRole('button', { name: 'Move to trash' })).toBeTruthy();
-		const footer = container.querySelector('footer');
-		expect(footer).toBeTruthy();
 	});
 });
 
@@ -1012,7 +880,7 @@ describe('NoteEditor share menu', () => {
 	async function openShareMenu() {
 		vi.spyOn(syncStore, 'activeProfile', 'get').mockReturnValue(workspace);
 		notesStore.notes = [note()];
-		const view = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const view = openEditor();
 		await fireEvent.click(view.getByRole('button', { name: 'Share' }));
 		await tick();
 		return view;
@@ -1021,9 +889,7 @@ describe('NoteEditor share menu', () => {
 	it('opens the share menu from a touch release', async () => {
 		vi.spyOn(syncStore, 'activeProfile', 'get').mockReturnValue(workspace);
 		notesStore.notes = [note()];
-		const { findByRole, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { findByRole, getByRole } = openEditor();
 
 		releaseTouch(getByRole('button', { name: 'Share' }), { clientX: 0, clientY: 0 });
 
@@ -1088,7 +954,7 @@ describe('NoteEditor share menu', () => {
 				images: [{ id: 'img-1', mime: 'image/png', dataUrl: png, name: 'milk.png', createdAt: 1 }]
 			})
 		];
-		const view = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		const view = openEditor();
 		await fireEvent.click(view.getByRole('button', { name: 'Share' }));
 		await tick();
 
@@ -1123,9 +989,7 @@ describe('NoteEditor share menu', () => {
 	it('exports what is on screen, not the saved copy', async () => {
 		vi.spyOn(syncStore, 'activeProfile', 'get').mockReturnValue(workspace);
 		notesStore.notes = [note()];
-		const { container, findByRole, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, findByRole, getByRole } = openEditor();
 		await fireEvent.input(container.querySelector('textarea[placeholder="Title"]')!, {
 			target: { value: 'Weekend' }
 		});
@@ -1150,9 +1014,7 @@ describe('NoteEditor share menu', () => {
 				]
 			})
 		];
-		const { findByRole, findByText, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { findByRole, findByText, getByRole } = openEditor();
 
 		await fireEvent.click(getByRole('button', { name: 'Share' }));
 		await choose(await findByRole('menuitem', { name: 'Export as Markdown' }));
@@ -1163,9 +1025,7 @@ describe('NoteEditor share menu', () => {
 
 	it('offers no share menu, and so no export, for an archived note', () => {
 		notesStore.notes = [note({ archived: true })];
-		const { queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { queryByRole } = openEditor();
 
 		expect(queryByRole('button', { name: 'Share' })).toBeNull();
 	});

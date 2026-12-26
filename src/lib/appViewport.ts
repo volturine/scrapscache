@@ -35,6 +35,16 @@ export function isKeyboardField(target: EventTarget | null): boolean {
 	return !!target.closest('[contenteditable]');
 }
 
+/** The field being typed in while the software keyboard is up. */
+export function fieldWithKeyboard(): HTMLElement | null {
+	const active = document.activeElement;
+	return document.documentElement.classList.contains('keyboard-open') &&
+		active instanceof HTMLElement &&
+		isKeyboardField(active)
+		? active
+		: null;
+}
+
 export function isKeyboardOccluding(options: {
 	fieldFocused: boolean;
 	visualHeight: number;
@@ -161,7 +171,6 @@ export function appKeyboardFrame(options: {
 }
 
 export function readSafeAreaInsets(): Insets {
-	if (typeof document === 'undefined') return { top: 0, right: 0, bottom: 0, left: 0 };
 	const probe = document.createElement('div');
 	probe.style.cssText =
 		'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
@@ -186,7 +195,7 @@ function setInsetVar(name: string, value: number) {
  * trackpad is the main pointer, a touch laptop, the person made the window shorter.
  */
 function keyboardMayShrinkWindow(): boolean {
-	return !(typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches);
+	return !matchMedia('(pointer: fine)').matches;
 }
 
 /** iOS lays its keyboard over the page and lets go of the field itself. */
@@ -220,11 +229,11 @@ export function holdKeyboardFrame(): () => void {
 }
 
 /**
- * Root attachment: measure the device safe area and keyboard, then publish
+ * Measure the device safe area and keyboard, then publish
  * them as CSS variables. The `.app-viewport` / `.app-float` layers consume
  * those variables so individual screens do not.
  */
-export function attachAppViewport(_node: HTMLElement) {
+export function attachAppViewport() {
 	let cachedSafe: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 	let fieldFocused = isKeyboardField(document.activeElement);
 	let restingLayoutHeight: number | null = window.innerHeight;
@@ -437,8 +446,7 @@ export function attachAppViewport(_node: HTMLElement) {
 		'width:calc(env(safe-area-inset-left,0px) + env(safe-area-inset-right,0px) * 2 + 1px);' +
 		'height:calc(env(safe-area-inset-top,0px) + env(safe-area-inset-bottom,0px) * 2 + 1px)';
 	document.body.append(insetProbe);
-	const insetObserver =
-		typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => apply());
+	const insetObserver = new ResizeObserver(() => apply());
 
 	applyViewport = apply;
 	apply();
@@ -453,7 +461,7 @@ export function attachAppViewport(_node: HTMLElement) {
 		attributes: true,
 		attributeFilter: ['class']
 	});
-	insetObserver?.observe(insetProbe);
+	insetObserver.observe(insetProbe);
 	return () => {
 		if (applyViewport === apply) applyViewport = null;
 		viewport?.removeEventListener('resize', apply);
@@ -463,7 +471,7 @@ export function attachAppViewport(_node: HTMLElement) {
 		document.removeEventListener('focusin', onFocusIn);
 		document.removeEventListener('focusout', onFocusOut);
 		editorClassObserver.disconnect();
-		insetObserver?.disconnect();
+		insetObserver.disconnect();
 		insetProbe.remove();
 		document.documentElement.classList.remove('keyboard-open');
 		const style = document.documentElement.style;

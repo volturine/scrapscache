@@ -1,23 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { noteIsBlank } from './notes.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'note-1', title: '', ...partial });
 }
 
 describe('noteIsBlank', () => {

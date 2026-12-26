@@ -17,6 +17,7 @@ import {
 import type { ReminderRepeat } from './reminderRepeat.js';
 import { stableStringify } from './stableStringify.js';
 import type { Label, Note, NoteColor, NoteField, NoteFieldTimes, NoteImage } from './types.js';
+import { testNote } from '../../tests/notes';
 
 const COLORS: NoteColor[] = [
 	'default',
@@ -272,21 +273,12 @@ describe('merge algebraic properties (fast-check)', () => {
 				fc.uniqueArray(fc.constantFrom('n1', 'n2', 'n3', 'n4'), { maxLength: 4 }),
 				fc.dictionary(fc.constantFrom('n1', 'n2', 'n3', 'n4'), fc.integer({ min: 1, max: 100 })),
 				(localIds, remoteIds, remoteTombstones) => {
-					const make = (id: string, imgId: string): Note => ({
-						id,
-						title: `title-${id}`,
-						body: '',
-						color: 'default',
-						pinned: false,
-						archived: false,
-						trashed: false,
-						trashedAt: null,
-						createdAt: 1,
-						updatedAt: 1,
-						reminder: null,
-						labels: [],
-						images: [{ id: imgId, mime: 'image/png', dataUrl: '', createdAt: 1 }]
-					});
+					const make = (id: string, imgId: string): Note =>
+						testNote({
+							id,
+							title: `title-${id}`,
+							images: [{ id: imgId, mime: 'image/png', dataUrl: '', createdAt: 1 }]
+						});
 					const local = localIds.map((id) => make(id, `img-${id}`));
 					const remote = remoteIds.map((id) => make(id, `img-${id}`));
 					let seq = 0;

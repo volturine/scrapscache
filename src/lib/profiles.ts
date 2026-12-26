@@ -47,10 +47,6 @@ function readStoredProfiles(): StoredProfile[] {
 	return [];
 }
 
-async function listStoredProfiles(): Promise<StoredProfile[]> {
-	return readStoredProfiles();
-}
-
 /**
  * Write the keyring and bring the service worker's workspace list in line with it.
  * The fast-boot copies of the notes make room for it. Throws when it still could not
@@ -72,21 +68,12 @@ function writeStoredProfiles(profiles: StoredProfile[]): void {
 	void setRegisteredWorkspaces(profiles).catch(() => undefined);
 }
 
-async function putStoredProfile(profile: StoredProfile): Promise<void> {
+export async function saveProfile(profile: StoredProfile): Promise<void> {
 	if (typeof localStorage === 'undefined') return;
-	const current = await listStoredProfiles();
+	const current = readStoredProfiles();
 	const index = current.findIndex((p) => p.id === profile.id);
-	const stored: StoredProfile = {
-		id: String(profile.id),
-		name: String(profile.name),
-		syncKey: String(profile.syncKey),
-		createdAt: Number(profile.createdAt) || Date.now()
-	};
-	if (index >= 0) {
-		current[index] = stored;
-	} else {
-		current.push(stored);
-	}
+	if (index >= 0) current[index] = profile;
+	else current.push(profile);
 	writeStoredProfiles(current);
 }
 
@@ -105,7 +92,7 @@ function removeProfileFromLocalStorage(id: string): void {
  * `completion` covers both. An entry that cannot be taken off is an error too: a
  * synced workspace would be downloaded again at the next start.
  */
-async function deleteStoredProfile(id: string): Promise<void> {
+export async function removeProfileRecord(id: string): Promise<void> {
 	try {
 		await deleteProfileDatabase(id);
 	} catch (error) {
@@ -117,22 +104,7 @@ async function deleteStoredProfile(id: string): Promise<void> {
 
 const LS_LAST_ACTIVE = 'scrapscache-last-active-profile';
 export function readProfiles(): StoredProfile[] {
-	const profiles = readStoredProfiles();
-	return profiles.sort((a, b) => a.createdAt - b.createdAt);
-}
-
-export async function loadProfiles(): Promise<StoredProfile[]> {
-	const profiles = await listStoredProfiles();
-	return profiles.sort((a, b) => a.createdAt - b.createdAt);
-}
-
-export async function saveProfile(profile: StoredProfile): Promise<void> {
-	await putStoredProfile(profile);
-}
-
-/** Removes the keyring entry together with its entire namespaced dataset. */
-export async function removeProfileRecord(id: string): Promise<void> {
-	await deleteStoredProfile(id);
+	return readStoredProfiles().sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** The keyring entry matching an active sync key, if any. */
@@ -149,24 +121,6 @@ export function isLocalWorkspace(profile: StoredProfile): boolean {
 	return !profile.syncKey;
 }
 
-/** Names sent with a grant. Repeated names get a numeric suffix so each vault stays addressable. */
-export function mcpWorkspaceGrant(
-	profiles: readonly StoredProfile[]
-): { name: string; syncKey: string }[] {
-	const used = new Map<string, number>();
-	return profiles
-		.filter((profile) => profile.syncKey)
-		.map((profile) => {
-			const base = profile.name.trim() || 'Workspace';
-			const count = used.get(base) ?? 0;
-			used.set(base, count + 1);
-			return {
-				name: count === 0 ? base : `${base} ${count + 1}`,
-				syncKey: profile.syncKey
-			};
-		});
-}
-
 export function nextProfileName(existing: readonly { name: string }[]): string {
 	return randomWorkspaceName(existing.map((entry) => entry.name));
 }
@@ -181,11 +135,7 @@ const SS_LAST_ACTIVE = 'scrapscache-last-active-profile-tab';
 export function getLastActiveProfileId(): string | null {
 	if (typeof localStorage === 'undefined') return null;
 	try {
-		if (typeof sessionStorage !== 'undefined') {
-			const tabPointer = sessionStorage.getItem(SS_LAST_ACTIVE);
-			if (tabPointer) return tabPointer;
-		}
-		return localStorage.getItem(LS_LAST_ACTIVE);
+		return sessionStorage.getItem(SS_LAST_ACTIVE) || localStorage.getItem(LS_LAST_ACTIVE);
 	} catch {
 		return null;
 	}
@@ -194,10 +144,8 @@ export function getLastActiveProfileId(): string | null {
 export function setLastActiveProfileId(id: string | null): void {
 	if (typeof localStorage === 'undefined') return;
 	try {
-		if (typeof sessionStorage !== 'undefined') {
-			if (id) sessionStorage.setItem(SS_LAST_ACTIVE, id);
-			else sessionStorage.removeItem(SS_LAST_ACTIVE);
-		}
+		if (id) sessionStorage.setItem(SS_LAST_ACTIVE, id);
+		else sessionStorage.removeItem(SS_LAST_ACTIVE);
 		if (id) localStorage.setItem(LS_LAST_ACTIVE, id);
 		else localStorage.removeItem(LS_LAST_ACTIVE);
 	} catch (err) {

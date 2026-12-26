@@ -23,7 +23,6 @@ export class SyncEventsClient {
 	/** Aborts the open connection and any pending reconnect wait. */
 	private connection: AbortController | null = null;
 	private readonly listeners = new Set<SyncNudgeListener>();
-	private cleanupDomListeners: (() => void) | null = null;
 
 	/** `account` answers which account this window shows, or null when it syncs with none. */
 	constructor(
@@ -31,19 +30,10 @@ export class SyncEventsClient {
 		private readonly account: () => SyncAccount | null
 	) {
 		if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-			const onVisibility = () => this.updateState();
-			const onOnline = () => this.updateState();
-			const onOffline = () => this.updateState();
-
-			document.addEventListener('visibilitychange', onVisibility);
-			window.addEventListener('online', onOnline);
-			window.addEventListener('offline', onOffline);
-
-			this.cleanupDomListeners = () => {
-				document.removeEventListener('visibilitychange', onVisibility);
-				window.removeEventListener('online', onOnline);
-				window.removeEventListener('offline', onOffline);
-			};
+			const update = () => this.updateState();
+			document.addEventListener('visibilitychange', update);
+			window.addEventListener('online', update);
+			window.addEventListener('offline', update);
 		}
 	}
 
@@ -64,15 +54,8 @@ export class SyncEventsClient {
 		const shouldConnect =
 			this.listeners.size > 0 && this.account() !== null && isVisible && isOnline;
 
-		if (shouldConnect) {
-			if (!this.active) {
-				this.start();
-			}
-		} else {
-			if (this.active) {
-				this.stop();
-			}
-		}
+		if (shouldConnect) this.start();
+		else this.stop();
 	}
 
 	start(): void {
@@ -90,17 +73,8 @@ export class SyncEventsClient {
 	}
 
 	accountChanged(): void {
-		if (this.active) this.stop();
-		this.updateState();
-	}
-
-	destroy(): void {
 		this.stop();
-		this.listeners.clear();
-		if (this.cleanupDomListeners) {
-			this.cleanupDomListeners();
-			this.cleanupDomListeners = null;
-		}
+		this.updateState();
 	}
 
 	private wanted(): boolean {

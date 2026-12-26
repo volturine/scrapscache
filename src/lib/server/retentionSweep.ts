@@ -1,7 +1,7 @@
 import { staleBeforeMs } from '#lib/server/operatorConfig.js';
 import { getDb, getMeta, setMeta, type Db } from '#lib/server/db.js';
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
-import { getSyncStore, type SyncStore } from '#lib/server/syncStore.js';
+import { getSyncStore } from '#lib/server/syncStore.js';
 
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const STATUS_META_KEY = 'retention-status-v1';
@@ -24,7 +24,6 @@ export type RetentionStore = {
 };
 
 export type RetentionSweepOptions = {
-	inactiveDays?: number;
 	store?: RetentionStore;
 	db?: Db;
 	now?: () => number;
@@ -76,7 +75,7 @@ export async function runRetentionSweep(
 	const db = options.db ?? getDb();
 	const store: RetentionStore = options.store ?? getSyncStore();
 	const now = options.now?.() ?? Date.now();
-	const inactiveDays = options.inactiveDays ?? (await getRuntimeSettings(db)).retentionInactiveDays;
+	const inactiveDays = (await getRuntimeSettings(db)).retentionInactiveDays;
 	await db.ready;
 	const previous = await getRetentionStatus(db, inactiveDays);
 	if (!options.force && now - previous.lastRunAt < RETENTION_INTERVAL_MS) return null;

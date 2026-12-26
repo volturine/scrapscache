@@ -37,7 +37,7 @@
 		onselect: () => void;
 		onexport: () => void;
 		onexpand: () => void;
-		onrename?: (next: string) => Promise<boolean>;
+		onrename: (next: string) => Promise<boolean>;
 		onunlink?: () => Promise<boolean>;
 		actions?: Snippet;
 		danger?: Snippet;
@@ -82,7 +82,6 @@
 	}
 
 	function startRename(event: MouseEvent) {
-		if (!onrename) return;
 		trigger = event.currentTarget as HTMLElement;
 		draft = name;
 		mode = 'rename';
@@ -101,7 +100,7 @@
 
 	async function saveRename() {
 		const next = draft.trim();
-		if (!onrename || !next || next === name) {
+		if (!next || next === name) {
 			cancel();
 			return;
 		}
@@ -144,16 +143,11 @@
 
 <svelte:document onkeydown={onKeyDown} onpointerdown={onDocumentPointerDown} />
 
-<div
-	bind:this={rowElement}
-	class={`row ${styles.row}`}
-	class:editing={mode !== 'idle'}
-	tabindex="-1"
->
-	<div class={`front ${styles.frontBase}`} class:active data-front>
+<div bind:this={rowElement} class={styles.row} class:editing={mode !== 'idle'} tabindex="-1">
+	<div class={`front ${styles.frontBase}`} class:active>
 		{#if mode === 'confirm'}
-			<div class={`panel confirm ${styles.panel}`}>
-				<span class={`${styles.glyph} panel-glyph`} aria-hidden="true"><CloudOff size={18} /></span>
+			<div class={`confirm ${styles.panel}`}>
+				<span class={styles.glyph} aria-hidden="true"><CloudOff size={18} /></span>
 				<p class={cx(styles.content, css({ fontSize: 'compact' }))}>
 					Stop syncing <strong>{name}</strong> on this device?<span class={styles.caption}>
 						Notes stay here as a private workspace.
@@ -246,7 +240,7 @@
 				</span>
 			</button>
 		{/if}
-		<div class={`tools ${hstack({ gap: '3xs', flexShrink: 0 })}`} hidden={mode !== 'idle'}>
+		<div class={hstack({ gap: '3xs', flexShrink: 0 })} hidden={mode !== 'idle'}>
 			<button
 				type="button"
 				class={iconButtonRecipe({ size: 'compact' })}
@@ -279,19 +273,17 @@
 	</div>
 
 	<div bind:this={optionsElement} class={styles.menu} hidden={!expanded || mode !== 'idle'}>
-		{#if onrename}
-			<button
-				type="button"
-				class={styles.manageRow}
-				disabled={locked}
-				onclick={startRename}
-				aria-label="Rename {name}"
-			>
-				<Pencil size={16} aria-hidden="true" /><span>
-					Rename<small>Change this workspace’s name</small>
-				</span>
-			</button>
-		{/if}
+		<button
+			type="button"
+			class={styles.manageRow}
+			disabled={locked}
+			onclick={startRename}
+			aria-label="Rename {name}"
+		>
+			<Pencil size={16} aria-hidden="true" /><span>
+				Rename<small>Change this workspace’s name</small>
+			</span>
+		</button>
 		{@render actions?.()}
 		{#if onunlink}
 			<button

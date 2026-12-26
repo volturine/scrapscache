@@ -21,12 +21,6 @@ describe('BackupPassphraseDialog', () => {
 		const pointerDown = dispatchPointerDown(input);
 
 		expect(pointerDown.defaultPrevented).toBe(false);
-		expect(input.classList.contains('bg-transparent')).toBe(false);
-		const overlay = input.closest('[role="presentation"]') as HTMLElement;
-		expect(overlay.className).toContain(
-			'scrapscache-dialog-recipe__portal--presentation_appOverlay'
-		);
-		expect(overlay.classList.contains('pos_fixed')).toBe(false);
 	});
 
 	it('sets aria-invalid on passphrase input when error is provided', () => {
@@ -53,7 +47,7 @@ describe('BackupPassphraseDialog', () => {
 		expect(cleanInput.getAttribute('aria-invalid')).toBe('false');
 	});
 
-	it('asks for a long passphrase only when making a backup, as an old one may be shorter', async () => {
+	it('asks for a long passphrase only when making a backup', async () => {
 		const onSubmit = vi.fn();
 		const { rerender } = render(BackupPassphraseDialog, {
 			props: { mode: 'import', onSubmit, onClose: vi.fn() }

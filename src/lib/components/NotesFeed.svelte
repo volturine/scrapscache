@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Note } from '#lib/types.js';
-	import type { Snippet } from 'svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import NoteCard from './NoteCard.svelte';
 	import MasonryGrid from './MasonryGrid.svelte';
@@ -14,15 +13,13 @@
 		notes,
 		onOpen,
 		resetKey,
-		class: className = '',
-		children
+		class: className = ''
 	}: {
 		notes: Note[];
 		onOpen: (id: string) => void;
 		/** What the notes were picked by, for a list that changes with it: another shows its first page. */
 		resetKey?: string;
 		class?: string;
-		children?: Snippet<[Note]>;
 	} = $props();
 
 	const PAGE_SIZE = 200;
@@ -63,9 +60,7 @@
 
 	/** Go to another page, from its first note: the old offset means nothing on it. */
 	async function turnTo(page: number) {
-		pageIndex = page;
-		renderedCount = FIRST_BATCH;
-		pumpStream();
+		showPage(page);
 		await tick();
 		root?.scrollIntoView({ block: 'start' });
 	}
@@ -95,16 +90,12 @@
 
 <div bind:this={root} class={[notesShell(), className]}>
 	{#if uiStore.layout === 'grid'}
-		<MasonryGrid notes={shownNotes} {onOpen} {children} />
+		<MasonryGrid notes={shownNotes} {onOpen} />
 	{:else}
 		<div class={[notesShell('list'), vstack({ gap: 'list', '& > *': { w: 'full' } })]}>
 			{#each shownNotes as note (note.id)}
 				<div>
-					{#if children}
-						{@render children(note)}
-					{:else}
-						<NoteCard {note} {onOpen} />
-					{/if}
+					<NoteCard {note} {onOpen} />
 				</div>
 			{/each}
 		</div>

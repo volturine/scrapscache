@@ -7,7 +7,6 @@ import { notesStore } from './notes.svelte';
 
 describe('booting without a readable device store', () => {
 	afterEach(() => {
-		vi.restoreAllMocks();
 		notesStore.notes = [];
 		notesStore.labels = [];
 		notesStore.lastPersistError = null;

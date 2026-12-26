@@ -59,7 +59,7 @@ describe('holdCardFocus', () => {
 		document.getElementById('other')!.focus();
 		card('b').remove();
 		refocus();
-		await Promise.resolve();
+		await new Promise((done) => setTimeout(done));
 		expect(document.activeElement).toBe(document.getElementById('other'));
 	});
 

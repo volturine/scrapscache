@@ -6,6 +6,7 @@ import { localTimeZone } from '#lib/model/index.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import RemindersView from './RemindersView.svelte';
+import { testNote } from '../../../tests/notes';
 
 // Sunday 25 October 2026, 10:30 local time.
 const NOW = new Date(2026, 9, 25, 10, 30).getTime();
@@ -15,21 +16,7 @@ function at(month: number, day: number, hour: number, minute = 0): number {
 }
 
 function note(id: string, reminder: number | null, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, reminder, ...partial });
 }
 
 const openNote = vi.fn();
@@ -74,7 +61,6 @@ describe('RemindersView', () => {
 		notesStore.notes = [];
 		notesStore.labels = [];
 		openNote.mockClear();
-		vi.useRealTimers();
 	});
 
 	it('groups the reminders, soonest first, with their times and labels', () => {

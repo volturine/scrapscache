@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
 	composerPrompt,
+	createLabel,
 	createNote,
 	DUO_COLUMN_INSETS,
 	loadView,
@@ -9,7 +10,7 @@ import {
 	openWithSideColumn,
 	quickAction
 } from './app';
-import type { Locator, Page } from '@playwright/test';
+import type { CDPSession, Locator, Page } from '@playwright/test';
 
 /** Move a card to another column from its "…" menu. */
 async function moveTo(card: Locator, column: string): Promise<void> {
@@ -21,17 +22,43 @@ async function moveTo(card: Locator, column: string): Promise<void> {
 		.click();
 }
 
+/** Start the first board from its To-Do template. */
+async function startTodoBoard(page: Page): Promise<void> {
+	await page
+		.getByRole('region', { name: 'Boards group your notes by label' })
+		.getByRole('button', { name: 'To-Do · In-Progress · Done' })
+		.click();
+}
+
+type Point = { x: number; y: number };
+
+function touchAt(touch: CDPSession, type: 'touchStart' | 'touchMove', { x, y }: Point) {
+	return touch.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x, y, id: 1 }] });
+}
+
+/** A real touch, held still on a card until the card lifts. */
+async function lift(page: Page, start: Point): Promise<CDPSession> {
+	const touch = await page.context().newCDPSession(page);
+	await touchAt(touch, 'touchStart', start);
+	await page.waitForTimeout(400);
+	return touch;
+}
+
+async function carry(touch: CDPSession, from: Point, to: Point, steps: number): Promise<void> {
+	for (let step = 1; step <= steps; step += 1) {
+		await touchAt(touch, 'touchMove', {
+			x: from.x + ((to.x - from.x) * step) / steps,
+			y: from.y + ((to.y - from.y) * step) / steps
+		});
+	}
+}
+
 test('a label tags a note and filters the feed', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Tagged note');
 	await createNote(page, 'Plain note');
 
-	await quickAction(noteCard(page, 'Tagged note'), 'Add label…');
-	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
-	await labels.getByPlaceholder('Search or create a label…').fill('Work');
-	await labels.getByRole('button', { name: 'Create label' }).click();
-	await expect(labels.getByRole('checkbox', { name: 'Work' })).toBeChecked();
-	await labels.getByRole('button', { name: 'Done' }).click();
+	await createLabel(page, 'Tagged note', 'Work');
 
 	await expect(noteCard(page, 'Tagged note')).toContainText('Work');
 
@@ -48,11 +75,7 @@ test('a label tags a note and filters the feed', async ({ page }) => {
 test('a kanban board gains a label column that holds the tagged note', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Board card');
-	await quickAction(noteCard(page, 'Board card'), 'Add label…');
-	const labels = page.getByRole('dialog').filter({ hasText: 'Labels' });
-	await labels.getByPlaceholder('Search or create a label…').fill('Doing');
-	await labels.getByRole('button', { name: 'Create label' }).click();
-	await labels.getByRole('button', { name: 'Done' }).click();
+	await createLabel(page, 'Board card', 'Doing');
 
 	await loadView(page, '/kanban');
 	await expect(page.getByRole('button', { name: /^Board: Untitled board/ })).toBeVisible();
@@ -123,10 +146,7 @@ test('a card carried under a short column lands in it, and Escape puts a card ba
 	await openEmptyApp(page);
 	for (const title of ['Third', 'Second', 'First']) await createNote(page, title);
 	await page.goto('/kanban');
-	await page
-		.getByRole('region', { name: 'Boards group your notes by label' })
-		.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-		.click();
+	await startTodoBoard(page);
 	const todo = page.getByRole('region', { name: 'To-Do label column' });
 	const card = noteCard(page, 'Third');
 	const short = (await todo.boundingBox())!;
@@ -276,10 +296,7 @@ test('a column has a menu to rename its label, move it and remove it, and shows 
 	await openEmptyApp(page);
 	await createNote(page, 'Task one');
 	await page.goto('/kanban');
-	await page
-		.getByRole('region', { name: 'Boards group your notes by label' })
-		.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-		.click();
+	await startTodoBoard(page);
 	const unsorted = page.getByRole('region', { name: 'Unsorted Kanban column' });
 	await expect(unsorted.getByRole('heading', { level: 2 })).toHaveText(/Unsorted\s*1/);
 
@@ -321,10 +338,7 @@ test.describe('on a phone', () => {
 		await openEmptyApp(page);
 		await createNote(page, 'Task one');
 		await page.goto('/kanban');
-		await page
-			.getByRole('region', { name: 'Boards group your notes by label' })
-			.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-			.click();
+		await startTodoBoard(page);
 		await noteCard(page, 'Task one').getByRole('button', { name: 'Note actions' }).click();
 		const menu = page.getByRole('menu', { name: 'Note actions' });
 		const box = (await menu.boundingBox())!;
@@ -347,10 +361,7 @@ test.describe('on a phone', () => {
 		// viewport by it, and so must be anything sized from the viewport.
 		await openWithSideColumn(page, 'right', '/kanban');
 		const frameRight = 390 - DUO_COLUMN_INSETS.right;
-		await page
-			.getByRole('region', { name: 'Boards group your notes by label' })
-			.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-			.click();
+		await startTodoBoard(page);
 		const unsorted = (await page
 			.getByRole('region', { name: 'Unsorted Kanban column' })
 			.boundingBox())!;
@@ -444,34 +455,17 @@ test.describe('on a phone', () => {
 		await openEmptyApp(page);
 		await createNote(page, 'Task one');
 		await page.goto('/kanban');
-		await page
-			.getByRole('region', { name: 'Boards group your notes by label' })
-			.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-			.click();
+		await startTodoBoard(page);
 		const tabs = page.getByRole('toolbar', { name: 'Columns' }).getByRole('button');
 		const card = noteCard(page, 'Task one');
 		const from = (await card.boundingBox())!;
 		const target = (await tabs.nth(1).boundingBox())!;
 
 		// A real touch: hold the card still until it lifts, then carry it to To-Do.
-		const touch = await page.context().newCDPSession(page);
-		const at = (x: number, y: number) => [{ x, y, id: 1 }];
 		const start = { x: from.x + from.width / 2, y: from.y + 20 };
 		const end = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
-		await touch.send('Input.dispatchTouchEvent', {
-			type: 'touchStart',
-			touchPoints: at(start.x, start.y)
-		});
-		await page.waitForTimeout(400);
-		for (let step = 1; step <= 10; step += 1) {
-			await touch.send('Input.dispatchTouchEvent', {
-				type: 'touchMove',
-				touchPoints: at(
-					start.x + ((end.x - start.x) * step) / 10,
-					start.y + ((end.y - start.y) * step) / 10
-				)
-			});
-		}
+		const touch = await lift(page, start);
+		await carry(touch, start, end, 10);
 
 		// The tab lights up, and the carried card hangs below the row instead of over it.
 		await expect(tabs.nth(1)).toHaveAttribute('data-drop-target', '');
@@ -489,10 +483,7 @@ test.describe('on a phone', () => {
 		await openEmptyApp(page);
 		await createNote(page, 'Task one');
 		await page.goto('/kanban');
-		await page
-			.getByRole('region', { name: 'Boards group your notes by label' })
-			.getByRole('button', { name: 'To-Do · In-Progress · Done' })
-			.click();
+		await startTodoBoard(page);
 		const tabs = page.getByRole('toolbar', { name: 'Columns' }).getByRole('button');
 		const boardStart = Math.round(
 			(await page.getByRole('region', { name: 'Unsorted Kanban column' }).boundingBox())!.x
@@ -500,33 +491,14 @@ test.describe('on a phone', () => {
 		const from = (await noteCard(page, 'Task one').boundingBox())!;
 
 		// A real touch: hold the card still until it lifts, then hang it past the right edge.
-		const touch = await page.context().newCDPSession(page);
-		const at = (x: number, y: number) => [{ x, y, id: 1 }];
 		const start = { x: from.x + from.width / 2, y: from.y + 20 };
 		const edge = { x: 385, y: start.y + 40 };
-		await touch.send('Input.dispatchTouchEvent', {
-			type: 'touchStart',
-			touchPoints: at(start.x, start.y)
-		});
-		await page.waitForTimeout(400);
-		for (let step = 1; step <= 10; step += 1) {
-			await touch.send('Input.dispatchTouchEvent', {
-				type: 'touchMove',
-				touchPoints: at(
-					start.x + ((edge.x - start.x) * step) / 10,
-					start.y + ((edge.y - start.y) * step) / 10
-				)
-			});
-		}
+		const touch = await lift(page, start);
+		await carry(touch, start, edge, 10);
 		// The board turns: Unsorted leaves the start, and the finger comes back to the middle.
 		const unsorted = page.getByRole('region', { name: 'Unsorted Kanban column' });
 		await expect.poll(async () => Math.round((await unsorted.boundingBox())!.x)).toBeLessThan(0);
-		for (let step = 1; step <= 5; step += 1) {
-			await touch.send('Input.dispatchTouchEvent', {
-				type: 'touchMove',
-				touchPoints: at(edge.x + ((195 - edge.x) * step) / 5, edge.y)
-			});
-		}
+		await carry(touch, edge, { x: 195, y: edge.y }, 5);
 		// It rests with a label column at its start, lit in the tabs: the card drops there.
 		const columns = page.locator('section[data-kanban-column]');
 		// A slow run turns it to the last column, which ends the board short of the start.

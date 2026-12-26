@@ -6,6 +6,7 @@ import { notesStore } from './notes.svelte';
 import { syncScheduler } from './syncScheduler';
 import { syncStore } from './sync.svelte';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
+import { testNote } from '../../tests/notes';
 
 function keepNote(overrides: Record<string, unknown> = {}) {
 	return {
@@ -68,20 +69,7 @@ describe('Google Keep takeout import', () => {
 	});
 
 	it('replaces local notes without touching unmatched keep timestamps', async () => {
-		await putNote(syncStore.activeId, {
-			id: 'old',
-			title: 'Old',
-			body: '',
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
-			updatedAt: 1,
-			reminder: null,
-			labels: []
-		});
+		await putNote(syncStore.activeId, testNote({ id: 'old', title: 'Old' }));
 		await notesStore.reloadForProfile();
 
 		const result = await workspaceRewrites.importKeepTakeout(

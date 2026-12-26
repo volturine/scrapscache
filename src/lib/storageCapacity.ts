@@ -1,6 +1,6 @@
 import type { Note } from './types';
 
-/** Approximate decoded byte count without allocating a Blob or binary string. */
+/** Decoded byte count without allocating a Blob or binary string. */
 export function dataUrlByteLength(dataUrl: string): number {
 	if (!dataUrl.startsWith('data:')) return 0;
 	const comma = dataUrl.indexOf(',');

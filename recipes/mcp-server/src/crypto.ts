@@ -1,36 +1,17 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
+import { base64urlToBytes, bytesToBase64url } from '../../../src/lib/model/base64url.js';
+
+export { randomBytes };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-export function base64UrlToBytes(value: string): Uint8Array {
-	const normalized = value.replaceAll('-', '+').replaceAll('_', '/');
-	const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=');
-	const binary = atob(padded);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i += 1) {
-		bytes[i] = binary.charCodeAt(i);
-	}
-	return bytes;
-}
-
 /** Scraps Cache sync keys are exactly 32 random bytes encoded as Base64URL. */
 export function isValidSyncKey(value: string): boolean {
-	if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return false;
-	try {
-		return base64UrlToBytes(value).length === 32;
-	} catch {
-		return false;
-	}
+	return /^[A-Za-z0-9_-]{43}$/.test(value);
 }
 
 export function sha256(data: string | Uint8Array): Uint8Array {
@@ -39,22 +20,15 @@ export function sha256(data: string | Uint8Array): Uint8Array {
 }
 
 export function sha256Base64Url(data: string | Uint8Array): string {
-	return bytesToBase64Url(sha256(data));
-}
-
-export function randomBytes(length: number): Uint8Array {
-	const bytes = new Uint8Array(length);
-	crypto.getRandomValues(bytes);
-	return bytes;
+	return bytesToBase64url(sha256(data));
 }
 
 export function randomOpaqueId(): string {
-	return bytesToBase64Url(randomBytes(16));
+	return bytesToBase64url(randomBytes(16));
 }
 
 export type SyncIdentity = {
 	accountId: string;
-	authPublicKey: string;
 	authPrivateKey: Uint8Array;
 };
 
@@ -63,16 +37,15 @@ export function identityFromSyncKey(syncKey: string): SyncIdentity {
 		0,
 		18
 	);
-	const accountId = bytesToBase64Url(accountIdBytes);
+	const accountId = bytesToBase64url(accountIdBytes);
 	const authPrivateKey = sha256(encoder.encode(`scraps-cache-account-auth:v2:${syncKey}`));
-	const authPublicKey = bytesToBase64Url(ed25519.getPublicKey(authPrivateKey));
-	return { accountId, authPublicKey, authPrivateKey };
+	return { accountId, authPrivateKey };
 }
 
 export function signSyncChallenge(syncKey: string, accountId: string, challenge: string): string {
 	const identity = identityFromSyncKey(syncKey);
 	const message = encoder.encode(`scraps-cache-auth-challenge:v1:${accountId}:${challenge}`);
-	return bytesToBase64Url(ed25519.sign(message, identity.authPrivateKey));
+	return bytesToBase64url(ed25519.sign(message, identity.authPrivateKey));
 }
 
 function syncPayloadKey(syncKey: string): Uint8Array {
@@ -99,7 +72,7 @@ export function encryptSyncPayload(syncKey: string, payload: unknown, slot: stri
 	envelope[0] = ENVELOPE_V2;
 	envelope.set(nonce, 1);
 	envelope.set(ciphertext, 1 + nonce.length);
-	return bytesToBase64Url(envelope);
+	return bytesToBase64url(envelope);
 }
 
 /** Opens an envelope sealed for this account and slot; anything else throws. */
@@ -108,7 +81,7 @@ export function decryptSyncPayload<T = unknown>(
 	envelope: string,
 	slot: string
 ): T {
-	const bytes = base64UrlToBytes(envelope);
+	const bytes = base64urlToBytes(envelope);
 	if (bytes[0] !== ENVELOPE_V2 || bytes.length <= 25)
 		throw new Error('Invalid encrypted sync envelope');
 	return JSON.parse(
@@ -131,7 +104,7 @@ export function createHandshakeKeyPair(): { privateKey: Uint8Array; publicKey: s
 	const publicKeyBytes = x25519.getPublicKey(privateKey);
 	return {
 		privateKey,
-		publicKey: bytesToBase64Url(publicKeyBytes)
+		publicKey: bytesToBase64url(publicKeyBytes)
 	};
 }
 
@@ -141,13 +114,13 @@ export function decryptHandshakePayload(params: {
 	ciphertext: string;
 	nonce: string;
 }): string {
-	const clientPublicKeyBytes = base64UrlToBytes(params.clientPublicKey);
+	const clientPublicKeyBytes = base64urlToBytes(params.clientPublicKey);
 	const sharedSecret = x25519.getSharedSecret(params.mcpPrivateKey, clientPublicKeyBytes);
 	const key = sha256(
-		encoder.encode(`scrapscache-mcp-handshake:v1:${bytesToBase64Url(sharedSecret)}`)
+		encoder.encode(`scrapscache-mcp-handshake:v1:${bytesToBase64url(sharedSecret)}`)
 	);
-	const nonceBytes = base64UrlToBytes(params.nonce);
-	const ciphertextBytes = base64UrlToBytes(params.ciphertext);
+	const nonceBytes = base64urlToBytes(params.nonce);
+	const ciphertextBytes = base64urlToBytes(params.ciphertext);
 	const decrypted = xchacha20poly1305(key, nonceBytes).decrypt(ciphertextBytes);
 	return decoder.decode(decrypted);
 }
@@ -160,12 +133,12 @@ export function sealPayload(payload: unknown, secret: string): string {
 	const combined = new Uint8Array(nonce.length + ciphertext.length);
 	combined.set(nonce, 0);
 	combined.set(ciphertext, nonce.length);
-	return bytesToBase64Url(combined);
+	return bytesToBase64url(combined);
 }
 
 export function unsealPayload<T>(sealed: string, secret: string): T | null {
 	try {
-		const combined = base64UrlToBytes(sealed);
+		const combined = base64urlToBytes(sealed);
 		if (combined.length < 24 + 16) return null;
 		const nonce = combined.subarray(0, 24);
 		const ciphertext = combined.subarray(24);

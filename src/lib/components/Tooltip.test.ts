@@ -10,7 +10,7 @@ describe('Tooltip', () => {
 		const underneath = vi.fn();
 		window.addEventListener('keydown', underneath);
 		try {
-			render(Tooltip, { props: { content: 'Archive the note', openDelay: 0, children } });
+			render(Tooltip, { props: { content: 'Archive the note', children } });
 			const button = screen.getByRole('button', { name: 'Archive' });
 			await fireEvent.pointerMove(button.parentElement!, { pointerType: 'mouse' });
 			const tip = await screen.findByRole('tooltip');

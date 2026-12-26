@@ -3,23 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import LabelMenu from './LabelMenu.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Trip',
-		body: 'Pack socks',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'note-1', title: 'Trip', body: 'Pack socks', ...partial });
 }
 
 afterEach(() => {

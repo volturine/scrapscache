@@ -8,7 +8,7 @@ import { runCronTick } from '#lib/server/cronTick.js';
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	// The route is public, so throttle before comparing the secret. The scheduler
 	// Worker arrives over a service binding with no client address and shares the
-	// fallback bucket; one tick a minute leaves it ample headroom.
+	// fallback bucket; one tick an hour leaves it ample headroom.
 	const limited = await getPublicApiLimiter().check(`cron:${clientAddress(getClientAddress)}`, {
 		capacity: 30,
 		refillWindowMs: 60_000

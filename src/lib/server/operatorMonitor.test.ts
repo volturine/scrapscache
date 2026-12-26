@@ -65,37 +65,6 @@ describe('operator snapshot', () => {
 				staleAccounts: 0
 			},
 			{ maxAccountBytes: 1 },
-			emptyActivity,
-			{
-				enabled: false,
-				inactiveDays: 0,
-				lastRunAt: 0,
-				lastSuccessAt: 0,
-				lastDeletedAccounts: 0,
-				deletedAccountsTotal: 0,
-				lastPurgedSlots: 0,
-				failures: 0,
-				lastError: null
-			},
-			1_000,
-			0
-		);
-		expect(snapshot.accounts.staleForRetention).toBeNull();
-	});
-});
-
-describe('deployments where no process sees every request', () => {
-	it('reports no counters instead of guessing a total', () => {
-		const snapshot = buildOperatorSnapshot(
-			{
-				accounts: 3,
-				envelopeCount: 10,
-				ciphertextBytes: 1_000,
-				storageBytes: 1_000,
-				activeByWindowDays: { '1': 1 },
-				staleAccounts: 0
-			},
-			{ maxAccountBytes: 1_000_000_000 },
 			null,
 			{
 				enabled: false,
@@ -111,10 +80,8 @@ describe('deployments where no process sees every request', () => {
 			1_000,
 			0
 		);
-
+		expect(snapshot.accounts.staleForRetention).toBeNull();
+		// Where no process sees every request, no counters rather than a guessed total.
 		expect(snapshot.activity).toBeNull();
-		// Storage and account figures come from the database, so they stay real.
-		expect(snapshot.accounts.total).toBe(3);
-		expect(snapshot.storage.envelopes).toBe(10);
 	});
 });

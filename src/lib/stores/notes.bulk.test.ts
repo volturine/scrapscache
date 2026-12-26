@@ -2,23 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { actionUndo } from './actionUndo.svelte';
 import { notesStore } from './notes.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(id: string, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, ...partial });
 }
 
 const byId = (id: string) => notesStore.notes.find((item) => item.id === id)!;

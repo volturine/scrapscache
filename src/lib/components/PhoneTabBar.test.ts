@@ -4,6 +4,7 @@ import { sideColumn } from '#lib/sideColumn.svelte.js';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import PhoneTabBar from './PhoneTabBar.svelte';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 const navigation = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$app/navigation', () => navigation);
@@ -13,26 +14,14 @@ vi.mock('#lib/editorContext.js', () => ({
 	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote })
 }));
 
-const desktopMatchMedia = window.matchMedia;
 /** The bar is a phone's: let the phone media query match unless a test says otherwise. */
 function layout(width: 'phone' | 'wide') {
-	window.matchMedia = (query: string) =>
-		({
-			matches: width === 'phone' && query.includes('max-width'),
-			media: query,
-			onchange: null,
-			addEventListener: () => {},
-			removeEventListener: () => {},
-			addListener: () => {},
-			removeListener: () => {},
-			dispatchEvent: () => false
-		}) as MediaQueryList;
+	matchMediaWhen((query) => width === 'phone' && query.includes('max-width'));
 }
 
 beforeEach(() => layout('phone'));
 
 afterEach(() => {
-	window.matchMedia = desktopMatchMedia;
 	uiStore.setView('notes');
 	uiStore.paletteOpen = false;
 	uiStore.labelsOpen = false;

@@ -26,7 +26,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		return Response.json({ error: 'Invalid pairing request' }, { status: 400 });
 	try {
 		return Response.json(await getPairingSessions().start(body.codeTag, body.role, body.publicKey));
-	} catch {
+	} catch (error) {
+		console.error('[sync] pair start failed:', error);
 		return Response.json(
 			{ error: 'Pairing rendezvous is busy' },
 			{ status: 503, headers: { 'retry-after': '2' } }

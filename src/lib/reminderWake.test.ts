@@ -114,8 +114,6 @@ describe('reminder wake requests', () => {
 	afterEach(() => {
 		syncStore.account = null;
 		syncStore.profiles = profiles;
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	it('does not publish an unchanged wake snapshot twice', async () => {
@@ -306,7 +304,7 @@ describe('reminder wake requests', () => {
 			.mockResolvedValue(new Response(JSON.stringify({ revision: 5, wakes: [wake] })));
 
 		const result = await fetchReminderWakes(home);
-		expect(result).toEqual({ revision: 5, wakes: [wake] });
+		expect(result).toEqual([wake]);
 		expect(requestMock).toHaveBeenCalledWith(
 			'/api/sync/push/wakes',
 			{ method: 'GET' },

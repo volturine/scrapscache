@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import {
-	encryptSyncPayload,
-	decryptSyncPayload,
-	computeSlot,
-	randomBytes,
-	bytesToBase64Url
-} from '../src/crypto.js';
+import { encryptSyncPayload, decryptSyncPayload, computeSlot, randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { unboundSyncEnvelope } from '../../../src/tests/unboundEnvelope.js';
 
 describe('MCP crypto primitives', () => {
-	const sampleSyncKey = bytesToBase64Url(randomBytes(32));
+	const sampleSyncKey = bytesToBase64url(randomBytes(32));
 
 	it('encrypts and decrypts payloads accurately', () => {
 		const payload = {

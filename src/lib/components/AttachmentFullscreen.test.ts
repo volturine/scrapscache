@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import AttachmentFullscreen from './AttachmentFullscreen.svelte';
 import type { NoteImage } from '#lib/types.js';
 
@@ -39,8 +39,6 @@ describe('AttachmentFullscreen text viewer', () => {
 });
 
 describe('AttachmentFullscreen PDF viewer', () => {
-	afterEach(() => vi.unstubAllGlobals());
-
 	it('offers to open the PDF where a frame would stay blank', async () => {
 		vi.stubGlobal('GestureEvent', class {});
 		render(AttachmentFullscreen, {

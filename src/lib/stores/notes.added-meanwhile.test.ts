@@ -16,23 +16,14 @@ import { syncScheduler } from './syncScheduler';
 import type { Note } from '#lib/types.js';
 import { unlinkTestWorkspace } from '../../tests/syncing';
 import { emptyWorkspace, seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 function note(id: string, updatedAt: number, photo: string): Note {
-	return {
+	return testNote({
 		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
 		updatedAt,
-		reminder: null,
-		labels: [],
 		images: [{ id: photo, mime: 'image/png', dataUrl: '', createdAt: 1, contentHash: photo }]
-	};
+	});
 }
 
 const ids = () => notesStore.notes.map((item) => item.id);
@@ -49,7 +40,6 @@ describe('a note added while earlier work on the list is still under way', () =>
 		notesStore.saving.cancelScheduledMirror();
 		localStorage.clear();
 		seedTestKeyring();
-		vi.restoreAllMocks();
 		syncScheduler.reset();
 		notesStore.notes = [];
 	});

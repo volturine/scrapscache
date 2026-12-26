@@ -86,8 +86,7 @@
 	const hasHistory = $derived(versions.length > 0 || !!error);
 	const liveSummary = $derived(loadedFor === null ? '' : 'Not synced yet');
 	const activeRow = $derived(previewEntry ? rowOf(previewEntry) : 0);
-	const expanded = $derived(pinned);
-	const hoveredCard = $derived(hoveredRow === null || expanded ? null : (rows[hoveredRow] ?? null));
+	const hoveredCard = $derived(hoveredRow === null || pinned ? null : (rows[hoveredRow] ?? null));
 	const tickWidths = $derived(
 		rows.map(({ change }) => (change ? 6 + Math.min(4, change.added + change.removed) * 3 : 12))
 	);
@@ -166,7 +165,7 @@
 	// Another window's sync does not say what it saved.
 	$effect(() =>
 		syncScheduler.whenSynced((pid, saved) => {
-			if (pid === syncStore.activePid && !saved) noteSynced();
+			if (pid === syncStore.activeId && !saved) noteSynced();
 		})
 	);
 
@@ -177,7 +176,7 @@
 		untrack(() => void load());
 	});
 
-	// Touch has no hover, so a tap pins the panel open until the next tap elsewhere.
+	// A list opened from the keyboard also closes on a press elsewhere.
 	$effect(() => {
 		if (!pinned) return;
 		const dismiss = (event: PointerEvent) => {
@@ -214,7 +213,7 @@
 	}
 
 	function handleListKeyDown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && expanded) {
+		if (event.key === 'Escape' && pinned) {
 			event.preventDefault();
 			event.stopPropagation();
 			dismissList();
@@ -349,7 +348,7 @@
 			bind:this={rail}
 			class={styles.rail}
 			aria-label="Note version history"
-			data-expanded={expanded || undefined}
+			data-expanded={pinned || undefined}
 			style:--history-ticks={ticks.length}
 			style:--history-rows={rows.length + extraRows}
 			onpointerdown={(event) => (lastPointerType = event.pointerType)}
@@ -358,14 +357,14 @@
 					pinned = false;
 			}}
 		>
-			<Swap.Root swap={expanded} class={styles.swap}>
+			<Swap.Root swap={pinned} class={styles.swap}>
 				<Swap.Indicator type="off" class={styles.ticksLayer}>
 					<button
 						bind:this={trigger}
 						type="button"
 						class={styles.trigger}
 						aria-label={`Version history, ${versions.length} saved ${versions.length === 1 ? 'version' : 'versions'}`}
-						aria-expanded={expanded}
+						aria-expanded={pinned}
 						aria-controls="note-history-versions"
 						onpointerdown={handleTriggerPointerDown}
 						onpointermove={handleTriggerPointerMove}

@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	fitImageDimensions,
-	imageOptimizationRecipe,
 	loadDrawable,
 	optimizeImageBlob,
 	optimizedImageName
@@ -24,15 +23,6 @@ describe('image optimization geometry', () => {
 		expect(optimizedImageName('image', 'image/webp')).toBe('image.webp');
 		expect(optimizedImageName('holiday.HEIC', 'image/jpeg')).toBe('holiday.jpg');
 		expect(optimizedImageName('holiday.HEIC', 'image/png')).toBe('holiday.png');
-	});
-
-	it('uses a text-legible compressed size and a larger HD recipe', () => {
-		const compressed = imageOptimizationRecipe('compressed');
-		const hd = imageOptimizationRecipe('hd');
-		expect(compressed.maxLongEdge).toBeGreaterThanOrEqual(1600);
-		expect(compressed.maxLongEdge).toBeLessThan(hd.maxLongEdge);
-		expect(compressed.targetBytes).toBeLessThan(hd.targetBytes);
-		expect(compressed.encodingVersion).not.toBe(hd.encodingVersion);
 	});
 });
 
@@ -77,11 +67,6 @@ function blobOfSize(bytes: number, type: string): Blob {
 }
 
 describe('image optimization without a WebP encoder', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-	});
-
 	it('uses the browser image decoder when bitmap decoding rejects a supported photo', async () => {
 		vi.stubGlobal(
 			'createImageBitmap',

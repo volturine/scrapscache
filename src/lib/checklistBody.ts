@@ -19,25 +19,7 @@ export type BodySegment =
 
 /** Count nesting level from leading whitespace (tab = 1, every 2 spaces = 1). */
 export function indentLevelFromWhitespace(ws: string): number {
-	let indent = 0;
-	for (let i = 0; i < ws.length;) {
-		if (ws[i] === '\t') {
-			indent += 1;
-			i += 1;
-			continue;
-		}
-		if (ws[i] === ' ') {
-			let spaces = 0;
-			while (i < ws.length && ws[i] === ' ') {
-				spaces += 1;
-				i += 1;
-			}
-			indent += Math.floor(spaces / 2);
-			continue;
-		}
-		i += 1;
-	}
-	return indent;
+	return ws.match(/\t| {2}/g)?.length ?? 0;
 }
 
 export const TEXT_INDENT_UNIT = '  ';
@@ -50,12 +32,11 @@ export function listIndentPrefix(indent: number): string {
 /** Add or remove one indent level of leading whitespace on a plain-text line. */
 export function adjustTextIndent(
 	text: string,
-	delta: number,
-	maxIndent = MAX_TEXT_INDENT
+	delta: number
 ): { text: string; offsetDelta: number } {
 	if (delta > 0) {
 		const level = indentLevelFromWhitespace(text.match(/^\s*/)?.[0] ?? '');
-		if (level >= maxIndent) return { text, offsetDelta: 0 };
+		if (level >= MAX_TEXT_INDENT) return { text, offsetDelta: 0 };
 		return { text: `${TEXT_INDENT_UNIT}${text}`, offsetDelta: TEXT_INDENT_UNIT.length };
 	}
 	if (delta < 0) {
@@ -159,25 +140,6 @@ export function toggleCheckEntries(
 		parent.checked = entry.checked;
 		return;
 	}
-}
-
-export function toggleLineAt(body: string, lineIndex: number): string {
-	const rawLines = body.split('\n');
-	const target = parseCheckLine(rawLines[lineIndex] ?? '');
-	if (!target) return body;
-	const parsed = rawLines.map((raw) => parseCheckLine(raw));
-	const entries = parsed.map((check) =>
-		check ? { indent: check.indent, checked: check.checked } : null
-	);
-	toggleCheckEntries(entries, lineIndex);
-	return rawLines
-		.map((raw, i) => {
-			const check = parsed[i];
-			const entry = entries[i];
-			if (!check || !entry || entry.checked === check.checked) return raw;
-			return formatCheckLine(check.indent, entry.checked, check.text);
-		})
-		.join('\n');
 }
 
 export function noteAttachments(note: Note) {

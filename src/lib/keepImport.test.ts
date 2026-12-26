@@ -1,5 +1,6 @@
 import { zipSync, strToU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
+import { blobToDataUrl } from './imageBlob';
 import {
 	isZipBytes,
 	materializeKeepTakeout,
@@ -7,6 +8,7 @@ import {
 	readKeepTakeout,
 	unzipKeepTakeout
 } from './keepImport';
+import type { NoteImage } from './types';
 
 const PNG = Uint8Array.from(
 	atob(
@@ -197,6 +199,14 @@ describe('attachments the archive lacks', () => {
 });
 
 describe('materializeKeepTakeout', () => {
+	const encodeAttachment = async (file: File): Promise<NoteImage> => ({
+		id: file.name,
+		name: file.name,
+		mime: file.type,
+		dataUrl: await blobToDataUrl(file),
+		createdAt: 0
+	});
+
 	it('unzips a Takeout archive into notes with attachments and original times', async () => {
 		const zip = zipSync({
 			'Takeout/Keep/Photo.json': strToU8(
@@ -212,7 +222,7 @@ describe('materializeKeepTakeout', () => {
 		});
 		expect(isZipBytes(zip)).toBe(true);
 		const files = await unzipKeepTakeout(zip);
-		const { notes, labels } = await materializeKeepTakeout(files);
+		const { notes, labels } = await materializeKeepTakeout(files, encodeAttachment);
 		expect(labels.map((label) => label.name)).toEqual(['ideas']);
 		expect(notes).toHaveLength(1);
 		expect(notes[0]).toMatchObject({
@@ -233,7 +243,7 @@ describe('materializeKeepTakeout', () => {
 	it('gives a trashed note its days in Trash from the import, however old it is', async () => {
 		const files = { 'Bin.json': strToU8(JSON.stringify(keepNote({ isTrashed: true }))) };
 		const before = Date.now();
-		const { notes } = await materializeKeepTakeout(files);
+		const { notes } = await materializeKeepTakeout(files, encodeAttachment);
 		expect(notes[0].trashedAt).toBeGreaterThanOrEqual(before);
 		expect(notes[0].updatedAt).toBe(1_700_000_000_000);
 	});
@@ -244,12 +254,13 @@ describe('materializeKeepTakeout', () => {
 		['A.JPEG', 'a.jpg'],
 		['a.jpeg', 'A.JPG']
 	])('finds the photo a note calls %s in an archive that holds %s', async (named, held) => {
-		const { notes } = await materializeKeepTakeout({
+		const files = {
 			'Takeout/Keep/Photo.json': strToU8(
 				JSON.stringify(keepNote({ attachments: [{ filePath: named, mimetype: 'image/jpeg' }] }))
 			),
 			[`Takeout/Keep/${held}`]: PNG
-		});
+		};
+		const { notes } = await materializeKeepTakeout(files, encodeAttachment);
 		expect(notes[0].images).toHaveLength(1);
 	});
 });

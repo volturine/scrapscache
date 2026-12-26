@@ -1,4 +1,4 @@
-import { createClient, type Client } from '@libsql/client/node';
+import { createClient } from '@libsql/client/node';
 import { createDb, type Db } from './db';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

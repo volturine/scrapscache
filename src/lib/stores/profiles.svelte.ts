@@ -111,7 +111,6 @@ export class ProfileCoordinator {
 			syncKey: '',
 			createdAt: Date.now()
 		};
-		clearNotesMirror(profile.id);
 		await syncStore.addKeyringEntry(profile);
 		await this.activate(profile);
 	}
@@ -194,17 +193,12 @@ export class ProfileCoordinator {
 	 * Publish a synced workspace as the newest cloud version, whichever workspace
 	 * this window shows.
 	 */
-	async forceResync(turnstileToken?: string, profileId?: string | null): Promise<Outcome> {
+	async forceResync(turnstileToken: string | undefined, profileId: string): Promise<Outcome> {
 		const blocked = this.guard();
 		if (blocked) return { success: false, error: blocked };
 		this.switching = true;
 		try {
-			return await workspaceRewrites.forcePush(profileId ?? syncStore.activeId, turnstileToken);
-		} catch (err) {
-			return {
-				success: false,
-				error: err instanceof Error ? err.message : 'Could not replace the cloud copy'
-			};
+			return await workspaceRewrites.forcePush(profileId, turnstileToken);
 		} finally {
 			this.switching = false;
 		}
@@ -399,9 +393,9 @@ export class ProfileCoordinator {
 	 * before a window opens it: nothing was written in it here, so what the account
 	 * holds is all it ends up with, in its database by the time it is shown.
 	 */
-	async receiveLinkedKey(syncKey: string): Promise<{ outcome: 'linked'; error?: string }> {
+	async receiveLinkedKey(syncKey: string): Promise<{ error?: string }> {
 		const blocked = this.guard();
-		if (blocked) return { outcome: 'linked', error: blocked };
+		if (blocked) return { error: blocked };
 		this.switching = true;
 		try {
 			const received = await withWorkspaceLock(async () => {
@@ -425,15 +419,13 @@ export class ProfileCoordinator {
 				await this.activate(this.find(received.id));
 			});
 			return synced
-				? { outcome: 'linked' }
+				? {}
 				: {
-						outcome: 'linked',
 						error:
 							syncStore.stateOf(received.id).issue?.message ?? 'Could not sync the received profile'
 					};
 		} catch (err) {
 			return {
-				outcome: 'linked',
 				error: err instanceof Error ? err.message : 'Could not set up the received sync key'
 			};
 		} finally {

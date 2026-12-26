@@ -3,23 +3,10 @@ import { strFromU8, unzipSync } from 'fflate';
 import { parseCheckLine } from '#lib/checklistBody.js';
 import type { Note, NoteImage } from '#lib/types.js';
 import { buildNoteMarkdownFile, buildNotesMarkdownZip } from './notesMarkdownExport.js';
+import { testNote } from '../tests/notes';
 
 function note(overrides: Partial<Note> = {}): Note {
-	return {
-		id: 'note-id',
-		title: 'Trip',
-		body: 'A **readable** note.',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...overrides
-	};
+	return testNote({ id: 'note-id', title: 'Trip', body: 'A **readable** note.', ...overrides });
 }
 
 function attachment(overrides: Partial<NoteImage> = {}): NoteImage {

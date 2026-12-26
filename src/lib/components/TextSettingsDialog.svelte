@@ -32,7 +32,6 @@
 	let { onClose }: { onClose: () => void } = $props();
 
 	const d = dialog({ presentation: 'appOverlay' });
-	const id = $props.id();
 	// The settings menu hands focus on by script, which Chrome counts as keyboard focus
 	// all the way to a slider's thumb; the thumb's ring follows the last input instead.
 	let pointer = $state(false);
@@ -131,8 +130,6 @@
 		positioner: cx(d.positioner, layout.narrow && styles.phonePositioner),
 		panel: cx(d.panel, styles.panel, layout.narrow && styles.phonePanel)
 	}}
-	lazyMount
-	unmountOnExit
 >
 	<div class={cx(styles.header, layout.narrow && styles.phoneHeader)}>
 		{#if layout.narrow}
@@ -216,7 +213,7 @@
 					{#each markdownSample as tokens, index (index)}
 						<p>
 							{#each tokens as token, tokenIndex (tokenIndex)}<span
-									class={markdownTokenClass(token, true)}
+									class={markdownTokenClass(token)}
 								>
 									{token.text}
 								</span>{/each}
@@ -237,7 +234,6 @@
 			)}
 			{#if uiStore.markdownColor}
 				{#each MARKDOWN_KINDS as kind (kind)}
-					{@const labelId = `${id}-md-${kind}`}
 					<RadioGroup.Root
 						value={uiStore.markdownColors[kind]}
 						orientation="horizontal"
@@ -245,9 +241,8 @@
 							if (details.value) uiStore.setMarkdownColor(kind, details.value as MarkdownColor);
 						}}
 						class={cx(styles.row, styles.rowRule, styles.swatchRow)}
-						aria-labelledby={labelId}
 					>
-						<RadioGroup.Label id={labelId} class={styles.rowLabel}>
+						<RadioGroup.Label class={styles.rowLabel}>
 							{kindLabels[kind]}
 						</RadioGroup.Label>
 						<div class={styles.swatches}>

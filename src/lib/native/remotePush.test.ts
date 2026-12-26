@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpcomingReminder } from '#lib/stores/reminders.svelte.js';
 
 const TOKEN = 'ab'.repeat(32);
@@ -118,11 +118,6 @@ beforeEach(() => {
 	relay.open.mockImplementation(async () => new Response(null, { status: 204 }));
 	vi.stubGlobal('fetch', relay.open);
 	localStorage.clear();
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.restoreAllMocks();
 });
 
 describe('registering the iPhone app for reminder push', () => {

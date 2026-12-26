@@ -3,10 +3,9 @@ import type { KanbanBoard } from '#lib/kanban.js';
 import { NOTE_FIELDS, uid, type EditContext } from './model';
 import type { Layout } from '#lib/stores/ui.svelte.js';
 import type { Label, Note } from '#lib/types.js';
-import { cloneNote } from '#lib/utils.js';
 import type { CanvasLibraryItem } from '#lib/canvasLibrary.js';
 import type { ReminderHistoryEntry } from '#lib/reminderHistory.js';
-import { isReminderTime, reminderWakeId } from '#lib/model/index.js';
+import { copyNote, isReminderTime, reminderWakeId } from '#lib/model/index.js';
 
 /** Current-workspace snapshot, including full-resolution attachments. Never carries sync identity. */
 export type ScrapsCacheBackup = {
@@ -64,7 +63,7 @@ export function prepareImportedNotes(
 	const sane = (time: unknown): number | null =>
 		typeof time === 'number' && Number.isSafeInteger(time) && time > 0 && time <= now ? time : null;
 	return notes.map((source) => {
-		const note = cloneNote(source);
+		const note = copyNote(source);
 		const { imageTombstones: _removed, fieldWriters: _writers, ...rest } = note;
 		const updatedAt = sane(note.updatedAt) ?? now;
 		// An additive restore gives the attachments new ids; the body's photo markers

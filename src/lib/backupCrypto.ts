@@ -1,5 +1,6 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { argon2idAsync } from '@noble/hashes/argon2.js';
+import { randomBytes } from '@noble/hashes/utils.js';
 import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 
 const encoder = new TextEncoder();
@@ -41,12 +42,6 @@ export type BackupEncryptionOptions = {
 	parallelism?: number;
 	chunkBytes?: number;
 };
-
-function randomBytes(length: number): Uint8Array {
-	const value = new Uint8Array(length);
-	crypto.getRandomValues(value);
-	return value;
-}
 
 /** Backup files come from storage or another device: only the base64url alphabet is accepted. */
 function strictBase64urlToBytes(value: string): Uint8Array {
@@ -156,7 +151,6 @@ export async function decryptBackup(
 ): Promise<unknown> {
 	if (!isEncryptedScrapsCacheBackup(backup))
 		throw new Error('Not an encrypted Scraps Cache backup');
-	validateKdf(backup.kdf);
 	if (
 		backup.chunkCount < 1 ||
 		backup.chunkCount > 100_000 ||

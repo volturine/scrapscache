@@ -1,23 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UpgradeResponse } from './testBindings';
 
 const bindings = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock('./env', () => ({ cloudflareBindings: () => bindings.value }));
 
 import { SyncStore } from './syncStore';
-
-/** Node's Response refuses status 101, which the Workers runtime allows for upgrades. */
-class UpgradeResponse extends Response {
-	private readonly upgrade?: number;
-	readonly webSocket?: unknown;
-	constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: unknown }) {
-		super(body, init?.status === 101 ? { ...init, status: 200 } : init);
-		if (init?.status === 101) this.upgrade = 101;
-		this.webSocket = init?.webSocket;
-	}
-	override get status() {
-		return this.upgrade ?? super.status;
-	}
-}
 
 describe('Workers live change sockets', () => {
 	const socket = { kind: 'client end' };
@@ -36,7 +23,6 @@ describe('Workers live change sockets', () => {
 			}
 		};
 	});
-	afterEach(() => vi.unstubAllGlobals());
 
 	it('hands the upgrade to the account coordinator and echoes only its own protocol', async () => {
 		const response = (await new SyncStore().createEventSocket(

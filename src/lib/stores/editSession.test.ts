@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditSession, notePutAway } from './editSession';
 import { notesStore } from './notes.svelte';
 import { relaySync, syncStore } from './sync.svelte';
@@ -14,8 +14,6 @@ describe('when a note is sent because of what was done with it', () => {
 		begin = vi.spyOn(relaySync, 'beginEditSession').mockReturnValue(ended as () => void);
 		flush = vi.spyOn(syncScheduler, 'flush').mockResolvedValue(true);
 	});
-
-	afterEach(() => vi.restoreAllMocks());
 
 	it('sends what the open workspace has queued when a note is put away', async () => {
 		expect(await notePutAway()).toBe(true);

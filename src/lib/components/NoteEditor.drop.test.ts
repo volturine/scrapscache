@@ -1,32 +1,13 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { editorOverlay, openEditor } from '../../tests/noteEditor';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Groceries',
-		body: 'Milk',
-		color: 'green',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
-}
-
-function editorOverlay(container: HTMLElement): HTMLElement {
-	const overlay = container.querySelector('[data-editor-overlay]');
-	if (!(overlay instanceof HTMLElement)) throw new Error('editor overlay missing');
-	return overlay;
+	return testNote({ id: 'note-1', title: 'Groceries', body: 'Milk', color: 'green', ...partial });
 }
 
 function mockDataTransfer(files: File[], types: string[]): DataTransfer {
@@ -60,12 +41,7 @@ function fileDragEvent(
 	return event;
 }
 
-beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-});
-
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });
@@ -73,9 +49,7 @@ afterEach(() => {
 describe('NoteEditor file drop', () => {
 	it('shows a drop hint while files are dragged over the editor', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		const file = new File(['hello'], 'note.txt', { type: 'text/plain' });
 
@@ -89,9 +63,7 @@ describe('NoteEditor file drop', () => {
 
 	it('does not show a drop hint for text drags', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		overlay.dispatchEvent(fileDragEvent('dragenter', [], {}, ['text/plain']));
 		await tick();
@@ -101,9 +73,7 @@ describe('NoteEditor file drop', () => {
 
 	it('hides the drop hint after the pointer leaves the editor', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue({
 			x: 0,
@@ -131,9 +101,7 @@ describe('NoteEditor file drop', () => {
 
 	it('attaches a dropped file', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		const file = new File(['hello'], 'todo.txt', { type: 'text/plain' });
 
@@ -155,9 +123,7 @@ describe('NoteEditor file drop', () => {
 
 	it('asks for photo quality when a dropped file looks like a photo', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		const file = new File(['fake-image'], 'shot.jpg', { type: 'image/jpeg' });
 
@@ -169,9 +135,7 @@ describe('NoteEditor file drop', () => {
 
 	it('attaches a dropped excalidraw file as a canvas without prompting for photo quality', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 
 		const excalidrawContent = JSON.stringify({
@@ -211,9 +175,7 @@ describe('NoteEditor file drop', () => {
 
 	it('attaches a dropped .excalidraw.png file as a canvas without prompting for photo quality', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 
 		const excalidrawContent = JSON.stringify({
@@ -245,9 +207,7 @@ describe('NoteEditor file drop', () => {
 	it('does not close the note after dropping onto the backdrop', async () => {
 		const onClose = vi.fn();
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose }
-		});
+		const { container } = openEditor(onClose);
 		const overlay = editorOverlay(container);
 		const file = new File(['hello'], 'todo.txt', { type: 'text/plain' });
 

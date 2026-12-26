@@ -273,27 +273,26 @@
 	let tagPickerOpen = $state(false);
 	/** The "New label…" prompt from the add-column menu and the starter panel. */
 	let newLabelOpen = $state(false);
-	let newLabelName = $state('');
-	let newLabelInput = $state<HTMLInputElement | null>(null);
+	/** The field of the label dialog, which either names a new label or renames a column's. */
+	let labelName = $state('');
+	let labelInput = $state<HTMLInputElement | null>(null);
 	/** Anchored to the top, so a phone keyboard never covers the field or Create. */
-	const newLabelDialog = dialog({ presentation: 'appOverlay' });
+	const labelDialog = dialog({ presentation: 'appOverlay' });
 	/** The column whose label is being renamed from its menu. */
 	let renamingColumn = $state<KanbanColumn | null>(null);
-	let renameName = $state('');
 	/** The name the dialog opened with: left as it was, it is no rename, whatever a sync brought. */
 	let renameFrom = '';
-	let renameInput = $state<HTMLInputElement | null>(null);
 	let renameTaken = $state(false);
 
 	function startRenameLabel(column: KanbanColumn) {
 		renameTaken = false;
-		renameName = renameFrom = columnName(column);
+		labelName = renameFrom = columnName(column);
 		renamingColumn = column;
 	}
 
 	function commitRenameLabel() {
 		const column = renamingColumn;
-		const name = (renameInput?.value ?? renameName).trim();
+		const name = (labelInput?.value ?? labelName).trim();
 		if (column && column.labelId !== null && name && name !== renameFrom) {
 			renameTaken = !notesStore.renameLabel(column.labelId, name);
 			if (renameTaken) return;
@@ -384,19 +383,24 @@
 
 	function openNewLabel() {
 		tagPickerOpen = false;
-		newLabelName = '';
+		renameTaken = false;
+		labelName = '';
 		newLabelOpen = true;
+	}
+
+	function closeLabelDialog() {
+		newLabelOpen = false;
+		renamingColumn = null;
 	}
 
 	/** Make the typed label and give the board a column for it; an existing name is reused. */
 	function createLabelColumn() {
 		// The field's own value: a fast tap on Create can land before the binding settles.
-		const name = (newLabelInput?.value ?? newLabelName).trim();
+		const name = (labelInput?.value ?? labelName).trim();
 		if (!name) return;
 		const label = labelNamed(name);
 		if (label) void showNewColumn(kanbanStore.addTagColumn(board.id, label.id));
 		newLabelOpen = false;
-		newLabelName = '';
 	}
 
 	const menuItemClass = menuItem({ density: 'compact' });
@@ -473,19 +477,12 @@
 		boardTrigger?.focus({ preventScroll: true });
 	}
 
-	function confirmDeleteBoard() {
-		pendingDelete = false;
-		resetBoardUi();
-		kanbanStore.deleteBoard(board.id);
-	}
-
 	function columnName(column: KanbanColumn): string {
 		if (column.labelId === null) return 'Unsorted';
 		return notesStore.labels.find((label) => label.id === column.labelId)?.name ?? 'Deleted label';
 	}
 
 	function addTagColumn(labelId: string) {
-		if (!labelId) return;
 		void showNewColumn(kanbanStore.addTagColumn(board.id, labelId));
 		tagPickerOpen = false;
 	}
@@ -555,10 +552,9 @@
 		return flip(node, rects, params);
 	}
 
-	function dropCard(noteId: string, sourceColumnId: string, target: KanbanDropTarget | null) {
+	function dropCard(noteId: string, sourceColumnId: string, target: KanbanDropTarget) {
 		// Reached from the drag controller, never from the card's own list item, so
 		// it may only touch board-level state.
-		if (!target) return;
 		const destination = board.columns.find((column) => column.id === target.columnId);
 		if (!destination) return;
 		const at = columnNotes(board, destination, notesStore.activeNotes).findIndex(
@@ -969,75 +965,30 @@
 	</div>
 </div>
 
-{#if newLabelOpen}
-	<AppDialog open onClose={() => (newLabelOpen = false)} classes={newLabelDialog}>
+{#if newLabelOpen || renamingColumn}
+	<AppDialog open onClose={closeLabelDialog} classes={labelDialog}>
 		<form
 			onsubmit={(event) => {
 				event.preventDefault();
-				createLabelColumn();
+				if (renamingColumn) commitRenameLabel();
+				else createLabelColumn();
 			}}
 		>
-			<div class={newLabelDialog.header}>
-				<Dialog.Title class={newLabelDialog.title}>New label column</Dialog.Title>
+			<div class={labelDialog.header}>
+				<Dialog.Title class={labelDialog.title}>
+					{renamingColumn ? 'Rename label' : 'New label column'}
+				</Dialog.Title>
 			</div>
-			<div class={newLabelDialog.body}>
-				<p class={newLabelDialog.description}>
-					The label is created and gets a column on this board.
+			<div class={labelDialog.body}>
+				<p class={labelDialog.description}>
+					{renamingColumn
+						? 'The column and every note with this label take the new name.'
+						: 'The label is created and gets a column on this board.'}
 				</p>
 				<input
 					{@attach focusAndSelect}
-					bind:this={newLabelInput}
-					bind:value={newLabelName}
-					type="text"
-					aria-label="Label name"
-					placeholder="Label name"
-					enterkeyhint="done"
-					class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
-				/>
-				<div class={newLabelDialog.footer}>
-					<button
-						type="button"
-						onclick={() => (newLabelOpen = false)}
-						class={button({ variant: 'quiet', size: 'md' })}
-					>
-						Cancel
-					</button>
-					<!-- A touch press must not blur the field: the keyboard would start closing. -->
-					<button
-						type="submit"
-						disabled={!newLabelName.trim()}
-						onpointerdown={(event) => {
-							if (event.pointerType === 'touch') event.preventDefault();
-						}}
-						class={button({ variant: 'primary', size: 'md' })}
-					>
-						Create label
-					</button>
-				</div>
-			</div>
-		</form>
-	</AppDialog>
-{/if}
-
-{#if renamingColumn}
-	<AppDialog open onClose={() => (renamingColumn = null)} classes={newLabelDialog}>
-		<form
-			onsubmit={(event) => {
-				event.preventDefault();
-				commitRenameLabel();
-			}}
-		>
-			<div class={newLabelDialog.header}>
-				<Dialog.Title class={newLabelDialog.title}>Rename label</Dialog.Title>
-			</div>
-			<div class={newLabelDialog.body}>
-				<p class={newLabelDialog.description}>
-					The column and every note with this label take the new name.
-				</p>
-				<input
-					{@attach focusAndSelect}
-					bind:this={renameInput}
-					bind:value={renameName}
+					bind:this={labelInput}
+					bind:value={labelName}
 					oninput={() => (renameTaken = false)}
 					type="text"
 					aria-label="Label name"
@@ -1050,23 +1001,24 @@
 						You already have a label with this name.
 					</p>
 				{/if}
-				<div class={newLabelDialog.footer}>
+				<div class={labelDialog.footer}>
 					<button
 						type="button"
-						onclick={() => (renamingColumn = null)}
+						onclick={closeLabelDialog}
 						class={button({ variant: 'quiet', size: 'md' })}
 					>
 						Cancel
 					</button>
+					<!-- A touch press must not blur the field: the keyboard would start closing. -->
 					<button
 						type="submit"
-						disabled={!renameName.trim()}
+						disabled={!labelName.trim()}
 						onpointerdown={(event) => {
 							if (event.pointerType === 'touch') event.preventDefault();
 						}}
 						class={button({ variant: 'primary', size: 'md' })}
 					>
-						Rename
+						{renamingColumn ? 'Rename' : 'Create label'}
 					</button>
 				</div>
 			</div>
@@ -1113,7 +1065,7 @@
 		<div class={vstack({ gap: 'sm', mt: 'lg' })}>
 			<button
 				type="button"
-				onclick={confirmDeleteBoard}
+				onclick={() => kanbanStore.deleteBoard(board.id)}
 				class={button({ variant: 'destructive', size: 'md' })}
 			>
 				Delete board

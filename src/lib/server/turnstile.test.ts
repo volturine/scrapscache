@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { privateEnv, publicEnv } from '../../tests/env';
 
 import { turnstileChallenge, verifyTurnstile } from './turnstile';
@@ -18,12 +18,6 @@ describe('verifyTurnstile', () => {
 		privateEnv.TURNSTILE_HOSTNAMES = 'scrapscache.com, dev.scrapscache.com';
 		fetchMock.mockReset();
 		vi.stubGlobal('fetch', fetchMock);
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		for (const key of Object.keys(privateEnv)) delete privateEnv[key];
-		for (const key of Object.keys(publicEnv)) delete publicEnv[key];
 	});
 
 	it('is disabled only when every setting is unset', async () => {
@@ -101,11 +95,6 @@ describe('verifyTurnstile', () => {
 });
 
 describe('turnstileChallenge', () => {
-	afterEach(() => {
-		for (const key of Object.keys(privateEnv)) delete privateEnv[key];
-		for (const key of Object.keys(publicEnv)) delete publicEnv[key];
-	});
-
 	function configure(origin: string, appOrigin = 'https://scrapscache.com') {
 		publicEnv.PUBLIC_TURNSTILE_ORIGIN = origin;
 		privateEnv.TURNSTILE_SITEKEY = 'sitekey';

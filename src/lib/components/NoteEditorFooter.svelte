@@ -37,7 +37,6 @@
 		isInlinePreviewable,
 		fileIconLabel,
 		formatBytes,
-		dataUrlByteLength,
 		openAttachment,
 		looksLikePhoto,
 		MAX_ATTACHMENT_BYTES
@@ -45,7 +44,8 @@
 	import { isAnimated } from '#lib/animatedImage.js';
 	import { keepFiles, type KeptFiles } from '#lib/unfinishedAttachments.js';
 	import { displayImageSrc } from '#lib/imageThumb.js';
-	import { holdKeyboardFrame, isKeyboardField } from '#lib/appViewport.js';
+	import { dataUrlByteLength } from '#lib/storageCapacity.js';
+	import { fieldWithKeyboard, holdKeyboardFrame } from '#lib/appViewport.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import type { ImageQuality } from '#lib/imageOptimize.js';
 	import {
@@ -86,9 +86,6 @@
 		body = $bindable(''),
 		noteId = null as string | null,
 		hasLabels = false,
-		showShare = false,
-		showArchive = false,
-		showDelete = false,
 		archived = false,
 		trashed = false,
 		copyFlash = false,
@@ -114,9 +111,6 @@
 		body?: string;
 		noteId?: string | null;
 		hasLabels?: boolean;
-		showShare?: boolean;
-		showArchive?: boolean;
-		showDelete?: boolean;
 		archived?: boolean;
 		trashed?: boolean;
 		copyFlash?: boolean;
@@ -143,15 +137,14 @@
 		onBeforeRemove?: () => void;
 		/** Ensure an unsaved draft note exists before queueing an accepted attachment import. */
 		onBeforeQueueAttach?: () => string | null;
-		/** Photos just attached by the writer, so the body can mark their place. */
-		/** New photos and the caret they were pasted or dropped at, if any. */
+		/** New photos and the caret they were pasted or dropped at, if any, so the body can mark their place. */
 		onPhotosAdded?: (photos: NoteImage[], at: PhotoPlacement | null) => void;
 		/** Controls after Color, at the end of the footer: the composer's own. */
 		trailing?: Snippet;
 	} = $props();
 
 	// Phones and most desktop browsers have a system share sheet; others copy the link.
-	const canShareSheet = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+	const canShareSheet = typeof navigator.share === 'function';
 
 	let focusedImageIndex = $state<number | null>(null);
 	let focusedAttachment = $state<NoteImage | null>(null);
@@ -175,7 +168,7 @@
 	let arrivingCount = $state(0);
 
 	function ownsProfile(profileId: string): boolean {
-		return !disposed && syncStore.activePid === profileId;
+		return !disposed && syncStore.activeId === profileId;
 	}
 
 	onDestroy(() => {
@@ -209,7 +202,6 @@
 			photo.width && photo.height ? `${photo.width} / ${photo.height}` : loadedRatios[photo.id];
 		return ratio && `aspect-ratio: ${ratio}`;
 	}
-	const photoIndexById = $derived(new Map(photos.map((p, i) => [p.id, i])));
 	const hasPreviews = $derived(
 		canvases.length + files.length + links.length + photos.length + pendingPhotos.length > 0
 	);
@@ -237,10 +229,13 @@
 	 * until it closes, so the footer and the picker an iPad anchors to the
 	 * pressed button stay where the press was.
 	 */
-	export function openAttach(anchor?: Element, options: { accept?: string } = {}) {
+	export function openAttach(
+		anchor?: Pick<Element, 'getBoundingClientRect'> | null,
+		options: { accept?: string } = {}
+	) {
 		if (!acceptingAttachments || disposed) return;
 		attachError = '';
-		const pickerProfileId = syncStore.activePid;
+		const pickerProfileId = syncStore.activeId;
 		const input = document.createElement('input');
 		input.type = 'file';
 		input.multiple = true;
@@ -279,13 +274,7 @@
 			document.removeEventListener('visibilitychange', onVis);
 			document.removeEventListener('pointerdown', onPageInteraction, true);
 			document.removeEventListener('keydown', onPageInteraction, true);
-			queueMicrotask(() => {
-				try {
-					input.remove();
-				} catch {
-					/* ignore */
-				}
-			});
+			queueMicrotask(() => input.remove());
 		};
 		pickerCleanups.add(cleanup);
 
@@ -328,18 +317,6 @@
 	// A menu stays open when the same tap opens a dialog (the dialog blocks the
 	// outside press that would dismiss it), so every footer action closes it.
 	let shareOpen = $state(false);
-	/**
-	 * The menu takes focus as it opens and gives it to its button as it closes, and either
-	 * would lower a software keyboard. While one is up, the field typed in keeps focus.
-	 */
-	function fieldWithKeyboard(): HTMLElement | null {
-		const active = document.activeElement;
-		return document.documentElement.classList.contains('keyboard-open') &&
-			active instanceof HTMLElement &&
-			isKeyboardField(active)
-			? active
-			: null;
-	}
 	export function closeMenus() {
 		shareOpen = false;
 	}
@@ -357,7 +334,7 @@
 	export function handlePickedFiles(
 		picked: File[],
 		at: PhotoPlacement | null = null,
-		profileId: string = syncStore.activePid
+		profileId: string = syncStore.activeId
 	) {
 		if (!acceptingAttachments || disposed || picked.length === 0 || !ownsProfile(profileId)) return;
 		if (picked.some(looksLikePhoto)) {
@@ -452,10 +429,9 @@
 		kept: KeptFiles | null,
 		arrived: () => void
 	): Promise<File[]> {
-		if (syncStore.activePid !== profileId || (disposed && !destination)) return picked;
+		if (syncStore.activeId !== profileId || (disposed && !destination)) return picked;
 		attachError = '';
 		const notices: string[] = [];
-		const tooBig = (file: { name: string; size: number }) => file.size > MAX_ATTACHMENT_BYTES;
 		const within = picked.filter(fitsNote);
 		for (const file of picked) {
 			if (!within.includes(file))
@@ -481,7 +457,7 @@
 			);
 			// No note lists a photo before the device holds what a start would restore it from.
 			await kept?.saved;
-			if (syncStore.activePid !== profileId) return within;
+			if (syncStore.activeId !== profileId) return within;
 			const added: NoteImage[] = [];
 			converted.forEach((result, index) => {
 				const file = within[index];
@@ -492,7 +468,7 @@
 				}
 				const att = { ...result.value, id: kept?.idOf(file) ?? result.value.id };
 				const convertedBytes = att.byteSize ?? dataUrlByteLength(att.dataUrl);
-				if (tooBig({ name: file.name, size: convertedBytes })) {
+				if (convertedBytes > MAX_ATTACHMENT_BYTES) {
 					notices.push(
 						`${file.name} is ${formatBytes(convertedBytes)} after processing; a file over ${formatBytes(MAX_ATTACHMENT_BYTES)} cannot sync, so it was not added.`
 					);
@@ -500,12 +476,6 @@
 				}
 				if (looksLikePhoto(file) && !isImageAttachment(att)) {
 					// This browser could not read it as a photo (HEIC off Safari, an SVG).
-					if (tooBig({ name: file.name, size: att.byteSize ?? file.size })) {
-						notices.push(
-							`${file.name} could not be read as a photo, and at ${formatBytes(file.size)} it cannot sync as a file, so it was not added.`
-						);
-						return;
-					}
 					notices.push(`${file.name} could not be read as a photo, so it was kept as a file.`);
 				}
 				if (animated[index] && isImageAttachment(att) && att.mime !== 'image/gif')
@@ -527,7 +497,7 @@
 				)
 			);
 			const knownHashes = new Set(existing.keys());
-			if (syncStore.activePid !== profileId) return within;
+			if (syncStore.activeId !== profileId) return within;
 			const unique: NoteImage[] = [];
 			// Already in the note: a photo whose chip was deleted gets it back, for the rest the
 			// writer is told why nothing was added.
@@ -548,7 +518,7 @@
 				knownHashes.add(hash);
 				unique.push({ ...att, createdAt: addedAt++ });
 			}
-			if (syncStore.activePid !== profileId) return within;
+			if (syncStore.activeId !== profileId) return within;
 			if (disposed) {
 				return (await intoClosedNote(added)) ? failed : within;
 			}
@@ -665,11 +635,6 @@
 	function openTags(e: MouseEvent) {
 		e.stopPropagation();
 		closeMenus();
-		// A host that can make the note first (the composer) handles the unsaved case.
-		if (!noteId && !onOpenTags) {
-			attachError = 'Save the note first to add labels';
-			return;
-		}
 		onOpenTags?.();
 	}
 
@@ -683,7 +648,7 @@
 			}
 		}
 		if (opening !== openings) return;
-		const idx = photoIndexById.get(id) ?? photos.findIndex((photo) => photo.id === id);
+		const idx = photos.findIndex((photo) => photo.id === id);
 		if (idx >= 0) focusedImageIndex = idx;
 	}
 
@@ -785,7 +750,6 @@
 	let panelEl = $state<HTMLElement | null>(null);
 
 	function getMaxPanelHeight(): number {
-		if (typeof window === 'undefined') return 600;
 		const editor = panelEl?.closest<HTMLElement>('[role="dialog"]');
 		if (editor && editor.clientHeight > 0) {
 			const header = editor.querySelector<HTMLElement>(':scope > header');
@@ -813,7 +777,7 @@
 			}
 		};
 		untrack(update);
-		if (!editor || typeof ResizeObserver === 'undefined') return;
+		if (!editor) return;
 		const observer = new ResizeObserver(update);
 		observer.observe(editor);
 		return () => observer.disconnect();
@@ -1021,7 +985,7 @@
 							{/each}
 							{#each links as card (card.url)}
 								<li class={f.row}>
-									<LinkBadge {card} size="editor" />
+									<LinkBadge size="editor" />
 									<a
 										href={card.url}
 										target="_blank"
@@ -1160,7 +1124,7 @@
 				footerEl?.querySelector('[aria-label="Attach"]') ??
 				null) as HTMLElement | null}
 		classes={{
-			portal: pickerDialogStyles.layer,
+			portal: pickerDialogStyles.portal,
 			backdrop: d.backdrop,
 			positioner: css({
 				position: 'fixed',
@@ -1233,14 +1197,13 @@
 {/if}
 
 {#snippet footerButton(
-	content: string,
 	label: string,
 	icon: typeof RotateCcw,
-	variant: 'ghost' | 'danger' = 'ghost',
+	variant: 'ghost' | 'danger',
 	action: (button: HTMLElement) => void
 )}
 	{@const Icon = icon}
-	<Tooltip {content}>
+	<Tooltip content={label}>
 		<button
 			type="button"
 			class={iconButton({ variant, size: { base: 'compact', sm: 'standard' } })}
@@ -1287,17 +1250,17 @@
 		{@attach pressOnTouchRelease}
 		class={cx(hstack({ justify: 'flex-end', gap: 'xs' }), noteEditorStyles.footer)}
 	>
-		{@render footerButton('Restore', 'Restore', RotateCcw, 'ghost', () => onRestore?.())}
-		{@render footerButton('Archive', 'Archive', Archive, 'ghost', () => onArchive?.())}
-		{@render footerButton('Delete forever', 'Delete forever', Trash2, 'danger', () => onDelete?.())}
+		{@render footerButton('Restore', RotateCcw, 'ghost', () => onRestore?.())}
+		{@render footerButton('Archive', Archive, 'ghost', () => onArchive?.())}
+		{@render footerButton('Delete forever', Trash2, 'danger', () => onDelete?.())}
 	</footer>
 {:else if archived}
 	<footer
 		{@attach pressOnTouchRelease}
 		class={cx(hstack({ justify: 'flex-end', gap: 'xs' }), noteEditorStyles.footer)}
 	>
-		{@render footerButton('Restore', 'Restore', ArchiveRestore, 'ghost', () => onArchive?.())}
-		{@render footerButton('Move to trash', 'Move to trash', Trash2, 'danger', () => onDelete?.())}
+		{@render footerButton('Restore', ArchiveRestore, 'ghost', () => onArchive?.())}
+		{@render footerButton('Move to trash', Trash2, 'danger', () => onDelete?.())}
 	</footer>
 {:else}
 	<footer
@@ -1315,14 +1278,8 @@
 		)}
 	>
 		<div class={hstack({ gap: 'xs', flexShrink: 0 })}>
-			{@render footerButton('Attach', 'Attach', Paperclip, 'ghost', openAttach)}
-			{@render footerButton(
-				'New drawing',
-				'New drawing',
-				PenLine,
-				'ghost',
-				() => void openCanvas()
-			)}
+			{@render footerButton('Attach', Paperclip, 'ghost', openAttach)}
+			{@render footerButton('New drawing', PenLine, 'ghost', () => void openCanvas())}
 			<Tooltip content="Labels">
 				<button
 					type="button"
@@ -1342,11 +1299,13 @@
 				justify: 'flex-end'
 			})}
 		>
-			{@render footerButton('Colour', 'Colour', Palette, 'ghost', () => onOpenColor?.())}
+			{@render footerButton('Colour', Palette, 'ghost', () => onOpenColor?.())}
 			{#if trailing}
 				{@render trailing()}
 			{/if}
-			{#if showShare}
+			{#if onShare}
+				<!-- The menu takes focus as it opens and gives it to its button as it closes, and either
+				     would lower a software keyboard. While one is up, the field typed in keeps focus. -->
 				<Menu.Root
 					bind:open={shareOpen}
 					positioning={{ placement: 'top-end' }}
@@ -1388,19 +1347,11 @@
 					</Menu.Positioner>
 				</Menu.Root>
 			{/if}
-			{#if showArchive}
-				{@render footerButton(
-					archived ? 'Unarchive' : 'Archive',
-					archived ? 'Unarchive' : 'Archive',
-					Archive,
-					'ghost',
-					() => onArchive?.()
-				)}
+			{#if onArchive}
+				{@render footerButton('Archive', Archive, 'ghost', () => onArchive?.())}
 			{/if}
-			{#if showDelete}
-				{@render footerButton('Move to trash', 'Move to trash', Trash2, 'danger', () =>
-					onDelete?.()
-				)}
+			{#if onDelete}
+				{@render footerButton('Move to trash', Trash2, 'danger', () => onDelete?.())}
 			{/if}
 		</div>
 	</footer>

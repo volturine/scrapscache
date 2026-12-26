@@ -3,7 +3,7 @@ import { bytesToGigabytes, staleBeforeMs } from '#lib/server/operatorConfig.js';
 import { getDb } from '#lib/server/db.js';
 import { getRetentionStatus, type RetentionStatus } from '#lib/server/retentionSweep.js';
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
-import { getSyncStore, type OperatorUsage, type SyncQuotas } from '#lib/server/syncStore.js';
+import { getSyncStore, type OperatorUsage } from '#lib/server/syncStore.js';
 
 export type OperatorSnapshot = {
 	generatedAt: number;
@@ -21,12 +21,12 @@ export type OperatorSnapshot = {
 	/** Null where no single process sees every request. */
 	activity: ProcessActivity | null;
 	retention: RetentionStatus;
-	quotas: SyncQuotas;
+	quotas: { maxAccountBytes: number };
 };
 
 export function buildOperatorSnapshot(
 	usage: OperatorUsage,
-	quotas: SyncQuotas,
+	quotas: OperatorSnapshot['quotas'],
 	activity: ProcessActivity | null,
 	retention: RetentionStatus,
 	now: number,
@@ -62,7 +62,7 @@ export async function getOperatorSnapshot(now = Date.now()): Promise<OperatorSna
 	});
 	return buildOperatorSnapshot(
 		usage,
-		store.getQuotas(settings.maxAccountBytes),
+		{ maxAccountBytes: settings.maxAccountBytes },
 		processActivity(),
 		await getRetentionStatus(db, retentionInactiveDays),
 		now,

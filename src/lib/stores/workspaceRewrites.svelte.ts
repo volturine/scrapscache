@@ -91,7 +91,7 @@ async function planRelayReplacement(
 	control: Record<string, unknown>,
 	signal: AbortSignal
 ): Promise<RewritePlan> {
-	await localWritesLanded(pid);
+	await localWritesLanded();
 	// Taken first: whatever is saved from here on, the photos held included, is
 	// noticed when the plan lands.
 	const readAt = await uploadGeneration(pid);

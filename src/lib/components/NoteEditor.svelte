@@ -5,7 +5,6 @@
 
 <script lang="ts">
 	import {
-		liveStatus,
 		noteEditorReminderTone,
 		noteEditorStyles as styles,
 		visuallyHidden
@@ -17,11 +16,11 @@
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { composing } from '#lib/imeEnter.js';
 	import { useEditorActions } from '#lib/editorContext.js';
-	import { noteContentTime, noteIsBlank, notesStore } from '#lib/stores/notes.svelte.js';
+	import { noteIsBlank, notesStore } from '#lib/stores/notes.svelte.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { EditSession } from '#lib/stores/editSession.js';
 	import { TYPING_SAVE_MS } from '#lib/stores/noteSaving.js';
-	import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
+	import { actionUndo, setEditorUndo, undoChord } from '#lib/stores/actionUndo.svelte.js';
 	import { noteAttachments, splitPastedHeading } from '#lib/checklistBody.js';
 	import { pastedText, readCopiedNotePaste, writeNoteToClipboard } from '#lib/noteClipboard.js';
 	import {
@@ -33,7 +32,7 @@
 	import { displayImageSrc } from '#lib/imageThumb.js';
 	import { mergeHydratedImages } from '#lib/noteAttachmentHydration.js';
 	import type { Note, NoteImage } from '#lib/types.js';
-	import type { NotePatch } from '#lib/model/index.js';
+	import { noteContentTime, type NotePatch } from '#lib/model/index.js';
 	import AppDialog from './AppDialog.svelte';
 	import ColorPalette from './ColorPalette.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
@@ -68,11 +67,15 @@
 	import { growWithText, keepOnOneLine, singleLineTitle } from '#lib/titleField.js';
 	import { isKeyboardField } from '#lib/appViewport.js';
 	import { modalLayer } from '#lib/modalLayer.js';
-	import { keepFieldUnderPopup, pressOnTouchRelease } from '#lib/touchPress.js';
-	import { setEditorUndo, undoChord } from '#lib/stores/actionUndo.svelte.js';
+	import {
+		keepFieldUnderPopup,
+		popupFocusOver,
+		pressOnTouchRelease,
+		type PopupFocus
+	} from '#lib/touchPress.js';
 
 	let {
-		noteId = $bindable(),
+		noteId,
 		onClose,
 		registerClose,
 		newDraft = false,
@@ -91,7 +94,7 @@
 	const note = $derived(noteId ? notesStore.notes.find((n) => n.id === noteId) : null);
 	const isOpen = $derived(note != null);
 	const opened = untrack(() => note);
-	const workspace = untrack(() => syncStore.activePid);
+	const workspace = untrack(() => syncStore.activeId);
 	const editorActions = useEditorActions();
 	const saveFailed = $derived(note && notesStore.failedNoteSaves[note.id]);
 	let bodyBase = opened;
@@ -153,30 +156,8 @@
 	let bodyEdited = false;
 	/** Pastes whose photos are still being read. */
 	const pastes = new Set<Promise<void>>();
-	let bodyEditor = $state<{
-		focusDefault(): void;
-		replaceBodyWithText(text: string): Promise<void>;
-		insertTextAtCaret(text: string): void;
-		holdPaste(): (text: string) => boolean;
-		syncBodyNow?(): string;
-		finishInput?(): string;
-		adoptBody?(text: string): boolean;
-		undo(): boolean;
-		redo(): boolean;
-		noteTitleEdit(
-			before: string,
-			selection: { start: number; end: number },
-			inputType: string
-		): void;
-		caretPoint(): { line: number; offset: number } | null;
-		insertLines(texts: string[], at: { line: number; offset: number } | null): Promise<void>;
-	} | null>(null);
-	let footer = $state<{
-		handlePickedFiles(files: File[], at?: PhotoPlacement | null): void;
-		closeMenus(): void;
-		openPhoto(id: string): Promise<void>;
-		waitForPendingAttachments(): Promise<void>;
-	} | null>(null);
+	let bodyEditor = $state<BodyEditor | null>(null);
+	let footer = $state<NoteEditorFooter | null>(null);
 	let editorOverlay = $state<HTMLDivElement | null>(null);
 	let editorDialog = $state<HTMLDivElement | null>(null);
 	let fileDropActive = $state(false);
@@ -230,10 +211,8 @@
 	}
 
 	function revealFocusedEditorField() {
-		if (!isOpen || !editorDialog || !editorScroller) return;
-		const focused = document.activeElement;
-		if (!(focused instanceof HTMLElement) || !editorDialog.contains(focused)) return;
-		let field = focused.closest('input, textarea, select, [contenteditable]') as HTMLElement | null;
+		if (!isOpen || !editorScroller) return;
+		let field = focusedField()?.closest<HTMLElement>('input, textarea, select, [contenteditable]');
 		if (!field) return;
 		if (field.matches('[data-body-editor]')) {
 			const anchor = window.getSelection()?.anchorNode;
@@ -329,7 +308,7 @@
 			if (!closing) {
 				// Another note taking this place (a reminder, a link) unmounts this
 				// editor with its save timer pending: the store takes the draft now.
-				if (workspace === syncStore.activePid) commitEdits();
+				if (workspace === syncStore.activeId) commitEdits();
 				closing = true;
 				editSession.drop();
 			}
@@ -340,9 +319,7 @@
 	const EDITOR_FRAME_NARROW_MAX_PX = 767;
 
 	function isCoarsePointer(): boolean {
-		return (
-			typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
-		);
+		return window.matchMedia('(pointer: coarse)').matches;
 	}
 
 	function editorOverlayWidth(overlay: HTMLElement): number {
@@ -408,13 +385,11 @@
 		});
 		classObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
 
-		const resizeObserver =
-			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => sync());
-		resizeObserver?.observe(overlay);
+		const resizeObserver = new ResizeObserver(sync);
+		resizeObserver.observe(overlay);
 
-		const coarseQuery =
-			typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
-		coarseQuery?.addEventListener?.('change', sync);
+		const coarseQuery = window.matchMedia('(pointer: coarse)');
+		coarseQuery.addEventListener('change', sync);
 
 		const onResize = () => sync();
 		window.addEventListener('resize', onResize);
@@ -422,8 +397,8 @@
 
 		return () => {
 			classObserver.disconnect();
-			resizeObserver?.disconnect();
-			coarseQuery?.removeEventListener?.('change', sync);
+			resizeObserver.disconnect();
+			coarseQuery.removeEventListener('change', sync);
 			window.removeEventListener('resize', onResize);
 			window.visualViewport?.removeEventListener('resize', onResize);
 			root.classList.remove('editor-filled');
@@ -444,8 +419,7 @@
 
 	/** Lower the keyboard by letting go of the field being typed in. */
 	function finishTyping() {
-		const active = document.activeElement;
-		if (active instanceof HTMLElement && editorDialog?.contains(active)) active.blur();
+		focusedField()?.blur();
 	}
 
 	/**
@@ -674,17 +648,7 @@
 		footer?.closeMenus();
 	}
 
-	/**
-	 * The colour palette and the label menu open over a note being typed. With the
-	 * software keyboard up they leave focus in the field, so the keyboard stays and
-	 * the sheet does not jump; otherwise the dialog takes focus as usual.
-	 */
-	let popupFocus = $state<{
-		trapFocus?: boolean;
-		restoreFocus?: boolean;
-		initialFocusEl?: () => HTMLElement | null;
-		finalFocusEl?: () => HTMLElement | null;
-	}>({});
+	let popupFocus = $state<PopupFocus>({});
 	/**
 	 * The field being written in as a mouse was pressed; none when a key made the click, or a
 	 * touch: focusing the field after that would raise a keyboard that was put away.
@@ -696,20 +660,7 @@
 	}
 	function openFooterPopup(open: () => void, keepKeyboard = true) {
 		closePopups();
-		const active = document.activeElement;
-		const field = pressedFrom;
-		const typing =
-			keepKeyboard &&
-			document.documentElement.classList.contains('keyboard-open') &&
-			active instanceof HTMLElement &&
-			isKeyboardField(active) &&
-			editorDialog?.contains(active) === true;
-		popupFocus = typing
-			? { trapFocus: false, restoreFocus: false, initialFocusEl: () => active }
-			: // With a mouse, writing goes on in the field, not on the button.
-				field
-				? { finalFocusEl: () => field }
-				: {};
+		popupFocus = popupFocusOver(editorDialog, pressedFrom, keepKeyboard);
 		open();
 	}
 
@@ -778,14 +729,6 @@
 
 	function openReminder() {
 		openFooterPopup(() => (reminderOpen = true), false);
-	}
-
-	function keepEditorFocused(event: PointerEvent) {
-		if (event.pointerType === 'touch') {
-			const target = event.target instanceof Element ? event.target : null;
-			if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-			event.preventDefault();
-		}
 	}
 
 	function eventInsideEditor(target: EventTarget | null): boolean {
@@ -877,7 +820,7 @@
 		if (copied) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			bodyEditor?.syncBodyNow?.();
+			bodyEditor?.syncBodyNow();
 			const text = [copied.title ? `# ${copied.title}` : '', copied.body]
 				.filter(Boolean)
 				.join('\n');
@@ -1035,9 +978,9 @@
 
 	/** Save the fields edited since the last commit, plus any explicit patch; `typing` while more may come. */
 	function commitDraft(patch: NotePatch = {}, typing = false) {
-		if (!note || closing || workspace !== syncStore.activePid) return;
+		if (!note || closing || workspace !== syncStore.activeId) return;
 		// Syncing can report input and arm the save timer; this commit covers it.
-		const synced = bodyEditor?.syncBodyNow?.();
+		const synced = bodyEditor?.syncBodyNow();
 		if (synced !== undefined) body = synced;
 		if (timer) clearTimeout(timer);
 		timer = null;
@@ -1056,10 +999,6 @@
 			if (authored && next.body !== undefined) bodyBase = authored;
 		}
 		if (note) adoptStoreNote(note);
-	}
-
-	function commitNow(nextImages?: NoteImage[]) {
-		commitDraft({ images: nextImages ?? images });
 	}
 
 	/** Attachment identity and metadata; loaded bytes are not an edit. */
@@ -1096,10 +1035,7 @@
 		if (!titleEdited && current.title !== title) adoptTitle(current.title);
 		const currentBody = current.body ?? '';
 		// With no editor mounted (a history preview is showing), nothing is mid-typing.
-		if (
-			!bodyEdited &&
-			(currentBody === body || !bodyEditor || bodyEditor.adoptBody?.(currentBody))
-		) {
+		if (!bodyEdited && (currentBody === body || !bodyEditor || bodyEditor.adoptBody(currentBody))) {
 			body = currentBody;
 			bodyBase = current;
 		}
@@ -1125,7 +1061,7 @@
 
 	/** Hand every edit on screen to the store, text still being composed included. */
 	function finishInput() {
-		const finished = bodyEditor?.finishInput?.();
+		const finished = bodyEditor?.finishInput();
 		if (finished !== undefined) body = finished;
 	}
 
@@ -1146,7 +1082,7 @@
 	$effect.pre(() => {
 		const current = note;
 		if (!noteId || closing) return;
-		if (notesStore.loading && !current && workspace === syncStore.activePid) {
+		if (notesStore.loading && !current && workspace === syncStore.activeId) {
 			// The list is temporarily empty. Capture even an unfinished composition
 			// before its editing host disappears, then wait for the real record.
 			untrack(finishInput);
@@ -1181,7 +1117,7 @@
 			} else {
 				finishInput();
 				if (
-					workspace === syncStore.activePid &&
+					workspace === syncStore.activeId &&
 					(titleEdited || bodyEdited) &&
 					(title.trim() || body.trim())
 				) {
@@ -1199,7 +1135,7 @@
 		await notesStore.saving.waitForNote(id);
 		const canReopen = () =>
 			lastEditor === session &&
-			workspace === syncStore.activePid &&
+			workspace === syncStore.activeId &&
 			notesStore.failedNoteSaves[id] &&
 			notesStore.notes.some((item) => item.id === id) &&
 			!composerStore.writing &&
@@ -1237,7 +1173,7 @@
 		hide();
 		// The last pending conversion or paste can make an otherwise blank draft worth keeping.
 		await pending;
-		if (workspace !== syncStore.activePid) return editSession.drop();
+		if (workspace !== syncStore.activeId) return editSession.drop();
 		const latest = notesStore.notes.find((n) => n.id === id);
 		// Never reinterpret Delete as Delete forever if another device moved
 		// the note while an import was finishing.
@@ -1330,7 +1266,7 @@
 
 	async function copyNote() {
 		if (!note) return;
-		bodyEditor?.syncBodyNow?.();
+		bodyEditor?.syncBodyNow();
 		const id = note.id;
 		// Only confirm when the write actually landed; the button must not claim a
 		// copy that failed (e.g. insecure origins where the async API is missing).
@@ -1344,7 +1280,7 @@
 	/** Keep the note as it stands on screen as a Markdown file; a failure is the caller's to show. */
 	async function exportNote() {
 		if (!note) return;
-		bodyEditor?.syncBodyNow?.();
+		bodyEditor?.syncBodyNow();
 		const shown = { ...note, title, body };
 		// The zip library stays out of the editor's own chunk.
 		const { buildNoteMarkdownFile } = await loadLazyModule(
@@ -1456,7 +1392,6 @@
 	const dialogBackdrop = cx(subDialog.backdrop, styles.subDialogBackdrop);
 	const editorPopupTouch = {
 		[createAttachmentKey()]: keepFieldUnderPopup(closePopups),
-		onpointerdown: keepEditorFocused,
 		'data-editor-popup': ''
 	};
 </script>
@@ -1637,7 +1572,6 @@
 							styles.scroller,
 							historyPreview && styles.scrollerPreview,
 							syncStore.account && !note.trashed && styles.scrollerWithHistory,
-							uiStore.rawMarkdown && styles.rawScroller,
 							!historyPreview && photosFillEditor ? styles.scrollerFill : undefined
 						)}
 					>
@@ -1694,8 +1628,7 @@
 								onpaste={handleTitlePaste}
 								onkeydown={handleTitleKeydown}
 								rows="1"
-								class:markdown-raw={uiStore.rawMarkdown}
-								class={titleField}></textarea>
+								class={['markdown-raw', titleField]}></textarea>
 
 							{#if activity}
 								<p class={styles.meta} data-note-meta>
@@ -1727,16 +1660,13 @@
 						{/if}
 
 						<!-- The Share button only swaps its icon. Polite and not a status role, as in search. -->
-						<p class={liveStatus} aria-live="polite">{copyFlash ? 'Copied' : ''}</p>
+						<p class={visuallyHidden} aria-live="polite">{copyFlash ? 'Copied' : ''}</p>
 						<NoteEditorFooter
 							bind:this={footer}
 							bind:images
 							bind:body
 							noteId={note.id}
 							hasLabels={(note.labels?.length ?? 0) > 0}
-							showShare={true}
-							showArchive={true}
-							showDelete={true}
 							archived={note.archived}
 							trashed={note.trashed}
 							{copyFlash}
@@ -1752,11 +1682,8 @@
 							onRestore={() => void close('restore')}
 							onArchive={() => void close('archive')}
 							onDelete={() => void close('delete')}
-							onImagesChange={(imgs) => commitNow(imgs)}
-							onBeforeRemove={() => {
-								bodyEditor?.finishInput?.();
-								commitDraft();
-							}}
+							onImagesChange={(imgs) => commitDraft({ images: imgs })}
+							onBeforeRemove={commitEdits}
 						/>
 					{/if}
 				</div>
@@ -1771,8 +1698,7 @@
 			label="Colour"
 			classes={{
 				backdrop: dialogBackdrop,
-				positioner: styles.subDialogPositioner,
-				panel: styles.popupContent
+				positioner: styles.subDialogPositioner
 			}}
 			positioner={editorPopupTouch}
 			{...popupFocus}
@@ -1794,11 +1720,9 @@
 			label="Reminder"
 			classes={{
 				backdrop: dialogBackdrop,
-				positioner: styles.subDialogPositioner,
-				panel: styles.popupContent
+				positioner: styles.subDialogPositioner
 			}}
 			positioner={{ 'data-editor-popup': '' }}
-			{...popupFocus}
 			initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
 			finalFocusEl={() =>
 				// The chip that opened it goes with the reminder; the bell beside it stays.
@@ -1827,8 +1751,7 @@
 			onEscapeKeyDown={(event) => labelMenu?.onEscapeKeyDown(event)}
 			classes={{
 				backdrop: dialogBackdrop,
-				positioner: styles.subDialogPositioner,
-				panel: styles.popupContent
+				positioner: styles.subDialogPositioner
 			}}
 			positioner={editorPopupTouch}
 			initialFocusEl={() => labelMenu?.initialFocus() ?? null}

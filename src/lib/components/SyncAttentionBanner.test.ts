@@ -29,19 +29,17 @@ function banner() {
 describe('SyncAttentionBanner', () => {
 	beforeEach(() => {
 		openSyncedWorkspace();
-		syncStore.lastError = null;
-		syncStore.keyRetired = false;
-		syncStore.usage = null;
-		syncStore.lastSync = Date.now();
+		syncStore.state(syncStore.activeId).issue = null;
+		syncStore.state(syncStore.activeId).keyRetired = false;
+		syncStore.state(syncStore.activeId).usage = null;
+		syncStore.state(syncStore.activeId).lastSync = Date.now();
 		uiStore.syncOpen = false;
 	});
 
 	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-		syncStore.lastError = null;
-		syncStore.keyRetired = false;
-		syncStore.usage = null;
+		syncStore.state(syncStore.activeId).issue = null;
+		syncStore.state(syncStore.activeId).keyRetired = false;
+		syncStore.state(syncStore.activeId).usage = null;
 		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
 		syncStore.profiles = [];
 		uiStore.syncOpen = false;
@@ -55,7 +53,7 @@ describe('SyncAttentionBanner', () => {
 		expect(region.textContent?.trim()).toBe('');
 
 		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
-		syncStore.lastError = 'Failed to fetch';
+		syncStore.state(syncStore.activeId).issue = { kind: 'stopped', message: 'Failed to fetch' };
 		await tick();
 		expect(banner()).toBeNull();
 	});
@@ -88,7 +86,10 @@ describe('SyncAttentionBanner', () => {
 	it('stays quiet when the server could only not be reached, since the sync is tried again', async () => {
 		render(SyncAttentionBanner);
 
-		syncStore.issue = { kind: 'unreachable', message: 'Sync network error' };
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'unreachable',
+			message: 'Sync network error'
+		};
 		await tick();
 
 		expect(syncStore.relayUnreachable).toBe(true);
@@ -99,7 +100,10 @@ describe('SyncAttentionBanner', () => {
 		const retry = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
 		render(SyncAttentionBanner);
 
-		syncStore.lastError = 'TypeError: Failed to fetch';
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'stopped',
+			message: 'TypeError: Failed to fetch'
+		};
 		await tick();
 		expect(banner()?.getAttribute('data-sync-attention')).toBe('error');
 		expect(screen.getByText('Sync stopped: the server could not be reached.')).toBeTruthy();
@@ -111,7 +115,10 @@ describe('SyncAttentionBanner', () => {
 		expect(banner()).toBeNull();
 
 		// The same error stays dismissed; a different one is news.
-		syncStore.lastError = 'Encrypted sync failed: bad record';
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'stopped',
+			message: 'Encrypted sync failed: bad record'
+		};
 		await tick();
 		expect(screen.getByText('Sync stopped: Encrypted sync failed: bad record.')).toBeTruthy();
 	});
@@ -119,7 +126,10 @@ describe('SyncAttentionBanner', () => {
 	it('says it inside the region that was already there', async () => {
 		render(SyncAttentionBanner);
 		const region = document.querySelector('[data-sync-attention-region]')!;
-		syncStore.lastError = 'TypeError: Failed to fetch';
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'stopped',
+			message: 'TypeError: Failed to fetch'
+		};
 		await tick();
 
 		expect(region.contains(banner())).toBe(true);
@@ -128,26 +138,37 @@ describe('SyncAttentionBanner', () => {
 
 	it('keeps a dismissed warning away while a later error comes and goes above it', async () => {
 		render(SyncAttentionBanner);
-		syncStore.usage = { ciphertextBytes: 0, envelopeCount: 0, storageBytes: 85, maxBytes: 100 };
+		syncStore.state(syncStore.activeId).usage = {
+			ciphertextBytes: 0,
+			envelopeCount: 0,
+			storageBytes: 85,
+			maxBytes: 100
+		};
 		await tick();
 		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(banner()).toBeNull();
 
-		syncStore.lastError = 'TypeError: Failed to fetch';
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'stopped',
+			message: 'TypeError: Failed to fetch'
+		};
 		await tick();
 		expect(banner()?.getAttribute('data-sync-attention')).toBe('error');
 		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(banner()).toBeNull();
 
 		// The error clears; the storage warning never did, so it stays dismissed.
-		syncStore.lastError = null;
+		syncStore.state(syncStore.activeId).issue = null;
 		await tick();
 		expect(banner()).toBeNull();
 	});
 
 	it('shows a warning from a sync that went through as written, with a retry', async () => {
 		render(SyncAttentionBanner);
-		syncStore.issue = { kind: 'warning', message: 'Skipped 1 unreadable sync record' };
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'warning',
+			message: 'Skipped 1 unreadable sync record'
+		};
 		await tick();
 
 		expect(screen.getByText('Skipped 1 unreadable sync record')).toBeTruthy();
@@ -157,21 +178,36 @@ describe('SyncAttentionBanner', () => {
 
 	it('shows a dismissed state again once it has cleared and come back', async () => {
 		render(SyncAttentionBanner);
-		syncStore.usage = { ciphertextBytes: 0, envelopeCount: 0, storageBytes: 85, maxBytes: 100 };
+		syncStore.state(syncStore.activeId).usage = {
+			ciphertextBytes: 0,
+			envelopeCount: 0,
+			storageBytes: 85,
+			maxBytes: 100
+		};
 		await tick();
 		await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 		expect(banner()).toBeNull();
 
-		syncStore.usage = { ciphertextBytes: 0, envelopeCount: 0, storageBytes: 10, maxBytes: 100 };
+		syncStore.state(syncStore.activeId).usage = {
+			ciphertextBytes: 0,
+			envelopeCount: 0,
+			storageBytes: 10,
+			maxBytes: 100
+		};
 		await tick();
-		syncStore.usage = { ciphertextBytes: 0, envelopeCount: 0, storageBytes: 90, maxBytes: 100 };
+		syncStore.state(syncStore.activeId).usage = {
+			ciphertextBytes: 0,
+			envelopeCount: 0,
+			storageBytes: 90,
+			maxBytes: 100
+		};
 		await tick();
 		expect(screen.getByText('Cloud storage is 90% full.')).toBeTruthy();
 	});
 
 	it('opens Sync settings for a retired key, with no way to dismiss', async () => {
 		render(SyncAttentionBanner);
-		syncStore.keyRetired = true;
+		syncStore.state(syncStore.activeId).keyRetired = true;
 		await tick();
 
 		expect(screen.getByText('This workspace can no longer sync.')).toBeTruthy();
@@ -182,7 +218,12 @@ describe('SyncAttentionBanner', () => {
 
 	it('opens the workspaces when cloud storage is nearly full', async () => {
 		render(SyncAttentionBanner);
-		syncStore.usage = { ciphertextBytes: 0, envelopeCount: 0, storageBytes: 85, maxBytes: 100 };
+		syncStore.state(syncStore.activeId).usage = {
+			ciphertextBytes: 0,
+			envelopeCount: 0,
+			storageBytes: 85,
+			maxBytes: 100
+		};
 		await tick();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Open workspaces' }));
@@ -191,7 +232,7 @@ describe('SyncAttentionBanner', () => {
 
 	it('says how long the device has been offline without a sync', async () => {
 		vi.stubGlobal('navigator', { ...navigator, onLine: false });
-		syncStore.lastSync = Date.now() - 2 * DAY - 60_000;
+		syncStore.state(syncStore.activeId).lastSync = Date.now() - 2 * DAY - 60_000;
 		render(SyncAttentionBanner);
 		await tick();
 

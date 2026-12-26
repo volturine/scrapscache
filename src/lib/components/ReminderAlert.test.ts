@@ -121,7 +121,6 @@ describe('ReminderAlert', () => {
 		});
 		afterEach(() => {
 			reminderStore.host = null;
-			vi.restoreAllMocks();
 		});
 
 		it('answers only what the open workspace lists', async () => {

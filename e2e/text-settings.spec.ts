@@ -9,9 +9,7 @@ test('the text size scales the app, and it and code wrapping stay after a reload
 		page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
 	await expect.poll(rootSize).toBe(16);
 
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('menuitem', { name: 'Text and code' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Text and code' });
+	const dialog = await openTextSettings(page);
 	const slider = dialog.getByRole('slider', { name: 'App text' });
 	await slider.focus();
 	for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowRight');
@@ -29,9 +27,7 @@ test('the text size scales the app, and it and code wrapping stay after a reload
 
 test('a size slider rings its thumb for the keyboard, not after a press', async ({ page }) => {
 	await openEmptyApp(page);
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('menuitem', { name: 'Text and code' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Text and code' });
+	const dialog = await openTextSettings(page);
 	const thumb = dialog.getByRole('slider', { name: 'App text' });
 	const ring = () => thumb.evaluate((element) => getComputedStyle(element).boxShadow);
 
@@ -58,9 +54,7 @@ test('note titles keep their own size while the app text moves', async ({ page }
 	const cardTitle = page.locator('article h3', { hasText: /^Groceries list$/ });
 	await expect.poll(() => fontSize(cardTitle)).toBe(15);
 
-	await page.getByRole('button', { name: 'Settings', exact: true }).click();
-	await page.getByRole('menuitem', { name: 'Text and code' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Text and code' });
+	const dialog = await openTextSettings(page);
 	const text = dialog.getByRole('slider', { name: 'App text' });
 	await text.focus();
 	for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowLeft');

@@ -9,15 +9,11 @@
 	let {
 		content,
 		placement = 'bottom',
-		openDelay = 500,
-		closeDelay = 100,
 		class: className = '',
 		children
 	}: {
 		content: string;
 		placement?: Placement;
-		openDelay?: number;
-		closeDelay?: number;
 		class?: string;
 		children: Snippet;
 	} = $props();
@@ -37,8 +33,8 @@
 	<Tooltip.Root
 		bind:open
 		closeOnEscape={false}
-		{openDelay}
-		{closeDelay}
+		openDelay={500}
+		closeDelay={100}
 		positioning={{ placement, gutter: 6 }}
 	>
 		<Tooltip.Trigger>

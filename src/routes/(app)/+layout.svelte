@@ -89,7 +89,7 @@
 	function openEditorNow(id: string, handOff: HandOffCaret | null = null) {
 		if (handOff) {
 			flushSync(() => {
-				rememberRecentNote(syncStore.activePid, id);
+				rememberRecentNote(syncStore.activeId, id);
 				// Body hand-offs already place focus synchronously below (so BodyEditor.focusDefault
 				// is a no-op); every composer hand-off is still a fresh draft until first close.
 				autoFocusBody = handOff.field === 'body';
@@ -100,7 +100,7 @@
 			applyHandOffCaret(handOff);
 			return;
 		}
-		rememberRecentNote(syncStore.activePid, id);
+		rememberRecentNote(syncStore.activeId, id);
 		returnToCard = holdCardFocus([id]);
 		autoFocusBody = false;
 		editingNewDraft = false;
@@ -128,9 +128,7 @@
 	 * then would be the one that Back takes away.
 	 */
 	async function closeEditingNote() {
-		if (composerStore.writing) {
-			await composerStore.finish();
-		}
+		if (composerStore.writing) composerStore.finish();
 		if (editingId !== null) {
 			await closeOpenNote?.();
 		}
@@ -261,11 +259,7 @@
 					"This note is in a workspace that isn't on this device. Connect this device to that workspace first, then open the link again.";
 				return;
 			}
-			const switched = await profileCoordinator.switchTo(workspace.id);
-			if (!switched.success) {
-				noteLinkProblem = switched.error ?? `Could not switch to ${workspace.name}.`;
-				return;
-			}
+			if (!(await switchToWorkspace(workspace.id))) return;
 			// The switch syncs in the background; a note only on the relay arrives with it.
 			if (!notesStore.notes.some((note) => note.id === link.noteId))
 				await syncScheduler.catchUp(workspace.id);
@@ -297,14 +291,14 @@
 		void reminderTimes;
 		// Being loaded again, the list is empty for a while: its reminders are not gone.
 		if (!notesStore.loaded) return;
-		const pid = syncStore.activePid;
+		const pid = syncStore.activeId;
 		const notes = notesStore.notes;
 		untrack(() => reminderStore.sync(pid, notes));
 	});
 
 	onMount(() => {
 		applyEditorOpen(editingId !== null);
-		const stopViewport = attachAppViewport(document.documentElement);
+		const stopViewport = attachAppViewport();
 		const stopDoublePressGuard = attachDoublePressGuard();
 		// The iPhone app's pieces load only there; the web bundle leaves them out.
 		let stopNative: (() => void) | null = null;
@@ -339,7 +333,7 @@
 		const releaseAddress = readNoteLink(new URL(window.location.href)) ? backLayers.hold() : null;
 		uiStore.viewChangeHandler = restoreFeedScroll;
 		attachSyncCloudIndicator(syncScheduler);
-		notesStore.onAfterSync = () => reminderStore.sync(syncStore.activePid, notesStore.notes);
+		notesStore.onAfterSync = () => reminderStore.sync(syncStore.activeId, notesStore.notes);
 		// Whichever workspace it was: its reminders are due with the workspace closed too.
 		const stopPublishing = syncScheduler.whenCommitted((pid, notes) =>
 			reminderStore.publish(pid, notes)
@@ -401,7 +395,7 @@
 			if (import.meta.env.PROD) {
 				void registerServiceWorker()
 					.then((reg) => reg.update())
-					.then(() => reminderStore.sync(syncStore.activePid, notesStore.notes))
+					.then(() => reminderStore.sync(syncStore.activeId, notesStore.notes))
 					.catch(() => undefined);
 			} else {
 				void navigator.serviceWorker
@@ -435,7 +429,7 @@
 	beforeNavigate((navigation) => {
 		// Only a layer's entry comes or goes; the view stays.
 		if (navigation.shallow) return;
-		if (composerStore.writing) void composerStore.finish();
+		if (composerStore.writing) composerStore.finish();
 		const { to, type, willUnload } = navigation;
 		if (willUnload || !to || type === 'popstate' || !backLayers.covering) return;
 		// A page gone to from a layer (a label from the Labels screen, a place from the
@@ -517,23 +511,21 @@
 	}
 
 	/**
+	 * A bar already open stays mounted (as an overlay in the top bar) until it has
+	 * finished saving and importing any pending attachments.
+	 */
+	const leftoverComposer = () =>
+		composerStore.writing
+			? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
+			: null;
+
+	/**
 	 * Where the composer is and what a note from it starts with: Notes, a label's view,
 	 * Reminders. Beside iPhone Duo's column there is none: the column's New note
-	 * starts notes there, in the editor. A bar already open stays mounted (as an
-	 * overlay in the top bar) until it has finished saving and importing any pending
-	 * attachments.
+	 * starts notes there, in the editor.
 	 */
 	const composer = $derived.by(() => {
-		if (uiStore.labelsOpen) {
-			return composerStore.writing
-				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
-				: null;
-		}
-		if (layout.navigation === 'rail') {
-			return composerStore.writing
-				? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
-				: null;
-		}
+		if (uiStore.labelsOpen || layout.navigation === 'rail') return leftoverComposer();
 		switch (uiStore.view) {
 			case 'notes':
 				return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
@@ -542,11 +534,7 @@
 					return { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: false };
 				const id = uiStore.activeLabelId;
 				const label = id ? notesStore.labels.find((entry) => entry.id === id) : undefined;
-				if (!label) {
-					return composerStore.writing
-						? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
-						: null;
-				}
+				if (!label) return leftoverComposer();
 				return {
 					labels: [label.id],
 					reminderDay: null,
@@ -576,9 +564,7 @@
 				};
 			}
 			default:
-				return composerStore.writing
-					? { labels: [], reminderDay: null, placeholder: 'Take a note…', overlay: true }
-					: null;
+				return leftoverComposer();
 		}
 	});
 

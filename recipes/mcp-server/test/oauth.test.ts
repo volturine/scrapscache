@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OAuthManager, isRedirectAllowed } from '../src/oauth.js';
-import { bytesToBase64Url, randomBytes, sha256Base64Url } from '../src/crypto.js';
+import { randomBytes, sha256Base64Url } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { InMemoryOAuthStateStore } from '../src/oauthState.js';
 
 describe('MCP OAuth 2.1 manager', () => {
@@ -109,18 +110,18 @@ describe('MCP OAuth 2.1 manager', () => {
 			clientId: registered.id,
 			redirectUri: 'https://isolate.example.com/callback',
 			state: 'test-state-1',
-			codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
-			codeChallengeMethod: 'S256'
+			codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
 		});
 		const sessionB = await isolateB.consumeAuthSession(sessionA.sessionId);
 		expect(sessionB).not.toBeNull();
 		expect(sessionB!.clientId).toBe(registered.id);
 		expect(sessionB!.mcpPublicKey).toBe(sessionA.mcpPublicKey);
+		expect(await isolateB.consumeAuthSession(sessionA.sessionId)).toBeNull();
 
 		// 3. Authorization code created on isolate A is exchanged on isolate B
 		const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
 		const challenge = sha256Base64Url(verifier);
-		const syncKey = bytesToBase64Url(randomBytes(32));
+		const syncKey = bytesToBase64url(randomBytes(32));
 		const accountId = 'acc_isolate_99';
 
 		const codeA = await isolateA.createAuthorizationCode({
@@ -163,7 +164,7 @@ describe('MCP OAuth 2.1 manager', () => {
 		const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
 		const challenge = sha256Base64Url(verifier);
 
-		const syncKey = bytesToBase64Url(randomBytes(32));
+		const syncKey = bytesToBase64url(randomBytes(32));
 		const accountId = 'acc_12345';
 
 		const code = await manager.createAuthorizationCode({
@@ -231,7 +232,7 @@ describe('MCP OAuth 2.1 manager', () => {
 			clientId: 'claude',
 			redirectUri,
 			codeChallenge: sha256Base64Url(verifier),
-			syncKey: bytesToBase64Url(randomBytes(32)),
+			syncKey: bytesToBase64url(randomBytes(32)),
 			accountId: 'acc_refresh'
 		});
 		const first = await manager.exchangeCode({
@@ -256,7 +257,7 @@ describe('MCP OAuth 2.1 manager', () => {
 			clientId: 'claude',
 			redirectUri: 'https://claude.ai/api/mcp/auth_callback',
 			codeChallenge: sha256Base64Url(verifier),
-			syncKey: bytesToBase64Url(randomBytes(32)),
+			syncKey: bytesToBase64url(randomBytes(32)),
 			accountId: 'acc_concurrent'
 		});
 		const request = {

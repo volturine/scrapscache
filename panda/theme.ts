@@ -200,17 +200,13 @@ export const theme = {
 				from: { opacity: 0, transform: 'translateY(8px)' },
 				to: { opacity: 1, transform: 'none' }
 			},
-			pulse: {
-				'50%': { opacity: 0.5 }
-			},
 			// Chromium's caret: half a second on, half a second off.
 			caretBlink: { '0%': { opacity: 1 }, '50%': { opacity: 0 } },
 			fadeIn: { from: { opacity: 0 } },
 			fadeOut: { to: { opacity: 0 } },
 			// A scrim over which something already stands: only its shade comes in.
 			shadeIn: { from: { backgroundColor: 'transparent' } },
-			swapIn: { from: { opacity: 0, transform: 'scale(0.96)' } },
-			swapOut: { to: { opacity: 0, transform: 'scale(0.96)' } }
+			swapIn: { from: { opacity: 0, transform: 'scale(0.96)' } }
 		},
 		tokens: {
 			colors: { palette },
@@ -267,8 +263,7 @@ export const theme = {
 				list: '0.625rem',
 				action: '0.4375rem'
 			}),
-			sizes: tokenGroup({ indicator: '3px' }),
-			letterSpacings: tokenGroup({ eyebrow: '0.14em', status: '0.05em', code: '0.16em' }),
+			letterSpacings: tokenGroup({ status: '0.05em' }),
 			animations: tokenGroup({ cardIn: 'cardIn 180ms ease-out backwards' })
 		},
 		textStyles,

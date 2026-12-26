@@ -18,26 +18,14 @@ vi.mock('#lib/editorContext.js', () => ({
 vi.mock('#lib/backupCrypto.js', () => cryptoMocks);
 vi.mock('#lib/saveFile.js', () => files);
 
-import { BackupImportMode, type ScrapsCacheBackup } from '#lib/backup.js';
+import { BackupImportMode } from '#lib/backup.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import Topbar from './Topbar.svelte';
+import { emptyBackup } from '../../tests/emptyBackup';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
 
-const decryptedBackup = {
-	version: 5,
-	exportedAt: 1,
-	notes: [],
-	labels: [],
-	boards: [],
-	activeBoardId: '',
-	tombstones: {},
-	labelTombstones: {},
-	boardTombstones: {},
-	canvasLibrary: [],
-	reminderHistory: [],
-	ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
-};
+const decryptedBackup = emptyBackup();
 
 function encryptedFile(): File {
 	return new File(['{}'], 'backup.scraps-cache-backup', { type: 'application/json' });
@@ -54,7 +42,6 @@ describe('Topbar backup import', () => {
 
 	afterEach(() => {
 		actionUndo.clear();
-		vi.restoreAllMocks();
 		cryptoMocks.isEncryptedScrapsCacheBackup.mockReturnValue(true);
 	});
 
@@ -178,7 +165,7 @@ describe('Topbar backup import', () => {
 
 	it('stays open to say what the backup just made goes without', async () => {
 		cryptoMocks.encryptBackup.mockResolvedValue({});
-		const backup = decryptedBackup as unknown as ScrapsCacheBackup;
+		const backup = decryptedBackup;
 		const exported = vi
 			.spyOn(notesStore, 'exportBackup')
 			.mockResolvedValueOnce({ backup, missing: 2 })

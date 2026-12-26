@@ -5,8 +5,7 @@ import type { SyncAccount } from './relayClient';
 const account: SyncAccount = {
 	syncKey: 'sync-key',
 	accountId: 'account-1',
-	authPublicKey: 'key',
-	pairingCode: ''
+	authPublicKey: 'key'
 };
 
 describe('SyncEventsClient', () => {
@@ -38,14 +37,14 @@ describe('SyncEventsClient', () => {
 
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
 		const listener = vi.fn();
-		client.subscribe(listener);
+		const unsubscribe = client.subscribe(listener);
 
 		// Allow microtasks and stream reads to flush
 		await vi.waitFor(() => {
 			expect(listener).toHaveBeenCalledWith(10);
 		});
 
-		client.destroy();
+		unsubscribe();
 	});
 
 	it('pulls once whenever a connection opens, since nothing signalled changes in between', async () => {
@@ -64,7 +63,7 @@ describe('SyncEventsClient', () => {
 		fetch.mockImplementation(async () => new Response(new ReadableStream()));
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
 		const listener = vi.fn();
-		client.subscribe(listener);
+		const unsubscribe = client.subscribe(listener);
 
 		await vi.advanceTimersByTimeAsync(0);
 		expect(listener.mock.calls).toEqual([[], [4]]);
@@ -73,18 +72,18 @@ describe('SyncEventsClient', () => {
 		await vi.advanceTimersByTimeAsync(2_500);
 		expect(fetch).toHaveBeenCalledTimes(2);
 		expect(listener.mock.calls).toEqual([[], [4], []]);
-		client.destroy();
+		unsubscribe();
 	});
 
 	it('does not pull for a connection that never opened', async () => {
 		(mockRelay.authorizedFetch as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('offline'));
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
 		const listener = vi.fn();
-		client.subscribe(listener);
+		const unsubscribe = client.subscribe(listener);
 
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(listener).not.toHaveBeenCalled();
-		client.destroy();
+		unsubscribe();
 	});
 
 	it('stops connection when unsubscribed', () => {
@@ -95,18 +94,16 @@ describe('SyncEventsClient', () => {
 		expect((client as any).active).toBe(true);
 		unsub();
 		expect((client as any).active).toBe(false);
-
-		client.destroy();
 	});
 
 	it('does not connect when user is not logged in', () => {
 		signedIn = null;
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
 		const listener = vi.fn();
-		client.subscribe(listener);
+		const unsubscribe = client.subscribe(listener);
 
 		expect(mockRelay.authorizedFetch).not.toHaveBeenCalled();
-		client.destroy();
+		unsubscribe();
 	});
 
 	it('replaces an active event stream when the sync account changes', async () => {
@@ -125,7 +122,7 @@ describe('SyncEventsClient', () => {
 			}
 		);
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
-		client.subscribe(() => undefined);
+		const unsubscribe = client.subscribe(() => undefined);
 		await vi.waitFor(() => expect(signals).toHaveLength(1));
 
 		client.accountChanged();
@@ -133,14 +130,14 @@ describe('SyncEventsClient', () => {
 		await vi.waitFor(() => expect(signals).toHaveLength(2));
 		expect(signals[0].aborted).toBe(true);
 		expect(signals[1].aborted).toBe(false);
-		client.destroy();
+		unsubscribe();
 	});
 
 	it('backs off between connections that never open, and stops when no longer wanted', async () => {
 		const fetch = mockRelay.authorizedFetch as ReturnType<typeof vi.fn>;
 		fetch.mockRejectedValue(new Error('offline'));
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
-		client.subscribe(() => undefined);
+		const unsubscribe = client.subscribe(() => undefined);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(fetch).toHaveBeenCalledTimes(1);
 
@@ -155,7 +152,7 @@ describe('SyncEventsClient', () => {
 		await vi.advanceTimersByTimeAsync(2_200);
 		expect(fetch).toHaveBeenCalledTimes(3);
 
-		client.destroy();
+		unsubscribe();
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(fetch).toHaveBeenCalledTimes(3);
 	});
@@ -169,7 +166,7 @@ describe('SyncEventsClient', () => {
 		// draws in a row cannot fit a fourth attempt before the last check.
 		const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
 		const client = new SyncEventsClient(mockRelay, () => signedIn);
-		client.subscribe(() => undefined);
+		const unsubscribe = client.subscribe(() => undefined);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(fetch).toHaveBeenCalledTimes(1);
 
@@ -179,7 +176,7 @@ describe('SyncEventsClient', () => {
 		expect(fetch).toHaveBeenCalledTimes(2);
 		await vi.advanceTimersByTimeAsync(2_500);
 		expect(fetch).toHaveBeenCalledTimes(3);
-		client.destroy();
+		unsubscribe();
 		random.mockRestore();
 	});
 });

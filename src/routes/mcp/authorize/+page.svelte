@@ -9,7 +9,7 @@
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { mcpWorkspaceStatuses, type McpWorkspaceStatus } from '#lib/mcpWorkspaces.js';
 	import { encryptHandshakePayload } from '#lib/mcpHandshake.js';
-	import { isLocalWorkspace, mcpWorkspaceGrant } from '#lib/profiles.js';
+	import { isLocalWorkspace } from '#lib/profiles.js';
 
 	type AuthorizeParams = {
 		valid: boolean;
@@ -96,16 +96,6 @@
 				);
 				selectedWorkspaceId = ready.length === 1 ? ready[0].id : null;
 				checkingWorkspaces = false;
-			})
-			.catch(() => {
-				if (cancelled) return;
-				const statuses: Record<string, McpWorkspaceStatus> = {};
-				for (const profile of syncStore.profiles) {
-					statuses[profile.id] = profile.syncKey ? { state: 'unavailable' } : { state: 'local' };
-				}
-				mcpStatuses = statuses;
-				selectedWorkspaceId = null;
-				checkingWorkspaces = false;
 			});
 
 		return () => {
@@ -133,14 +123,13 @@
 
 	async function approve() {
 		if (!params.valid || checkingWorkspaces || !selected || busy || !originConfirmed) return;
-		const grantWorkspaces = mcpWorkspaceGrant([selected]);
 		busy = true;
 		error = '';
 
 		try {
 			const grant = encryptHandshakePayload({
 				mcpPublicKey: params.mcpPublicKey,
-				workspaces: grantWorkspaces
+				workspaces: [{ name: selected.name.trim() || 'Workspace', syncKey: selected.syncKey }]
 			});
 
 			const redirectUrl = new URL(params.mcpCallback);

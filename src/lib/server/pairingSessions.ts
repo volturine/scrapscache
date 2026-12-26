@@ -4,7 +4,7 @@ import {
 	type PairingGrant,
 	type PairingPoll
 } from '#lib/pairingProtocol.js';
-import { getDb, withTxn, type Db } from '#lib/server/db.js';
+import { getDb, type Db } from '#lib/server/db.js';
 
 export type PairingParticipant = { id: string; expiresAt: number; role: PairingRole };
 
@@ -22,11 +22,7 @@ export class PairingSessions {
 		publicKey: string,
 		now = Date.now()
 	): Promise<PairingParticipant> {
-		await this.db.ready;
-		await this.db.ops.execute({
-			sql: 'DELETE FROM pairing_sessions WHERE expires_at <= ?',
-			args: [now]
-		});
+		await this.prune(now);
 		const count = (await this.db.ops.execute('SELECT COUNT(*) AS count FROM pairing_sessions'))
 			.rows[0] as unknown as { count: number };
 		if (count.count >= this.maxSessions) {
@@ -34,25 +30,26 @@ export class PairingSessions {
 		}
 		const id = this.createId();
 		const expiresAt = now + 60_000;
-		await withTxn(this.db.ops, async (tx) => {
-			const claimed = await tx.execute({
-				sql: `UPDATE pairing_sessions SET peer_id = ?
-				 WHERE id = (
-					SELECT id FROM pairing_sessions
-					WHERE code_tag = ? AND role != ? AND peer_id IS NULL AND expires_at > ?
-					ORDER BY expires_at ASC LIMIT 1
-				 ) AND peer_id IS NULL
-				 RETURNING id AS peerId`,
-				args: [id, codeTag, role, now]
-			});
-			const peer = claimed.rows[0] as unknown as { peerId: string } | undefined;
-			await tx.execute({
-				sql: `INSERT INTO pairing_sessions(
-					id, code_tag, role, public_key, peer_id, grant_ciphertext, expires_at
-				) VALUES (?, ?, ?, ?, ?, NULL, ?)`,
-				args: [id, codeTag, role, publicKey, peer?.peerId ?? null, expiresAt]
-			});
-		});
+		await this.db.ops.batch(
+			[
+				{
+					sql: `INSERT INTO pairing_sessions(
+						id, code_tag, role, public_key, peer_id, grant_ciphertext, expires_at
+					) VALUES (?, ?, ?, ?, (
+						SELECT id FROM pairing_sessions
+						WHERE code_tag = ? AND role != ? AND peer_id IS NULL AND expires_at > ?
+						ORDER BY expires_at ASC LIMIT 1
+					), NULL, ?)`,
+					args: [id, codeTag, role, publicKey, codeTag, role, now, expiresAt]
+				},
+				{
+					sql: `UPDATE pairing_sessions SET peer_id = ?
+					 WHERE id = (SELECT peer_id FROM pairing_sessions WHERE id = ?)`,
+					args: [id, id]
+				}
+			],
+			'write'
+		);
 		return { id, role, expiresAt };
 	}
 

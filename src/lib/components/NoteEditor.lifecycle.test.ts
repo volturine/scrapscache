@@ -247,19 +247,29 @@ it('keeps unsaved input on the original note when sync moves it into Trash', asy
 
 it('says a note was trashed elsewhere when that closes it, and undo brings it back', async () => {
 	const { base, type, onClose } = open();
+	notesStore.updateNote(base.id, { pinned: true });
 	await type('!');
 	const elsewhere = createEditContext(() => Date.now() + 1);
 	notesStore.notes = [
-		applyNoteEdit(base, { trashed: true, trashedAt: Date.now(), pinned: false }, elsewhere)
+		applyNoteEdit(
+			notesStore.notes[0],
+			{ trashed: true, trashedAt: Date.now(), pinned: false },
+			elsewhere
+		)
 	];
 	await tick();
 
 	expect(onClose).toHaveBeenCalledOnce();
 	expect(actionUndo.bar).toBe('Note moved to trash elsewhere');
 	actionUndo.undo();
-	expect(notesStore.notes[0]).toMatchObject({ body: 'Milk!', trashed: false, trashedAt: null });
+	expect(notesStore.notes[0]).toMatchObject({
+		body: 'Milk!',
+		trashed: false,
+		trashedAt: null,
+		pinned: true
+	});
 	actionUndo.redo();
-	expect(notesStore.notes[0].trashed).toBe(true);
+	expect(notesStore.notes[0]).toMatchObject({ trashed: true, pinned: false });
 });
 
 it('undo after a change from elsewhere never reaches back past the text it dropped', async () => {

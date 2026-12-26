@@ -155,7 +155,8 @@ export class SyncRun {
 	private bootstrap = false;
 	private resetRetries = 0;
 	private throttledWaits = 0;
-	private readonly quotaBlockedKeys = new Set<string>();
+	/** Uploads this sync leaves out, and why: the account is full, or no request can hold them. */
+	private readonly blockedKeys = new Map<string, 'quota' | 'size'>();
 	private quotaSingleUpload = false;
 	private readonly acknowledgedOutbox = new Set<string>();
 	private readonly uploadedThisSync = new Map<string, string>();
@@ -382,7 +383,7 @@ export class SyncRun {
 			!this.read &&
 			this.downloadsDrained &&
 			this.outboxKeys.has(PROFILE_META_KEY) &&
-			!this.quotaBlockedKeys.has(PROFILE_META_KEY) &&
+			!this.blockedKeys.has(PROFILE_META_KEY) &&
 			(uploadKeys === undefined || uploadKeys.has(PROFILE_META_KEY));
 		if (metaUploadDue) {
 			const metaPayload = this.namePayload();
@@ -484,7 +485,7 @@ export class SyncRun {
 	private async chooseUploads(
 		uploading: SyncRecord[]
 	): Promise<{ outgoing: SyncRecord[]; uploadsLeft: number }> {
-		const { quotaBlockedKeys, quotaSingleUpload } = this;
+		const { blockedKeys, quotaSingleUpload } = this;
 		const relayHeld = relayHeldVersions(this.onRelay);
 		const noteRecords = uploading.filter((record) => record.payload.kind === 'note');
 		const listsAttachment = (record: SyncRecord, id: string, hash: string): boolean =>
@@ -497,7 +498,7 @@ export class SyncRun {
 		let bytes = 0;
 		for (const record of uploading) {
 			if (sendingAttachments.length >= (quotaSingleUpload ? 1 : ATTACHMENT_UPLOAD_BUDGET)) break;
-			if (record.payload.kind !== 'attachment' || quotaBlockedKeys.has(record.key)) continue;
+			if (record.payload.kind !== 'attachment' || blockedKeys.has(record.key)) continue;
 			const { id, hash } = record.payload.value;
 			if (relayHeld.get(id) === hash) continue;
 			// Every note the relay has listing this attachment is rewritten with it, and
@@ -513,7 +514,7 @@ export class SyncRun {
 			if (
 				listing.length === 0 ||
 				rewritten.length < listedOnRelay.length ||
-				needed.some((note) => quotaBlockedKeys.has(note.key)) ||
+				needed.some((note) => blockedKeys.has(note.key)) ||
 				together > MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST
 			)
 				continue;
@@ -522,7 +523,10 @@ export class SyncRun {
 				(sum, { payload }) => sum + sealedPayloadLength(payload),
 				0
 			);
-			if (sendingAttachments.length > 0 && bytes + added > byteBudget) continue;
+			if (bytes + added > byteBudget) {
+				if (sendingAttachments.length === 0) await this.leaveOut(record.key, 'size');
+				continue;
+			}
 			bytes += added;
 			sendingAttachments.push(record);
 			carriers.push(...joining);
@@ -541,7 +545,7 @@ export class SyncRun {
 			)
 		).filter(
 			// A note the relay already holds as it would be sent needs no sending.
-			({ sent }) => !quotaBlockedKeys.has(sent.key) && this.baseline[sent.key] !== sent.fingerprint
+			({ sent }) => !blockedKeys.has(sent.key) && this.baseline[sent.key] !== sent.fingerprint
 		);
 		// The notes an attachment travels with go first, so the request holds them.
 		const first = changed.filter(({ held }) => carriers.includes(held));
@@ -552,21 +556,34 @@ export class SyncRun {
 		const most = quotaSingleUpload ? 1 : MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST;
 		for (const { sent } of rest) {
 			if (outgoing.length >= most) break;
-			bytes += sealedPayloadLength(sent.payload);
-			if (outgoing.length > 0 && bytes > byteBudget) break;
+			const added = sealedPayloadLength(sent.payload);
+			if (bytes + added > byteBudget) {
+				if (outgoing.length > 0) break;
+				await this.leaveOut(sent.key, 'size');
+				continue;
+			}
+			bytes += added;
 			outgoing.push(sent);
 		}
 		// Attachments past this round's budget go in the next one, once this one is in.
 		const dueAttachments = uploading.filter(
 			(record) =>
 				record.payload.kind === 'attachment' &&
-				!quotaBlockedKeys.has(record.key) &&
+				!blockedKeys.has(record.key) &&
 				relayHeld.get(record.payload.value.id) !== record.payload.value.hash
 		).length;
+		const dueRecords = changed.filter(({ sent }) => !blockedKeys.has(sent.key)).length;
 		return {
 			outgoing,
-			uploadsLeft: outgoing.length > 0 ? dueAttachments + changed.length - outgoing.length : 0
+			uploadsLeft: outgoing.length > 0 ? dueAttachments + dueRecords - outgoing.length : 0
 		};
+	}
+
+	/** Send the rest without this record, which stays queued. */
+	private async leaveOut(key: string, why: 'quota' | 'size'): Promise<void> {
+		this.blockedKeys.set(key, why);
+		await markSyncOutbox(this.pid, [key]);
+		this.outboxKeys.add(key);
 	}
 
 	/** The account is full for what the round sent: the next one sends less, or leaves a record out. */
@@ -575,10 +592,7 @@ export class SyncRun {
 			this.quotaSingleUpload = true;
 			return;
 		}
-		const blockedKey = round.outgoing[0].key;
-		this.quotaBlockedKeys.add(blockedKey);
-		await markSyncOutbox(this.pid, [blockedKey]);
-		this.outboxKeys.add(blockedKey);
+		await this.leaveOut(round.outgoing[0].key, 'quota');
 		this.quotaSingleUpload = false;
 	}
 
@@ -950,7 +964,7 @@ export class SyncRun {
 		data: Record<string, unknown>
 	): Promise<boolean> {
 		const pendingOutboxUpload = [...this.outboxKeys].some(
-			(key) => !this.acknowledgedOutbox.has(key) && !this.quotaBlockedKeys.has(key)
+			(key) => !this.acknowledgedOutbox.has(key) && !this.blockedKeys.has(key)
 		);
 		const remainingUploads =
 			!this.read &&
@@ -983,12 +997,16 @@ export class SyncRun {
 			poisonCount > 0
 				? `Skipped ${poisonCount} unreadable sync record${poisonCount === 1 ? '' : 's'}`
 				: null;
-		if (this.quotaBlockedKeys.size > 0)
+		const blocked = new Set(this.blockedKeys.values());
+		if (blocked.size > 0)
 			return this.fail(
 				{
 					success: false,
 					error: [
-						'Sync incomplete: account storage quota prevented some uploads',
+						`Sync incomplete: ${[
+							...(blocked.has('quota') ? ['account storage quota prevented some uploads'] : []),
+							...(blocked.has('size') ? ['some items are too large to upload'] : [])
+						].join(', and ')}`,
 						...(skipped ? [skipped] : [])
 					].join('. '),
 					refused: true

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { afterNavigate, type AfterNavigate } from '$app/navigation';
 import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
+import { backLayers } from '#lib/backLayers.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { reminderStore, type ReminderHost } from '#lib/stores/reminders.svelte.js';
@@ -152,6 +153,48 @@ describe('opening a note from a reminder', () => {
 		await layers(['palette']);
 		uiStore.paletteOpen = false;
 		await layers([]);
+		unmount();
+	});
+
+	it.each([
+		[
+			'a link',
+			// As a browser does for a changed fragment; jsdom leaves the state undefined, not null.
+			(id: string) => {
+				history.pushState(null, '', `#note=${id}`);
+				window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+			}
+		],
+		['a reminder', (id: string) => host!.openNote(TEST_WORKSPACE, id)]
+	])('puts away what is open over the page for a note %s opens', async (_, follow) => {
+		const { container, unmount } = await openPhone();
+		const { id } = notesStore.createNote({ title: 'Linked', body: '', labels: [], reminder: null });
+		uiStore.labelsOpen = true;
+		await waitFor(() => expect(history.state).toEqual({ layers: ['labels'] }));
+		uiStore.paletteOpen = true;
+		await waitFor(() => expect(history.state).toEqual({ layers: ['labels', 'palette'] }));
+
+		follow(id);
+		await waitFor(() => expect(openTitle(container)?.value).toBe('Linked'));
+		expect(uiStore.paletteOpen).toBe(false);
+		await waitFor(() => expect(history.state).toEqual({ layers: ['labels', 'note'] }));
+		uiStore.labelsOpen = false;
+		unmount();
+	});
+
+	it('says so when what is open is too busy to close for the note of a reminder', async () => {
+		const { container, unmount } = await openPhone();
+		const { id } = notesStore.createNote({ title: 'Due', body: '', labels: [], reminder: null });
+		const done = backLayers.open({ name: 'dialog', close: () => {} });
+
+		host!.openNote(TEST_WORKSPACE, id);
+		await screen.findByText(/still busy/);
+		expect(openTitle(container)?.value).not.toBe('Due');
+
+		done();
+		host!.openNote(TEST_WORKSPACE, id);
+		await waitFor(() => expect(openTitle(container)?.value).toBe('Due'));
+		expect(screen.queryByText(/still busy/)).toBeNull();
 		unmount();
 	});
 

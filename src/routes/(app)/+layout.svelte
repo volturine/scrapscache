@@ -146,8 +146,20 @@
 		return switched.success;
 	}
 
+	/** Put away what would cover a note; what is too busy to close is told, as no note opens. */
+	async function clearForNote(): Promise<boolean> {
+		const cleared = await backLayers.clearForNote();
+		if (cleared === 'blocked')
+			noteLinkProblem =
+				'Something else is still busy and has to stay open. Wait until it is done, then open the note again.';
+		return cleared === 'clear';
+	}
+
 	/** Open a note in its own workspace: a reminder from another one switches to it first. */
 	async function openNoteInWorkspace(pid: string, noteId: string) {
+		if (pid === syncStore.activeId && editingId === noteId) return;
+		// A drawing not saved yet asks, and keeps its note open if the answer is no.
+		if (!(await clearForNote())) return;
 		if (!(await switchToWorkspace(pid))) return;
 		if (editingId !== noteId) await closeEditingNote();
 		openEditor(noteId);
@@ -183,7 +195,9 @@
 	layerWhile(
 		() => uiStore.labelsOpen,
 		'labels',
-		() => (uiStore.labelsOpen = false)
+		() => {
+			uiStore.labelsOpen = false;
+		}
 	);
 
 	// The address names the open note and its workspace, so copying it shares
@@ -238,7 +252,7 @@
 		if (!link || link.noteId === editingId) return;
 		// A link pasted into an open tab lands while another note may be open: save it first.
 		// A drawing not saved yet asks, and keeps its note open if the answer is no.
-		if (!(await backLayers.closeOver('note'))) return;
+		if (!(await clearForNote())) return;
 		await closeEditingNote();
 		if (link.workspaceTag) {
 			const workspace = profileForWorkspaceTag(syncStore.profiles, link.workspaceTag);

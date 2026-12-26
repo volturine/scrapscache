@@ -101,6 +101,9 @@ export function matchesFilters(note: Note, filters: SearchFilters, now = Date.no
 }
 
 const ACCENTS = /[\u0300-\u036f]/g;
+/** A character with its marks. The letters of a Hangul syllable fold into one, so they are one. */
+const CHARACTERS =
+	/(?:(?:[\u1100-\u1112][\u1161-\u1175]|[\uac00-\ud7a3])[\u11a8-\u11c2]?|\P{M})\p{M}*|\p{M}+/gu;
 
 /**
  * Text as a search compares it: "cafe" finds "Café", however its é is stored. The
@@ -130,7 +133,7 @@ export function matchRanges(text: string, query: string): MatchRange[] {
 	const starts: number[] = [];
 	const ends: number[] = [];
 	let at = 0;
-	for (const [character] of text.matchAll(/\P{M}\p{M}*|\p{M}+/gu)) {
+	for (const [character] of text.matchAll(CHARACTERS)) {
 		const units = character.length === 1 && character < '\x80' ? 1 : foldText(character).length;
 		for (let unit = 0; unit < units; unit += 1) {
 			starts.push(at);

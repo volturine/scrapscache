@@ -11,8 +11,11 @@ export type LayerName = 'note' | 'labels' | 'palette' | 'composer' | 'menu' | 'd
 
 export interface BackLayer {
 	name: LayerName;
-	/** Close as Back would. A layer still open afterwards keeps its entry. */
-	close: () => void;
+	/**
+	 * Close as Back would. A layer still open afterwards keeps its entry; 'kept' says that
+	 * the person was asked and chose so.
+	 */
+	close: () => void | 'kept';
 }
 
 /** The browser's side of it; the app layout provides it (see `attach`). */
@@ -28,6 +31,8 @@ export interface LayerHistory {
 	/** Settles once no navigation is under way, and `here` tells the entry we are on. */
 	idle(): Promise<void>;
 }
+
+const UNDER_NOTE: ReadonlySet<LayerName> = new Set(['labels', 'composer', 'note']);
 
 export const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -56,6 +61,10 @@ export class BackLayers {
 	/** The layer in front of everything else. */
 	get top(): BackLayer | undefined {
 		return this.#layers.at(-1);
+	}
+
+	isOpen(name: LayerName): boolean {
+		return this.#layers.some((layer) => layer.name === name);
 	}
 
 	/** Whether the entry we are on belongs to a layer, so a page gone to now would leave it behind. */
@@ -144,14 +153,16 @@ export class BackLayers {
 	}
 
 	/**
-	 * Close what lies over the layer `name`, as Back would. False when something stays
-	 * open, as a drawing that is not saved yet may.
+	 * Close, as Back would, what would cover a note opened now: all but the Labels screen,
+	 * which a note opens over, and an open note or composer, which its owner saves and
+	 * closes. When something stays open: 'kept' if the person chose so, 'blocked' if not.
 	 */
-	async closeOver(name: LayerName): Promise<boolean> {
-		const count = this.#layers.findIndex((layer) => layer.name === name) + 1;
-		if (count === 0) return true;
-		await this.#dismissAbove(count);
-		return this.#layers.length <= count;
+	async clearForNote(): Promise<'clear' | 'kept' | 'blocked'> {
+		const covering = this.#layers.findIndex((layer) => !UNDER_NOTE.has(layer.name));
+		if (covering === -1) return 'clear';
+		const kept = await this.#dismissAbove(covering);
+		if (this.#layers.length <= covering) return 'clear';
+		return kept ? 'kept' : 'blocked';
 	}
 
 	/** Settles when the entries of closed layers are gone, so a page can be gone to. */
@@ -233,17 +244,18 @@ export class BackLayers {
 		}
 	}
 
-	/** Close the layers above the lowest `count`, topmost first. */
-	async #dismissAbove(count: number): Promise<void> {
+	/** Close the layers above the lowest `count`, topmost first. True when the person kept one. */
+	async #dismissAbove(count: number): Promise<boolean> {
 		// Only what was open by then: a layer opened while these close was not gone back from.
 		for (const layer of this.#layers.slice(Math.max(0, count)).reverse()) {
 			if (!this.#layers.includes(layer)) continue;
-			layer.close();
+			const answer = layer.close();
 			await tick();
 			// Ark's menus and dialogs close in their own step.
 			await nextTask();
-			if (this.#layers.includes(layer)) return;
+			if (this.#layers.includes(layer)) return answer === 'kept';
 		}
+		return false;
 	}
 
 	async #back(history: LayerHistory, entries: number): Promise<void> {
@@ -264,7 +276,7 @@ export class BackLayers {
 export const backLayers = new BackLayers();
 
 /** Make a component a layer for as long as `open` holds. */
-export function layerWhile(open: () => boolean, name: LayerName, close: () => void): void {
+export function layerWhile(open: () => boolean, name: LayerName, close: BackLayer['close']): void {
 	let remove: (() => void) | undefined;
 	const put = () => {
 		remove?.();

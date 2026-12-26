@@ -1063,9 +1063,10 @@ export class NotesStore {
 	 * Snapshot of the open workspace only: its notes (with full-resolution
 	 * attachments), labels, boards, tombstones, canvas library, reminder
 	 * history, and UI prefs. Never carries sync identity. `missing` is how many
-	 * attachments it goes without, their bytes being nowhere to be had just now.
+	 * attachments it goes without, their bytes being nowhere to be had just now, or
+	 * null when the database could not be read to tell.
 	 */
-	async exportBackup(): Promise<{ backup: ScrapsCacheBackup; missing: number }> {
+	async exportBackup(): Promise<{ backup: ScrapsCacheBackup; missing: number | null }> {
 		const pid = this.pid;
 		const account = syncStore.account;
 		// Everything but the attachment bytes is taken at once: loading those takes a
@@ -1073,14 +1074,20 @@ export class NotesStore {
 		const notes = this.notes.map(cloneNote);
 		const rest = this.backupWithoutNotes();
 		// Read before anything else: what gets into its note from here on is not in these.
-		const unfinished = await readUnfinished(pid);
+		const unfinished = await readUnfinished(pid).catch((err) => {
+			console.error('[notes] could not read which attachments are unfinished', err);
+			return null;
+		});
 		const fullNotes: Note[] = [];
 		for (const note of notes) {
 			const needsFull = (note.images ?? []).some((image) => !image.dataUrl);
 			fullNotes.push(needsFull ? await hydrateNoteAttachments(pid, note) : note);
 		}
 		const backedUp = account ? await withRelayBytes(fullNotes, account) : fullNotes;
-		return { backup: { ...rest, notes: backedUp }, missing: countMissing(backedUp, unfinished) };
+		return {
+			backup: { ...rest, notes: backedUp },
+			missing: unfinished && countMissing(backedUp, unfinished)
+		};
 	}
 
 	private backupWithoutNotes(): Omit<ScrapsCacheBackup, 'notes'> {

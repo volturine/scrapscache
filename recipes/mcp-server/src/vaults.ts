@@ -202,8 +202,12 @@ export class VaultSession {
 		return { workspaces: this.vaults.map((vault) => ({ workspace: vault.name })) };
 	}
 
-	/** Finds the note's only workspace before any tool runs, so an ambiguous id changes nothing. */
-	private async vaultWithNote(id: string, whenAmbiguous: string): Promise<Vault> {
+	/**
+	 * Finds the note's only workspace before any tool runs, so an ambiguous id changes
+	 * nothing. A read settles for the workspaces that answered; a write needs them all,
+	 * as one that did not answer may hold the note too.
+	 */
+	private async vaultWithNote(id: string, whenAmbiguous: string, writes = false): Promise<Vault> {
 		const holders: Vault[] = [];
 		const unavailable: string[] = [];
 		await Promise.all(
@@ -216,7 +220,12 @@ export class VaultSession {
 				}
 			})
 		);
-		if (holders.length === 1) return holders[0];
+		if (holders.length === 1) {
+			if (!writes || unavailable.length === 0) return holders[0];
+			throw new Error(
+				`That note id is in ${holders[0].name}, but may also be in a workspace that did not answer. ${whenAmbiguous} Unavailable: ${unavailable.join('; ')}`
+			);
+		}
 		if (holders.length > 1) {
 			const names = this.vaults.filter((vault) => holders.includes(vault)).map(({ name }) => name);
 			throw new Error(`That note id exists in ${names.join(', ')}. ${whenAmbiguous}`);
@@ -230,7 +239,11 @@ export class VaultSession {
 	}
 
 	private async byNoteId(name: string, args: Record<string, unknown>): Promise<unknown> {
-		const vault = await this.vaultWithNote(String(args.id || ''), 'Pass workspace.');
+		const vault = await this.vaultWithNote(
+			String(args.id || ''),
+			'Pass workspace.',
+			name === 'update_note'
+		);
 		return annotate(await vault.session.callTool(name, args), vault.name);
 	}
 

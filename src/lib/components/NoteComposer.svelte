@@ -1076,7 +1076,8 @@
 			}
 		};
 
-		const onPointerCancel = () => {
+		// A right-click or a long press makes no click: a key after it is not its click.
+		const forgetPress = () => {
 			press = null;
 		};
 
@@ -1096,11 +1097,13 @@
 		};
 
 		window.addEventListener('pointerdown', onPointerDown, true);
-		window.addEventListener('pointercancel', onPointerCancel, true);
+		window.addEventListener('pointercancel', forgetPress, true);
+		window.addEventListener('keydown', forgetPress, true);
 		window.addEventListener('click', onClick, true);
 		return () => {
 			window.removeEventListener('pointerdown', onPointerDown, true);
-			window.removeEventListener('pointercancel', onPointerCancel, true);
+			window.removeEventListener('pointercancel', forgetPress, true);
+			window.removeEventListener('keydown', forgetPress, true);
 			window.removeEventListener('click', onClick, true);
 		};
 	});

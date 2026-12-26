@@ -71,6 +71,8 @@
 
 	let renamingId = $state<string | null>(null);
 	let renamingName = $state('');
+	/** The name the field opened with: left as it was, it is no rename, whatever a sync brought. */
+	let renamedFrom = '';
 	/** The typed name is another label's, so the row stays open and says so. */
 	let renameTaken = $state(false);
 	const renameErrorId = `${createHintId}-rename`;
@@ -305,7 +307,7 @@
 		closeHaze();
 		renamingId = label.id;
 		renameTaken = false;
-		renamingName = label.name;
+		renamingName = renamedFrom = label.name;
 		queueMicrotask(() => {
 			renameInput?.focus({ preventScroll: true });
 			renameInput?.setSelectionRange(0, renamingName.length);
@@ -316,7 +318,7 @@
 	function saveRename(label: Label): boolean {
 		if (renamingId !== label.id) return true;
 		const name = renamingName.trim();
-		if (name && name !== label.name && !notesStore.renameLabel(label.id, name)) return false;
+		if (name && name !== renamedFrom && !notesStore.renameLabel(label.id, name)) return false;
 		renamingId = null;
 		return true;
 	}

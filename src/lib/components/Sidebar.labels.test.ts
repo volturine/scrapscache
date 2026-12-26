@@ -519,6 +519,18 @@ describe('labels by keyboard', () => {
 		await vi.waitFor(() => expect(document.activeElement).toBe(row(section, 'Work')));
 	});
 
+	it('keeps a rename from another device when the open field is left unedited', async () => {
+		const { section } = setup([label('Work')]);
+		await fireEvent.keyDown(row(section, 'Work'), { key: 'F2' });
+		const input = section.querySelector('input[aria-label="Rename Work"]') as HTMLInputElement;
+		notesStore.labels = [{ ...label('Jobs', 'work'), updatedAt: 2 }];
+		await tick();
+
+		await fireEvent.blur(input);
+
+		expect(notesStore.labelsById.get('work')).toMatchObject({ name: 'Jobs', updatedAt: 2 });
+	});
+
 	it('opens Rename and Delete with Shift+F10, on the first of them, and closes them on Escape', async () => {
 		const { section } = setup([label('Work')]);
 		row(section, 'Work').focus();

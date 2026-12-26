@@ -246,7 +246,10 @@
 					`scrapscache-backup-${new Date().toISOString().slice(0, 10)}.scraps-cache-backup`
 				);
 				// The dialog stays for this: a line that goes by itself could be missed.
-				if (missing === 1)
+				if (missing === null)
+					backupNotice =
+						'The backup was made, but this device\u2019s storage could not be read, so some notes or attachments may not be in it.';
+				else if (missing === 1)
 					backupNotice =
 						'The backup was made, but 1 attachment is not ready on this device yet and is not in it.';
 				else if (missing > 1)
@@ -365,8 +368,8 @@
 		if ((apple ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutLetter(e) === 'k') {
 			e.preventDefault();
 			// A dialog keeps the keyboard until it is answered; a menu makes way.
+			if (backLayers.isOpen('dialog')) return;
 			const front = backLayers.top;
-			if (front?.name === 'dialog') return;
 			if (front?.name === 'menu') front.close();
 			uiStore.paletteOpen = !uiStore.paletteOpen;
 			return;
@@ -376,8 +379,7 @@
 			e.preventDefault();
 			// A dialog keeps the keyboard until it is answered. An open note is not one of
 			// these: it is put away for the new one.
-			const front = backLayers.top?.name;
-			if (front === 'dialog' || front === 'palette') return;
+			if (backLayers.isOpen('dialog') || backLayers.isOpen('palette')) return;
 			if (searchMode) {
 				searchOpen = false;
 				flushSync();

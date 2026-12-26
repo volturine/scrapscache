@@ -112,6 +112,22 @@ describe('Topbar search', () => {
 		removeNote();
 	});
 
+	it('leaves both shortcuts to a dialog with a menu open in it', async () => {
+		render(Topbar);
+		startNewNote.mockClear();
+		const closeMenu = vi.fn();
+		const removeDialog = backLayers.open({ name: 'dialog', close() {} });
+		const removeMenu = backLayers.open({ name: 'menu', close: closeMenu });
+		const mod = isApplePlatform() ? { metaKey: true } : { ctrlKey: true };
+		await fireEvent.keyDown(window, { key: 'k', ...mod });
+		await fireEvent.keyDown(window, { key: '/', ctrlKey: true });
+		removeMenu();
+		removeDialog();
+		expect(closeMenu).not.toHaveBeenCalled();
+		expect(uiStore.paletteOpen).toBe(false);
+		expect(startNewNote).not.toHaveBeenCalled();
+	});
+
 	it('keeps an empty search open when the window is left', async () => {
 		render(Topbar, { props: { composer: notesComposer } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Search notes' }), { detail: 1 });

@@ -302,15 +302,13 @@
 	async function deleteCurrent() {
 		if (!current || !onDelete || deleteBusy) return;
 		const id = current.id;
-		const selectedIndex = activeIndex ?? 0;
 		deleteBusy = true;
 		deleteError = null;
 		try {
 			const result = await onDelete(id);
 			if (result === false) throw new Error('Could not delete this photo.');
-			const remainingCount = images.filter((image) => image.id !== id).length;
-			if (remainingCount === 0) close();
-			else activeIndex = Math.min(selectedIndex, remainingCount - 1);
+			if (images.every((image) => image.id === id)) close();
+			else activeIndex = shownIndex;
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Could not delete this photo.';
 			deleteError = { id, message };
@@ -325,7 +323,8 @@
 		else if (!cropCommitStarted) cancelCrop();
 	}
 
-	layerWhile(() => current !== null, 'dialog', dismiss);
+	layerWhile(() => current !== null, 'dialog', close);
+	layerWhile(() => current !== null && cropping, 'dialog', dismiss);
 
 	function handleKey(event: KeyboardEvent) {
 		if (activeIndex === null) return;

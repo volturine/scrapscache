@@ -451,6 +451,19 @@ describe('making a backup while an attachment is not on the device', () => {
 		await kept.release();
 	});
 
+	it('is still made when the database cannot be read, without claiming that nothing is missing', async () => {
+		notesStore.notes = [note('trip', [])];
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		vi.spyOn(idb, 'getSyncStateEntries').mockRejectedValueOnce(
+			new Error('IndexedDB is not available')
+		);
+
+		const { backup, missing } = await notesStore.exportBackup();
+
+		expect(backup.notes.map(({ id }) => id)).toEqual(['trip']);
+		expect(missing).toBeNull();
+	});
+
 	it('asks the server of a synced workspace for them', async () => {
 		const away = await photo('away', 'away');
 		const changed = await photo('changed', 'as listed');

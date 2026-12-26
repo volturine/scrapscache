@@ -234,6 +234,12 @@ describe('matchSegments', () => {
 		expect(matchRanges('がく', 'か')).toEqual([]);
 	});
 
+	it('marks the right characters in and after Hangul stored as separate letters', () => {
+		const text = '한글.pdf budget'.normalize('NFD');
+		expect(matchSegments(text, 'budget')[1]).toEqual({ text: 'budget', match: true });
+		expect(matchSegments(text, '글')[1]).toEqual({ text: '글'.normalize('NFD'), match: true });
+	});
+
 	it('folds the whole text as the store does, so a final sigma matches by its context', () => {
 		expect(matchSegments('ΟΣ', 'ος')).toEqual([{ text: 'ΟΣ', match: true }]);
 		expect(matchSegments('ΟΣ', 'ΟΣ')).toEqual([{ text: 'ΟΣ', match: true }]);

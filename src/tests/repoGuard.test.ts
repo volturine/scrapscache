@@ -80,6 +80,12 @@ describe('repoGuard', () => {
 			[3, 'panda/no-transition-all'],
 			[4, 'privacy/no-sensitive-console-log']
 		]);
+
+		const named = checkSource(
+			'src/lib/components/Demo.svelte',
+			`{#if a}\n{@const s = css({ p: 1 })}<p class={s}></p>{/if}`
+		);
+		expect(named.map((v) => [v.line, v.rule])).toEqual([[2, 'panda/no-svelte-style-contracts']]);
 	});
 
 	it('enforces client/server module boundaries', () => {

@@ -141,9 +141,9 @@
 		host?.destroy();
 	});
 
-	function close() {
+	function close(): void | 'kept' {
 		if (saving) return;
-		if (dirty && !confirm('Discard your unsaved canvas changes?')) return;
+		if (dirty && !confirm('Discard your unsaved canvas changes?')) return 'kept';
 		stopKeeping();
 		onClose();
 	}

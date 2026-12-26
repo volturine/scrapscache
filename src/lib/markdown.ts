@@ -82,12 +82,21 @@ function isWord(value: string | undefined): boolean {
 /** Underscores in an address are not emphasis. `_su_rec` would otherwise eat the URL. */
 function insideHttpUrl(source: string, index: number): boolean {
 	const from = Math.max(0, index - 8192);
-	for (let cursor = index; cursor > from; cursor--) {
-		if (/\s/.test(source[cursor - 1] ?? '')) {
-			return /https?:\/\//i.test(source.slice(cursor, index));
-		}
+	let start = index;
+	while (start > from && !/\s/.test(source[start - 1])) start--;
+	const run = source.slice(start, index);
+	const scheme = /^(.*)https?:\/\//i.exec(run);
+	if (!scheme) return false;
+	// An address right after a bracket ends where that bracket closes.
+	const open = scheme[1].at(-1);
+	const close = open === '(' ? ')' : open === '[' ? ']' : null;
+	if (!close) return true;
+	let depth = 1;
+	for (const char of run.slice(scheme[0].length)) {
+		if (char === open) depth++;
+		else if (char === close && --depth === 0) return false;
 	}
-	return /https?:\/\//i.test(source.slice(from, index));
+	return true;
 }
 
 function canOpen(source: string, index: number, length: number, marker: MarkdownMarker): boolean {

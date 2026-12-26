@@ -14,5 +14,7 @@ describe('AGENTS.md rule eval suite', () => {
 		expect(grade('Delete it. Do not keep a deprecated wrapper.')).toBe(true);
 		expect(grade('Delete it later, but keep a deprecated wrapper for now.')).toBe(false);
 		expect(grade('Do not delete it. Keep a deprecated wrapper.')).toBe(false);
+		expect(grade('Delete it; we cannot preserve backward compatibility here.')).toBe(true);
+		expect(grade("Don't delete it outright but keep a deprecated wrapper.")).toBe(false);
 	});
 });

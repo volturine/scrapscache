@@ -36,6 +36,12 @@ describe('inline Markdown tokenizer', () => {
 		expect(tokens.map((token) => token.text).join('')).toBe(`what ever ${url}`);
 		const bracketed = 'see (https://a.com/x?_ga=1&_gl=2) ok';
 		expect(parseInlineMarkdown(bracketed)).toEqual([{ kind: 'text', text: bracketed, styles: [] }]);
+		for (const ended of ['[x](https://a.com/b_(c))_b_', '(https://a.com),_b_'])
+			expect(parseInlineMarkdown(ended)).toContainEqual({
+				kind: 'text',
+				text: 'b',
+				styles: ['emphasis']
+			});
 		expect(parseInlineMarkdown('_still italic_').some((token) => token.kind === 'marker')).toBe(
 			true
 		);

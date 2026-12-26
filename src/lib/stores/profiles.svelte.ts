@@ -49,11 +49,13 @@ export class ProfileCoordinator {
 	}
 
 	private async activate(target: StoredProfile): Promise<void> {
-		syncStore.activateProfile(target);
 		// Queue the encrypted profile-name record so a fresh key's account learns
 		// its local name (baseline dedupe makes repeat switches free). Queued before
 		// the load, whose catch-up then sends it in the same sync.
 		if (target.syncKey) await markSyncOutbox(target.id, [PROFILE_META_KEY]);
+		// Nothing is awaited between these two: until the load lets go of the notes of
+		// the workspace being left, a save would put them in the one arrived in.
+		syncStore.activateProfile(target);
 		await notesStore.reloadForProfile();
 	}
 

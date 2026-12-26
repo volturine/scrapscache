@@ -8,6 +8,7 @@ import {
 	hydrateNoteAttachments,
 	setRegisteredWorkspaces
 } from '#lib/db/idb.js';
+import { dropNotesMirror } from '#lib/noteStorage.js';
 import type { Note } from '#lib/types.js';
 import { randomWorkspaceName } from '#lib/workspaceNames.js';
 
@@ -52,15 +53,21 @@ async function listStoredProfiles(): Promise<StoredProfile[]> {
 
 /**
  * Write the keyring and bring the service worker's workspace list in line with it.
- * Throws when it could not be saved: a workspace or key missing from it is lost at
- * the next start.
+ * The fast-boot copies of the notes make room for it. Throws when it still could not
+ * be saved: a workspace or key missing from it is lost at the next start.
  */
 function writeStoredProfiles(profiles: StoredProfile[]): void {
 	if (typeof localStorage === 'undefined') return;
+	const keyring = JSON.stringify(profiles);
 	try {
-		localStorage.setItem(LS_PROFILES, JSON.stringify(profiles));
-	} catch (cause) {
-		throw new Error('The workspace could not be saved on this device.', { cause });
+		localStorage.setItem(LS_PROFILES, keyring);
+	} catch {
+		try {
+			for (const { id } of profiles) dropNotesMirror(id);
+			localStorage.setItem(LS_PROFILES, keyring);
+		} catch (cause) {
+			throw new Error('The workspace could not be saved on this device.', { cause });
+		}
 	}
 	void setRegisteredWorkspaces(profiles).catch(() => undefined);
 }

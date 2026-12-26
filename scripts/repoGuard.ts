@@ -356,6 +356,12 @@ function checkSvelteFile(source: string, relPath: string): GuardViolation[] {
 	const walkNode = (node: unknown) => {
 		if (!node || typeof node !== 'object') return;
 		const record = node as Record<string, unknown>;
+		// A declaration tag (`{@const …}`) is checked whole: some rules look at what is declared.
+		if (record.type === 'VariableDeclaration') {
+			const { start, end } = record as { start: number; end: number };
+			checkCode(source.slice(start, end), start);
+			return;
+		}
 		if (record.loc && typeof record.start === 'number' && typeof record.end === 'number') {
 			checkCode(`(${source.slice(record.start, record.end)})`, record.start);
 			return;

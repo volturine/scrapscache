@@ -1141,6 +1141,8 @@
 
 	// Run before the conditional markup tears down the body and its pending DOM input.
 	let reloading = false;
+	/** Moving a note to the trash unpins it, so its undo needs the pin from before. */
+	let pinnedBefore = false;
 	$effect.pre(() => {
 		const current = note;
 		if (!noteId || closing) return;
@@ -1154,6 +1156,7 @@
 		if (current && (!current.trashed || opened?.trashed)) {
 			if (reloading) untrack(() => commitDraft());
 			reloading = false;
+			pinnedBefore = current.pinned;
 			return;
 		}
 		untrack(() => {
@@ -1165,8 +1168,14 @@
 					actionUndo.push({
 						message: 'Note moved to trash elsewhere',
 						noteIds: [id],
-						undo: () => notesStore.updateNote(id, { trashed: false, trashedAt: null }),
-						redo: () => notesStore.updateNote(id, { trashed: true, trashedAt: Date.now() })
+						undo: () =>
+							notesStore.updateNote(id, {
+								trashed: false,
+								trashedAt: null,
+								pinned: pinnedBefore
+							}),
+						redo: () =>
+							notesStore.updateNote(id, { trashed: true, trashedAt: Date.now(), pinned: false })
 					});
 				}
 			} else {

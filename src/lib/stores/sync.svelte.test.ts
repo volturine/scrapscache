@@ -1368,6 +1368,45 @@ describe('client sync state machine', () => {
 		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
 	});
 
+	it('leaves out what no request can hold, sends the rest and says so', async () => {
+		limits.requestBytes = 100_000;
+		onTestFinished(() => {
+			limits.requestBytes = 0;
+		});
+		const file = attachment('pdf', `data:application/pdf;base64,${'QUFB'.repeat(11_500)}`);
+		const notes = [
+			// Fits alone, but not with its file beside it.
+			note('listing', { body: '\u00e9'.repeat(15_000) }, [file]),
+			note('huge', { body: '\u00e9'.repeat(60_000) }),
+			note('small')
+		];
+		const { store, account, requests } = createHarness((request, index) =>
+			JSON.stringify(request).length > limits.requestBytes
+				? { success: false, status: 400, error: 'Invalid JSON body' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result).toMatchObject({
+			success: false,
+			refused: true,
+			error: 'Sync incomplete: some items are too large to upload'
+		});
+		const sent = requests
+			.flatMap((request) => request.envelopes)
+			.map(
+				(item) =>
+					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
+						value: { id: string };
+					}
+			);
+		expect(sent.map(({ value }) => value.id).sort()).toEqual(['listing', 'small']);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
+			expect.arrayContaining(['attachment:pdf', 'note:huge'])
+		);
+	});
+
 	it('does not delete the old photo until the replacement upload is accepted', async () => {
 		const local = note('note-1', {}, [attachment('new')]);
 		const { store, account, requests } = createHarness((_request, index) => ({

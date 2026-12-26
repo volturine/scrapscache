@@ -94,4 +94,26 @@ describe('the account table', () => {
 		expect(screen.getByRole('button', { name: 'ab-1' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'a-1' })).toBeNull();
 	});
+
+	it('keeps loading until the newest search answers, and reports no failure of an older one', async () => {
+		const answers = new Map<string, PromiseWithResolvers<{ total: number; accounts: [] }>>();
+		vi.spyOn(adminClient, 'accounts').mockImplementation((search) => {
+			if (!search) return Promise.resolve({ total: 0, accounts: [] });
+			answers.set(search, Promise.withResolvers());
+			return answers.get(search)!.promise;
+		});
+		render(Dashboard);
+		const box = await screen.findByRole('searchbox');
+		await screen.findByText('No accounts match.');
+		await fireEvent.input(box, { target: { value: 'a' } });
+		await fireEvent.input(box, { target: { value: 'ab' } });
+		answers.get('a')!.reject(new Error('Too slow'));
+		await new Promise((resolve) => setTimeout(resolve));
+
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByText('No accounts match.')).toBeNull();
+
+		answers.get('ab')!.resolve({ total: 0, accounts: [] });
+		await screen.findByText('No accounts match.');
+	});
 });

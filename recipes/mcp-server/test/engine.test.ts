@@ -535,6 +535,52 @@ plain text line`;
 			]);
 		});
 
+		it('keeps the 31st when the first time falls in a shorter month', async () => {
+			vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-10-31T11:00:00Z') });
+			try {
+				const session = new McpSession(wakeClient().client);
+				const reminder = '2026-10-31T09:00:00Z';
+				const repeat = { unit: 'month', timeZone: 'UTC' };
+				const kept = {
+					reminder: '2026-11-30T09:00:00.000Z',
+					repeat: 'every month on the 31st'
+				};
+				const { note } = await session.createNote({ title: 'Rent', reminder, repeat });
+				expect(note).toMatchObject(kept);
+
+				const plain = await session.createNote({ title: 'Rent' });
+				const { note: updated } = await session.updateNote({ id: plain.note.id, reminder, repeat });
+				expect(updated).toMatchObject(kept);
+
+				const rarer = await session.updateNote({ id: note.id, repeat: { ...repeat, every: 2 } });
+				expect(rarer.note).toMatchObject({ ...kept, repeat: 'every 2 months on the 31st' });
+
+				const later = await session.updateNote({
+					id: note.id,
+					reminder: '2026-11-30T10:00:00Z',
+					repeat
+				});
+				expect(later.note).toMatchObject({ ...kept, reminder: '2026-11-30T10:00:00.000Z' });
+
+				const earlier = await session.updateNote({
+					id: note.id,
+					reminder: '2026-11-30T08:00:00Z'
+				});
+				expect(earlier.note).toMatchObject({ ...kept, reminder: '2026-11-30T08:00:00.000Z' });
+
+				const february = '2027-02-28T09:00:00Z';
+				for (const move of [
+					{ id: note.id, reminder: february, repeat },
+					{ id: plain.note.id, reminder: february }
+				]) {
+					const moved = await session.updateNote(move);
+					expect(moved.note.repeat).toBe('every month on the 28th');
+				}
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it('turns down a repeat it cannot keep', async () => {
 			const session = new McpSession(wakeClient().client);
 			await expect(

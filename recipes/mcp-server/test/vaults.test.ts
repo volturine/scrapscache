@@ -220,6 +220,13 @@ describe('multi-workspace MCP sessions', () => {
 				body: 'b',
 				workspace: 'Work'
 			});
+			// The unreachable workspace may hold the note as well: only a read may guess.
+			await expect(session.callTool('update_note', { id: 'x', appendBody: 'z' })).rejects.toThrow(
+				unavailable
+			);
+			expect(
+				await session.callTool('update_note', { id: 'x', appendBody: 'z', workspace: 'Work' })
+			).toMatchObject({ workspace: 'Work' });
 		} finally {
 			relay.mockRestore();
 		}

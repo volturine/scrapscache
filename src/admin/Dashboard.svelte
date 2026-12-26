@@ -23,8 +23,8 @@
 
 	let tokenInput = $state('');
 	let error = $state('');
-	// The page asks the server on arrival, so it starts out loading.
-	let loading = $state(true);
+	let pendingRuns = $state(0);
+	const loading = $derived(pendingRuns > 0);
 	let signingIn = $state(false);
 	/** Set once the server has refused the request without a usable credential. */
 	let needsToken = $state(false);
@@ -50,7 +50,7 @@
 	let selected = $state<AccountDetail | null>(null);
 
 	async function guard(run: () => Promise<void>) {
-		loading = true;
+		pendingRuns += 1;
 		error = '';
 		try {
 			await run();
@@ -66,18 +66,22 @@
 				error = err instanceof Error ? err.message : 'Something went wrong';
 			}
 		} finally {
-			loading = false;
+			pendingRuns -= 1;
 		}
 	}
 
-	/** Replies can arrive out of order; only the newest request fills the table. */
+	/** Replies can arrive out of order; only the newest request fills the table or reports a failure. */
 	let accountsRequest = 0;
 	async function loadAccounts() {
 		const request = ++accountsRequest;
-		const page = await adminClient.accounts(search, offset, PAGE_SIZE);
-		if (request !== accountsRequest) return;
-		accounts = page.accounts;
-		accountTotal = page.total;
+		try {
+			const page = await adminClient.accounts(search, offset, PAGE_SIZE);
+			if (request !== accountsRequest) return;
+			accounts = page.accounts;
+			accountTotal = page.total;
+		} catch (err) {
+			if (request === accountsRequest) throw err;
+		}
 	}
 
 	async function loadAll() {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDB } from 'idb';
+import * as idb from '#lib/db/idb.js';
 import {
 	closeDeviceDatabase,
 	dropDatabase,
@@ -449,6 +450,27 @@ describe('workspace changes', () => {
 		expect(await new ProfileCoordinator().switchTo(synced.id)).toEqual({ success: true });
 		expect(syncStore.activeId).toBe(synced.id);
 		expect(sync).toHaveBeenCalledOnce();
+	});
+
+	it('keeps what is typed until the switch happens in the workspace being left', async () => {
+		const synced = workspace('switch-typed', true);
+		const local = workspace(TEST_WORKSPACE, false, 0);
+		syncStore.profiles = [local, synced];
+		syncStore.activateProfile(local);
+		stubChange();
+		vi.spyOn(syncScheduler, 'catchUp').mockResolvedValue(true);
+		const mark = idb.markSyncOutbox;
+		vi.spyOn(idb, 'markSyncOutbox').mockImplementation(async (...args) => {
+			notesStore.notes = [note('typed-late')];
+			notesStore.saving.persistTyping('typed-late');
+			notesStore.saving.writeTyped();
+			return mark(...args);
+		});
+
+		expect(await new ProfileCoordinator().switchTo(synced.id)).toEqual({ success: true });
+
+		expect(await noteIds(synced.id)).toEqual([]);
+		expect(await noteIds(local.id)).toContain('typed-late');
 	});
 
 	it('force pushes another synced workspace without leaving the open one', async () => {

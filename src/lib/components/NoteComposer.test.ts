@@ -982,6 +982,16 @@ describe('NoteComposer', () => {
 		await waitFor(() => expect(document.activeElement).toBe(prompt()));
 	});
 
+	it('gives the prompt the focus after Done from the keyboard, a right-click before it', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.pointerDown(titleBox(), { button: 2, pointerType: 'mouse' });
+		const done = screen.getByRole('button', { name: 'Done' });
+		await fireEvent.keyDown(done, { key: 'Enter' });
+		await fireEvent.click(done, { detail: 0 });
+		await waitFor(() => expect(document.activeElement).toBe(prompt()));
+	});
+
 	it('puts the caret in the body within the Enter in the title', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());

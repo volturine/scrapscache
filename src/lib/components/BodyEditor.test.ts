@@ -6555,6 +6555,14 @@ describe('BodyEditor shared undo', () => {
 			expect(body.style.minHeight).toBe('');
 			late = 0;
 
+			// Reading a code block that nothing follows.
+			const code = ['```', ...rows, '```'];
+			component.adoptBody(['intro', ...code].join('\n'));
+			scroller.scrollTop = 1000;
+			component.adoptBody([...added(10), 'intro', ...code].join('\n'));
+			expect(scroller.scrollTop).toBe(1200);
+			for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+
 			// At the top of the note, what is added there is to be seen.
 			scroller.scrollTop = 0;
 			component.adoptBody(rows.join('\n'));

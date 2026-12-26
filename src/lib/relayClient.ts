@@ -69,6 +69,13 @@ export class SignInRefused extends Error {
 	}
 }
 
+/** The relay said the key was deleted for good, and its account with it. */
+class KeyRetired extends SignInRefused {
+	constructor() {
+		super('This sync key was deleted from the cloud. Create a new key to keep syncing.', 410);
+	}
+}
+
 /** Whether JSON that came back is the relay's answer to a round, and not something in front of it. */
 function isRoundAnswer(data: Record<string, unknown> | null): data is Record<string, unknown> {
 	return (
@@ -109,10 +116,7 @@ export class RelayClient {
 
 	private retired(account: SyncAccount): Error {
 		this.onRetired?.(account);
-		return new SignInRefused(
-			'This sync key was deleted from the cloud. Create a new key to keep syncing.',
-			410
-		);
+		return new KeyRetired();
 	}
 
 	/** A sign-in for the account: the one it has while that is good, a new one otherwise. */
@@ -522,6 +526,8 @@ export class RelayClient {
 			}
 			return { success: true };
 		} catch (error) {
+			// An earlier delete went through and its answer was lost, or another device deleted it.
+			if (error instanceof KeyRetired) return { success: true };
 			return {
 				success: false,
 				error: error instanceof Error ? error.message : 'Network error'

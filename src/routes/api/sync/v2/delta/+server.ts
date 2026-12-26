@@ -19,12 +19,9 @@ import {
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
 import { recordSqliteError, recordSyncBatch } from '#lib/server/metrics.js';
 import { SYNC_PROTOCOL_HEADER, SYNC_PROTOCOL_VERSION } from '#lib/model/protocol.js';
-import { MAX_SYNC_REQUEST_BYTES } from '#lib/syncLimits.js';
+import { MAX_SYNC_ENVELOPE_BYTES, MAX_SYNC_REQUEST_BYTES } from '#lib/syncLimits.js';
 import { Schema } from 'effect';
 
-// Clients re-encode attachments to ~4 MiB before upload (imageOptimize.ts);
-// 16 MB leaves ample headroom for base64 expansion and encoding variance.
-const MAX_ENVELOPE_BYTES = 16_000_000;
 const DEFAULT_DOWNLOAD_LIMIT = 12;
 
 const BASE64URL = Schema.isPattern(/^[A-Za-z0-9_-]+$/);
@@ -34,7 +31,9 @@ const Slot = Schema.String.pipe(Schema.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const isOpaqueEnvelope = Schema.is(
 	Schema.Struct({
 		id: RecordId,
-		ciphertext: Schema.String.pipe(Schema.check(Schema.isMaxLength(MAX_ENVELOPE_BYTES), BASE64URL)),
+		ciphertext: Schema.String.pipe(
+			Schema.check(Schema.isMaxLength(MAX_SYNC_ENVELOPE_BYTES), BASE64URL)
+		),
 		slot: Slot,
 		expectedId: Schema.NullOr(RecordId),
 		continues: Schema.optional(Schema.Boolean)

@@ -1584,7 +1584,8 @@ describe('SQLite sync store', () => {
 		expect(await store.countPushDevices()).toBe(0);
 	});
 
-	it('retries durable ops cleanup after relay deletion has committed', async () => {
+	it('deletes the account through an ops outage, leaving the ops cleanup for the daily sweep', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const db = testDb();
 		let failOpsCleanup = true;
 		const ops = new Proxy(db.ops, {
@@ -1608,16 +1609,19 @@ describe('SQLite sync store', () => {
 			p256dh: 'p'.repeat(20),
 			auth: 'a'.repeat(16)
 		});
+		await new SyncAuth(db).createSyncSession('account');
 
-		await expect(store.deleteAccount('account')).rejects.toThrow('ops unavailable');
+		expect(await store.deleteAccount('account')).toBe(true);
+		errors.mockRestore();
 		expect(await store.getAuthCredential('account')).toBeNull();
 		expect(
 			(await db.relay.execute('SELECT account_id FROM pending_ops_deletions')).rows
 		).toHaveLength(1);
 
 		failOpsCleanup = false;
-		expect(await store.deleteAccount('account')).toBe(false);
+		await store.reclaimStorage();
 		expect(await store.countPushDevices()).toBe(0);
+		expect((await db.ops.execute('SELECT 1 FROM auth_sessions')).rows).toHaveLength(0);
 		expect(
 			(await db.relay.execute('SELECT account_id FROM pending_ops_deletions')).rows
 		).toHaveLength(0);
@@ -1717,17 +1721,15 @@ describe('Node change streams', () => {
 		expect(syncEventEmitter.listenerCount('account')).toBe(0);
 	});
 
-	it('ends every stream of an account when its sessions are revoked', async () => {
-		const db = testDb();
-		const store = new SyncStore(db);
-		const auth = new SyncAuth(db);
+	it('ends every stream of an account when it is deleted', async () => {
+		const { store } = createStore();
 		const expiresAt = Date.now() + 60_000;
 		const mine = read(await store.createEventStream('account', expiresAt));
 		const other = read(await store.createEventStream('other', expiresAt));
 		await mine.next();
 		await other.next();
 
-		await auth.revokeSyncSessions('account');
+		await store.deleteAccount('account');
 
 		expect(await mine.next()).toBeNull();
 		expect(syncEventEmitter.listenerCount('account')).toBe(0);

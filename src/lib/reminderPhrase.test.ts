@@ -386,7 +386,31 @@ describe('time-of-day words in every language', () => {
 		['it', 'domani notte 2', at(10, 23, 2)],
 		['es', 'mañana por la noche 2', at(10, 23, 2)],
 		['es', 'mañana por la noche a las 2', at(10, 23, 2)],
-		['ja', '明日の夜2時', at(10, 23, 2)]
+		['ja', '明日の夜2時', at(10, 23, 2)],
+		// chrono makes these afternoon hours.
+		['en', 'tonight at 2', at(10, 22, 2)],
+		['en', 'tomorrow night at 2', at(10, 23, 2)],
+		['en', 'tomorrow night 2:30', at(10, 23, 2, 30)],
+		['en', 'tomorrow night at 2pm', at(10, 22, 14)],
+		['en', 'tomorrow night at 14:30', at(10, 22, 14, 30)],
+		['en', 'tomorrow night at 12', at(10, 23, 0)],
+		['en', 'tonight 12', at(10, 22, 0)],
+		['en', 'friday night at midnight', at(10, 24, 0)],
+		// The 5 is the day, not the hour.
+		['en', 'nov 5 night 12', at(11, 6, 0)],
+		['en', '23 october night 12', at(10, 24, 0)],
+		['en', '12 night nov 5', at(11, 6, 0)],
+		['es', '5 de noviembre noche 12', at(11, 6, 0)],
+		['it', '5 novembre notte 12', at(11, 6, 0)],
+		['it', 'domani notte alle 2', at(10, 23, 2)],
+		['pt', 'amanhã à noite às 2', at(10, 23, 2)],
+		['fi', 'huomenna yöllä klo 2', at(10, 23, 2)],
+		['id', 'besok malam jam 2', at(10, 23, 2)],
+		['ar', 'غدا ليلا الساعة 2', at(10, 23, 2)],
+		['es', 'mañana noche a las 2', at(10, 23, 2)],
+		['de', 'morgen Nacht um 2', at(10, 23, 2)],
+		['ja', '今夜2時', at(10, 22, 2)],
+		['zh', '明天晚上2点', at(10, 23, 2)]
 	] as const)('%s reads the night hour in "%s"', async (language, text, expected) => {
 		expect((await reader(language))(text)).toEqual({ text, at: expected });
 	});

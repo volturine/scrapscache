@@ -4,6 +4,12 @@
  */
 export const MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST = 16;
 
+/**
+ * The longest ciphertext a relay takes for one record. Photos are re-encoded to ~4 MiB
+ * before upload (`imageOptimize.ts`), so this leaves ample room for base64 expansion.
+ */
+export const MAX_SYNC_ENVELOPE_BYTES = 16_000_000;
+
 /** The largest delta request body a relay reads: room for one sealed attachment at its size limit. */
 export const MAX_SYNC_REQUEST_BYTES = 17_000_000;
 

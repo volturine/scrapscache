@@ -801,6 +801,11 @@ export class SyncStore {
 		return result;
 	}
 
+	/**
+	 * The account goes first, queueing its ops state (sign-ins, push devices, wakes) in
+	 * the same transaction. The daily sweep finishes that cleanup if it fails here: the
+	 * account is gone either way, so the answer says so.
+	 */
 	async deleteAccount(accountId: string): Promise<boolean> {
 		await this.db.ready;
 		const deleted = await withTxn(this.relay, async (tx) => {
@@ -815,7 +820,18 @@ export class SyncStore {
 			});
 			return true;
 		});
-		await this.drainPendingOpsDeletions();
+		syncEventEmitter.endAccount(accountId);
+		try {
+			await this.drainPendingOpsDeletions();
+		} catch (error) {
+			console.error(
+				JSON.stringify({
+					level: 'error',
+					event: 'account_ops_cleanup_failed',
+					message: error instanceof Error ? error.message : 'Ops cleanup failed'
+				})
+			);
+		}
 		return deleted;
 	}
 
@@ -824,6 +840,10 @@ export class SyncStore {
 			const placeholders = ids.map(() => '?').join(', ');
 			await this.ops.batch(
 				[
+					{
+						sql: `DELETE FROM auth_sessions WHERE account_id IN (${placeholders})`,
+						args: ids
+					},
 					{
 						sql: `DELETE FROM reminder_push_devices WHERE account_id IN (${placeholders})`,
 						args: ids
@@ -989,12 +1009,13 @@ export class SyncStore {
 
 	/**
 	 * Daily storage upkeep. Deletes already remove a record and its versions at once, so this
-	 * only enforces the version window everywhere (it may have been lowered) and recounts
-	 * history usage from the rows.
+	 * only finishes the ops cleanup an account deletion left, enforces the version window
+	 * everywhere (it may have been lowered) and recounts history usage from the rows.
 	 */
 	// `now` keeps the shared store surface; nothing here waits on time.
 	async reclaimStorage(_now?: number): Promise<number> {
 		await this.db.ready;
+		await this.drainPendingOpsDeletions();
 		return withTxn(this.relay, async (tx) => {
 			const pruned = await tx.execute({
 				sql: `DELETE FROM envelope_history WHERE history_id IN (

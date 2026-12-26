@@ -115,6 +115,7 @@ beforeEach(async () => {
 	notesStore.notes = [];
 	notesStore.labels = [];
 	notesStore.deletedNoteIds = {};
+	notesStore.deviceReadFailed = false;
 	syncStore.profiles = [{ id: TEST_WORKSPACE, name: 'Test', syncKey: '', createdAt: 0 }];
 });
 
@@ -462,6 +463,31 @@ describe('making a backup while an attachment is not on the device', () => {
 
 		expect(backup.notes.map(({ id }) => id)).toEqual(['trip']);
 		expect(missing).toBeNull();
+	});
+
+	it('takes from the server what the database cannot hand over, without claiming that nothing is missing', async () => {
+		const shot = await photo('shot', 'the photo');
+		linkTestWorkspace();
+		notesStore.notes = [note('trip', [lacking(shot)])];
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		vi.spyOn(idb, 'hydrateNoteAttachments').mockRejectedValueOnce(
+			new Error('IndexedDB is not available')
+		);
+		vi.spyOn(historyClient, 'loadCurrentAttachment').mockResolvedValueOnce(relayRecord(shot));
+
+		const { backup, missing } = await notesStore.exportBackup();
+
+		expect(backup.notes[0].images).toMatchObject([{ dataUrl: shot.dataUrl }]);
+		expect(missing).toBeNull();
+	});
+
+	it('does not claim that nothing is missing after the notes themselves could not be read', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		vi.spyOn(idb, 'getAllNotesMetadata').mockRejectedValueOnce(new Error('Could not read'));
+		await open();
+		expect(notesStore.deviceReadFailed).toBe(true);
+
+		expect((await notesStore.exportBackup()).missing).toBeNull();
 	});
 
 	it('asks the server of a synced workspace for them', async () => {

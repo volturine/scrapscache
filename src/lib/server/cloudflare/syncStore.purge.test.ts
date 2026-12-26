@@ -297,11 +297,16 @@ describe('deleting inactive accounts', () => {
 		expect(await pendingIds()).toEqual([]);
 	});
 
-	it('leaves the objects of a cut-short deletion for the daily sweep', async () => {
+	it('deletes the account and its sessions through an object outage, leaving the objects for the daily sweep', async () => {
 		const { post, bucket } = await staleAccount();
+		await client.execute({
+			sql: 'INSERT INTO auth_sessions(token_hash, account_id, expires_at) VALUES (?, ?, ?)',
+			args: ['hash', ACCOUNT, Date.now() + 60_000]
+		});
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const failing = vi.spyOn(bucket, 'delete').mockRejectedValue(new Error('storage unavailable'));
-		expect((await post('/delete', { staleBefore: NOW })).status).toBe(500);
+		expect(await (await post('/delete', { staleBefore: NOW })).json()).toEqual({ deleted: true });
+		expect((await client.execute('SELECT 1 FROM auth_sessions')).rows).toEqual([]);
 		const later = Date.now() + PENDING_UPLOAD_GRACE_MS + 1;
 		await expect(store.reclaimStorage(later)).rejects.toThrow('storage unavailable');
 		failing.mockRestore();

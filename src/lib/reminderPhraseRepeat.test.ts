@@ -257,6 +257,27 @@ describe('repeats in the other languages', () => {
 		expect((await reader(language))(text)).toEqual({ text, repeat: daily, first });
 	});
 
+	// Friday night's 2:00 is on Saturday, as in "friday night at 2".
+	it.each([
+		['en', 'every friday night at 12', weekly(6), at(10, 24, 0)],
+		['en', 'every friday night at 2', weekly(6), at(10, 24, 2)],
+		['en', 'every friday night 2', weekly(6), at(10, 24, 2)],
+		['en', 'every friday night at 2am', weekly(6), at(10, 24, 2)],
+		['en', 'every friday night at midnight', weekly(6), at(10, 24, 0)],
+		['en', 'every saturday night at 1', weekly(0), at(10, 25, 1)],
+		['en', 'every weekday night at 2', weekly(2, 3, 4, 5, 6), at(10, 22, 2)],
+		['es', 'cada viernes noche a las 2', weekly(6), at(10, 24, 2)],
+		['zh', '每周五晚上2点', weekly(6), at(10, 24, 2)],
+		['en', 'every friday night at 9', weekly(5), at(10, 23, 21)],
+		['en', 'every friday at 2 at night', weekly(5), at(10, 23, 2)],
+		['en', 'every friday at 2am', weekly(5), at(10, 23, 2)]
+	] as const)(
+		'%s puts the night hour on its day in "%s"',
+		async (language, text, repeat, first) => {
+			expect((await reader(language))(text)).toEqual({ text, repeat, first });
+		}
+	);
+
 	it('takes a number of other things for no hour', async () => {
 		expect((await reader('en'))('every night 2 pills')).toEqual({
 			text: 'every night',

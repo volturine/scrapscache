@@ -28,13 +28,16 @@ import { unboundSyncEnvelope } from '../../tests/unboundEnvelope';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
 
-const limits = vi.hoisted(() => ({ requestBytes: 0 }));
+const limits = vi.hoisted(() => ({ requestBytes: 0, envelopeBytes: 0 }));
 vi.mock('#lib/syncLimits.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/syncLimits.js')>();
 	return {
 		...actual,
 		get MAX_SYNC_REQUEST_BYTES() {
 			return limits.requestBytes || actual.MAX_SYNC_REQUEST_BYTES;
+		},
+		get MAX_SYNC_ENVELOPE_BYTES() {
+			return limits.envelopeBytes || actual.MAX_SYNC_ENVELOPE_BYTES;
 		}
 	};
 });
@@ -1404,6 +1407,41 @@ describe('client sync state machine', () => {
 		expect(sent.map(({ value }) => value.id).sort()).toEqual(['listing', 'small']);
 		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
 			expect.arrayContaining(['attachment:pdf', 'note:huge'])
+		);
+	});
+
+	it('leaves out a record larger than the relay takes of one, though a request could hold it', async () => {
+		limits.envelopeBytes = 20_000;
+		onTestFinished(() => {
+			limits.envelopeBytes = 0;
+		});
+		const file = (id: string, repeats: number) =>
+			attachment(id, `data:application/pdf;base64,${'QUFB'.repeat(repeats)}`);
+		const notes = [
+			note('files', {}, [file('large-pdf', 5_000), file('small-pdf', 10)]),
+			note('huge', { body: 'x'.repeat(20_000) }),
+			note('small')
+		];
+		const { store, account, requests } = createHarness((request, index) =>
+			request.envelopes.some(({ ciphertext }) => ciphertext.length > limits.envelopeBytes)
+				? { success: false, status: 400, error: 'Invalid encrypted envelope batch' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result.error).toBe('Sync incomplete: some items are too large to upload');
+		const sent = requests
+			.flatMap((request) => request.envelopes)
+			.map(
+				(item) =>
+					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
+						value: { id: string };
+					}
+			);
+		expect(sent.map(({ value }) => value.id).sort()).toEqual(['files', 'small', 'small-pdf']);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
+			expect.arrayContaining(['attachment:large-pdf', 'note:huge'])
 		);
 	});
 

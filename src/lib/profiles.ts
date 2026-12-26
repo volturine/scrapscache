@@ -90,16 +90,8 @@ async function putStoredProfile(profile: StoredProfile): Promise<void> {
 	writeStoredProfiles(current);
 }
 
-/**
- * Take a workspace whose dataset is gone off the keyring. One that cannot be taken
- * off is no failed delete: the next start finds it empty, and it can be deleted again.
- */
 function removeProfileFromLocalStorage(id: string): void {
-	try {
-		writeStoredProfiles(readStoredProfiles().filter((profile) => profile.id !== id));
-	} catch (err) {
-		console.error('[profiles] could not take a deleted workspace off the keyring:', err);
-	}
+	writeStoredProfiles(readStoredProfiles().filter((profile) => profile.id !== id));
 }
 
 /**
@@ -109,18 +101,16 @@ function removeProfileFromLocalStorage(id: string): void {
  * the data stayed would leave every note on the device, reachable by nothing and
  * removable by no one. A delete that errors leaves both, and the workspace
  * whole. A delete that is blocked has only been put off — the browser finishes
- * it once the other connection closes — so the entry goes when it lands.
+ * it once the other connection closes — so the entry goes when it lands, and
+ * `completion` covers both. An entry that cannot be taken off is an error too: a
+ * synced workspace would be downloaded again at the next start.
  */
 async function deleteStoredProfile(id: string): Promise<void> {
 	try {
 		await deleteProfileDatabase(id);
 	} catch (error) {
-		if (error instanceof DeleteBlockedError)
-			void error.completion.then(
-				() => removeProfileFromLocalStorage(id),
-				() => undefined
-			);
-		throw error;
+		if (!(error instanceof DeleteBlockedError)) throw error;
+		throw new DeleteBlockedError(error.completion.then(() => removeProfileFromLocalStorage(id)));
 	}
 	removeProfileFromLocalStorage(id);
 }

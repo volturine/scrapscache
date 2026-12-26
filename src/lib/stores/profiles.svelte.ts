@@ -257,7 +257,10 @@ export class ProfileCoordinator {
 	 */
 	async remove(profileId: string): Promise<Outcome> {
 		return this.change('Could not delete workspace', async () => {
-			const profile = this.find(profileId);
+			const unfinished = syncStore.unfinishedRemovals.has(profileId)
+				? syncStore.profiles.find((entry) => entry.id === profileId)
+				: undefined;
+			const profile = unfinished ?? this.find(profileId);
 			if (syncStore.activeId === profileId) {
 				const next = syncStore.profiles.find(
 					(entry) => entry.id !== profileId && !isProfileReleased(entry.id)
@@ -279,6 +282,12 @@ export class ProfileCoordinator {
 			clearFiredReminderMirror(profileId);
 			clearRecentNotes(profileId);
 			if (profile.syncKey) void unregisterReminderDevice(profile).catch(() => undefined);
+			if (removal === 'listed')
+				return {
+					success: false,
+					error:
+						'The notes were deleted, but the workspace could not be taken off this device. Try deleting it again.'
+				};
 			if (removal === 'pending')
 				return {
 					success: false,
@@ -294,6 +303,9 @@ export class ProfileCoordinator {
 	 * it no longer names, and leave the open one if it is among them.
 	 */
 	async adoptKeyring(): Promise<void> {
+		await syncStore.saveUnsavedWorkspace().catch((err) => {
+			console.error('[profiles] could not save the first workspace:', err);
+		});
 		const known = syncStore.profiles.map((entry) => entry.id);
 		const open = syncStore.activeProfile;
 		const named = new Set(syncStore.reloadKeyring().map((entry) => entry.id));
@@ -358,6 +370,8 @@ export class ProfileCoordinator {
 		let shouldSync = false;
 		const result = await this.change('Could not switch workspace', async () => {
 			const target = this.find(profileId);
+			// Left unsaved, its notes could not be found again.
+			await syncStore.saveUnsavedWorkspace();
 			await this.activate(target);
 			shouldSync = !isLocalWorkspace(target);
 			return { success: true };
@@ -379,6 +393,7 @@ export class ProfileCoordinator {
 		this.switching = true;
 		try {
 			const received = await withWorkspaceLock(async () => {
+				await syncStore.saveUnsavedWorkspace();
 				const held = profileForSyncKey(syncStore.profiles, syncKey);
 				if (held) return held;
 				const added: StoredProfile = {

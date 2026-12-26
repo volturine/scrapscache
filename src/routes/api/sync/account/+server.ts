@@ -20,7 +20,6 @@ export const DELETE: RequestHandler = async ({ request, getClientAddress }) => {
 		// one included, is told to make a new key instead of recreating this account.
 		await store.retireAccount(accountId);
 		await store.deleteAccount(accountId);
-		await getSyncAuth().revokeSyncSessions(accountId);
 		return new Response(null, { status: 204 });
 	} catch (error) {
 		console.error(

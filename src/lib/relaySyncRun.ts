@@ -46,7 +46,11 @@ import {
 	type RelayAttachments
 } from '#lib/syncEngine.js';
 import { sha256 } from '#lib/syncHash.js';
-import { MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST, MAX_SYNC_REQUEST_BYTES } from '#lib/syncLimits.js';
+import {
+	MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST,
+	MAX_SYNC_ENVELOPE_BYTES,
+	MAX_SYNC_REQUEST_BYTES
+} from '#lib/syncLimits.js';
 import {
 	decryptSyncPayload,
 	encryptSyncPayload,
@@ -519,12 +523,11 @@ export class SyncRun {
 			)
 				continue;
 			const joining = needed.filter((note) => !carriers.includes(note));
-			const added = [record, ...joining].reduce(
-				(sum, { payload }) => sum + sealedPayloadLength(payload),
-				0
-			);
-			if (bytes + added > byteBudget) {
-				if (sendingAttachments.length === 0) await this.leaveOut(record.key, 'size');
+			const sizes = [record, ...joining].map(({ payload }) => sealedPayloadLength(payload));
+			const added = sizes.reduce((sum, size) => sum + size, 0);
+			const neverFits = sizes.some((size) => size > MAX_SYNC_ENVELOPE_BYTES);
+			if (neverFits || bytes + added > byteBudget) {
+				if (neverFits || sendingAttachments.length === 0) await this.leaveOut(record.key, 'size');
 				continue;
 			}
 			bytes += added;
@@ -557,8 +560,9 @@ export class SyncRun {
 		for (const { sent } of rest) {
 			if (outgoing.length >= most) break;
 			const added = sealedPayloadLength(sent.payload);
-			if (bytes + added > byteBudget) {
-				if (outgoing.length > 0) break;
+			const neverFits = added > MAX_SYNC_ENVELOPE_BYTES;
+			if (neverFits || bytes + added > byteBudget) {
+				if (!neverFits && outgoing.length > 0) break;
 				await this.leaveOut(sent.key, 'size');
 				continue;
 			}

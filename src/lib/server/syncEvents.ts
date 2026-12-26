@@ -17,7 +17,7 @@ class SyncEventEmitter {
 		}
 	}
 
-	/** `end` runs when the account's sessions are revoked, so a live stream can close. */
+	/** `end` runs when the account is deleted, so a live stream can close. */
 	subscribe(accountId: string, listener: SyncEventListener, end?: () => void): () => void {
 		let set = this.listeners.get(accountId);
 		if (!set) {

@@ -382,8 +382,8 @@ describe('workspace changes', () => {
 		}
 	});
 
-	it('leaves no copy of deleted notes behind when the keyring cannot be saved', async () => {
-		const target = workspace('keyring-stuck', false, 0);
+	it('reports a deleted workspace gone only once the keyring no longer names it', async () => {
+		const target = workspace('keyring-stuck', true, 0);
 		const other = workspace('remaining-stuck', false, 2);
 		await saveProfile(target);
 		await saveProfile(other);
@@ -393,15 +393,25 @@ describe('workspace changes', () => {
 		writeNotesMirror([note('removed-note')], target.id);
 		stubChange();
 		const setItem = Storage.prototype.setItem;
-		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+			this: Storage,
+			key,
+			value
+		) {
 			if (key === LS_PROFILES) throw new DOMException('full', 'QuotaExceededError');
 			setItem.call(this, key, value);
 		});
 
-		expect(await new ProfileCoordinator().remove(target.id)).toEqual({ success: true });
+		expect((await new ProfileCoordinator().remove(target.id)).success).toBe(false);
 
-		expect(syncStore.profiles).toEqual([other]);
+		// Its sync key is still stored, so it stays listed; its notes are gone all the same.
+		expect(syncStore.profiles).toEqual([target, other]);
 		expect(readNotesMirror(target.id)).toEqual([]);
+
+		full.mockRestore();
+		expect(await new ProfileCoordinator().remove(target.id)).toEqual({ success: true });
+		expect(syncStore.profiles).toEqual([other]);
+		expect(readProfiles()).toEqual([other]);
 	});
 
 	it('leaves a fresh empty workspace when the last one is deleted', async () => {
@@ -682,6 +692,37 @@ describe('a workspace removed in another window', () => {
 		expect(syncStore.activeId).toBe(open.id);
 		expect(syncStore.profiles.map((entry) => entry.id)).toEqual([open.id, added.id]);
 		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('keeps its unsaved first workspace when another window writes a keyring without it', async () => {
+		const added = workspace('second-window', false, Date.now() + 60_000);
+		const setItem = Storage.prototype.setItem;
+		localStorage.clear();
+		sessionStorage.clear();
+		syncStore.activeId = '';
+		syncStore['profilesReady'] = null;
+		stubChange();
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		await syncStore.ensureProfilesLoaded();
+		const unsaved = syncStore.activeProfile!;
+		await putNote(unsaved.id, note('only-here'));
+		setItem.call(localStorage, LS_PROFILES, JSON.stringify([added]));
+		const coordinator = new ProfileCoordinator();
+
+		// Still no room here: the window stays where its notes are.
+		await coordinator.adoptKeyring();
+		expect(syncStore.activeId).toBe(unsaved.id);
+		expect(syncStore.profiles).toEqual([unsaved, added]);
+		expect(await noteIds(unsaved.id)).toEqual(['only-here']);
+		expect((await coordinator.switchTo(added.id)).success).toBe(false);
+		expect(syncStore.activeId).toBe(unsaved.id);
+
+		full.mockRestore();
+		await coordinator.adoptKeyring();
+		expect(syncStore.workspaceUnsaved).toBe(false);
+		expect(readProfiles()).toEqual([unsaved, added]);
 	});
 
 	it('listens for the keyring and for nothing else', () => {

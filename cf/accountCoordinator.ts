@@ -292,8 +292,9 @@ export class AccountCoordinator {
 	/**
 	 * The account goes in one batch, before any object: a read-only pull holds no
 	 * lock and may mark the account seen at any moment, so staleness is decided by
-	 * the write that deletes it. The same batch names every object as a pending
-	 * upload, which the daily sweep reclaims if this request is cut short.
+	 * the write that deletes it. The same batch ends its sign-ins and names every
+	 * object as a pending upload, which the daily sweep reclaims if removing them
+	 * here fails: the account is gone either way, so the answer says so.
 	 */
 	private async deleteAccount({ accountId, staleBefore }: DeleteInput): Promise<Response> {
 		const db = this.env.SCRAPSCACHE_DB;
@@ -313,6 +314,7 @@ export class AccountCoordinator {
 				args: [accountId, seenBefore]
 			},
 			...[
+				'auth_sessions',
 				'reminder_push_devices',
 				'reminder_wakes',
 				'reminder_wake_revisions',
@@ -335,17 +337,27 @@ export class AccountCoordinator {
 				/* already closed */
 			}
 		}
-		const keys = (
+		try {
+			const keys = (
+				await execute(db, {
+					sql: 'SELECT r2_key AS r2Key FROM pending_envelopes WHERE account_id = ?',
+					args: [accountId]
+				})
+			).rows.map(({ r2Key }) => String(r2Key));
+			await deleteObjects(this.env.SCRAPSCACHE_ENVELOPES, keys);
 			await execute(db, {
-				sql: 'SELECT r2_key AS r2Key FROM pending_envelopes WHERE account_id = ?',
+				sql: 'DELETE FROM pending_envelopes WHERE account_id = ?',
 				args: [accountId]
-			})
-		).rows.map(({ r2Key }) => String(r2Key));
-		await deleteObjects(this.env.SCRAPSCACHE_ENVELOPES, keys);
-		await execute(db, {
-			sql: 'DELETE FROM pending_envelopes WHERE account_id = ?',
-			args: [accountId]
-		});
+			});
+		} catch (error) {
+			console.error(
+				JSON.stringify({
+					level: 'error',
+					event: 'account_object_cleanup_failed',
+					message: error instanceof Error ? error.message : 'Object cleanup failed'
+				})
+			);
+		}
 		return Response.json({ deleted });
 	}
 

@@ -11,7 +11,7 @@ import {
 	resolveDbName
 } from '#lib/db/idb.js';
 import { readNotesMirror, writeNotesMirror } from '#lib/noteStorage.js';
-import { readProfiles, saveProfile, type StoredProfile } from '#lib/profiles.js';
+import { LS_PROFILES, readProfiles, saveProfile, type StoredProfile } from '#lib/profiles.js';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
 import type { Note } from '#lib/types.js';
 import { unregisterReminderDevice } from '#lib/reminderWake.js';
@@ -380,6 +380,28 @@ describe('workspace changes', () => {
 			expect(localStorage.getItem(key), key).toBeNull();
 			expect(localStorage.getItem(`${base}:${other.id}`), base).not.toBeNull();
 		}
+	});
+
+	it('leaves no copy of deleted notes behind when the keyring cannot be saved', async () => {
+		const target = workspace('keyring-stuck', false, 0);
+		const other = workspace('remaining-stuck', false, 2);
+		await saveProfile(target);
+		await saveProfile(other);
+		syncStore.profiles = [target, other];
+		syncStore.activateProfile(other);
+		await putNote(target.id, note('removed-note'));
+		writeNotesMirror([note('removed-note')], target.id);
+		stubChange();
+		const setItem = Storage.prototype.setItem;
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+			if (key === LS_PROFILES) throw new DOMException('full', 'QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+
+		expect(await new ProfileCoordinator().remove(target.id)).toEqual({ success: true });
+
+		expect(syncStore.profiles).toEqual([other]);
+		expect(readNotesMirror(target.id)).toEqual([]);
 	});
 
 	it('leaves a fresh empty workspace when the last one is deleted', async () => {

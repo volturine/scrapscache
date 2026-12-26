@@ -19,7 +19,7 @@ export function reminderMaxAccountBytes(): number {
 }
 /** Accounted per row on top of its ciphertext, for the tag and index. */
 const ROW_OVERHEAD_BYTES = 256;
-export class ReminderHistoryQuotaError extends Error {}
+
 export function validReminderPacket(value: unknown): value is ReminderPacket {
 	const row = value as ReminderPacket | null;
 
@@ -48,7 +48,8 @@ const UNSEEN = `EXISTS (SELECT 1 FROM reminder_receipts WHERE account_id = ? AND
  * the uploader has already seen: otherwise that row comes back in this page, and
  * the device merges it and uploads again, so no device's receipts are lost. A
  * deletion always applies and leaves an opaque marker for good, so an offline
- * device cannot bring the note's receipts back.
+ * device cannot bring the note's receipts back. An upload the account has no room
+ * for is named in `refused` and holds up nothing else.
  */
 export async function exchangeReminderHistory(
 	accountId: string,
@@ -65,11 +66,10 @@ export async function exchangeReminderHistory(
 		})
 	).rows[0];
 	if (cursor > Number(latest.cursor)) return { cursor: 0, hasMore: false, notes: [], reset: true };
-	let full = false;
+	const refused: string[] = [];
 	for (const row of notes) {
 		const size = row.ciphertext.length + ROW_OVERHEAD_BYTES;
-		// A refused upload ends the exchange before its page, so deletion markers get
-		// room of their own: a full account must not stop a device deleting or downloading.
+		// Deletion markers get room of their own: a full account must not stop a device deleting.
 		const limit = row.deleted ? maxBytes * 2 : maxBytes;
 		const fits = [accountId, row.note, size, limit];
 		const unseen = [accountId, row.note, cursor];
@@ -106,11 +106,8 @@ export async function exchangeReminderHistory(
 			sql: `SELECT 1 FROM reminder_receipts WHERE account_id = ? AND note = ? AND (deleted = 1 OR seq > ?)`,
 			args: [accountId, row.note, cursor]
 		});
-		if (!kept.rows.length) full = true;
+		if (!kept.rows.length) refused.push(row.note);
 	}
-	// Only after every note: a later deletion may free the room an earlier one needs
-	// when the device sends them again.
-	if (full) throw new ReminderHistoryQuotaError('Reminder history storage is full');
 
 	// Kept to the hour, like every other touch, so a touch inside it writes nothing.
 	const now = Date.now();
@@ -133,6 +130,7 @@ export async function exchangeReminderHistory(
 	return {
 		notes: page,
 		cursor: page.at(-1)?.seq ?? cursor,
-		hasMore: rows.length > REMINDER_BATCH_SIZE
+		hasMore: rows.length > REMINDER_BATCH_SIZE,
+		...(refused.length ? { refused } : {})
 	};
 }

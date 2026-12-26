@@ -2,7 +2,7 @@
 // a small grammar of its own: a day, a time or both, in the words people type
 // into a reminder ("zajtra o 9", "v piatok večer", "za 2 hodiny", "23. 10. o 14:30").
 import type { PhraseReader, PhraseReading, Vague } from './reminderPhrase.js';
-import { hourIn, VAGUE_HOURS } from './reminderPhrase.js';
+import { hourIn, loneHour, VAGUE_HOURS } from './reminderPhrase.js';
 import { folding, type FoundRepeat } from './reminderRepeatWords.js';
 
 type Unit = 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
@@ -191,12 +191,14 @@ function grammar(words: Words): Grammar {
 		.join('|');
 	const weekdays = words.weekdays.map((names, index) => `(?<d${index}>${alt(names)})`).join('|');
 	const at = alt(words.at);
-	/** A name with its dot ("pro.") goes without it only in a date: "24. pro v 9", "24. pro 2026". */
+	/** A name with its dot ("pro.") goes without it only in a date: "24. pro 9", "24 pro v 9". */
 	const monthName = (names: string[]) => {
 		const bare = names.filter((name) => name.endsWith('.')).map((name) => name.slice(0, -1));
 		if (!bare.length) return alt(names);
-		const clock = `(?:(?:${at})\\s+\\d{1,2}(?:[:.]\\d{2})?|\\d{1,2}(?:[:.]\\d{2}|\\s*h(?:od)?)|${alt(Object.values(words.vague).flat())})${END}`;
-		return `${alt(names)}|(?<=\\d\\.\\s*)(?:${alt(bare)})(?=\\s*(?:$|,)|\\s+(?:\\d{4}${END}|${clock}))`;
+		const parts = alt(Object.values(words.vague).flat());
+		const clock = `(?:(?:${at})\\s+\\d{1,2}(?:[:.]\\d{2})?|\\d{1,2}(?:[:.]\\d{2}|\\s*h(?:od)?)|${parts})${END}`;
+		const bareHour = `\\d{1,2}(?=\\s*(?:$|,)|\\s+(?:${parts})${END})`;
+		return `${alt(names)}|(?<=\\d\\.\\s*)(?:${alt(bare)})(?=\\s*(?:$|,)|\\s+(?:\\d{4}${END}|${clock}|${bareHour}))|(?<=\\d\\s*)(?:${alt(bare)})(?=\\s+(?:20\\d{2}${END}|${clock}))`;
 	};
 	const months = words.months.map((names, index) => `(?<m${index}>${monthName(names)})`).join('|');
 	return {
@@ -472,7 +474,13 @@ function reader(words: Words): PhraseReader {
 				part: named
 			} satisfies PhraseReading;
 		}
-		return null;
+		// "každú noc 9": only the repeat says what the number is.
+		const lone = found?.part ? loneHour(input, found.index, found.end) : null;
+		if (!lone) return null;
+		const date = startOfDay(now);
+		date.setHours(hourIn(found?.part, lone.hour));
+		if (date < now) date.setDate(date.getDate() + 1);
+		return { text: input.slice(lone.index, lone.end), date, timeGiven: true };
 	};
 }
 

@@ -7,6 +7,7 @@ import type { SyncIssue } from '#lib/relaySync.js';
  */
 export const SyncAttentionKind = {
 	DeviceRead: 'device-read',
+	WorkspaceUnsaved: 'workspace-unsaved',
 	DeviceSave: 'device-save',
 	KeyRetired: 'key-retired',
 	Error: 'error',
@@ -37,6 +38,8 @@ export type SyncAttentionInput = {
 	/** The notes on this device could not be read, or a note could not be saved to it. */
 	deviceReadFailed: boolean;
 	deviceSaveFailed: boolean;
+	/** The open workspace is on no list the next start reads: its notes could not be found again. */
+	workspaceUnsaved: boolean;
 	/** Whether the open workspace syncs at all; a private one has nothing to say about sync. */
 	synced: boolean;
 	keyRetired: boolean;
@@ -81,6 +84,18 @@ export function syncAttentions(input: SyncAttentionInput): SyncAttention[] {
 			action: 'read-again',
 			actionLabel: 'Try again',
 			key: SyncAttentionKind.DeviceRead,
+			dismissible: false
+		});
+	}
+	if (input.workspaceUnsaved) {
+		all.push({
+			kind: SyncAttentionKind.WorkspaceUnsaved,
+			tone: 'danger',
+			title: 'This workspace could not be saved on this device.',
+			body: 'Its notes are lost when you close this window. Export a backup before you do.',
+			action: null,
+			actionLabel: null,
+			key: SyncAttentionKind.WorkspaceUnsaved,
 			dismissible: false
 		});
 	}

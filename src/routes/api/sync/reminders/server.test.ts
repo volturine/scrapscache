@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	account: 'account' as string | null,
-	exchange: vi.fn(async () => ({ cursor: 1, hasMore: false, notes: [] }))
+	exchange: vi.fn(async (): Promise<ReminderPage> => ({ cursor: 1, hasMore: false, notes: [] }))
 }));
 vi.mock('#lib/server/syncAuth.js', () => ({
 	getSyncAuth: () => ({ authenticateSyncRequest: async () => mocks.account })
@@ -16,6 +16,7 @@ vi.mock('#lib/server/reminderHistoryRelay.js', async (original) => ({
 	exchangeReminderHistory: mocks.exchange
 }));
 import { POST } from './+server';
+import type { ReminderPage } from '#lib/reminderChannel.js';
 beforeEach(() => {
 	mocks.account = 'account';
 	mocks.exchange.mockClear();
@@ -53,5 +54,12 @@ describe('reminder receipt endpoint', () => {
 		expect(await response.json()).toEqual({ cursor: 1, hasMore: false, notes: [] });
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(mocks.exchange).toHaveBeenCalledWith('account', 0, []);
+	});
+	it('answers 507 with the page when an upload did not fit', async () => {
+		const page = { cursor: 1, hasMore: false, notes: [], refused: ['a'.repeat(64)] };
+		mocks.exchange.mockResolvedValueOnce(page);
+		const response = await call({ cursor: 0, notes: [] });
+		expect(response.status).toBe(507);
+		expect(await response.json()).toEqual(page);
 	});
 });

@@ -1,5 +1,6 @@
 import {
 	REMINDER_BATCH_SIZE,
+	eventNote,
 	openNoteReceipts,
 	sealNoteReceipts,
 	type ReminderPage
@@ -14,7 +15,7 @@ import { Retries, receiptRetry } from '#lib/syncRetry.js';
 
 type Workspace = Pick<StoredProfile, 'id' | 'syncKey'>;
 
-/** The relay's receipt storage for this account is full; retrying will not help until something changes. */
+/** The relay had no room for some receipts, which stay queued; retrying will not help until something changes. */
 export class ReminderStorageFullError extends Error {}
 
 /**
@@ -52,11 +53,13 @@ export class ReminderHistoryClient {
 			this.profiles().some((current) => current.id === pid && current.syncKey === profile.syncKey);
 		const run = async () => {
 			const accountId = identityFromSyncKey(profile.syncKey).accountId;
+			const refused = new Set<string>();
 			do {
 				this.again.delete(pid);
+				refused.clear();
 				let more = true;
 				while (more && valid()) {
-					const outbox = await this.history.prepare(pid, accountId);
+					const outbox = await this.history.prepare(pid, accountId, refused);
 					const notes = await Promise.all(
 						outbox.notes.map((receipts) => sealNoteReceipts(profile.syncKey, receipts))
 					);
@@ -65,9 +68,11 @@ export class ReminderHistoryClient {
 						profile,
 						JSON.stringify({ cursor: outbox.cursor, notes })
 					);
-					if (response.status === 507) throw new ReminderStorageFullError();
-					if (!response.ok) throw new Error('Reminder receipt delivery failed');
+					const full = response.status === 507;
+					if (!response.ok && !full) throw new Error('Reminder receipt delivery failed');
 					const page = (await response.json()) as ReminderPage;
+					// A self-hosted relay older than this app answers a full account with no page.
+					if (full && !page.refused) throw new ReminderStorageFullError();
 					if (page.reset === true) {
 						if (outbox.cursor === 0) throw new Error('Invalid reminder receipt reset');
 						if (!valid()) return;
@@ -80,23 +85,28 @@ export class ReminderHistoryClient {
 						!Array.isArray(page.notes) ||
 						page.notes.length > REMINDER_BATCH_SIZE ||
 						typeof page.hasMore !== 'boolean' ||
-						(page.hasMore && page.cursor <= outbox.cursor)
+						(page.hasMore && page.cursor <= outbox.cursor) ||
+						(full && !notes.some((row) => page.refused?.includes(row.note)))
 					)
 						throw new Error('Invalid reminder receipt page');
 					const received = await Promise.all(
 						page.notes.map((row) => openNoteReceipts(profile.syncKey, row))
 					);
 					if (!valid()) return;
+					outbox.notes.forEach((receipts, index) => {
+						if (page.refused?.includes(notes[index].note)) refused.add(receipts.noteId);
+					});
 					const answered = await this.history.receive(
 						pid,
 						accountId,
 						received,
-						outbox.sent,
+						outbox.sent.filter((event) => !refused.has(eventNote(event))),
 						page.cursor
 					);
 					more = page.hasMore || outbox.more || answered;
 				}
 			} while (this.again.has(pid) && valid());
+			if (refused.size) throw new ReminderStorageFullError();
 		};
 		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
 		const flight = (

@@ -234,6 +234,14 @@ describe('repeats in the other languages', () => {
 		['en', 'every night 10', at(10, 21, 22)],
 		['en', '10 every night', at(10, 21, 22)],
 		['en', 'every night 10 tomorrow', at(10, 22, 22)],
+		['en', 'every night 9', at(10, 21, 21)],
+		['en', 'every night 2', at(10, 22, 2)],
+		['en', '9 every night', at(10, 21, 21)],
+		['en', 'every night 9 tomorrow', at(10, 22, 21)],
+		['es', 'cada noche 9', at(10, 21, 21)],
+		['sk', 'každú noc 9', at(10, 21, 21)],
+		['ru', 'каждый вечер 9', at(10, 21, 21)],
+		['ja', '毎晩9', at(10, 21, 21)],
 		['de', 'jeden Abend 8', at(10, 21, 20)],
 		['de', 'jeden Morgen 7', at(10, 22, 7)],
 		['fr', 'chaque soir 9', at(10, 21, 21)],
@@ -247,6 +255,14 @@ describe('repeats in the other languages', () => {
 		['fr', 'chaque soir à 4h', at(10, 21, 16)]
 	] as const)('%s reads the part of the day in "%s"', async (language, text, first) => {
 		expect((await reader(language))(text)).toEqual({ text, repeat: daily, first });
+	});
+
+	it('takes a number of other things for no hour', async () => {
+		expect((await reader('en'))('every night 2 pills')).toEqual({
+			text: 'every night',
+			repeat: daily,
+			first: at(10, 21, 18)
+		});
 	});
 
 	it.each([

@@ -144,6 +144,8 @@ export class SyncStore implements SyncHost {
 	profiles = $state<StoredProfile[]>([]);
 	/** The workspace this window reads and writes. Empty until the keyring names one for it. */
 	activeId = $state('');
+	/** The first workspace, while the keyring does not name it: the next start could not find its notes. */
+	private unsavedId = $state('');
 	private profilesReady: Promise<void> | null = null;
 	// Non-reactive callbacks avoid re-rendering the note grid for cloud feedback.
 	onAccountChange: (() => void) | null = null;
@@ -177,6 +179,11 @@ export class SyncStore implements SyncHost {
 		return this.profiles.find((profile) => profile.id === this.activeId) ?? null;
 	}
 
+	/** True while the open workspace is lost once this window closes. */
+	get workspaceUnsaved(): boolean {
+		return this.unsavedId !== '' && this.unsavedId === this.activeId;
+	}
+
 	/** Namespace this window reads and writes right now. */
 	get activePid(): string {
 		return this.activeId;
@@ -199,9 +206,10 @@ export class SyncStore implements SyncHost {
 						createdAt: Date.now()
 					};
 					// Kept for this start when it cannot be saved: the app opens all the same.
-					await saveProfile(workspace).catch((err) =>
-						console.error('[sync] could not save the first workspace:', err)
-					);
+					await saveProfile(workspace).catch((err) => {
+						this.unsavedId = workspace.id;
+						console.error('[sync] could not save the first workspace:', err);
+					});
 					profiles = [workspace];
 				}
 				// The service worker finds workspaces through this list, so it follows the keyring.
@@ -227,8 +235,16 @@ export class SyncStore implements SyncHost {
 		return this.profiles;
 	}
 
+	private async saveKeyringEntry(profile: StoredProfile): Promise<void> {
+		await saveProfile(profile);
+		if (this.unsavedId === profile.id) this.unsavedId = '';
+	}
+
 	/** Persist a keyring entry and surface it in the reactive profile list. */
 	async addKeyringEntry(profile: StoredProfile): Promise<void> {
+		// A keyring naming only the new workspace would leave the unsaved one behind for good.
+		const unsaved = this.profiles.find((entry) => entry.id === this.unsavedId);
+		if (unsaved) await this.saveKeyringEntry(unsaved);
 		await saveProfile(profile);
 		this.profiles = [...this.profiles, profile].sort((a, b) => a.createdAt - b.createdAt);
 	}
@@ -240,7 +256,7 @@ export class SyncStore implements SyncHost {
 		const profile = this.profiles.find((entry) => entry.id === id);
 		if (!profile || profile.name === trimmed) return profile ?? null;
 		const updated = { ...profile, name: trimmed };
-		await saveProfile(updated);
+		await this.saveKeyringEntry(updated);
 		this.profiles = this.profiles.map((entry) => (entry.id === id ? updated : entry));
 		return updated;
 	}
@@ -360,7 +376,7 @@ export class SyncStore implements SyncHost {
 	}
 
 	private async replaceKeyringEntry(profile: StoredProfile): Promise<void> {
-		await saveProfile(profile);
+		await this.saveKeyringEntry(profile);
 		const previous = this.profiles.find((entry) => entry.id === profile.id);
 		if (previous && previous.syncKey !== profile.syncKey && typeof localStorage !== 'undefined') {
 			try {
@@ -391,7 +407,7 @@ export class SyncStore implements SyncHost {
 		if (!profile || !trimmed || profile.name === trimmed) return;
 		const updated = { ...profile, name: trimmed };
 		this.profiles = this.profiles.map((entry) => (entry.id === profile.id ? updated : entry));
-		void saveProfile(updated).catch((err) =>
+		void this.saveKeyringEntry(updated).catch((err) =>
 			console.error('[sync] could not store the synced profile name:', err)
 		);
 	}

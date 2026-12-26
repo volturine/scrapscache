@@ -69,6 +69,17 @@ export class SignInRefused extends Error {
 	}
 }
 
+/** Whether JSON that came back is the relay's answer to a round, and not something in front of it. */
+function isRoundAnswer(data: Record<string, unknown> | null): data is Record<string, unknown> {
+	return (
+		Number.isSafeInteger(data?.cursor) &&
+		Array.isArray(data?.envelopes) &&
+		Array.isArray(data?.conflicts) &&
+		typeof data?.hasMore === 'boolean' &&
+		typeof data?.writesAccepted === 'boolean'
+	);
+}
+
 export class RelayClient {
 	private sessions = new Map<string, { accessToken: string; expiresAt: number }>();
 	private pendingSessions = new Map<string, Promise<string>>();
@@ -374,8 +385,7 @@ export class RelayClient {
 					});
 					return;
 				}
-				// The relay answers in JSON: this came from something in front of it.
-				if (!answer) {
+				if (!isRoundAnswer(answer)) {
 					settle({
 						success: false,
 						error: 'The sync server could not be reached',
@@ -384,8 +394,8 @@ export class RelayClient {
 					return;
 				}
 				// Only the relay's own answer sets the clock; an error page is anyone's.
-				observeRelayTime(data.serverTime, sentAt, receivedAt);
-				settle({ success: true, data });
+				observeRelayTime(answer.serverTime, sentAt, receivedAt);
+				settle({ success: true, data: answer });
 			};
 			xhr.onerror = () =>
 				settle({ success: false, error: 'Sync network error', transient: true, unreachable: true });

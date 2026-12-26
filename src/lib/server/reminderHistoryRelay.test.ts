@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { testDb, cleanupTestDbs } from './testDb';
 import { SyncStore } from './syncStore';
-import {
-	exchangeReminderHistory,
-	reminderMaxAccountBytes,
-	ReminderHistoryQuotaError
-} from './reminderHistoryRelay';
+import { exchangeReminderHistory, reminderMaxAccountBytes } from './reminderHistoryRelay';
 import { DEFAULT_REMINDER_MAX_ACCOUNT_BYTES } from './operatorConfig';
 import { REMINDER_BATCH_SIZE, type ReminderPacket } from '#lib/reminderChannel.js';
 
@@ -96,9 +92,9 @@ describe('encrypted reminder relay', () => {
 			sql: 'INSERT INTO reminder_receipts(account_id, note, deleted, ciphertext) VALUES (?, ?, 0, ?)',
 			args: ['a', packet(1).note, large]
 		});
-		await expect(exchangeReminderHistory('a', 0, [packet(2)], db, quota)).rejects.toBeInstanceOf(
-			ReminderHistoryQuotaError
-		);
+		expect((await exchangeReminderHistory('a', 0, [packet(2)], db, quota)).refused).toEqual([
+			packet(2).note
+		]);
 		// Replacing a note's own row counts only the new size.
 		await exchangeReminderHistory('a', await seen(db), [packet(1, false, 'e')], db, quota);
 		expect((await rows(db))[0].ciphertext).toBe('e'.repeat(100));
@@ -111,9 +107,10 @@ describe('encrypted reminder relay', () => {
 			sql: 'INSERT INTO reminder_receipts(account_id, note, deleted, ciphertext) VALUES (?, ?, 0, ?)',
 			args: ['a', packet(3).note, 'y'.repeat(200)]
 		});
-		await expect(
-			exchangeReminderHistory('a', await seen(db), [packet(3, false, 'z'.repeat(3))], db, quota)
-		).rejects.toBeInstanceOf(ReminderHistoryQuotaError);
+		const replaced = [packet(3, false, 'z'.repeat(3))];
+		expect(
+			(await exchangeReminderHistory('a', await seen(db), replaced, db, quota)).refused
+		).toEqual([packet(3).note]);
 		expect((await rows(db)).map((row) => row.ciphertext)).toContain('y'.repeat(200));
 
 		await exchangeReminderHistory('a', 0, [packet(1, true)], db, quota);
@@ -121,30 +118,31 @@ describe('encrypted reminder relay', () => {
 		const stored = await rows(db);
 		expect(stored.map((row) => row.deleted)).toEqual([0, 1, 0]);
 	});
-	it('stores a deletion on a full account and still delivers the page, up to twice the limit', async () => {
+	it('stores a deletion on a full account and still delivers the page beside a refused upload', async () => {
 		const db = await setup();
 		const quota = 1_000;
 		await exchangeReminderHistory('a', 0, [packet(1, false, 'x'.repeat(7))], db, quota);
-		await expect(exchangeReminderHistory('a', 0, [packet(2)], db, quota)).rejects.toBeInstanceOf(
-			ReminderHistoryQuotaError
-		);
+		expect((await exchangeReminderHistory('a', 0, [packet(2)], db, quota)).refused).toEqual([
+			packet(2).note
+		]);
 
 		const page = await exchangeReminderHistory(
 			'a',
 			0,
-			[packet(2, true), packet(3, true)],
+			[packet(4), packet(2, true), packet(3, true)],
 			db,
 			quota
 		);
+		expect(page.refused).toEqual([packet(4).note]);
 		expect(page.notes.map(({ note, deleted }) => [note, deleted])).toEqual([
 			[packet(1).note, false],
 			[packet(2).note, true],
 			[packet(3).note, true]
 		]);
 
-		await expect(
-			exchangeReminderHistory('a', 0, [packet(4, true)], db, quota)
-		).rejects.toBeInstanceOf(ReminderHistoryQuotaError);
+		expect((await exchangeReminderHistory('a', 0, [packet(4, true)], db, quota)).refused).toEqual([
+			packet(4).note
+		]);
 	});
 	it('defaults the receipt quota to 10 MB', () => {
 		expect(DEFAULT_REMINDER_MAX_ACCOUNT_BYTES).toBe(10_000_000);

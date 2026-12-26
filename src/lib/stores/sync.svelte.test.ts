@@ -1944,6 +1944,26 @@ describe('client sync state machine', () => {
 		expect(store3.activeProfile).toEqual({ ...p1, syncKey: '' });
 	});
 
+	it('knows its first workspace is not kept until the keyring names it', async () => {
+		localStorage.clear();
+		sessionStorage.clear();
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		const store = new SyncStore();
+		await store.ensureProfilesLoaded();
+		full.mockRestore();
+
+		// The app opens all the same.
+		expect(store.activeProfile).not.toBeNull();
+		expect(store.workspaceUnsaved).toBe(true);
+
+		const second = { id: 'second', name: 'Second', syncKey: '', createdAt: Date.now() + 1 };
+		await store.addKeyringEntry(second);
+		expect(store.workspaceUnsaved).toBe(false);
+		expect(new SyncStore().reloadKeyring().map(({ id }) => id)).toEqual([store.activeId, 'second']);
+	});
+
 	it('marks reachable synced workspaces as MCP-ready', async () => {
 		localStorage.clear();
 		const pending = createSyncIdentity();

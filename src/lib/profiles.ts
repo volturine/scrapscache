@@ -90,8 +90,16 @@ async function putStoredProfile(profile: StoredProfile): Promise<void> {
 	writeStoredProfiles(current);
 }
 
+/**
+ * Take a workspace whose dataset is gone off the keyring. One that cannot be taken
+ * off is no failed delete: the next start finds it empty, and it can be deleted again.
+ */
 function removeProfileFromLocalStorage(id: string): void {
-	writeStoredProfiles(readStoredProfiles().filter((profile) => profile.id !== id));
+	try {
+		writeStoredProfiles(readStoredProfiles().filter((profile) => profile.id !== id));
+	} catch (err) {
+		console.error('[profiles] could not take a deleted workspace off the keyring:', err);
+	}
 }
 
 /**

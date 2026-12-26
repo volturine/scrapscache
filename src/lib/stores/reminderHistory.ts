@@ -140,8 +140,15 @@ export class ReminderHistoryStore {
 	waitForPendingWrites(): Promise<void> {
 		return this.pendingWrites;
 	}
-	/** The next upload for `accountId`, starting over when the workspace changed account. */
-	async prepare(pid: string, accountId: string): Promise<ReminderOutbox> {
+	/**
+	 * The next upload for `accountId`, starting over when the workspace changed account.
+	 * Notes in `held` stay queued but are left out.
+	 */
+	async prepare(
+		pid: string,
+		accountId: string,
+		held: ReadonlySet<string> = new Set()
+	): Promise<ReminderOutbox> {
 		await this.pendingWrites;
 		let channel!: ReminderChannelState;
 		let stored: ReminderHistoryEntry[] = [];
@@ -170,6 +177,7 @@ export class ReminderHistoryStore {
 		const sent: ReminderEvent[] = [];
 		const byNote = new Map<string, ReminderEvent[]>();
 		for (const event of channel.pending) {
+			if (held.has(eventNote(event))) continue;
 			byNote.set(eventNote(event), [...(byNote.get(eventNote(event)) ?? []), event]);
 		}
 		for (const [noteId, events] of [...byNote].slice(0, REMINDER_BATCH_SIZE)) {

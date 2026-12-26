@@ -22,6 +22,7 @@
 	const active = $derived(
 		syncAttentions({
 			deviceReadFailed: notesStore.deviceReadFailed,
+			workspaceUnsaved: syncStore.workspaceUnsaved,
 			deviceSaveFailed: Object.keys(notesStore.failedNoteSaves).length > 0,
 			synced: syncStore.isLoggedIn,
 			keyRetired: syncStore.keyRetired,

@@ -20,6 +20,15 @@ type Reply =
 const native = vi.hoisted(() => ({ on: false }));
 vi.mock('#lib/native.js', () => ({ isNativeApp: () => native.on }));
 
+/** What the relay answers a round with when it has nothing to say. */
+const nothingNew = {
+	cursor: 0,
+	envelopes: [],
+	conflicts: [],
+	hasMore: false,
+	writesAccepted: true
+};
+
 let replies: Reply[] = [];
 let opened: string[] = [];
 let sends = 0;
@@ -53,7 +62,7 @@ class FakeXhr {
 		lastXhr = this;
 		sends += 1;
 		sentHeaders.push({ ...this.headers });
-		const reply = replies.shift() ?? { status: 200, body: {} };
+		const reply = replies.shift() ?? { status: 200, body: nothingNew };
 		if ('silent' in reply) return;
 		queueMicrotask(() => {
 			if ('network' in reply) return this.onerror?.();
@@ -161,7 +170,11 @@ describe('sync transport', () => {
 	});
 
 	it('sends a round again after the relay was not reached', async () => {
-		replies = [{ network: true }, { status: 502 }, { status: 200, body: { cursor: 3 } }];
+		replies = [
+			{ network: true },
+			{ status: 502 },
+			{ status: 200, body: { ...nothingNew, cursor: 3 } }
+		];
 		const result = await send(store);
 		expect(result).toMatchObject({ success: true, data: { cursor: 3 } });
 		expect(sends).toBe(3);
@@ -172,6 +185,14 @@ describe('sync transport', () => {
 		expect(await send(store)).toMatchObject({ success: false, unreachable: true });
 		expect(sends).toBe(1);
 	});
+
+	it.each(['{}', '[]', '{"error":"Sign in to the network"}'])(
+		'takes JSON that is no answer to a round for a relay not reached: %s',
+		async (json) => {
+			replies = [{ status: 200, html: json }];
+			expect(await send(store)).toMatchObject({ success: false, unreachable: true });
+		}
+	);
 
 	it('stops after three retries and reports the last failure', async () => {
 		replies = Array.from({ length: 6 }, () => ({
@@ -326,7 +347,7 @@ describe('sync transport', () => {
 
 			const xhr = lastXhr!;
 			xhr.status = 200;
-			xhr.responseText = JSON.stringify({ cursor: 7 });
+			xhr.responseText = JSON.stringify({ ...nothingNew, cursor: 7 });
 			xhr.onload?.();
 
 			expect(await pending).toMatchObject({ success: true, data: { cursor: 7 } });

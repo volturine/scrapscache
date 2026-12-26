@@ -245,6 +245,7 @@ function wordAddresses(word: string): string[] {
 
 /** Keep can hold a saved link beside the note's text only; the body is where a link shows here. */
 function withSavedLinks(body: string, saved: LinkPreview[]): string {
+	if (!saved.length) return body;
 	const address = (url: string) => url.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '');
 	const written = new Set(
 		[...extractHttpUrls(body), ...body.split(/\s+/).flatMap(wordAddresses)].map(address)

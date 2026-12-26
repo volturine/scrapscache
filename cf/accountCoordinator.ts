@@ -289,39 +289,45 @@ export class AccountCoordinator {
 		}
 	}
 
+	/**
+	 * The account goes in one batch, before any object: a read-only pull holds no
+	 * lock and may mark the account seen at any moment, so staleness is decided by
+	 * the write that deletes it. The same batch names every object as a pending
+	 * upload, which the daily sweep reclaims if this request is cut short.
+	 */
 	private async deleteAccount({ accountId, staleBefore }: DeleteInput): Promise<Response> {
 		const db = this.env.SCRAPSCACHE_DB;
-		if (staleBefore !== undefined) {
-			// The sweep listed this account a while ago; its owner may have come back since.
-			const stale = await execute(db, {
-				sql: 'SELECT 1 FROM accounts WHERE account_id = ? AND last_seen_at < ?',
-				args: [accountId, staleBefore]
-			});
-			if (stale.rows.length === 0) return Response.json({ deleted: false });
-		}
-		const keys = (
-			await execute(db, {
-				sql: `SELECT r2_key AS r2Key FROM envelopes WHERE account_id = ?
-				UNION SELECT r2_key FROM deleted_envelopes WHERE account_id = ?
-				UNION SELECT r2_key FROM envelope_history WHERE account_id = ?
-				UNION SELECT r2_key FROM pending_envelopes WHERE account_id = ?`,
-				args: [accountId, accountId, accountId, accountId]
-			})
-		).rows.map(({ r2Key }) => String(r2Key));
-		// Objects first, in bulk: one subrequest per thousand, however much history the
-		// account kept, and a deletion cut short leaves rows to retry against rather
-		// than orphaned objects.
-		await deleteObjects(this.env.SCRAPSCACHE_ENVELOPES, keys);
-		const results = await batch(db, [
-			{ sql: 'DELETE FROM accounts WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM pending_envelopes WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_push_devices WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_wakes WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_wake_revisions WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_wakes_unscheduled WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_wake_deliveries WHERE account_id = ?', args: [accountId] },
-			{ sql: 'DELETE FROM reminder_wake_holds WHERE account_id = ?', args: [accountId] }
+		const seenBefore = staleBefore ?? Number.MAX_SAFE_INTEGER;
+		const [, removed] = await batch(db, [
+			{
+				sql: `INSERT OR REPLACE INTO pending_envelopes(account_id, id, r2_key, created_at)
+				SELECT ?1, r2_key, r2_key, ?2 FROM (
+					SELECT r2_key FROM envelopes WHERE account_id = ?1
+					UNION SELECT r2_key FROM deleted_envelopes WHERE account_id = ?1
+					UNION SELECT r2_key FROM envelope_history WHERE account_id = ?1
+				) WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1 AND last_seen_at < ?3)`,
+				args: [accountId, Date.now(), seenBefore]
+			},
+			{
+				sql: 'DELETE FROM accounts WHERE account_id = ? AND last_seen_at < ?',
+				args: [accountId, seenBefore]
+			},
+			...[
+				'reminder_push_devices',
+				'reminder_wakes',
+				'reminder_wake_revisions',
+				'reminder_wakes_unscheduled',
+				'reminder_wake_deliveries',
+				'reminder_wake_holds'
+			].map((table) => ({
+				sql: `DELETE FROM ${table} WHERE account_id = ?1
+				AND NOT EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)`,
+				args: [accountId]
+			}))
 		]);
+		const deleted = removed.rowsAffected > 0;
+		// Its owner came back since the sweep listed it.
+		if (staleBefore !== undefined && !deleted) return Response.json({ deleted });
 		for (const socket of this.state.getWebSockets()) {
 			try {
 				socket.close(SOCKET_SESSION_EXPIRED, 'Account deleted');
@@ -329,7 +335,18 @@ export class AccountCoordinator {
 				/* already closed */
 			}
 		}
-		return Response.json({ deleted: (results[0]?.rowsAffected ?? 0) > 0 });
+		const keys = (
+			await execute(db, {
+				sql: 'SELECT r2_key AS r2Key FROM pending_envelopes WHERE account_id = ?',
+				args: [accountId]
+			})
+		).rows.map(({ r2Key }) => String(r2Key));
+		await deleteObjects(this.env.SCRAPSCACHE_ENVELOPES, keys);
+		await execute(db, {
+			sql: 'DELETE FROM pending_envelopes WHERE account_id = ?',
+			args: [accountId]
+		});
+		return Response.json({ deleted });
 	}
 
 	/**

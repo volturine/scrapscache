@@ -256,4 +256,59 @@ describe('deleting inactive accounts', () => {
 		expect(accounts).toHaveLength(1);
 		expect(deletions).toBe(2);
 	});
+
+	/** One stale account with one object, and the coordinator that deletes it. */
+	async function staleAccount() {
+		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];
+		const state = { getWebSockets: () => [] } as unknown as DurableObjectState;
+		const coordinator = new AccountCoordinator(state, env);
+		const post = (path: string, body: object) =>
+			coordinator.fetch(
+				new Request(`https://coordinator${path}`, {
+					method: 'POST',
+					body: JSON.stringify({ accountId: ACCOUNT, ...body })
+				}) as never
+			);
+		await client.execute('UPDATE accounts SET last_seen_at = 0');
+		await addEnvelope('record', 'a'.repeat(64), 'v1/prefix/record');
+		return { post, bucket: env.SCRAPSCACHE_ENVELOPES };
+	}
+
+	it('serves no pull once it starts removing the objects', async () => {
+		const { post, bucket } = await staleAccount();
+		const remove = bucket.delete.bind(bucket);
+		let pulled = 0;
+		vi.spyOn(bucket, 'delete').mockImplementationOnce(async (keys) => {
+			const pull = {
+				cursor: 0,
+				uploads: [],
+				deletions: [],
+				downloadLimit: 12,
+				maxAccountBytes: 1e8
+			};
+			pulled = (await post('/sync', pull)).status;
+			await remove(keys);
+		});
+
+		expect(await (await post('/delete', { staleBefore: NOW })).json()).toEqual({ deleted: true });
+
+		expect(pulled).toBe(404);
+		expect(objects.size).toBe(0);
+		expect(await pendingIds()).toEqual([]);
+	});
+
+	it('leaves the objects of a cut-short deletion for the daily sweep', async () => {
+		const { post, bucket } = await staleAccount();
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const failing = vi.spyOn(bucket, 'delete').mockRejectedValue(new Error('storage unavailable'));
+		expect((await post('/delete', { staleBefore: NOW })).status).toBe(500);
+		const later = Date.now() + PENDING_UPLOAD_GRACE_MS + 1;
+		await expect(store.reclaimStorage(later)).rejects.toThrow('storage unavailable');
+		failing.mockRestore();
+
+		await store.reclaimStorage(later);
+
+		expect(objects.size).toBe(0);
+		expect(await pendingIds()).toEqual([]);
+	});
 });

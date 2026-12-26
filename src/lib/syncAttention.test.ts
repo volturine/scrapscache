@@ -11,6 +11,7 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const quiet: SyncAttentionInput = {
 	deviceReadFailed: false,
+	workspaceUnsaved: false,
 	deviceSaveFailed: false,
 	synced: true,
 	keyRetired: false,
@@ -47,6 +48,12 @@ describe('resolveSyncAttention', () => {
 		expect(resolveSyncAttention({ ...input, synced: false, deviceReadFailed: true })?.kind).toBe(
 			SyncAttentionKind.DeviceRead
 		);
+	});
+
+	it('warns that a workspace the keyring could not take is lost with the window', () => {
+		const attention = resolveSyncAttention({ ...quiet, synced: false, workspaceUnsaved: true });
+		expect(attention?.kind).toBe(SyncAttentionKind.WorkspaceUnsaved);
+		expect(attention?.dismissible).toBe(false);
 	});
 
 	it('says nothing while sync is quiet, and nothing at all for a private workspace', () => {

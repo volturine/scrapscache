@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import NotesHomeView from './NotesHomeView.svelte';
+import { testNote } from '../../../tests/notes';
 
 const startNewNote = vi.fn();
 const openNote = vi.fn();
@@ -42,20 +43,9 @@ describe('NotesHomeView', () => {
 	it('starts the next page at its first note, not at the old offset', async () => {
 		const scrolled = vi.fn();
 		Element.prototype.scrollIntoView = scrolled;
-		notesStore.notes = Array.from({ length: 201 }, (_, index) => ({
-			id: `note-${index}`,
-			title: `Note ${index}`,
-			body: '',
-			color: 'default' as const,
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: index,
-			updatedAt: index,
-			reminder: null,
-			labels: []
-		}));
+		notesStore.notes = Array.from({ length: 201 }, (_, index) =>
+			testNote({ id: `note-${index}`, title: `Note ${index}`, createdAt: index, updatedAt: index })
+		);
 		render(NotesHomeView);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));

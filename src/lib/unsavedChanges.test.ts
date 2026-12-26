@@ -18,8 +18,6 @@ describe('what a store still owes its workspace', () => {
 
 	afterEach(() => {
 		unsaved.forget('ws');
-		vi.useRealTimers();
-		vi.restoreAllMocks();
 	});
 
 	it('journals what the marks name, a put or a delete, and nothing else', () => {

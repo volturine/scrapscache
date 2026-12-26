@@ -169,7 +169,7 @@ special: a fresh device starts with one private workspace created like any
 other.
 
 A small device database, `scrapscache-device`, lists the workspaces by id and
-one-way link tag, never by name or sync key, and caches link previews. The
+one-way link tag, never by name or sync key. The
 service worker reads it to find which workspace a reminder push belongs to.
 
 Reminders are equal across workspaces. Receipts of handled reminders are
@@ -320,7 +320,7 @@ The keyring itself — id, display name, and sync key per workspace — is held 
 | Area              | Location                                                                   | Responsibility                                            |
 | ----------------- | -------------------------------------------------------------------------- | --------------------------------------------------------- |
 | DB layer          | `src/lib/server/db.ts`                                                     | sqld/libSQL clients, withTxn, DDL, meta helpers           |
-| Sync store        | `src/lib/server/syncStore.ts`                                              | Relay DB: accounts, envelopes, quotas                     |
+| Sync store        | `src/lib/server/syncStore.ts`, `src/lib/server/syncStoreBase.ts`           | Relay DB: accounts, envelopes, quotas                     |
 | Workers store     | `src/lib/server/cloudflare/`, `cf/accountCoordinator.ts`                   | D1/R2 storage + serialized account sync                   |
 | Sync auth         | `src/lib/server/syncAuth.ts`                                               | Ops DB: challenges, sessions, public key auth             |
 | Pairing           | `src/lib/server/pairingSessions.ts`                                        | Ops DB: rendezvous for PAKE shares                        |

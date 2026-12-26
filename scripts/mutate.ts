@@ -14,39 +14,15 @@ export type Mutant = {
 	description: string;
 };
 
-const BINARY_MUTATIONS = new Map<ts.SyntaxKind, Array<{ kind: string; text: string }>>([
-	[
-		ts.SyntaxKind.GreaterThanToken,
-		[
-			{ kind: 'cmp', text: '>=' },
-			{ kind: 'cmp', text: '<=' }
-		]
-	],
-	[
-		ts.SyntaxKind.GreaterThanEqualsToken,
-		[
-			{ kind: 'cmp', text: '>' },
-			{ kind: 'cmp', text: '<' }
-		]
-	],
-	[
-		ts.SyntaxKind.LessThanToken,
-		[
-			{ kind: 'cmp', text: '<=' },
-			{ kind: 'cmp', text: '>=' }
-		]
-	],
-	[
-		ts.SyntaxKind.LessThanEqualsToken,
-		[
-			{ kind: 'cmp', text: '<' },
-			{ kind: 'cmp', text: '>' }
-		]
-	],
-	[ts.SyntaxKind.EqualsEqualsEqualsToken, [{ kind: 'eq', text: '!==' }]],
-	[ts.SyntaxKind.ExclamationEqualsEqualsToken, [{ kind: 'eq', text: '===' }]],
-	[ts.SyntaxKind.AmpersandAmpersandToken, [{ kind: 'logic', text: '||' }]],
-	[ts.SyntaxKind.BarBarToken, [{ kind: 'logic', text: '&&' }]]
+const BINARY_MUTATIONS = new Map<ts.SyntaxKind, string[]>([
+	[ts.SyntaxKind.GreaterThanToken, ['>=', '<=']],
+	[ts.SyntaxKind.GreaterThanEqualsToken, ['>', '<']],
+	[ts.SyntaxKind.LessThanToken, ['<=', '>=']],
+	[ts.SyntaxKind.LessThanEqualsToken, ['<', '>']],
+	[ts.SyntaxKind.EqualsEqualsEqualsToken, ['!==']],
+	[ts.SyntaxKind.ExclamationEqualsEqualsToken, ['===']],
+	[ts.SyntaxKind.AmpersandAmpersandToken, ['||']],
+	[ts.SyntaxKind.BarBarToken, ['&&']]
 ]);
 
 /** Collect semantic AST mutants for a TypeScript source file. */
@@ -63,15 +39,15 @@ export function collectMutants(source: string, filename = 'target.ts'): Mutant[]
 				const end = node.operatorToken.getEnd();
 				const original = source.slice(start, end);
 				const line = sf.getLineAndCharacterOfPosition(start).line + 1;
-				for (const op of ops) {
+				for (const replacement of ops) {
 					mutants.push({
 						id: ++id,
 						line,
 						start,
 						end,
 						original,
-						replacement: op.text,
-						description: `line ${line}: "${original}" -> "${op.text}"`
+						replacement,
+						description: `line ${line}: "${original}" -> "${replacement}"`
 					});
 				}
 			}
@@ -183,30 +159,18 @@ async function runMutationSuite(options: RunOptions): Promise<boolean> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
 	const args = process.argv.slice(2);
-	const targetArg = args.find((a) => a.startsWith('--target='))?.slice('--target='.length);
+	const targetFile =
+		args.find((a) => a.startsWith('--target='))?.slice('--target='.length) ??
+		'src/lib/model/clock.ts';
 	const testArg = args.find((a) => a.startsWith('--tests='))?.slice('--tests='.length);
 	const limitArg = args.find((a) => a.startsWith('--limit='))?.slice('--limit='.length);
 	const minArg = args.find((a) => a.startsWith('--min='))?.slice('--min='.length);
 
-	const suites: RunOptions[] = targetArg
-		? [
-				{
-					targetFile: targetArg,
-					testFiles: testArg ? testArg.split(',') : [targetArg.replace(/\.ts$/, '.test.ts')],
-					minScore: minArg ? Number(minArg) : 80,
-					...(limitArg ? { limit: Number(limitArg) } : {})
-				}
-			]
-		: [
-				{
-					targetFile: 'src/lib/model/clock.ts',
-					testFiles: ['src/lib/model/clock.test.ts'],
-					minScore: 80,
-					...(limitArg ? { limit: Number(limitArg) } : {})
-				}
-			];
-
-	for (const suite of suites) {
-		if (!(await runMutationSuite(suite))) process.exit(1);
-	}
+	const passed = await runMutationSuite({
+		targetFile,
+		testFiles: testArg ? testArg.split(',') : [targetFile.replace(/\.ts$/, '.test.ts')],
+		minScore: minArg ? Number(minArg) : 80,
+		...(limitArg ? { limit: Number(limitArg) } : {})
+	});
+	if (!passed) process.exit(1);
 }

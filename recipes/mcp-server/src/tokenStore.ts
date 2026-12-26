@@ -32,7 +32,6 @@ export class TokenStore {
 			syncKey?: string;
 			bearerToken?: string;
 			friendsTokensJson?: string;
-			friendsTokensPairs?: string;
 		}
 	) {
 		this.oauthManager = oauthManager;
@@ -60,19 +59,6 @@ export class TokenStore {
 				}
 			} catch {
 				throw new Error('Invalid MCP_FRIENDS_TOKENS configuration');
-			}
-		}
-
-		// 3. Friends tokens from pair string format: 'token1:syncKey1,token2:syncKey2'
-		if (config?.friendsTokensPairs) {
-			for (const pair of config.friendsTokensPairs.split(',')) {
-				const [tok, key] = pair.split(':');
-				if (tok && key) {
-					const cleanKey = key.trim();
-					if (!isValidSyncKey(cleanKey)) throw new Error('Invalid sync key');
-					const accountId = identityFromSyncKey(cleanKey).accountId;
-					this.setStaticToken(tok.trim(), { accountId, syncKey: cleanKey });
-				}
 			}
 		}
 	}

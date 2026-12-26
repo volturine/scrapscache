@@ -100,7 +100,7 @@ function weekday(day: number): number {
 	return (((day + 4) % 7) + 7) % 7;
 }
 
-function daysInMonth(year: number, month: number): number {
+export function daysInMonth(year: number, month: number): number {
 	return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 }
 
@@ -255,7 +255,6 @@ export function reminderTimesBetween(
  * time, so saving "every day at 9" at 11:00 does not fire at once for this morning.
  */
 export function firstRepeatTime(picked: number, repeat: ReminderRepeat, now: number): number {
-	if (picked > now) return firstOf(repeatTimes(picked, repeat)) ?? picked;
 	return firstOf(repeatTimes(picked, repeat, now + 1)) ?? picked;
 }
 

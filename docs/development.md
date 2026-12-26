@@ -7,6 +7,7 @@ Contributor-oriented notes for working on Scraps Cache. Also read
 
 - Node.js **24** (`.nvmrc`, `package.json` `engines`)
 - npm
+- Z3 on your `PATH`, for `npm run validate` and `npm run verify:formal`
 - Optional: Docker for Compose workflows
 
 ## Scripts
@@ -30,7 +31,7 @@ Contributor-oriented notes for working on Scraps Cache. Also read
 | `npm test`                 | Run the Vitest suite                                                    |
 | `npm run test:watch`       | Vitest watch mode                                                       |
 | `npm run test:e2e`         | Playwright smoke tests against the production build                     |
-| `npm run validate`         | check + format + test + build + e2e                                     |
+| `npm run validate`         | check + lint + dead code + formal proofs + format + test + build + e2e  |
 
 ## Local development
 
@@ -666,9 +667,9 @@ GitHub Actions workflow: `.github/workflows/ci-cd.yaml`.
   development Workers and the dev iPhone app for the PR labelled `deploy-dev`;
   production has its own workflow (see
   [Releasing and rolling back](#releasing-and-rolling-back))
-- **image** job: Docker build; PRs publish `dev-<n>` / `dev-sha-*` only, `master`
-  publishes `latest` / `master` / `sha-*`
-- **image-mcp** job: MCP recipe image (`ghcr.io/…-mcp`); same tag scheme
+- **image** jobs: Docker builds of the app and the MCP recipe (`ghcr.io/…-mcp`);
+  PRs publish `dev-<n>` / `dev-sha-*` only, `master` publishes `latest` / `master` /
+  `sha-*`
 
 Code scanning: `.github/workflows/codeql.yaml` runs CodeQL for Actions,
 JavaScript/TypeScript and Python on pull requests, on `master` and weekly. It

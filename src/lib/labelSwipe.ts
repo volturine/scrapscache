@@ -103,7 +103,6 @@ export function createLabelSwipe(opts: {
 	function onPointerUp(event: PointerEvent) {
 		if (pointerId === null || event.pointerId !== pointerId) return;
 		const settled = decided ? offsetX <= -LABEL_TRAY_PX / 2 : openId === labelId;
-		releaseCapture(event);
 		endGesture();
 		setOpen(settled ? labelId : null);
 		offsetX = settled ? -LABEL_TRAY_PX : 0;
@@ -112,17 +111,9 @@ export function createLabelSwipe(opts: {
 
 	function onPointerCancel(event: PointerEvent) {
 		if (pointerId === null || event.pointerId !== pointerId) return;
-		releaseCapture(event);
 		endGesture();
 		offsetX = openId === labelId ? -LABEL_TRAY_PX : 0;
 		publish();
-	}
-
-	function releaseCapture(event: PointerEvent) {
-		const node = event.currentTarget;
-		if (node instanceof HTMLElement && node.hasPointerCapture?.(event.pointerId)) {
-			node.releasePointerCapture(event.pointerId);
-		}
 	}
 
 	return {

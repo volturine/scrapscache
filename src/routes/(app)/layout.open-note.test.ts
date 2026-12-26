@@ -56,7 +56,6 @@ describe('opening a note from a reminder', () => {
 	});
 
 	afterEach(() => {
-		vi.restoreAllMocks();
 		notesStore.notes = [];
 		notesStore.labels = [];
 		uiStore.setView('notes');

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	closeReminderNotifications,
 	dueReminders,
@@ -93,11 +93,6 @@ describe('reminder scheduling', () => {
 });
 
 describe('system notifications', () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	it('requests permission only while it is still default', async () => {
 		const requestPermission = vi.fn().mockResolvedValue('granted');
 		vi.stubGlobal('Notification', { permission: 'default', requestPermission });
@@ -322,7 +317,6 @@ describe('a notification the page shows itself, without an active worker', () =>
 			serviceWorker: { getRegistration: async () => undefined, getRegistrations: async () => [] }
 		});
 	});
-	afterEach(() => vi.unstubAllGlobals());
 
 	it('goes once the preview of its note is hidden', async () => {
 		await showPin('n1');

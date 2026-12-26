@@ -5,7 +5,7 @@
  * become what the app shows offline.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cacheName, NAVIGATION_TIMEOUT_MS, startServiceWorker, type Build } from './worker';
 
 const ORIGIN = 'https://scrapscache.example';
@@ -99,10 +99,6 @@ function loadWorker(fetch: ReturnType<typeof vi.fn>, caches = fakeCaches(), scop
 }
 
 const page = (body: string) => new Response(body, { status: 200 });
-
-afterEach(() => {
-	vi.useRealTimers();
-});
 
 describe('installing a build', () => {
 	it("precaches every file of the build into the build's own cache", async () => {

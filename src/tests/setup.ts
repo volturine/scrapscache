@@ -1,5 +1,4 @@
 // Vitest setup: provide jsdom globals that Svelte components expect.
-import 'vitest';
 import 'fake-indexeddb/auto';
 import { afterEach, vi } from 'vitest';
 import {
@@ -10,6 +9,7 @@ import {
 } from '#lib/db/idb.js';
 import { installHorizontalWheel } from '#lib/horizontalWheel.js';
 import { resetEnv } from './env';
+import { matchMediaWhen } from './matchMedia';
 import { seedTestKeyring } from './workspace';
 
 // Stores boot on the keyring's workspace; every test file starts on the same one.
@@ -54,13 +54,6 @@ if (typeof Element !== 'undefined' && !Element.prototype.animate) {
 	}) as unknown as typeof Element.prototype.animate;
 }
 
-// jsdom has no pointer capture; gestures call it on every press.
-if (typeof Element !== 'undefined' && !Element.prototype.setPointerCapture) {
-	Element.prototype.setPointerCapture = () => {};
-	Element.prototype.releasePointerCapture = () => {};
-	Element.prototype.hasPointerCapture = () => false;
-}
-
 // jsdom has no hit testing; drag code asks what sits under the pointer.
 if (typeof document !== 'undefined' && !document.elementFromPoint) {
 	document.elementFromPoint = () => null;
@@ -83,27 +76,12 @@ if (typeof URL !== 'undefined') {
 	URL.createObjectURL = () => 'blob:mock';
 	URL.revokeObjectURL = () => {};
 }
-if (typeof window !== 'undefined' && window.URL) {
-	window.URL.createObjectURL = () => 'blob:mock';
-	window.URL.revokeObjectURL = () => {};
-}
 
 // Every media query starts unmatched, and a test that wants a phone or a touch
-// screen says so by wrapping this stub. jsdom's own matchMedia (31.1 and later)
+// screen says so with `matchMediaWhen`. jsdom's own matchMedia (31.1 and later)
 // answers from its viewport instead, and keeps its methods on the prototype,
 // where `{ ...window.matchMedia(query) }` would drop them.
-if (typeof window !== 'undefined') {
-	window.matchMedia = (query: string) => ({
-		matches: false,
-		media: query,
-		onchange: null,
-		addListener: () => {},
-		removeListener: () => {},
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => false
-	});
-}
+if (typeof window !== 'undefined') matchMediaWhen(() => false);
 
 // Every case starts on an empty device. `closeDeviceDatabase` settles the
 // writes a case left queued and closes their connections, so the deletes below
@@ -112,16 +90,17 @@ if (typeof window !== 'undefined') {
 // case to trip over.
 afterEach(async () => {
 	vi.useRealTimers();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	resetEnv();
+	if (typeof window !== 'undefined') matchMediaWhen(() => false);
 	if (typeof sessionStorage !== 'undefined') sessionStorage.clear();
 	await closeDeviceDatabase();
 	// Every name is read before the first delete: a delete that stays blocked
 	// also holds up the listing behind it, and the point here is to report the
 	// leak, not to hang on it.
 	const names = new Set([DEVICE_DB_NAME]);
-	if (typeof indexedDB !== 'undefined' && 'databases' in indexedDB) {
-		for (const db of await indexedDB.databases()) if (db.name) names.add(db.name);
-	}
+	for (const db of await indexedDB.databases()) if (db.name) names.add(db.name);
 	for (const name of names) await dropDatabase(name);
 	// The drops above read to the open connections as another window deleting the
 	// workspace, which marks it refused; the next case opens it afresh.

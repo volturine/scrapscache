@@ -8,7 +8,7 @@ import { uiStore } from '#lib/stores/ui.svelte.js';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 const closeNote = vi.fn(async () => {
-	await composerStore.finish();
+	composerStore.finish();
 });
 const startNewNote = vi.fn();
 vi.mock('#lib/editorContext.js', () => ({
@@ -54,15 +54,12 @@ describe('Topbar search', () => {
 		expect(document.activeElement).toBe(field);
 	});
 
-	it('names the plain search field, puts it in a search landmark, and renders no palette button when no composer is present', () => {
+	it('names the plain search field and puts it in a search landmark when no composer is present', () => {
 		render(Topbar);
 
 		const landmark = screen.getByRole('search');
 		const field = within(landmark).getByRole('searchbox', { name: 'Search notes' });
 		expect(field.getAttribute('placeholder')).toBe('Search');
-		expect(
-			within(landmark).queryByRole('button', { name: 'Search notes, labels and actions' })
-		).toBeNull();
 	});
 
 	it('opens the command palette with Cmd/Ctrl+K when the plain search field is shown', async () => {

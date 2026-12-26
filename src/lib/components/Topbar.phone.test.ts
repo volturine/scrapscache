@@ -6,6 +6,7 @@ import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { publishSideColumn } from '#lib/sideColumn.svelte.js';
 import Topbar from './Topbar.svelte';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 const navigation = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 vi.mock('$app/navigation', () => navigation);
@@ -15,20 +16,14 @@ vi.mock('#lib/editorContext.js', () => ({
 	useEditorActions: () => ({ startNewNote: vi.fn(), openNote: vi.fn(), closeNote })
 }));
 
-const desktopMatchMedia = window.matchMedia;
-
 /** A phone: the top bar's own media query matches. */
 function phone() {
-	window.matchMedia = (query: string) => ({
-		...desktopMatchMedia(query),
-		matches: query === '(max-width: 767px)'
-	});
+	matchMediaWhen((query) => query === '(max-width: 767px)');
 }
 
 beforeEach(phone);
 
 afterEach(() => {
-	window.matchMedia = desktopMatchMedia;
 	uiStore.setView('notes');
 	uiStore.paletteOpen = false;
 	uiStore.labelsOpen = false;
@@ -58,7 +53,7 @@ describe('the top bar on a phone', () => {
 
 	it('drops a query typed on a wide window when the window narrows to a phone', async () => {
 		// The phone bar has no field to show it or clear it, so it must not keep filtering.
-		window.matchMedia = desktopMatchMedia;
+		matchMediaWhen(() => false);
 		uiStore.setSearchInput('Groceries');
 		uiStore.search = 'Groceries';
 		phone();
@@ -177,14 +172,14 @@ describe('the top bar beside iPhone Duo’s column', () => {
 		expect(screen.queryByRole('searchbox')).toBeNull();
 		folded.unmount();
 
-		window.matchMedia = desktopMatchMedia;
+		matchMediaWhen(() => false);
 		render(Topbar);
 		expect(document.querySelector('header [data-view-title]')?.textContent).toBe('Labels');
 		expect(screen.queryByRole('searchbox')).toBeNull();
 	});
 
 	it('open on its side, keeps the search field and sends sync and Settings into the column, with no sidebar toggle', () => {
-		window.matchMedia = desktopMatchMedia;
+		matchMediaWhen(() => false);
 		render(Topbar);
 		const header = document.querySelector('header')!;
 		expect(header.querySelector('[data-view-title]')).toBeNull();

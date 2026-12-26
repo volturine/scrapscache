@@ -9,7 +9,6 @@
 
 	let {
 		open = true,
-		busy = false,
 		error = '',
 		keepImport = false,
 		missing = 0,
@@ -18,7 +17,6 @@
 		finalFocusEl
 	}: {
 		open?: boolean;
-		busy?: boolean;
 		error?: string;
 		keepImport?: boolean;
 		/** How many attachments are neither in the backup nor on this device. */
@@ -34,19 +32,7 @@
 	const d = dialog({ presentation: 'appOverlay' });
 </script>
 
-<AppDialog
-	{open}
-	onClose={() => {
-		if (!busy) onClose();
-	}}
-	classes={d}
-	closeOnEscape={!busy}
-	closeOnInteractOutside={!busy}
-	initialFocusEl={() => keepButton}
-	{finalFocusEl}
-	lazyMount
-	unmountOnExit
->
+<AppDialog {open} {onClose} classes={d} initialFocusEl={() => keepButton} {finalFocusEl}>
 	<div class={d.header}>
 		<Dialog.Title class={d.title}>
 			{keepImport
@@ -63,19 +49,14 @@
 	</div>
 
 	<div class={d.body}>
-		<ImportModeChoices {busy} {keepImport} bind:keepButton {onSelect} />
+		<ImportModeChoices {keepImport} bind:keepButton {onSelect} />
 		{#if error}
 			<p class={d.error} role="alert">
 				{error}
 			</p>
 		{/if}
 		<div class={d.footer}>
-			<button
-				type="button"
-				disabled={busy}
-				onclick={onClose}
-				class={button({ variant: 'quiet', size: 'md' })}
-			>
+			<button type="button" onclick={onClose} class={button({ variant: 'quiet', size: 'md' })}>
 				Cancel
 			</button>
 		</div>

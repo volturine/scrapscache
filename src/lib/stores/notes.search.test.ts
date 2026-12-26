@@ -1,23 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from './notes.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note>): Note {
-	return {
-		id: 'note',
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'note', title: '', ...partial });
 }
 
 afterEach(() => {

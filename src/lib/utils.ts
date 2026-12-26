@@ -1,15 +1,8 @@
-import type { Note } from '#lib/types.js';
-import {
-	copyNote,
-	reminderShownAt,
-	repeatShortLabel,
-	type ReminderSchedule
-} from '#lib/model/index.js';
+import { reminderShownAt, repeatShortLabel, type ReminderSchedule } from '#lib/model/index.js';
 // Small utility helpers shared across components and stores.
 
 /** Format epoch ms as a human-friendly relative-ish string. */
-export function formatReminder(ts: number | null, nowMs = Date.now()): string {
-	if (ts == null) return '';
+export function formatReminder(ts: number, nowMs = Date.now()): string {
 	const d = new Date(ts);
 	const now = new Date(nowMs);
 	const sameDay = d.toDateString() === now.toDateString();
@@ -119,11 +112,6 @@ export function reminderTimeForDay(key: string, nowMs = Date.now()): number {
 	return seeded < nowMs && key === dayKey(nowMs) ? nowMs + 3_600_000 : seeded;
 }
 
-/** True when a reminder timestamp is in the past. */
-export function isReminderOverdue(ts: number | null, now = Date.now()): boolean {
-	return ts != null && ts < now;
-}
-
 /**
  * What a note's reminder says: "Tomorrow, 9:00 AM", or for a repeating one its
  * next time and how often, "Tomorrow, 9:00 AM · Daily". Only a single reminder
@@ -144,7 +132,7 @@ export function reminderWords(
 			overdue: false
 		};
 	}
-	const overdue = isReminderOverdue(shown, now);
+	const overdue = shown < now;
 	return {
 		text: when,
 		aria: overdue ? `Overdue reminder, ${when}` : `Reminder, ${when}`,
@@ -163,17 +151,18 @@ export function trashPurgeAt(trashedAt: number | null): number {
 	return Number.isFinite(trashedAt) ? (trashedAt as number) + TRASH_PURGE_DAYS * DAY_MS : 0;
 }
 
+export function startOfDay(ms: number): number {
+	const d = new Date(ms);
+	return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
 /** When a trashed note will be deleted for good, by calendar day; `soon` on its last two days. */
 export function trashCountdown(
 	trashedAt: number | null,
 	nowMs = Date.now()
 ): { label: string; soon: boolean } {
-	const localMidnight = (ms: number) => {
-		const d = new Date(ms);
-		return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-	};
 	// Rounding absorbs the 23- and 25-hour calendar days around DST changes.
-	const days = Math.round((localMidnight(trashPurgeAt(trashedAt)) - localMidnight(nowMs)) / DAY_MS);
+	const days = Math.round((startOfDay(trashPurgeAt(trashedAt)) - startOfDay(nowMs)) / DAY_MS);
 	if (days <= 0) return { label: 'Deletes today', soon: true };
 	if (days === 1) return { label: 'Deletes tomorrow', soon: true };
 	return { label: `Deletes in ${days} days`, soon: false };
@@ -282,9 +271,4 @@ export async function writeClipboardText(text: string): Promise<boolean> {
 			document.body.removeChild(area);
 		}
 	}
-}
-
-/** Deep-clone a note for editing without mutating the stored one. Plain objects only. */
-export function cloneNote(note: Note): Note {
-	return copyNote(note);
 }

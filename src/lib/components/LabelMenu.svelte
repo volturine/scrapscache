@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { isKeyboardField } from '#lib/appViewport.js';
+	import { fieldWithKeyboard } from '#lib/appViewport.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { composing } from '#lib/imeEnter.js';
 	import { labelMenuStyles as styles, popover } from '$panda/styles';
@@ -28,15 +28,12 @@
 	// AppDialog's restoreFocus so toggling labels keeps the keyboard open. If the user
 	// focuses this menu's search input, closing would drop focus to body and collapse the
 	// keyboard unless we hand focus straight back to the note field.
-	const activeAtOpen = typeof document !== 'undefined' ? document.activeElement : null;
-	const returnField =
-		typeof document !== 'undefined' &&
-		document.documentElement.classList.contains('keyboard-open') &&
-		activeAtOpen instanceof HTMLElement &&
-		isKeyboardField(activeAtOpen) &&
-		activeAtOpen.closest('[role="dialog"][aria-label="Note editor"], [data-note-composer]') !== null
-			? activeAtOpen
-			: null;
+	const typedIn = fieldWithKeyboard();
+	const returnField = typedIn?.closest(
+		'[role="dialog"][aria-label="Note editor"], [data-note-composer]'
+	)
+		? typedIn
+		: null;
 	let menuTookFocus = false;
 
 	function restoreEditorFocus() {

@@ -43,19 +43,14 @@ const validBody = {
 };
 
 async function post(body: unknown): Promise<Response> {
-	return (
-		POST as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return POST({
 		request: new Request('http://localhost/api/sync/register', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body)
 		}),
 		getClientAddress: () => '203.0.113.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('GET /api/sync/register', () => {

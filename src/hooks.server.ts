@@ -76,8 +76,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		? suppliedRequestId
 		: crypto.randomUUID();
 	const challenge = turnstileChallenge();
-	const onChallengeOrigin =
-		challenge !== null && event.url.origin.toLowerCase() === challenge.origin.toLowerCase();
+	const onChallengeOrigin = event.url.origin === challenge?.origin;
 	// The challenge origin exists to run one third-party page. Serving the app there
 	// too would put a second copy of it, with its own storage, on a host that runs
 	// code this repository does not control. The admin origin likewise serves the

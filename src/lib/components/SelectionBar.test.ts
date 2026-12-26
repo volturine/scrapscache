@@ -6,6 +6,7 @@ import { notesStore } from '#lib/stores/notes.svelte.js';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import Topbar from './Topbar.svelte';
+import { testNote } from '../../tests/notes';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
 vi.mock('#lib/editorContext.js', () => ({
@@ -13,21 +14,7 @@ vi.mock('#lib/editorContext.js', () => ({
 }));
 
 function note(id: string, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, ...partial });
 }
 
 const byId = (id: string) => notesStore.notes.find((item) => item.id === id)!;

@@ -74,19 +74,57 @@ function checkInvariants(prev: ProtocolState | null, curr: ProtocolState): strin
 	return errors;
 }
 
+function withDevice(s: ProtocolState, i: 0 | 1, next: DeviceModel): [DeviceModel, DeviceModel] {
+	return i === 0 ? [next, s.devices[1]] : [s.devices[0], next];
+}
+
+/** SyncRound(d): mirrors formal/SyncProtocol.tla. */
+function syncRound(s: ProtocolState, i: 0 | 1): ProtocolState {
+	const d = s.devices[i];
+	const mergedNote: NoteState =
+		d.note === 'tombstoned' || s.relayNote === 'tombstoned'
+			? 'tombstoned'
+			: d.note === 'live' || s.relayNote === 'live'
+				? 'live'
+				: 'absent';
+	const mergedTime = Math.max(d.time, s.relayTime);
+	const mergedHasAtt =
+		mergedNote !== 'live'
+			? false
+			: d.time > s.relayTime
+				? d.hasAtt
+				: s.relayTime > d.time
+					? s.relayListsAtt
+					: d.hasAtt || s.relayListsAtt;
+	const uploadAtt = mergedHasAtt || s.relayAttExists;
+	const canGcAtt = d.drained && !mergedHasAtt && s.relayAttExists;
+	const nextAttExists = canGcAtt ? false : uploadAtt;
+
+	return {
+		devices: withDevice(s, i, {
+			note: mergedNote,
+			time: mergedTime,
+			hasAtt: mergedHasAtt,
+			drained: true
+		}),
+		relayNote: mergedNote,
+		relayTime: mergedTime,
+		relayListsAtt: mergedHasAtt,
+		relayAttExists: nextAttExists
+	};
+}
+
 function nextStates(s: ProtocolState, maxClock: number): ProtocolState[] {
 	const out: ProtocolState[] = [];
 	for (const i of [0, 1] as const) {
 		const d = s.devices[i];
-		const withDevice = (nextDev: DeviceModel): [DeviceModel, DeviceModel] =>
-			i === 0 ? [nextDev, s.devices[1]] : [s.devices[0], nextDev];
 
 		// LocalEdit(d, FALSE | TRUE)
 		if (d.note !== 'tombstoned' && d.time < maxClock) {
 			for (const withAtt of [false, true]) {
 				out.push({
 					...s,
-					devices: withDevice({ ...d, note: 'live', time: d.time + 1, hasAtt: withAtt })
+					devices: withDevice(s, i, { ...d, note: 'live', time: d.time + 1, hasAtt: withAtt })
 				});
 			}
 		}
@@ -95,42 +133,11 @@ function nextStates(s: ProtocolState, maxClock: number): ProtocolState[] {
 		if (d.note === 'live') {
 			out.push({
 				...s,
-				devices: withDevice({ ...d, note: 'tombstoned', hasAtt: false })
+				devices: withDevice(s, i, { ...d, note: 'tombstoned', hasAtt: false })
 			});
 		}
 
-		// SyncRound(d) — mirrors formal/SyncProtocol.tla
-		const mergedNote: NoteState =
-			d.note === 'tombstoned' || s.relayNote === 'tombstoned'
-				? 'tombstoned'
-				: d.note === 'live' || s.relayNote === 'live'
-					? 'live'
-					: 'absent';
-		const mergedTime = Math.max(d.time, s.relayTime);
-		const mergedHasAtt =
-			mergedNote !== 'live'
-				? false
-				: d.time > s.relayTime
-					? d.hasAtt
-					: s.relayTime > d.time
-						? s.relayListsAtt
-						: d.hasAtt || s.relayListsAtt;
-		const uploadAtt = mergedHasAtt || s.relayAttExists;
-		const canGcAtt = d.drained && !mergedHasAtt && s.relayAttExists;
-		const nextAttExists = canGcAtt ? false : uploadAtt;
-
-		out.push({
-			devices: withDevice({
-				note: mergedNote,
-				time: mergedTime,
-				hasAtt: mergedHasAtt,
-				drained: true
-			}),
-			relayNote: mergedNote,
-			relayTime: mergedTime,
-			relayListsAtt: mergedHasAtt,
-			relayAttExists: nextAttExists
-		});
+		out.push(syncRound(s, i));
 	}
 	return out;
 }
@@ -170,50 +177,7 @@ export function modelCheckSyncProtocol(maxClock = 2): ModelCheckSummary {
 		}
 		// Convergence check: from every reachable state, syncing d0 -> d1 -> d0 leaves d0 == d1
 		let healed = curr;
-		for (const idx of [0, 1, 0] as const) {
-			const syncStep = nextStates(healed, maxClock).find(
-				(st) =>
-					st.devices[idx].drained &&
-					st.relayNote !== undefined &&
-					st.devices[1 - idx] === healed.devices[1 - idx] &&
-					st !== healed
-			);
-			// Apply deterministic sync directly
-			const d = healed.devices[idx];
-			const mergedNote: NoteState =
-				d.note === 'tombstoned' || healed.relayNote === 'tombstoned'
-					? 'tombstoned'
-					: d.note === 'live' || healed.relayNote === 'live'
-						? 'live'
-						: 'absent';
-			const mergedTime = Math.max(d.time, healed.relayTime);
-			const mergedHasAtt =
-				mergedNote !== 'live'
-					? false
-					: d.time > healed.relayTime
-						? d.hasAtt
-						: healed.relayTime > d.time
-							? healed.relayListsAtt
-							: d.hasAtt || healed.relayListsAtt;
-			const nextAttExists =
-				d.drained && !mergedHasAtt && healed.relayAttExists
-					? false
-					: mergedHasAtt || healed.relayAttExists;
-			const nextDev: DeviceModel = {
-				note: mergedNote,
-				time: mergedTime,
-				hasAtt: mergedHasAtt,
-				drained: true
-			};
-			void syncStep;
-			healed = {
-				devices: idx === 0 ? [nextDev, healed.devices[1]] : [healed.devices[0], nextDev],
-				relayNote: mergedNote,
-				relayTime: mergedTime,
-				relayListsAtt: mergedHasAtt,
-				relayAttExists: nextAttExists
-			};
-		}
+		for (const idx of [0, 1, 0] as const) healed = syncRound(healed, idx);
 		if (
 			healed.devices[0].note !== healed.devices[1].note ||
 			healed.devices[0].time !== healed.devices[1].time ||

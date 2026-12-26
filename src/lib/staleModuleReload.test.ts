@@ -15,7 +15,6 @@ const missing = new Error(
 describe('staleModuleReload', () => {
 	afterEach(() => {
 		sessionStorage.removeItem(STALE_MODULE_RELOAD_KEY);
-		vi.restoreAllMocks();
 	});
 
 	it('detects the browser missing-module fetch error', () => {

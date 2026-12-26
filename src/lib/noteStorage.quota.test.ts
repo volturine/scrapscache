@@ -9,28 +9,15 @@ import {
 } from './noteStorage';
 import type { Note } from '#lib/types.js';
 import { TEST_WORKSPACE } from '../tests/workspace';
+import { testNote } from '../tests/notes';
 
 function note(id: string, updatedAt: number): Note {
-	return {
-		id,
-		title: `Note ${id}`,
-		body: 'x'.repeat(100),
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id, title: `Note ${id}`, body: 'x'.repeat(100), updatedAt });
 }
 
 describe('notes mirror quota fallback (#83)', () => {
 	afterEach(() => {
 		localStorage.clear();
-		vi.restoreAllMocks();
 	});
 
 	it('keeps the most recent notes when the full mirror exceeds the quota', () => {

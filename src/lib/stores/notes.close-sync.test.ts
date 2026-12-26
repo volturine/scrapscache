@@ -16,21 +16,12 @@ import type { Note } from '#lib/types.js';
 import { linkTestWorkspace, unlinkTestWorkspace } from '../../tests/syncing';
 import { emptyWorkspace, TEST_WORKSPACE } from '../../tests/workspace';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
+import { testNote } from '../../tests/notes';
 
 function noteWithPhoto(dataUrl: string): Note {
-	return {
+	return testNote({
 		id: 'photo-note',
 		title: 'Photo',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [
 			{
 				id: 'photo-1',
@@ -40,7 +31,7 @@ function noteWithPhoto(dataUrl: string): Note {
 				contentHash: 'hash-photo-1'
 			}
 		]
-	};
+	});
 }
 
 async function settleIndexedDb(): Promise<void> {
@@ -164,7 +155,7 @@ describe('syncing when a note closes', () => {
 
 	it('replaces the cloud copy from the database, whatever bytes this window has loaded', async () => {
 		await putNote(TEST_WORKSPACE, noteWithPhoto('data:image/png;base64,iVBORw0KGgo='));
-		await idb.waitForDeviceWrites(TEST_WORKSPACE);
+		await idb.waitForDeviceWrites();
 		// Memory holds the note without its bytes, as after any durable write.
 		notesStore.notes = [noteWithPhoto('')];
 		vi.spyOn(appRelay, 'reauthenticate').mockResolvedValue();
@@ -273,8 +264,11 @@ describe('syncing when a note closes', () => {
 	});
 
 	it('clears attachment hydration warning on successful sync once attachments are healthy', async () => {
-		syncStore.lastError =
-			'Synced, but some photos could not be prepared for upload. They will retry on the next sync.';
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'stopped',
+			message:
+				'Synced, but some photos could not be prepared for upload. They will retry on the next sync.'
+		};
 		relayAnswers(async () => ({ success: true, snapshot: syncSnapshot() }));
 
 		expect(await syncScheduler.request(syncStore.activeId)).toBe(true);

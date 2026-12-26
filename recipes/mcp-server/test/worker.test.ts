@@ -1,37 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
-import {
-	base64UrlToBytes,
-	bytesToBase64Url,
-	randomBytes,
-	sha256,
-	sha256Base64Url
-} from '../src/crypto.js';
-import { McpOAuthState, type DurableObjectStateLike } from '../src/oauthState.js';
+import { randomBytes, sha256, sha256Base64Url } from '../src/crypto.js';
+import { base64urlToBytes, bytesToBase64url } from '../../../src/lib/model/base64url.js';
+import { McpOAuthState } from '../src/oauthState.js';
 import worker from '../src/worker.js';
-
-class MemoryState implements DurableObjectStateLike {
-	private readonly entries = new Map<string, unknown>();
-
-	readonly storage = {
-		get: async <T>(key: string) => this.entries.get(key) as T | undefined,
-		list: async <T>(options: { prefix: string; limit: number }) =>
-			new Map(
-				[...this.entries.entries()]
-					.filter(([key]) => key.startsWith(options.prefix))
-					.slice(0, options.limit) as [string, T][]
-			),
-		put: async <T>(key: string, value: T) => {
-			this.entries.set(key, value);
-		},
-		delete: async (key: string) => this.entries.delete(key)
-	};
-
-	blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T> {
-		return callback();
-	}
-}
+import { MemoryState } from './memoryState.js';
 
 describe('Cloudflare Worker OAuth request boundaries', () => {
 	it('completes the callback, token exchange, and MCP request with request-bound Durable Object stubs', async () => {
@@ -77,15 +51,15 @@ describe('Cloudflare Worker OAuth request boundaries', () => {
 		const mcpPublicKey = approvalUrl.searchParams.get('mcp_public_key')!;
 
 		const clientPrivateKey = randomBytes(32);
-		const clientPublicKey = bytesToBase64Url(x25519.getPublicKey(clientPrivateKey));
-		const sharedSecret = x25519.getSharedSecret(clientPrivateKey, base64UrlToBytes(mcpPublicKey));
+		const clientPublicKey = bytesToBase64url(x25519.getPublicKey(clientPrivateKey));
+		const sharedSecret = x25519.getSharedSecret(clientPrivateKey, base64urlToBytes(mcpPublicKey));
 		const handshakeKey = sha256(
-			new TextEncoder().encode(`scrapscache-mcp-handshake:v1:${bytesToBase64Url(sharedSecret)}`)
+			new TextEncoder().encode(`scrapscache-mcp-handshake:v1:${bytesToBase64url(sharedSecret)}`)
 		);
 		const nonce = randomBytes(24);
-		const syncKey = bytesToBase64Url(randomBytes(32));
+		const syncKey = bytesToBase64url(randomBytes(32));
 		const grant = JSON.stringify({ v: 1, workspaces: [{ name: 'Personal', syncKey }] });
-		const ciphertext = bytesToBase64Url(
+		const ciphertext = bytesToBase64url(
 			xchacha20poly1305(handshakeKey, nonce).encrypt(new TextEncoder().encode(grant))
 		);
 		const callbackRequest = () =>
@@ -96,7 +70,7 @@ describe('Cloudflare Worker OAuth request boundaries', () => {
 					sessionId,
 					clientPublicKey,
 					ciphertext,
-					nonce: bytesToBase64Url(nonce)
+					nonce: bytesToBase64url(nonce)
 				})
 			});
 		const callback = await send(callbackRequest());
@@ -119,7 +93,27 @@ describe('Cloudflare Worker OAuth request boundaries', () => {
 			})
 		);
 		expect(exchange.status).toBe(200);
-		const { access_token } = (await exchange.json()) as { access_token: string };
+		const issued = (await exchange.json()) as { refresh_token: string };
+		const refresh = () =>
+			send(
+				new Request('http://localhost/oauth/token', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({
+						grant_type: 'refresh_token',
+						refresh_token: issued.refresh_token
+					})
+				})
+			);
+		const refreshed = await refresh();
+		expect(refreshed.status).toBe(200);
+		const { access_token } = (await refreshed.json()) as { access_token: string };
+		const reused = await refresh();
+		expect(reused.status).toBe(400);
+		expect(await reused.json()).toEqual({
+			error: 'invalid_grant',
+			error_description: 'Invalid or expired refresh token'
+		});
 
 		const rpc = await send(
 			new Request('http://localhost/mcp', {

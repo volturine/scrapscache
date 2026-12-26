@@ -1,5 +1,5 @@
 import type { Note } from '#lib/types.js';
-import { pickLatest, stableStringify, uid, type EditContext } from '#lib/model/index.js';
+import { fieldMap, pickLatest, stableStringify, uid, type EditContext } from '#lib/model/index.js';
 
 export interface KanbanColumn {
 	id: string;
@@ -123,26 +123,10 @@ type StoredBoard = {
 	fieldWriters?: unknown;
 };
 
-function boardFieldMap<T>(
-	value: unknown,
-	parse: (entry: unknown) => T | undefined
-): Partial<Record<BoardField, T>> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value).flatMap(([field, entry]) => {
-			const parsed = parse(entry);
-			return (BOARD_FIELDS as string[]).includes(field) && parsed !== undefined
-				? [[field, parsed]]
-				: [];
-		})
-	);
-}
-
 const positiveTime = (value: unknown) =>
 	typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 const writerId = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
-/** The one validating copy of a board, for storage, sync, and backups alike. */
 /** The boards in a stored or received list that are whole, each in its current shape. */
 export function normalizeBoards(value: unknown): KanbanBoard[] {
 	return Array.isArray(value)
@@ -153,6 +137,7 @@ export function normalizeBoards(value: unknown): KanbanBoard[] {
 		: [];
 }
 
+/** The one validating copy of a board, for storage, sync, and backups alike. */
 export function normalizeBoard(value: unknown): KanbanBoard | null {
 	if (!value || typeof value !== 'object') return null;
 	const board = value as StoredBoard;
@@ -180,9 +165,7 @@ export function normalizeBoard(value: unknown): KanbanBoard | null {
 		)
 			return [];
 		const labelId = candidate.labelId;
-		const order = Array.isArray(candidate.order)
-			? [...new Set(candidate.order.filter((id): id is string => typeof id === 'string' && !!id))]
-			: [];
+		const order = uniqueIds(candidate.order);
 		if (labelId === null) {
 			if (hasBacklog) return [];
 			hasBacklog = true;
@@ -206,8 +189,8 @@ export function normalizeBoard(value: unknown): KanbanBoard | null {
 	const backlogFilter = normalizeBacklogFilter(board.backlogFilter);
 	// A tag cannot be both a column and a backlog filter tag.
 	backlogFilter.labelIds = backlogFilter.labelIds.filter((labelId) => !usedLabels.has(labelId));
-	const fieldTimes = boardFieldMap(board.fieldTimes, positiveTime);
-	const fieldWriters = boardFieldMap(board.fieldWriters, writerId);
+	const fieldTimes = fieldMap(board.fieldTimes, BOARD_FIELDS, positiveTime);
+	const fieldWriters = fieldMap(board.fieldWriters, BOARD_FIELDS, writerId);
 	return {
 		id: board.id,
 		name: board.name.trim() || 'Untitled board',

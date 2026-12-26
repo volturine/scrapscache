@@ -16,6 +16,13 @@ export function withLock<T>(name: string, run: () => Promise<T>): Promise<T> {
 	return held;
 }
 
+/** Whether any window holds this lock now. An origin without Web Locks cannot tell, and says no. */
+export async function isLockHeld(name: string): Promise<boolean> {
+	const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+	if (!locks?.request) return false;
+	return locks.request(name, { ifAvailable: true }, (lock) => !lock).catch(() => false);
+}
+
 /**
  * Serializes what changes the workspaces on this device or the one a window shows:
  * switching, creating, unlinking, deleting, an import landing. Held only for work

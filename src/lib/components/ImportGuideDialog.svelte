@@ -71,8 +71,6 @@
 	closeOnEscape={!busy && !pickingFile}
 	closeOnInteractOutside={false}
 	{finalFocusEl}
-	lazyMount
-	unmountOnExit
 >
 	<div class={d.header}>
 		<Dialog.Title class={d.title}>Import notes</Dialog.Title>
@@ -90,7 +88,7 @@
 
 	<div class={d.body}>
 		{#if keepReady}
-			<ImportModeChoices {busy} keepImport onSelect={onSelectMode} />
+			<ImportModeChoices keepImport onSelect={onSelectMode} />
 		{:else}
 			<section class={styles.source}>
 				<h3 class={styles.sourceTitle}>

@@ -2,7 +2,7 @@
 	import { friendlySyncError } from '#lib/syncAttention.js';
 	import { composing } from '#lib/imeEnter.js';
 	import ChoiceCard from './ChoiceCard.svelte';
-	import { progressMeter, syncStyles as styles } from '$panda/styles';
+	import { progressMeter as meter, syncStyles as styles } from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
 	import { button, dialog, iconButton, input, text } from 'styled-system/recipes';
 	import { hstack, vstack } from 'styled-system/patterns';
@@ -149,14 +149,7 @@
 		fallback: string,
 		run: () => Promise<T>
 	): Promise<T | undefined> {
-		if (
-			kind === 'pair'
-				? operation !== null || profileCoordinator.switching
-				: kind === 'switch'
-					? leaveBlocked
-					: busy
-		)
-			return undefined;
+		if (kind === 'switch' ? leaveBlocked : busy) return undefined;
 		operation = kind;
 		try {
 			return await run();
@@ -180,10 +173,8 @@
 				return;
 			}
 			const archive = await buildNotesMarkdownZip(notes);
-			const archiveBuffer = new ArrayBuffer(archive.byteLength);
-			new Uint8Array(archiveBuffer).set(archive);
 			await saveFile(
-				new Blob([archiveBuffer], { type: 'application/zip' }),
+				new Blob([archive], { type: 'application/zip' }),
 				`scrapscache-${safeSegment(name, 'workspace').toLowerCase()}-${new Date()
 					.toISOString()
 					.slice(0, 10)}.zip`
@@ -280,12 +271,13 @@
 	}
 
 	async function forceResync() {
-		if (checkBlocked || (turnstileOrigin && !confirmToken)) return;
+		if (!confirmTarget || checkBlocked || (turnstileOrigin && !confirmToken)) return;
 		error = '';
 		info = '';
 		const token = confirmToken || undefined;
+		const target = confirmTarget;
 		const result = await runOperation('force-sync', 'Could not replace the cloud copy', () =>
-			profileCoordinator.forceResync(token, confirmTarget)
+			profileCoordinator.forceResync(token, target)
 		);
 		confirmCheck?.reset();
 		if (!result) return;
@@ -345,23 +337,9 @@
 
 	/** Wait for the other device, and finish the link when it answers. */
 	async function pollLink(active: StartedDeviceLink) {
-		if (waiting?.id !== active.id) return;
 		stopWaiting();
 		const mine = (watching = new AbortController());
-		let result;
-		try {
-			result = await waitForDeviceLink(active, sharing, mine.signal, () => (now = Date.now()));
-		} catch (err) {
-			if (mine.signal.aborted || waiting?.id !== active.id) return;
-			stopWaiting();
-			waiting = null;
-			mode = active.role === 'existing' ? 'menu' : 'link';
-			error = friendlyError(
-				err instanceof Error ? err.message : null,
-				'Could not check the connection. Try again.'
-			);
-			return;
-		}
+		const result = await waitForDeviceLink(active, sharing, mine.signal, () => (now = Date.now()));
 		if (!result) return;
 		if (waiting?.id !== active.id) return;
 		if (result.linked) {
@@ -396,12 +374,10 @@
 			error = '';
 			return;
 		}
-		if (result.expired || !result.success) {
-			stopWaiting();
-			waiting = null;
-			mode = active.role === 'existing' ? 'menu' : 'link';
-			error = friendlyError(result.error, 'Connection timed out. Try again on both devices.');
-		}
+		stopWaiting();
+		waiting = null;
+		mode = active.role === 'existing' ? 'menu' : 'link';
+		error = friendlyError(result.error, 'Connection timed out. Try again on both devices.');
 	}
 
 	async function startExistingConnection() {
@@ -498,7 +474,7 @@
 		if (syncStore.account !== account) return;
 		if (!success) {
 			// The handshake found the key retired: go straight to replacing it.
-			if (syncStore.keyRetired) return confirm('new-key', syncStore.activePid);
+			if (syncStore.keyRetired) return confirm('new-key', syncStore.activeId);
 			error = friendlyError(syncStore.lastError, 'Sync failed');
 			return;
 		}
@@ -622,7 +598,6 @@
 		close();
 	}
 	const d = dialog({ presentation: 'centeredOverlay' });
-	const meter = progressMeter.compact;
 	const syncMuted = text({ style: 'bodyMuted' });
 	const syncMutedBody = cx(text({ style: 'bodyMuted' }), css({ lineHeight: 'relaxed' }));
 	const syncMutedLead = cx(text({ style: 'captionStrong' }), css({ letterSpacing: 'wide' }));
@@ -707,7 +682,7 @@
 							aria-label="Workspaces on this device"
 						>
 							{#each syncStore.profiles as profile (profile.id)}
-								{@const active = profile.id === syncStore.activePid}
+								{@const active = profile.id === syncStore.activeId}
 								{@const synced = !isLocalWorkspace(profile)}
 								<WorkspaceRow
 									name={profile.name}
@@ -842,8 +817,8 @@
 									<button
 										type="button"
 										onclick={() => {
-											if (syncStore.keyRetired) confirm('new-key', syncStore.activePid);
-											else if (authenticationFailed) confirm('force', syncStore.activePid);
+											if (syncStore.keyRetired) confirm('new-key', syncStore.activeId);
+											else if (authenticationFailed) confirm('force', syncStore.activeId);
 											else void syncNow();
 										}}
 										disabled={busy}

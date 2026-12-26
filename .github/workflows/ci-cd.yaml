@@ -222,18 +222,8 @@ jobs:
       - name: Deploy development Workers
         run: |
           test -n "$SCRAPSCACHE_ADMIN_TOKEN"
-          test -n "$SCRAPSCACHE_TICK_SECRET"
-          test -n "$TURNSTILE_SECRET"
-          npm run build:cloudflare
-          python3 scripts/reset_cloudflare_dev.py
-          npx wrangler d1 migrations apply SCRAPSCACHE_DB --remote --env dev
-          # The app binds the reminders Worker's schedulers, so that Worker goes first.
-          npx wrangler deploy --config cf/wrangler.reminders.jsonc --env dev
-          npx wrangler deploy --env dev
-          npx wrangler deploy --config cf/wrangler.admin.jsonc --env dev
+          npm run cf:deploy:dev
           printf '%s' "$SCRAPSCACHE_ADMIN_TOKEN" | npx wrangler secret put SCRAPSCACHE_ADMIN_TOKEN --env dev
-          printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --env dev
-          printf '%s' "$TURNSTILE_SECRET" | npx wrangler secret put TURNSTILE_SECRET --env dev
           # Optional: reminder pushes to the iPhone app, as in production below.
           if [ -n "$SCRAPSCACHE_APNS_KEY" ] && [ -n "$SCRAPSCACHE_APNS_KEY_ID" ] && [ -n "$SCRAPSCACHE_APNS_TEAM_ID" ] && [ -n "$SCRAPSCACHE_APNS_TOPICS" ]; then
             printf '%s' "$SCRAPSCACHE_APNS_KEY" | npx wrangler secret put SCRAPSCACHE_APNS_KEY --env dev
@@ -245,8 +235,6 @@ jobs:
           if [ -n "$APPLE_TEAM_ID" ]; then
             printf '%s' "$APPLE_TEAM_ID.com.scrapscache.app.dev" | npx wrangler secret put SCRAPSCACHE_IOS_APP_IDS --env dev
           fi
-          npx wrangler deploy --config cf/wrangler.cron.jsonc --env dev
-          printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --config cf/wrangler.cron.jsonc --env dev
           npx wrangler deploy --config recipes/mcp-server/cloudflare/wrangler.jsonc --env dev
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -331,14 +319,25 @@ jobs:
       IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
 
   image:
-    name: Build container image
+    # The master ruleset requires both checks by these names.
+    name: ${{ matrix.name }}
     needs: validate
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Build container image
+            suffix: ''
+            file: docker/Dockerfile
+            scope: buildkit
+          - name: Build MCP container image
+            suffix: -mcp
+            file: recipes/mcp-server/docker/Dockerfile
+            scope: mcp
     permissions:
       contents: read
       packages: write
-      attestations: write
-      id-token: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -365,7 +364,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
           tags: |
             # Production floating tag — only on merge/push to master (never PRs).
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
@@ -383,7 +382,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: docker/Dockerfile
+          file: ${{ matrix.file }}
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           # Push production tags from master/tags; push dev-* tags from same-repo PRs only.
           push: >-
@@ -394,76 +393,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: mode=max
-          sbom: true
-
-  image-mcp:
-    name: Build MCP container image
-    needs: validate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      attestations: write
-      id-token: write
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up QEMU
-        if: github.event_name != 'pull_request'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      # Same-repo PRs may push dev-* tags; fork PRs only build (no registry write).
-      - name: Log in to GitHub Container Registry
-        if: >-
-          github.event_name != 'pull_request' ||
-          github.event.pull_request.head.repo.full_name == github.repository
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Generate MCP image metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ghcr.io/${{ github.repository }}-mcp
-          tags: |
-            # Production floating tag — only on merge/push to master (never PRs).
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
-            type=raw,value=master,enable=${{ github.ref == 'refs/heads/master' && github.event_name != 'pull_request' }}
-            # Immutable production commit tag.
-            type=sha,prefix=sha-,format=short,enable=${{ github.event_name != 'pull_request' }}
-            # Release tags (v1.2.3 → 1.2.3, 1.2).
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            # PR / pre-merge images use a dev- prefix and never share production tags.
-            type=ref,event=pr,prefix=dev-
-            type=sha,prefix=dev-sha-,format=short,enable=${{ github.event_name == 'pull_request' }}
-
-      - name: Build and publish MCP image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: recipes/mcp-server/docker/Dockerfile
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          # Push production tags from master/tags; push dev-* tags from same-repo PRs only.
-          push: >-
-            ${{
-              github.event_name != 'pull_request' ||
-              github.event.pull_request.head.repo.full_name == github.repository
-            }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          cache-from: type=gha,scope=mcp
-          cache-to: type=gha,mode=max,scope=mcp
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
           provenance: mode=max
           sbom: true

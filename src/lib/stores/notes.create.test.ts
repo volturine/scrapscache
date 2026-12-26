@@ -1,34 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSyncIdentity } from '#lib/syncPairing.js';
+import { describe, expect, it } from 'vitest';
 import { noteActivity } from '#lib/utils.js';
 import { notesStore } from './notes.svelte';
-import { syncScheduler } from './syncScheduler';
-import { syncStore } from './sync.svelte';
 
 describe('createNote', () => {
-	beforeEach(() => {
-		localStorage.clear();
-		const account = createSyncIdentity();
-		const profile = {
-			id: 'profile-create',
-			name: 'Create',
-			syncKey: account.syncKey,
-			createdAt: 1
-		};
-		syncStore.profiles = [profile];
-		syncStore.activateProfile(profile);
-		notesStore.notes = [];
-		notesStore.labels = [];
-	});
-
-	afterEach(() => {
-		syncScheduler.reset();
-		syncStore.account = null;
-		syncStore.profiles = [];
-		notesStore.notes = [];
-		notesStore.labels = [];
-	});
-
 	it('reads as created until the first edit', () => {
 		const created = notesStore.createNote({ title: 'Fresh', labels: [], reminder: null });
 

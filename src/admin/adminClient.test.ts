@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminClient, AdminUnauthorized, formatAgo, formatBytes } from './adminClient.svelte';
 
 const requests: Array<{ url: string; init: RequestInit }> = [];
@@ -17,7 +17,6 @@ beforeEach(() => {
 	sessionStorage.clear();
 	requests.length = 0;
 });
-afterEach(() => vi.unstubAllGlobals());
 
 describe('holding the admin token', () => {
 	it('keeps it for this tab only', () => {

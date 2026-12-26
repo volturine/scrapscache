@@ -123,9 +123,7 @@ export function syncRecordKey(payload: SyncRecordPayload): RecordKey {
 
 function validTombstones(value: Record<string, number>): [string, number][] {
 	return Object.entries(value)
-		.filter(
-			([id, deletedAt]) => typeof id === 'string' && Number.isFinite(deletedAt) && deletedAt > 0
-		)
+		.filter(([, deletedAt]) => Number.isFinite(deletedAt) && deletedAt > 0)
 		.sort(([left], [right]) => left.localeCompare(right));
 }
 
@@ -143,10 +141,6 @@ function versioned(value: unknown): value is { id: string; updatedAt: number } {
 	);
 }
 
-async function imageHash(dataUrl: string): Promise<string> {
-	return sha256(dataUrl);
-}
-
 /** Strip inline bytes from a note and emit a separate attachment payload for each photo/file. */
 export async function splitNoteForSync(
 	note: Note
@@ -156,7 +150,7 @@ export async function splitNoteForSync(
 	for (const image of note.images ?? []) {
 		if (!image?.id) continue;
 		const hasBytes = typeof image.dataUrl === 'string' && image.dataUrl.length > 0;
-		const hash = hasBytes ? await imageHash(image.dataUrl) : image.contentHash;
+		const hash = hasBytes ? await sha256(image.dataUrl) : image.contentHash;
 		if (!hash) continue;
 		const meta: SyncImageRef = {
 			id: image.id,
@@ -303,27 +297,6 @@ export async function buildSyncRecords(
 		if (onlyKeys && !onlyKeys.has(recordKey('board', board.id))) continue;
 		values.push({ key: recordKey('board', board.id), payload: { kind: 'board', value: board } });
 	}
-	for (const [id, deletedAt] of validTombstones(tombstones)) {
-		if (onlyKeys && !onlyKeys.has(recordKey('note-tombstone', id))) continue;
-		values.push({
-			key: recordKey('note-tombstone', id),
-			payload: { kind: 'note-tombstone', id, deletedAt }
-		});
-	}
-	for (const [id, deletedAt] of validTombstones(labelTombstones)) {
-		if (onlyKeys && !onlyKeys.has(recordKey('label-tombstone', id))) continue;
-		values.push({
-			key: recordKey('label-tombstone', id),
-			payload: { kind: 'label-tombstone', id, deletedAt }
-		});
-	}
-	for (const [id, deletedAt] of validTombstones(boardTombstones)) {
-		if (onlyKeys && !onlyKeys.has(recordKey('board-tombstone', id))) continue;
-		values.push({
-			key: recordKey('board-tombstone', id),
-			payload: { kind: 'board-tombstone', id, deletedAt }
-		});
-	}
 	for (const entry of libraryItems) {
 		if (entry.updatedAt <= (Number(libraryTombstones[entry.id]) || 0)) continue;
 		if (onlyKeys && !onlyKeys.has(recordKey('library-item', entry.id))) continue;
@@ -332,12 +305,18 @@ export async function buildSyncRecords(
 			payload: { kind: 'library-item', value: entry }
 		});
 	}
-	for (const [id, deletedAt] of validTombstones(libraryTombstones)) {
-		if (onlyKeys && !onlyKeys.has(recordKey('library-item-tombstone', id))) continue;
-		values.push({
-			key: recordKey('library-item-tombstone', id),
-			payload: { kind: 'library-item-tombstone', id, deletedAt }
-		});
+	const deleted = [
+		['note-tombstone', tombstones],
+		['label-tombstone', labelTombstones],
+		['board-tombstone', boardTombstones],
+		['library-item-tombstone', libraryTombstones]
+	] as const;
+	for (const [kind, stored] of deleted) {
+		for (const [id, deletedAt] of validTombstones(stored)) {
+			const key = recordKey(kind, id);
+			if (onlyKeys && !onlyKeys.has(key)) continue;
+			values.push({ key, payload: { kind, id, deletedAt } });
+		}
 	}
 
 	return Promise.all(
@@ -347,13 +326,6 @@ export async function buildSyncRecords(
 
 export function fingerprintMap(records: SyncRecord[]): Record<string, string> {
 	return Object.fromEntries(records.map((record) => [record.key, record.fingerprint]));
-}
-
-export function changedRecords(
-	records: SyncRecord[],
-	baseline: Record<string, string>
-): SyncRecord[] {
-	return records.filter((record) => baseline[record.key] !== record.fingerprint);
 }
 
 function isImageRef(value: unknown): value is SyncImageRef {
@@ -368,16 +340,9 @@ function isImageRef(value: unknown): value is SyncImageRef {
 }
 
 function isAttachment(value: unknown): value is SyncAttachment {
-	if (!object(value)) return false;
-	const attachment = value as Partial<SyncAttachment>;
-	return (
-		typeof attachment.id === 'string' &&
-		typeof attachment.mime === 'string' &&
-		typeof attachment.hash === 'string' &&
-		typeof attachment.createdAt === 'number' &&
-		typeof attachment.dataUrl === 'string' &&
-		attachment.dataUrl.length > 0
-	);
+	if (!isImageRef(value)) return false;
+	const { dataUrl } = value as Partial<SyncAttachment>;
+	return typeof dataUrl === 'string' && dataUrl.length > 0;
 }
 
 function isSyncNote(value: unknown): value is SyncNote {
@@ -463,9 +428,4 @@ export function isSyncRecordPayload(value: unknown): value is SyncRecordPayload 
 		Number.isFinite(tombstone.deletedAt) &&
 		tombstone.deletedAt > 0
 	);
-}
-
-/** Approximate serialized byte size of outgoing records — used by tests for title-only edits. */
-export function approximatePayloadBytes(records: SyncRecord[]): number {
-	return records.reduce((total, record) => total + JSON.stringify(record.payload).length, 0);
 }

@@ -1,6 +1,6 @@
 // Plain, complete copies of records. Storage, backups, and sync all copy notes
 // through here, so a field added to Note cannot be dropped by one of them.
-import type { Label, LinkPreview, Note, NoteField, NoteImage } from './types.js';
+import type { Label, LinkPreview, Note, NoteImage } from './types.js';
 import { NOTE_FIELDS } from './merge.js';
 import { normalizeRepeat } from './reminderRepeat.js';
 
@@ -25,19 +25,20 @@ function timeMap(value: unknown): Record<string, number> {
 	);
 }
 
-function fieldMap<T>(
+export function fieldMap<F extends string, T>(
 	value: unknown,
+	fields: readonly F[],
 	parse: (entry: unknown) => T | undefined
-): Partial<Record<NoteField, T>> {
+): Partial<Record<F, T>> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
 	return Object.fromEntries(
 		Object.entries(value).flatMap(([field, entry]) => {
 			const parsed = parse(entry);
-			return (NOTE_FIELDS as string[]).includes(field) && parsed !== undefined
+			return (fields as readonly string[]).includes(field) && parsed !== undefined
 				? [[field, parsed]]
 				: [];
 		})
-	);
+	) as Partial<Record<F, T>>;
 }
 
 export function copyImage(image: NoteImage): NoteImage {
@@ -76,11 +77,11 @@ export function copyLinkPreview(preview: LinkPreview): LinkPreview {
 }
 
 export function copyNote(note: Note): Note {
-	const fieldTimes = fieldMap(note.fieldTimes, (time) => {
+	const fieldTimes = fieldMap(note.fieldTimes, NOTE_FIELDS, (time) => {
 		const parsed = finite(time);
 		return parsed !== undefined && parsed > 0 ? parsed : undefined;
 	});
-	const fieldWriters = fieldMap(note.fieldWriters, (writer) =>
+	const fieldWriters = fieldMap(note.fieldWriters, NOTE_FIELDS, (writer) =>
 		typeof writer === 'string' && writer ? writer : undefined
 	);
 	const imageTombstones = timeMap(note.imageTombstones);

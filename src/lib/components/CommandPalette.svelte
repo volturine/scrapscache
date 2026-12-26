@@ -40,7 +40,8 @@
 	import { readRecentNotes } from '#lib/recentNotes.js';
 	import { foldText, matchRanges, matchSegments, type MatchSegment } from '#lib/search.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
-	import { noteContentTime, notesStore } from '#lib/stores/notes.svelte.js';
+	import { noteContentTime } from '#lib/model/index.js';
+	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import type { Label, Note } from '#lib/types.js';
@@ -90,7 +91,7 @@
 	const q = $derived(query.trim());
 	const needle = $derived(foldText(q));
 	// Read once: the list should not shift under the pointer while the palette is open.
-	const recentIds = readRecentNotes(syncStore.activePid);
+	const recentIds = readRecentNotes(syncStore.activeId);
 
 	function bodyLines(note: Note): string[] {
 		return (note.body ?? '').split('\n').map(plainLine).filter(Boolean);
@@ -405,8 +406,6 @@
 	}}
 	label="Search notes, labels and actions"
 	layer="palette"
-	lazyMount
-	unmountOnExit
 >
 	<div class={styles.inputRow}>
 		{#if layout.narrow}

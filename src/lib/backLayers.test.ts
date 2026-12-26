@@ -77,7 +77,6 @@ describe('back layers', () => {
 	});
 	afterEach(() => {
 		detach();
-		vi.useRealTimers();
 	});
 
 	it('gives each layer an entry, and Back closes them one at a time, never the page', async () => {

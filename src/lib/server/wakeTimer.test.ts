@@ -16,7 +16,6 @@ beforeEach(() => {
 
 afterEach(() => {
 	resetWakeTimer();
-	vi.useRealTimers();
 });
 
 describe('self-hosted wake timer', () => {

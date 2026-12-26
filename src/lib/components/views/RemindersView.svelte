@@ -20,12 +20,6 @@
 	const groups = $derived(
 		picked ? [pickedDayGroup(reminders, picked)] : agendaGroups(reminders, appClock.now)
 	);
-	const nothingFound = $derived(groups.every((group) => group.entries.length === 0));
-	const emptyDescription = $derived(
-		reminders.length === 0
-			? 'Create a note, then add a reminder when you need to return to it.'
-			: 'No reminders match the current filters.'
-	);
 </script>
 
 <div class={cx(viewPage, styles.page)} data-reminders-view>
@@ -35,8 +29,11 @@
 			<ReminderCalendar notes={reminders} bind:selected={uiStore.reminderFilter} />
 		</div>
 		<div class={styles.agenda}>
-			{#if reminders.length === 0 || (nothingFound && !picked)}
-				<EmptyState icon={AlarmClock} description={emptyDescription} />
+			{#if reminders.length === 0}
+				<EmptyState
+					icon={AlarmClock}
+					description="Create a note, then add a reminder when you need to return to it."
+				/>
 			{:else}
 				{#each groups as group (group.id)}
 					{@const overdue = group.id === 'overdue'}

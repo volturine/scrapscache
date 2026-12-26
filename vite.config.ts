@@ -2,7 +2,6 @@ import adapterCloudflare from '@sveltejs/adapter-cloudflare';
 import adapterNode from '@sveltejs/adapter-node';
 import adapterStatic from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +19,6 @@ import { iosFloorPlugin } from './scripts/iosFloor.ts';
 const cloudflareModules = new Map([
 	['#lib/server/db.js', './src/lib/server/cloudflare/db.ts'],
 	['#lib/server/syncStore.js', './src/lib/server/cloudflare/syncStore.ts'],
-	['#lib/server/pairingSessions.js', './src/lib/server/cloudflare/pairingSessions.ts'],
 	['#lib/server/wakeTimer.js', './src/lib/server/cloudflare/wakeTimer.ts'],
 	['#lib/server/apnsTransport.js', './src/lib/server/cloudflare/apnsTransport.ts'],
 	['#lib/server/metrics.js', './src/lib/server/cloudflare/metrics.ts'],
@@ -39,15 +37,6 @@ const capacitorModules = new Map([
 	['browser-fs-access', './src/lib/native/browserFsAccess.ts']
 ]);
 
-const cloudflareResolvedModules = new Map(
-	Array.from(cloudflareModules.entries()).map(([source, target]) => [
-		fileURLToPath(
-			new URL(source.replace('#lib', './src/lib').replace(/\.js$/, '.ts'), import.meta.url)
-		),
-		fileURLToPath(new URL(target, import.meta.url))
-	])
-);
-
 const cloudflarePlatform: Plugin = {
 	name: 'cloudflare-platform',
 	enforce: 'pre',
@@ -63,11 +52,6 @@ const cloudflarePlatform: Plugin = {
 		const path = fileURLToPath(new URL(target, import.meta.url));
 		// A replacement may build on the module it replaces.
 		return importer === path ? null : path;
-	},
-	load(id: string) {
-		if (process.env.DEPLOY_TARGET !== 'cloudflare') return null;
-		const target = cloudflareResolvedModules.get(id);
-		return target ? `export * from ${JSON.stringify(target)};` : null;
 	}
 };
 
@@ -78,8 +62,6 @@ const cloudflarePlatform: Plugin = {
  * makes the client bundle reproducible and names what is deployed.
  */
 function buildVersion() {
-	if (process.env.SCRAPSCACHE_BUILD_VERSION) return process.env.SCRAPSCACHE_BUILD_VERSION;
-
 	try {
 		return execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
 			.toString()
@@ -169,7 +151,6 @@ export default defineConfig({
 			// so a package still written in legacy syntax compiles as it ships.
 			dynamicCompileOptions: ({ filename }) =>
 				filename.includes('/node_modules/') ? undefined : { runes: true },
-			preprocess: vitePreprocess(),
 			adapter:
 				process.env.DEPLOY_TARGET === 'cloudflare'
 					? cloudflareAdapter()
@@ -258,12 +239,6 @@ export default defineConfig({
 					return;
 				handler(level, log);
 			}
-		}
-	},
-	server: {
-		watch: {
-			// Don't reload the page when the sync server writes to sync-data/.
-			ignored: ['**/sync-data/**']
 		}
 	},
 	resolve: {

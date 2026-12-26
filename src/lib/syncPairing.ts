@@ -1,7 +1,7 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { cpace } from '@cipherman/pake-js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import type { PairingGrant } from '#lib/pairingProtocol.js';
 import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
@@ -15,15 +15,9 @@ export type SyncIdentity = {
 	syncKey: string;
 	accountId: string;
 	authPublicKey: string;
-	pairingCode: string;
 };
 export type PairingRequestKey = { ephemeralSecret: string; share: string };
 
-function secureBytes(length: number): Uint8Array {
-	const bytes = new Uint8Array(length);
-	crypto.getRandomValues(bytes);
-	return bytes;
-}
 function canonicalizePairingChar(char: string): string {
 	const upper = char.toUpperCase();
 	if (upper === 'O') return '0';
@@ -64,7 +58,7 @@ export function pairingCodeFromUrl(value: string): string | null {
 }
 
 export function createOneTimePairingCode(): string {
-	const bytes = secureBytes(PAIRING_CODE_LENGTH);
+	const bytes = randomBytes(PAIRING_CODE_LENGTH);
 	return [...bytes].map((byte) => PAIRING_ALPHABET[byte & 31]).join('');
 }
 export function identityFromSyncKey(syncKey: string): SyncIdentity {
@@ -78,8 +72,7 @@ export function identityFromSyncKey(syncKey: string): SyncIdentity {
 	return {
 		syncKey,
 		accountId,
-		authPublicKey,
-		pairingCode: ''
+		authPublicKey
 	};
 }
 
@@ -108,10 +101,10 @@ export function signSyncChallenge(syncKey: string, accountId: string, challenge:
 	return signSyncAuthMessage(syncKey, `scraps-cache-auth-challenge:v1:${accountId}:${challenge}`);
 }
 export function createSyncIdentity(): SyncIdentity {
-	return identityFromSyncKey(bytesToBase64url(secureBytes(32)));
+	return identityFromSyncKey(bytesToBase64url(randomBytes(32)));
 }
 export function randomOpaqueId(): string {
-	return bytesToBase64url(secureBytes(16));
+	return bytesToBase64url(randomBytes(16));
 }
 export function pairingCodeTag(code: string): string {
 	const normalized = normalizePairingCode(code);
@@ -154,7 +147,7 @@ export function sealSyncKeyForPeer(
 	peerShare: string
 ): PairingGrant {
 	identityFromSyncKey(syncKey);
-	const nonce = secureBytes(24);
+	const nonce = randomBytes(24);
 	const ciphertext = xchacha20poly1305(pakeKey(code, own, peerShare), nonce).encrypt(
 		encoder.encode(JSON.stringify({ syncKey }))
 	);
@@ -202,7 +195,7 @@ function syncPayloadAad(syncKey: string, slot: string): Uint8Array {
 }
 
 export function encryptSyncPayload(syncKey: string, payload: unknown, slot: string): string {
-	const nonce = secureBytes(24);
+	const nonce = randomBytes(24);
 	const ciphertext = xchacha20poly1305(
 		syncPayloadKey(syncKey),
 		nonce,

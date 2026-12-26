@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { getSyncStore } from '#lib/server/syncStore.js';
 import { verifySyncRegistration } from '#lib/server/syncAuth.js';
+import { ACCOUNT_ID_RE } from '#lib/server/pushWakes.js';
 import { readJsonBody } from '#lib/server/request.js';
 import { turnstileChallenge, verifyTurnstile } from '#lib/server/turnstile.js';
 import {
@@ -37,7 +38,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	} catch {
 		return Response.json({ error: 'Invalid JSON body' }, { status: 400 });
 	}
-	if (typeof body.accountId !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(body.accountId)) {
+	if (typeof body.accountId !== 'string' || !ACCOUNT_ID_RE.test(body.accountId)) {
 		return Response.json({ error: 'Invalid account identity' }, { status: 400 });
 	}
 	if (

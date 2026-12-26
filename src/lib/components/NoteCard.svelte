@@ -20,7 +20,7 @@
 	import { cardsRiseIn } from '#lib/cardEntrance.js';
 	import { cardSwipeStyle, createCardSwipe } from '#lib/cardSwipe.js';
 	import { noteName, openNoteLabel } from '#lib/noteName.js';
-	import { overflowingTable } from '#lib/tableScroll.js';
+	import { dragTableScrollbar } from '#lib/tableScroll.js';
 	import NoteBodyDisplay from './NoteBodyDisplay.svelte';
 	import NoteActionsMenu from './NoteActionsMenu.svelte';
 	import ReminderLabel from './ReminderLabel.svelte';
@@ -51,11 +51,6 @@
 
 	const selected = $derived(selectionStore.has(note.id));
 
-	/** The check at the corner: a press on it is the selection's, not the card's. */
-	function keepToCheck(event: Event) {
-		event.stopPropagation();
-	}
-
 	function toggleSelected(event: MouseEvent) {
 		event.stopPropagation();
 		selectionStore.toggle(note.id);
@@ -80,19 +75,13 @@
 	// The card shield owns every press, including one over a wide table, its
 	// scrollbar, a wide code block, or an overflowing photo/canvas strip.
 	// A sideways drag there pans that surface; a tap still opens the note.
-	type HorizontalSurface =
-		{ kind: 'scrollbar'; el: HTMLElement; bar: HTMLElement } | { kind: 'pan'; el: HTMLElement };
-
 	function findHorizontalSurface(
 		root: HTMLElement,
 		x: number,
 		y: number
-	): HorizontalSurface | null {
+	): { el: HTMLElement; bar?: HTMLElement } | null {
 		// What a hidden preview covers cannot be seen to scroll.
 		if (note.secret) return null;
-		const table = overflowingTable(root, x, y);
-		if (table) return { kind: 'pan', el: table };
-		if (typeof document.elementsFromPoint !== 'function') return null;
 		const stack = document.elementsFromPoint(x, y);
 		for (const el of stack) {
 			if (!root.contains(el)) continue;
@@ -104,87 +93,62 @@
 						? sibling
 						: bar.parentElement?.querySelector('[data-markdown-table-container]');
 				if (target instanceof HTMLElement && target.scrollWidth > target.clientWidth + 1) {
-					return { kind: 'scrollbar', el: target, bar };
+					return { el: target, bar };
 				}
 			}
-			const scroller = el.closest('[data-markdown-code-block], [data-card-hscroll]');
+			const scroller = el.closest(
+				'[data-markdown-table-container], [data-markdown-code-block], [data-card-hscroll]'
+			);
 			if (
 				scroller instanceof HTMLElement &&
 				root.contains(scroller) &&
 				scroller.scrollWidth > scroller.clientWidth + 1
 			) {
-				return { kind: 'pan', el: scroller };
+				return { el: scroller };
 			}
 		}
 		return null;
 	}
 
 	let tableGesture: {
-		kind: 'pan' | 'scrollbar';
+		/** Set while the table's own scrollbar is held. */
+		dragBar?: (clientX: number) => void;
 		el: HTMLElement;
-		bar?: HTMLElement;
-		barOrigin?: number;
-		barTrack?: number;
-		barOffset?: number;
 		startX: number;
 		startY: number;
 		startScroll: number;
 		horizontal: boolean | null;
-		moved: boolean;
 		pointerId: number;
 	} | null = null;
 	let suppressClick = false;
 	let suppressTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function onCardPointerDown(event: PointerEvent) {
-		const surface = cardEl ? findHorizontalSurface(cardEl, event.clientX, event.clientY) : null;
+		// The shield covers every other strip, so a press inside one is on the tag row.
+		const tags = (event.target as Element).closest<HTMLElement>('[data-card-hscroll]');
+		const tagsOverflow = !!tags && tags.scrollWidth > tags.clientWidth + 1;
+		// Touch pans that row natively, and must not swipe the card with it.
+		if (tagsOverflow && event.pointerType !== 'mouse') return;
+		const surface = tagsOverflow
+			? { el: tags }
+			: cardEl
+				? findHorizontalSurface(cardEl, event.clientX, event.clientY)
+				: null;
 		if (!surface || (event.pointerType === 'mouse' && event.button !== 0)) {
 			swipe.onPointerDown(event);
 			return;
 		}
-		if (surface.kind === 'scrollbar') {
-			const { el, bar } = surface;
-			const thumb = bar.firstElementChild as HTMLElement | null;
-			const overflow = el.scrollWidth - el.clientWidth;
-			const thumbWidth = thumb?.offsetWidth || 28;
-			const track = Math.max(1, bar.clientWidth - thumbWidth);
-			const origin = bar.getBoundingClientRect().left;
-			const thumbRect = thumb?.getBoundingClientRect();
-			const grabbed =
-				thumbRect !== undefined &&
-				event.clientX >= thumbRect.left &&
-				event.clientX <= thumbRect.right;
-			const offset = grabbed && thumbRect ? event.clientX - thumbRect.left : thumbWidth / 2;
-			const ratio = Math.min(1, Math.max(0, (event.clientX - origin - offset) / track));
-			el.scrollLeft = ratio * overflow;
-			tableGesture = {
-				kind: 'scrollbar',
-				el,
-				bar,
-				barOrigin: origin,
-				barTrack: track,
-				barOffset: offset,
-				startX: event.clientX,
-				startY: event.clientY,
-				startScroll: el.scrollLeft,
-				horizontal: true,
-				moved: true,
-				pointerId: event.pointerId
-			};
-			event.preventDefault();
-			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-			return;
-		}
+		const { el, bar } = surface;
 		tableGesture = {
-			kind: 'pan',
-			el: surface.el,
+			dragBar: bar && dragTableScrollbar(el, bar, event.clientX),
+			el,
 			startX: event.clientX,
 			startY: event.clientY,
-			startScroll: surface.el.scrollLeft,
-			horizontal: null,
-			moved: false,
+			startScroll: el.scrollLeft,
+			horizontal: bar ? true : null,
 			pointerId: event.pointerId
 		};
+		if (bar) event.preventDefault();
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 	}
 
@@ -193,14 +157,9 @@
 			swipe.onPointerMove(event);
 			return;
 		}
-		if (tableGesture.kind === 'scrollbar') {
+		if (tableGesture.dragBar) {
 			event.preventDefault();
-			const overflow = tableGesture.el.scrollWidth - tableGesture.el.clientWidth;
-			const track = tableGesture.barTrack ?? 1;
-			const origin = tableGesture.barOrigin ?? 0;
-			const offset = tableGesture.barOffset ?? 0;
-			const ratio = Math.min(1, Math.max(0, (event.clientX - origin - offset) / track));
-			tableGesture.el.scrollLeft = ratio * overflow;
+			tableGesture.dragBar(event.clientX);
 			return;
 		}
 		const dx = event.clientX - tableGesture.startX;
@@ -215,7 +174,6 @@
 			}
 		}
 		event.preventDefault();
-		tableGesture.moved = true;
 		tableGesture.el.scrollLeft = tableGesture.startScroll - dx;
 	}
 
@@ -224,7 +182,7 @@
 			swipe.onPointerUp(event);
 			return;
 		}
-		if (tableGesture.moved) {
+		if (tableGesture.horizontal) {
 			suppressClick = true;
 			event.stopPropagation();
 			if (suppressTimer) clearTimeout(suppressTimer);
@@ -243,73 +201,6 @@
 		tableGesture = null;
 	}
 
-	// Tags live on the swipe surface. When they overflow, keep the press here so
-	// the card does not start a swipe; touch/trackpad then use native overflow-x,
-	// and a mouse drag pans the row by hand.
-	let labelsScrolling = false;
-	let labelsScrollMoved = false;
-	let labelsStartX = 0;
-	let labelsStartY = 0;
-	let labelsStartScroll = 0;
-	let labelsPointerId: number | null = null;
-	let labelsPointerType: string | null = null;
-
-	function labelsOverflowing(el: HTMLElement): boolean {
-		return el.scrollWidth > el.clientWidth + 1;
-	}
-
-	function onLabelsPointerDown(event: PointerEvent) {
-		const el = event.currentTarget as HTMLElement;
-		if (!labelsOverflowing(el) || (event.pointerType === 'mouse' && event.button !== 0)) return;
-		event.stopPropagation();
-		labelsScrolling = true;
-		labelsScrollMoved = false;
-		labelsStartX = event.clientX;
-		labelsStartY = event.clientY;
-		labelsStartScroll = el.scrollLeft;
-		labelsPointerId = event.pointerId;
-		labelsPointerType = event.pointerType;
-		if (event.pointerType === 'mouse') {
-			el.setPointerCapture(event.pointerId);
-		}
-	}
-
-	function onLabelsPointerMove(event: PointerEvent) {
-		if (!labelsScrolling || event.pointerId !== labelsPointerId) return;
-		event.stopPropagation();
-		// Touch pans natively via overflow-x; only a mouse drag drives scrollLeft.
-		if (labelsPointerType !== 'mouse') return;
-		const el = event.currentTarget as HTMLElement;
-		const dx = event.clientX - labelsStartX;
-		const dy = event.clientY - labelsStartY;
-		if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-		if (Math.abs(dy) > Math.abs(dx)) {
-			labelsScrolling = false;
-			labelsPointerId = null;
-			return;
-		}
-		labelsScrollMoved = true;
-		el.scrollLeft = labelsStartScroll - dx;
-	}
-
-	function onLabelsPointerUp(event: PointerEvent) {
-		if (!labelsScrolling || event.pointerId !== labelsPointerId) {
-			labelsPointerId = null;
-			return;
-		}
-		labelsScrolling = false;
-		labelsPointerId = null;
-		event.stopPropagation();
-		if (labelsScrollMoved) {
-			suppressClick = true;
-			if (suppressTimer) clearTimeout(suppressTimer);
-			suppressTimer = setTimeout(() => {
-				suppressClick = false;
-			}, 50);
-		}
-	}
-
-	// Enter and Space reach the open button as a click, which bubbles to the card.
 	const labelsForNote = $derived(
 		note.labels
 			.map((id) => notesStore.labelsById.get(id))
@@ -334,10 +225,7 @@
 			if (note.trashed) notesStore.restoreNote(note.id);
 			else notesStore.toggleArchive(note.id);
 		},
-		onSwipeRight: () => {
-			if (note.trashed) return;
-			notesStore.trashNote(note.id);
-		},
+		onSwipeRight: () => notesStore.trashNote(note.id),
 		canSwipeLeft: () => !selectionStore.active,
 		canSwipeRight: () => !selectionStore.active && !note.trashed,
 		setVisual: (s) => {
@@ -378,7 +266,7 @@
 		const clip = bodyClipEl;
 		const inner = bodyInnerEl;
 		checkClipped();
-		if (!clip || note.secret || typeof ResizeObserver === 'undefined') return;
+		if (!clip || note.secret) return;
 		const ro = new ResizeObserver(checkClipped);
 		ro.observe(clip);
 		if (inner) ro.observe(inner);
@@ -573,15 +461,7 @@
 
 			{#if labelsForNote.length}
 				<!-- Gesture strip: when tags overflow, a sideways pan scrolls them instead of swiping the card. -->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					class={cx(card.labelsRow, 'note-scrollbar-hidden')}
-					data-card-hscroll
-					onpointerdown={onLabelsPointerDown}
-					onpointermove={onLabelsPointerMove}
-					onpointerup={onLabelsPointerUp}
-					onpointercancel={onLabelsPointerUp}
-				>
+				<div class={cx(card.labelsRow, 'note-scrollbar-hidden')} data-card-hscroll>
 					{#each labelsForNote as label (label.id)}
 						<span class={badge()}>
 							{@render marked(label.name)}
@@ -606,8 +486,6 @@
 		aria-label={`Select ${noteName(note)}`}
 		class={noteSelectStyles.check}
 		data-selecting={selectionStore.active ? '' : undefined}
-		data-note-select
-		onpointerdown={keepToCheck}
 		onclick={toggleSelected}
 	>
 		{#if selected}<Check size={14} strokeWidth={3} aria-hidden="true" />{/if}

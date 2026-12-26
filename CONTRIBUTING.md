@@ -23,6 +23,7 @@ not learn note plaintext.
 
 - **Node.js 24** (see [`.nvmrc`](.nvmrc) and `engines` in `package.json`)
 - npm (comes with Node)
+- [Z3](https://github.com/Z3Prover/z3) on your `PATH`, for `npm run validate`
 
 ### Install and run
 
@@ -44,10 +45,13 @@ npm run validate
 This runs:
 
 1. `svelte-check` (TypeScript / Svelte diagnostics)
-2. Prettier check
-3. Vitest unit tests
-4. Production build
-5. Playwright browser smoke tests
+2. Static analysis and import boundaries
+3. Dead code and unused exports
+4. Formal protocol verification
+5. Prettier check
+6. Vitest unit tests
+7. Production build
+8. Playwright browser smoke tests
 
 Useful partial commands:
 

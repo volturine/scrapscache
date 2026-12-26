@@ -6,8 +6,6 @@ import { workspaceLinkTag } from '#lib/noteLinks.js';
 import {
 	DEVICE_DB_NAME,
 	DEVICE_DB_VERSION,
-	DEVICE_STATE_STORE,
-	LINK_PREVIEWS_STORE,
 	NOTES_STORE,
 	resolveDbName,
 	SYNC_STATE_STORE,
@@ -16,10 +14,6 @@ import {
 
 import type { StoredProfile } from '#lib/profiles.js';
 
-/**
- * v7 stores workspace state under plain keys. Earlier versions wrote some of it
- * as `<key>:<workspace id>`; the upgrade renames those in place.
- */
 const WORKSPACE_DB_VERSION = 8;
 
 export const LABELS_STORE = 'labels';
@@ -35,11 +29,7 @@ const dbPromises = new Map<string, Promise<IDBPDatabase>>();
 
 let deviceDbPromise: Promise<IDBPDatabase> | null = null;
 
-const noteChains = new Map<string, Promise<void>>();
-
 let deviceWriteChain: Promise<void> = Promise.resolve();
-
-export const outboxGenerations = new Map<string, number>();
 
 export function enqueueDeviceWrite<T>(operation: () => Promise<T>): Promise<T> {
 	const run = deviceWriteChain.catch(() => undefined).then(operation);
@@ -62,12 +52,11 @@ const deletedProfiles = new Set<string>();
 
 let deletedListener: ((pid: string) => void) | null = null;
 
-function closeConnection(pid: string): void {
+async function closeConnection(pid: string): Promise<void> {
 	const dbName = resolveDbName(pid);
 	const open = dbPromises.get(dbName);
-	if (!open) return;
 	dbPromises.delete(dbName);
-	void open.then(
+	await open?.then(
 		(db) => db.close(),
 		() => undefined
 	);
@@ -83,7 +72,7 @@ function closeConnection(pid: string): void {
  */
 export function releaseProfile(pid: string): void {
 	departedProfiles.add(pid);
-	closeConnection(pid);
+	void closeConnection(pid);
 }
 
 /**
@@ -195,7 +184,7 @@ function openWorkspaceDB(pid: string, dbName: string): Promise<IDBPDatabase> {
 				}, OPEN_BLOCKED_GRACE_MS);
 			},
 			blocking(_currentVersion, blockedVersion) {
-				if (cached()) closeConnection(pid);
+				if (cached()) void closeConnection(pid);
 				// A null blocked version means a delete rather than an upgrade: another
 				// window is removing this workspace, and holding the connection open
 				// would only stall it until its grace runs out.
@@ -252,10 +241,6 @@ export function getDeviceDB(): Promise<IDBPDatabase> {
 		upgrade(db) {
 			if (!db.objectStoreNames.contains(WORKSPACES_STORE))
 				db.createObjectStore(WORKSPACES_STORE, { keyPath: 'id' });
-			if (!db.objectStoreNames.contains(LINK_PREVIEWS_STORE))
-				db.createObjectStore(LINK_PREVIEWS_STORE, { keyPath: 'url' });
-			if (!db.objectStoreNames.contains(DEVICE_STATE_STORE))
-				db.createObjectStore(DEVICE_STATE_STORE);
 		}
 	});
 	deviceDbPromise = opening;
@@ -348,8 +333,6 @@ export async function closeDeviceDatabase(): Promise<void> {
 	dbPromises.clear();
 	deviceDbPromise = null;
 	deviceWriteChain = Promise.resolve();
-	noteChains.clear();
-	outboxGenerations.clear();
 	departedProfiles.clear();
 	deletedProfiles.clear();
 	await Promise.all(
@@ -364,60 +347,25 @@ export async function closeDeviceDatabase(): Promise<void> {
 	);
 }
 
-/** Wait until all note and device writes queued in this window have settled. */
-export async function waitForDeviceWrites(pid?: string): Promise<void> {
-	const prefix = pid ? `${pid}::` : null;
-	while (true) {
-		const device = deviceWriteChain;
-		const notes = [...noteChains.entries()]
-			.filter(([key]) => prefix === null || key.startsWith(prefix))
-			.map(([, pending]) => pending);
-		await Promise.all([device, ...notes]);
-		const stillPending = [...noteChains.keys()].some(
-			(key) => prefix === null || key.startsWith(prefix)
-		);
-		if (device === deviceWriteChain && !stillPending) return;
-	}
+/** Wait until every write queued in this window has settled. */
+export async function waitForDeviceWrites(): Promise<void> {
+	let settled;
+	do {
+		settled = deviceWriteChain;
+		await settled;
+	} while (settled !== deviceWriteChain);
 }
-
-export function enqueueNote<T>(
-	pid: string,
-	noteId: string,
-	operation: () => Promise<T>
-): Promise<T> {
-	const chainKey = `${pid}::${noteId}`;
-	const previous = noteChains.get(chainKey) ?? Promise.resolve();
-	const run = previous.catch(() => undefined).then(operation);
-	const completion = run.then(
-		() => undefined,
-		() => undefined
-	);
-	noteChains.set(chainKey, completion);
-	return run.finally(() => {
-		if (noteChains.get(chainKey) === completion) noteChains.delete(chainKey);
-	});
-}
-
-// --- Sync state KV ----------------------------------------------------------
 
 export async function deleteProfileDatabase(pid: string): Promise<void> {
-	const dbName = resolveDbName(pid);
 	// A write still queued for this workspace would reopen the database midway
 	// through removing it, so let the queue drain before the connection goes.
-	await waitForDeviceWrites(pid);
-	const p = dbPromises.get(dbName);
-	if (p) {
-		dbPromises.delete(dbName);
-		try {
-			const db = await p;
-			db.close();
-		} catch {}
-	}
+	await waitForDeviceWrites();
+	await closeConnection(pid);
 	// Refused from here on, in this window as in every other: an open request
 	// would queue behind the delete and then build an empty database back.
 	deletedProfiles.add(pid);
 	try {
-		await dropDatabase(dbName);
+		await dropDatabase(resolveDbName(pid));
 	} catch (error) {
 		// Only an outright failure leaves the database in place and still usable;
 		// a blocked delete is merely waiting to land.

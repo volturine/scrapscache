@@ -1,13 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createNote, editor, loadView, noteCard, noteCardOpen, openEmptyApp } from './app';
+
+async function openReminderPicker(page: Page, title: string) {
+	await noteCard(page, title).click();
+	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
+	return page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+}
 
 test('a due reminder shows the in-app alert and can be dismissed', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Call the vet');
 
-	await noteCard(page, 'Call the vet').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Call the vet');
 	await picker.getByRole('button', { name: 'Previous day' }).click();
 	await picker.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(editor(page).getByRole('button', { name: /^Overdue reminder,/ })).toBeVisible();
@@ -36,9 +40,7 @@ test('the reminder dialog opens on its typed field, not on the Sync settings lin
 	await openEmptyApp(page);
 	await createNote(page, 'Water the plants');
 
-	await noteCard(page, 'Water the plants').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Water the plants');
 	// Sync is off here, so its settings link sits above the dates.
 	await expect(picker.getByRole('button', { name: 'Open Sync settings' })).toBeVisible();
 	await expect(picker.getByRole('textbox', { name: 'Type a date or time' })).toBeFocused();
@@ -48,9 +50,7 @@ test('a typed time is read, shown and saved with Enter', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Pick up the parcel');
 
-	await noteCard(page, 'Pick up the parcel').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Pick up the parcel');
 	await page.keyboard.type('tomorrow 9:30am');
 	await expect(
 		picker.getByRole('listbox', { name: 'Hour' }).getByRole('option', { selected: true })
@@ -107,9 +107,7 @@ test('a repeating reminder shows its next time and opens on it again', async ({ 
 	await openEmptyApp(page);
 	await createNote(page, 'Take out the bins');
 
-	await noteCard(page, 'Take out the bins').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Take out the bins');
 	// Yesterday, every day: it starts at its next time instead of going off at once.
 	await picker.getByRole('button', { name: 'Previous day' }).click();
 	await picker.getByRole('button', { name: 'Does not repeat' }).click();
@@ -135,9 +133,7 @@ test('a repeating reminder shows its next time and opens on it again', async ({ 
 test('the Reminders view groups what is due and opens a note from its row', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Call the vet');
-	await noteCard(page, 'Call the vet').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Call the vet');
 	await picker.getByRole('button', { name: 'Previous day' }).click();
 	await picker.getByRole('button', { name: 'Save', exact: true }).click();
 	const due = page.getByRole('region', { name: 'Due reminders' });
@@ -169,9 +165,7 @@ test('over an open note, the reminder dialog scrolls in a window shorter than it
 	await openEmptyApp(page);
 	await createNote(page, 'Renew the passport');
 
-	await noteCard(page, 'Renew the passport').click();
-	await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-	const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+	const picker = await openReminderPicker(page, 'Renew the passport');
 	// It opens on its top, the typed field in view, rather than centred with both ends cut.
 	await expect(picker.getByText('Reminder', { exact: true })).toBeInViewport({ ratio: 1 });
 	await expect(picker.getByRole('textbox', { name: 'Type a date or time' })).toBeInViewport({
@@ -200,9 +194,7 @@ test.describe('on a tablet', () => {
 		expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
 		await createNote(page, 'Book the plumber');
 
-		await noteCard(page, 'Book the plumber').click();
-		await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-		const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+		const picker = await openReminderPicker(page, 'Book the plumber');
 		await expect(picker.getByRole('button', { name: 'Previous day' })).toBeFocused();
 		await expect(picker.getByRole('textbox', { name: 'Type a date or time' })).not.toBeFocused();
 	});
@@ -217,9 +209,7 @@ test('on an open iPhone Duo or a small tablet, the calendar fills the left half 
 	const titles = Array.from({ length: 12 }, (_, i) => `Errand ${i + 1}`);
 	for (const title of titles) {
 		await createNote(page, title);
-		await noteCard(page, title).click();
-		await editor(page).getByRole('button', { name: 'Reminder', exact: true }).click();
-		const picker = page.getByRole('dialog').filter({ hasText: 'Will remind you' });
+		const picker = await openReminderPicker(page, title);
 		await picker.getByRole('button', { name: 'Next day' }).click();
 		await picker.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(editor(page).getByRole('button', { name: /^reminder,/i })).toBeVisible();

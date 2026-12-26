@@ -1,40 +1,22 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { editorOverlay, openEditor } from '../../tests/noteEditor';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Groceries',
 		body: '[ ] Oat milk',
 		color: 'green',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		...partial
-	};
+	});
 }
-
-function editorOverlay(container: HTMLElement): HTMLElement {
-	const overlay = container.querySelector('[data-editor-overlay]');
-	if (!(overlay instanceof HTMLElement)) throw new Error('editor overlay missing');
-	return overlay;
-}
-
-beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-});
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });
@@ -43,9 +25,7 @@ describe('NoteEditor backdrop dismiss', () => {
 	it('closes when a click starts and ends outside the note', async () => {
 		const onClose = vi.fn();
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose }
-		});
+		const { container } = openEditor(onClose);
 		const overlay = editorOverlay(container);
 
 		overlay.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
@@ -56,9 +36,7 @@ describe('NoteEditor backdrop dismiss', () => {
 	it('does not close when a press starts inside the note and ends outside', async () => {
 		const onClose = vi.fn();
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose }
-		});
+		const { container } = openEditor(onClose);
 		const overlay = editorOverlay(container);
 		const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
 
@@ -88,9 +66,7 @@ describe('NoteEditor backdrop dismiss', () => {
 	it('uses the press that puts the Share menu away for nothing else', async () => {
 		const onClose = vi.fn();
 		notesStore.notes = [note()];
-		const { container, getByRole, findByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose }
-		});
+		const { container, getByRole, findByRole } = openEditor(onClose);
 		await frames();
 		await press(getByRole('button', { name: 'Share' }), 700, 900);
 		await findByRole('menu', { name: 'Share' });
@@ -101,9 +77,7 @@ describe('NoteEditor backdrop dismiss', () => {
 
 	it('leaves the note alone with the press that puts the Share menu away', async () => {
 		notesStore.notes = [note({ body: 'Some text' })];
-		const { container, getByRole, findByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: vi.fn() }
-		});
+		const { container, getByRole, findByRole } = openEditor();
 		await frames();
 		const body = container.querySelector('[data-body-editor]')!;
 		const reached = vi.fn();
@@ -126,9 +100,7 @@ describe('NoteEditor backdrop dismiss', () => {
 		'after the Share menu, a press in the text with a %s: typing goes on there %s',
 		async (pointer, goesOn) => {
 			notesStore.notes = [note({ body: 'Some text' })];
-			const { container, getByRole, findByRole } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: vi.fn() }
-			});
+			const { container, getByRole, findByRole } = openEditor();
 			await frames();
 			const body = container.querySelector<HTMLElement>('[data-body-editor]')!;
 			body.focus();

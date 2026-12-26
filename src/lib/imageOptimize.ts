@@ -2,7 +2,7 @@ import { cutPixels, type PhotoCut } from './photoCrop';
 
 export type ImageQuality = 'compressed' | 'hd';
 
-export type ImageOptimizationRecipe = {
+type ImageOptimizationRecipe = {
 	maxLongEdge: number;
 	targetBytes: number;
 	initialQuality: number;
@@ -28,10 +28,6 @@ const IMAGE_RECIPES: Record<ImageQuality, ImageOptimizationRecipe> = {
 		encodingVersion: 3
 	}
 };
-
-export function imageOptimizationRecipe(quality: ImageQuality): ImageOptimizationRecipe {
-	return IMAGE_RECIPES[quality];
-}
 
 export type OptimizedImage = {
 	blob: Blob;
@@ -98,12 +94,10 @@ async function loadWithImageElement(source: Blob): Promise<Drawable> {
 }
 
 export async function loadDrawable(source: Blob): Promise<Drawable> {
-	if (typeof createImageBitmap === 'function') {
-		try {
-			return (await createImageBitmap(source, { imageOrientation: 'from-image' })) as Drawable;
-		} catch {
-			// The image element and bitmap decoder can support different camera codecs.
-		}
+	try {
+		return (await createImageBitmap(source, { imageOrientation: 'from-image' })) as Drawable;
+	} catch {
+		// The image element and bitmap decoder can support different camera codecs.
 	}
 	return loadWithImageElement(source);
 }
@@ -143,7 +137,7 @@ export async function optimizeImageBlob(
 	quality: ImageQuality,
 	cut?: PhotoCut
 ): Promise<OptimizedImage> {
-	const recipe = imageOptimizationRecipe(quality);
+	const recipe = IMAGE_RECIPES[quality];
 	const drawable = await loadDrawable(source);
 	try {
 		const kept = cut ? cutPixels(cut, drawable) : drawable;

@@ -52,7 +52,7 @@
 		permission = await requestReminderPermission();
 		if (permission !== 'granted') return;
 		// The sync publishes the reminders, now that their push reaches this device.
-		if (await registerAllReminderDevices()) void syncScheduler.request(syncStore.activePid);
+		if (await registerAllReminderDevices()) void syncScheduler.request(syncStore.activeId);
 	}
 </script>
 

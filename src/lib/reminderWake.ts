@@ -259,9 +259,7 @@ export async function publishReminderWakes(
 }
 
 /** Fetch the wakes stored on the relay for one workspace. */
-export async function fetchReminderWakes(
-	workspace: Workspace
-): Promise<{ revision: number | null; wakes: ReminderWake[] } | null> {
+export async function fetchReminderWakes(workspace: Workspace): Promise<ReminderWake[] | null> {
 	if (!workspace.syncKey) return null;
 	const account = identityFromSyncKey(workspace.syncKey);
 	try {
@@ -271,8 +269,8 @@ export async function fetchReminderWakes(
 			account
 		);
 		if (!response.ok) return null;
-		const data = (await response.json()) as { revision?: unknown; wakes?: unknown };
-		const wakes = Array.isArray(data.wakes)
+		const data = (await response.json()) as { wakes?: unknown };
+		return Array.isArray(data.wakes)
 			? data.wakes.filter(
 					(wake): wake is ReminderWake =>
 						wake &&
@@ -281,10 +279,6 @@ export async function fetchReminderWakes(
 						Number.isSafeInteger(wake.fireAt)
 				)
 			: [];
-		return {
-			revision: typeof data.revision === 'number' ? data.revision : null,
-			wakes
-		};
 	} catch {
 		return null;
 	}

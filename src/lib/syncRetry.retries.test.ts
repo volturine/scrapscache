@@ -15,8 +15,6 @@ describe('work that is tried again by itself', () => {
 
 	afterEach(() => {
 		retries.clear();
-		vi.useRealTimers();
-		vi.restoreAllMocks();
 	});
 
 	it('waits longer after each failure in a row, up to the longest step', () => {

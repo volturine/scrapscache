@@ -110,10 +110,9 @@ const workspaceContent = {
 	textAlign: 'left'
 } as const;
 const iconSmClass = css(iconSm);
-const iconMdClass = css(iconMd);
 
 export const iconSizeSm = iconSmClass;
-export const iconSizeMd = iconMdClass;
+export const iconSizeMd = css(iconMd);
 export const iconSizeXs = css(iconXs);
 
 export const truncate = css(truncateText);
@@ -123,9 +122,7 @@ export const truncate = css(truncateText);
 export const viewPage = css({ pt: 'lg', pb: '3xl' });
 /** A view's name for assistive technology where the page shows it another way. */
 export const viewHeading = css({ srOnly: true });
-/** A live region for assistive technology alone; the page never draws it. */
-export const liveStatus = css({ srOnly: true });
-/** Text for assistive technology only, such as a control's longer description. */
+/** Text for assistive technology only: a control's longer description, a live region. */
 export const visuallyHidden = css({ srOnly: true });
 
 /** The closed "Take a note…" bar's height in the top bar: compact on a phone, standard on tablet and desktop. */
@@ -189,7 +186,6 @@ const MENU_SEGMENT = {
 const MENU_LINK = {
 	textStyle: 'label',
 	color: 'scrapscache.accent',
-	outline: 'none',
 	rounded: 'compact',
 	_hoverable: { textDecoration: 'underline' },
 	'&[data-highlighted]': { textDecoration: 'underline' }
@@ -248,7 +244,6 @@ export const menuControlStyles = {
 		textAlign: 'center',
 		textStyle: 'label',
 		...mutedText,
-		outline: 'none',
 		transitionProperty: 'background-color, color, box-shadow',
 		transitionDuration: '120ms',
 		transitionTimingFunction: 'ease',
@@ -300,7 +295,6 @@ export const menuControlStyles = {
 		borderWidth: 'strong',
 		borderColor: 'scrapscache.borderSubtle',
 		cursor: 'pointer',
-		outline: 'none',
 		'&[data-state=checked]': { borderColor: 'scrapscache.accent' },
 		'&[data-highlighted]': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
 	}),
@@ -369,8 +363,7 @@ const publicHeaderBase = {
 	zIndex: 20,
 	borderBottomWidth: 'hairline',
 	borderColor: 'scrapscache.border',
-	bg: 'scrapscache.surface',
-	backdropFilter: 'blur(4px)'
+	bg: 'scrapscache.surface'
 } as const;
 
 const publicBadgeBase = {
@@ -661,7 +654,6 @@ export const adminPageStyles = {
 	}),
 	emptyCell: css({ p: 'md', ...mutedText }),
 	pagination: hstack({ gap: 'sm', fontSize: 'body' }),
-	selected: css({ display: 'grid', gap: 'sm', ...cardRadius, ...border, p: 'lg' }),
 	selectedHeader: hstack({ alignItems: 'baseline', justifyContent: 'space-between', gap: 'md' }),
 	selectedId: css({ fontFamily: 'mono', fontSize: 'body', wordBreak: 'break-all' }),
 	selectedForm: css({ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 'md' }),
@@ -819,14 +811,7 @@ export const mcpAuthorizeStyles = {
 // The iPhone app's first question: which server it syncs with (ServerPrompt).
 export const serverPromptStyles = {
 	choices: css({ ...column, gap: 'sm' }),
-	option: css({
-		...mcpChoiceRow,
-		bg: 'scrapscache.bg',
-		...clickable,
-		transition: 'background-color 120ms ease, border-color 120ms ease',
-		...subtleHover,
-		'&:has(input:checked)': { borderColor: 'scrapscache.accent', bg: 'scrapscache.accentSubtle' }
-	}),
+	option: mcpAuthorizeStyles.option,
 	radio: css({ mt: '3xs', accentColor: 'scrapscache.accent' }),
 	optionText: css({ ...column, gap: '3xs', minW: 0, flex: '1' }),
 	optionName: css({ textStyle: 'bodyStrong' }),
@@ -845,7 +830,7 @@ export const serverPromptStyles = {
 		px: 'xs',
 		py: '2xs',
 		rounded: 'pill',
-		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)', outline: 'none' }
+		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
 	})
 };
 
@@ -942,7 +927,7 @@ export const popover = css({
  * center` would cut it at both ends.
  */
 export const pickerDialogStyles = {
-	layer: css({ position: 'absolute', inset: 0, zIndex: 70 }),
+	portal: css({ position: 'absolute', inset: 0, zIndex: 70 }),
 	backdrop: css({
 		position: 'fixed',
 		inset: 0,
@@ -1007,7 +992,6 @@ export const searchStyles = {
 		w: 'full',
 		textAlign: 'left',
 		...clickable,
-		outline: 'none',
 		transitionProperty: 'background-color',
 		transitionDuration: '120ms',
 		transitionTimingFunction: 'ease',
@@ -1029,25 +1013,14 @@ export const sectionHeaderStyles = {
 	spacer: css({ flex: '1' })
 };
 
-const progressTrack = {
-	h: '0.375rem',
-	overflow: 'hidden',
-	rounded: 'pill',
-	bg: 'scrapscache.interactiveActive'
-} as const;
-const progressBar = {
-	h: 'full',
-	bg: 'scrapscache.accent',
-	transition: 'width 150ms ease'
-} as const;
-
 export const progressMeter = {
-	track: css(progressTrack),
-	bar: css(progressBar),
-	compact: {
-		track: css({ ...progressTrack, h: '0.25rem' }),
-		bar: css({ ...progressBar, transition: 'width 1000ms linear' })
-	}
+	track: css({
+		h: '0.25rem',
+		overflow: 'hidden',
+		rounded: 'pill',
+		bg: 'scrapscache.interactiveActive'
+	}),
+	bar: css({ h: 'full', bg: 'scrapscache.accent', transition: 'width 1000ms linear' })
 };
 
 // Attachment preview contracts. Modes are fixed by their host component, so a
@@ -1119,12 +1092,10 @@ export const canvasPreview = {
 	},
 	display: {
 		strip: css(canvasPreviewDisplay.strip),
-		wrap: css(canvasPreviewBase.wrap),
 		btn: css(canvasPreviewBase.btn),
 		img: css({ ...canvasPreviewBase.img, ...canvasPreviewDisplay.img }),
 		loading: css({ ...canvasPreviewBase.loading, ...canvasPreviewDisplay.loading }),
-		caption: css({ ...canvasPreviewBase.caption, ...canvasPreviewDisplay.caption }),
-		delBtn: css(canvasPreviewBase.delBtn)
+		caption: css({ ...canvasPreviewBase.caption, ...canvasPreviewDisplay.caption })
 	}
 };
 
@@ -1177,35 +1148,28 @@ const filePreviewDisplay = {
 	badge: { h: '1.75rem', w: '1.75rem', rounded: 'compact', fontSize: 'tiny' },
 	title: { ...truncateText, ...flexFill, fontSize: 'label' }
 } as const;
-const filePreviewShared = {
-	size: css(filePreviewBase.size),
-	address: css({ ...filePreviewBase.size, ...truncateText }),
-	openBtn: css(filePreviewBase.openBtn),
-	removeBtn: css(filePreviewBase.removeBtn)
-};
 export const filePreview = {
 	editor: {
 		list: css(filePreviewEditor.list),
 		row: css({ ...filePreviewBase.row, ...filePreviewEditor.row }),
 		badge: css({ ...filePreviewBase.badge, ...filePreviewEditor.badge }),
 		title: css(filePreviewEditor.title),
-		...filePreviewShared
+		size: css(filePreviewBase.size),
+		address: css({ ...filePreviewBase.size, ...truncateText }),
+		openBtn: css(filePreviewBase.openBtn),
+		removeBtn: css(filePreviewBase.removeBtn)
 	},
 	display: {
 		list: css(filePreviewDisplay.list),
 		row: css({ ...filePreviewBase.row, ...filePreviewDisplay.row }),
 		badge: css({ ...filePreviewBase.badge, ...filePreviewDisplay.badge }),
-		title: css(filePreviewDisplay.title),
-		...filePreviewShared
+		title: css(filePreviewDisplay.title)
 	}
 };
 
-const linkBadgeBase = {
-	...filePreviewBase.badge
-} as const;
 export const linkBadge = {
-	editor: css({ ...linkBadgeBase, ...filePreviewEditor.badge }),
-	display: css({ ...linkBadgeBase, ...filePreviewDisplay.badge }),
+	editor: filePreview.editor.badge,
+	display: filePreview.display.badge,
 	glyph: css({ stroke: 'currentColor', opacity: 0.85 })
 };
 
@@ -1291,10 +1255,8 @@ export const photoPreview = {
 	display: {
 		strip: css({ ...photoPreviewBase.strip, ...photoPreviewDisplay.strip }),
 		wrap: css({ ...photoPreviewBase.wrap, ...photoPreviewDisplay.wrap }),
-		btn: css(photoPreviewBase.btn),
 		img: css({ ...photoPreviewBase.img, ...photoPreviewDisplay.img }),
-		skeleton: css({ ...photoPreviewBase.skeleton, ...photoPreviewDisplay.skeleton }),
-		delBtn: css(photoPreviewBase.delBtn)
+		skeleton: css({ ...photoPreviewBase.skeleton, ...photoPreviewDisplay.skeleton })
 	}
 };
 
@@ -1387,6 +1349,37 @@ export const fullscreen = {
 };
 
 // Static view contracts stay class maps; CVA below is reserved for live state.
+/** A small delete confirmation in an app-level portal: at the bottom of a phone, else centred. */
+const confirmPositioner = {
+	position: 'absolute',
+	inset: 0,
+	display: 'flex',
+	alignItems: { base: 'flex-end', sm: 'center' },
+	justifyContent: 'center',
+	p: 'lg'
+} as const;
+/** An aria-pressed pill: the board's label filter and the custom repeat's choices. */
+const toggleChip = {
+	...rowCenter,
+	h: '2rem',
+	rounded: 'pill',
+	borderWidth: 'hairline',
+	borderColor: 'scrapscache.border',
+	bg: 'scrapscache.surface',
+	color: 'scrapscache.text',
+	textStyle: 'label',
+	cursor: 'pointer',
+	transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
+	_hoverable: { bg: 'scrapscache.interactiveHover' },
+	_focusVisible: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' },
+	_touch: { h: '2.75rem' },
+	'&[aria-pressed=true]': {
+		bg: 'scrapscache.accentSubtle',
+		borderColor: 'scrapscache.accent',
+		color: 'scrapscache.accent'
+	}
+} as const;
+
 export const kanbanViewStyles = {
 	// Under the phone bar's own title the board name would sit a whole gap lower;
 	// the board row moves up to the bar there.
@@ -1412,7 +1405,6 @@ export const kanbanViewStyles = {
 		rounded: 'control',
 		px: 'sm',
 		textStyle: 'heading',
-		outline: 'none',
 		...clickable,
 		touchAction: 'manipulation',
 		WebkitTapHighlightColor: 'transparent',
@@ -1444,8 +1436,7 @@ export const kanbanViewStyles = {
 		w: '16rem',
 		maxH: '24rem',
 		overflowY: 'auto',
-		py: '2xs',
-		outline: 'none'
+		py: '2xs'
 	}),
 	boardMenuGroupLabel: css({
 		px: 'md',
@@ -1455,23 +1446,12 @@ export const kanbanViewStyles = {
 	}),
 	boardMenuName: css({ minW: 0, flex: '1', ...truncateText }),
 	boardMenuCheck: css({ flexShrink: 0, ...iconSm, color: 'scrapscache.accent' }),
-	boardMenuSeparator: css({
-		my: '2xs',
-		borderTopWidth: 'hairline',
-		borderColor: 'scrapscache.border'
-	}),
+	boardMenuSeparator: css(MENU_SEPARATOR),
 	boardMenuDanger: css({
 		color: 'scrapscache.danger',
 		_hoverable: { bg: 'scrapscache.dangerSubtle' }
 	}),
-	deletePositioner: css({
-		position: 'absolute',
-		inset: 0,
-		display: 'flex',
-		alignItems: { base: 'flex-end', sm: 'center' },
-		justifyContent: 'center',
-		p: 'lg'
-	}),
+	deletePositioner: css(confirmPositioner),
 	columnsContainer: css({
 		display: 'block',
 		mx: '-1rem',
@@ -1568,7 +1548,6 @@ export const kanbanViewStyles = {
 		px: 'sm',
 		py: '2xs',
 		textStyle: 'button',
-		outline: 'none',
 		transition: 'background-color 120ms ease, color 120ms ease',
 		'&[data-state=unchecked]': {
 			...mutedText,
@@ -1583,34 +1562,12 @@ export const kanbanViewStyles = {
 	filterSummary: css({ ...truncateText, px: '2xs', textStyle: 'micro' }),
 	/** The one filter: labels as toggle chips, then Show only / Hide and the count. */
 	filterChips: css({ display: 'flex', flexWrap: 'wrap', gap: 'xs' }),
-	filterChip: css({
-		...rowCenter,
-		gap: '2xs',
-		h: '2rem',
-		px: 'md',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.text',
-		textStyle: 'label',
-		cursor: 'pointer',
-		outline: 'none',
-		transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
-		_hoverable: { bg: 'scrapscache.interactiveHover' },
-		_touch: { h: '2.75rem' },
-		'&[aria-pressed="true"]': {
-			bg: 'scrapscache.accentSubtle',
-			borderColor: 'scrapscache.accent',
-			color: 'scrapscache.accent'
-		},
-		'&:focus-visible': { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' }
-	}),
+	filterChip: css({ ...toggleChip, gap: '2xs', px: 'md' }),
 	filterFoot: css({ ...rowCenter, justifyContent: 'space-between', gap: 'sm' }),
 	filterCount: css({ textStyle: 'caption', ...mutedText, whiteSpace: 'nowrap' }),
 	/** The count beside a column's name. */
 	colCount: css({ textStyle: 'caption', ...mutedText, fontVariantNumeric: 'tabular-nums' }),
-	colMenuContent: css({ zIndex: 30, minW: '13rem', py: '2xs', outline: 'none' }),
+	colMenuContent: css({ zIndex: 30, minW: '13rem', py: '2xs' }),
 	colMenuCaption: css({ px: 'md', pt: '3xs', pb: 'xs', textStyle: 'micro', ...mutedText }),
 	/** The phone's tab row: the column tabs scroll, the add-column control stays at the end. */
 	phoneTabsRow: css({
@@ -1640,7 +1597,6 @@ export const kanbanViewStyles = {
 		textStyle: 'label',
 		whiteSpace: 'nowrap',
 		cursor: 'pointer',
-		outline: 'none',
 		transition: 'background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease',
 		'&[aria-current="true"]': {
 			bg: 'scrapscache.accentSubtle',
@@ -1924,12 +1880,10 @@ export const photoStyles = {
 		'& [data-part="handle"][data-position="nw"], & [data-part="handle"][data-position="ne"], & [data-part="handle"][data-position="se"], & [data-part="handle"][data-position="sw"]':
 			{ w: '3.5rem', h: '3.5rem', zIndex: 20 },
 		'& [data-part="handle"][data-position="n"], & [data-part="handle"][data-position="s"]': {
-			h: '3.5rem',
-			zIndex: 10
+			h: '3.5rem'
 		},
 		'& [data-part="handle"][data-position="w"], & [data-part="handle"][data-position="e"]': {
-			w: '3.5rem',
-			zIndex: 10
+			w: '3.5rem'
 		},
 		'& [data-part="handle"]:hover .crop-knob, & [data-part="handle"]:active .crop-knob': {
 			transform: 'scale(1.35)',
@@ -2282,7 +2236,6 @@ export const commandPaletteStyles = {
 		py: 'xs',
 		minH: { base: '2.75rem', _touch: '3.25rem' },
 		cursor: 'pointer',
-		outline: 'none',
 		'&[aria-selected=true]': { bg: 'scrapscache.interactiveHover' }
 	}),
 	dot: css({
@@ -2418,7 +2371,6 @@ export const settingsMenuStyles = {
 		textStyle: 'label',
 		color: 'scrapscache.accent',
 		rounded: 'compact',
-		outline: 'none',
 		_hoverable: { textDecoration: 'underline' },
 		_focusVisible: { textDecoration: 'underline' }
 	}),
@@ -2501,7 +2453,6 @@ export const textSettingsStyles = {
 		...gridCenter,
 		...clickable,
 		rounded: 'pill',
-		outline: 'none',
 		transition: 'background-color 120ms ease',
 		_motionReduce: { transition: 'none' },
 		_hoverable: {
@@ -2583,7 +2534,6 @@ export const textSettingsStyles = {
 		rounded: 'pill',
 		bg: 'scrapscache.knob',
 		boxShadow: 'md',
-		outline: 'none',
 		...clickable,
 		// The ring is for the keyboard: Zag's data-focus is set by a drag too.
 		'&:focus-visible:not([data-pointer])': {
@@ -2620,7 +2570,6 @@ export const appIconStyles = {
 		...gridCenter,
 		...clickable,
 		rounded: 'pill',
-		outline: 'none',
 		'&[data-focus-visible]': { boxShadow: 'inset 0 0 0 2px token(colors.scrapscache.focus)' },
 		'&[data-disabled]': { opacity: 0.45, cursor: 'default', pointerEvents: 'none' }
 	}),
@@ -2831,7 +2780,6 @@ export const syncStyles = {
 		minW: 0,
 		py: { base: 'md', sm: 'xl' },
 		...interactive,
-		outline: 'none',
 		transitionProperty: 'background-color, border-color, box-shadow',
 		transitionDuration: '120ms',
 		transitionTimingFunction: 'ease',
@@ -2968,28 +2916,11 @@ export const reminderPickerStyles = {
 	units: css({ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '2xs' }),
 	weekdays: css({ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '2xs' }),
 	option: css({
-		...rowCenter,
+		...toggleChip,
 		justifyContent: 'center',
 		minW: 0,
-		h: '2rem',
 		px: 'xs',
-		rounded: 'pill',
-		borderWidth: 'hairline',
-		borderColor: 'scrapscache.border',
-		bg: 'scrapscache.surface',
-		color: 'scrapscache.text',
-		textStyle: 'label',
-		whiteSpace: 'nowrap',
-		cursor: 'pointer',
-		transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
-		_hoverable: { bg: 'scrapscache.interactiveHover' },
-		_focusVisible: { boxShadow: '0 0 0 2px token(colors.scrapscache.focus)' },
-		_touch: { h: '2.75rem' },
-		'&[aria-pressed=true]': {
-			bg: 'scrapscache.accentSubtle',
-			borderColor: 'scrapscache.accent',
-			color: 'scrapscache.accent'
-		}
+		whiteSpace: 'nowrap'
 	}),
 	wheelDeck: css({ rounded: 'dialog', bg: 'scrapscache.surfaceSubtle', px: 'sm', py: '2xs' }),
 	timeWheel: css({ w: '4rem' }),
@@ -3020,7 +2951,6 @@ export const wheelPickerStyles = {
 		inset: 0,
 		zIndex: 10,
 		overflow: 'hidden',
-		outline: 'none',
 		touchAction: 'none',
 		userSelect: 'none',
 		WebkitUserSelect: 'none',
@@ -3031,14 +2961,11 @@ export const wheelPickerStyles = {
 	track: css({ willChange: 'transform' })
 };
 
-const hazeGroupBase = {
-	display: 'flex',
-	alignItems: 'center',
+export const noteCardHazeGroup = css({
+	...flexCenter,
+	gap: 'xs',
 	filter: 'drop-shadow(0 4px 3px rgb(0 0 0 / 0.07))'
-};
-export const noteCardHazeGroup = {
-	compact: css({ ...hazeGroupBase, justifyContent: 'center', gap: 'xs' })
-};
+});
 
 /** The "…" and its inset, so what stands in a card's top row never runs under it. */
 const TOP_ROOM = 'calc(2rem + 2 * token(spacing.xs))';
@@ -3143,7 +3070,6 @@ export const noteSelectStyles = {
 		boxShadow: 'sm',
 		color: 'scrapscache.accentForeground',
 		cursor: 'pointer',
-		outline: 'none',
 		opacity: 0,
 		pointerEvents: 'none',
 		transition: 'opacity 120ms ease, background-color 120ms ease, border-color 120ms ease',
@@ -3223,8 +3149,7 @@ export const cardOpenControl = css({
 	// Over the meta row (15), under the quick-action haze (20).
 	zIndex: 16,
 	rounded: 'inherit',
-	pointerEvents: 'none',
-	outline: 'none'
+	pointerEvents: 'none'
 });
 
 const attachmentPreviewPanel = {
@@ -3305,8 +3230,7 @@ export const noteEditorStyles = {
 					}
 				}
 			}
-		},
-		defaultVariants: { expanded: false }
+		}
 	}),
 	sheetBox: cva({
 		base: { position: 'relative', maxH: 'full', minH: 0, w: 'full' },
@@ -3336,8 +3260,7 @@ export const noteEditorStyles = {
 					}
 				}
 			}
-		},
-		defaultVariants: { expanded: false }
+		}
 	}),
 	dialogSurface: css({
 		position: 'relative',
@@ -3345,8 +3268,6 @@ export const noteEditorStyles = {
 		...fullSize,
 		overflow: 'visible',
 		rounded: 'inherit',
-		// The sheet receives initial focus without outlining the entire surface.
-		outline: 'none',
 		animation: 'swapIn 200ms cubic-bezier(0.16, 1, 0.3, 1)',
 		_motionReduce: { animation: 'none' }
 	}),
@@ -3422,8 +3343,7 @@ export const noteEditorStyles = {
 	// card draws over the note body instead of expanding or reflowing the note.
 	// Sits over the note, above the footer it opens from.
 	shareMenuPositioner: css({ zIndex: 30 }),
-	// The panel takes focus on open without outlining the entire surface.
-	shareMenu: css({ minW: '11rem', overflow: 'hidden', py: '2xs', outline: 'none' }),
+	shareMenu: css({ minW: '11rem', overflow: 'hidden', py: '2xs' }),
 	previewDock: css({
 		position: 'relative',
 		flexShrink: 0,
@@ -3611,8 +3531,6 @@ export const noteEditorStyles = {
 		p: 'lg',
 		'& > *': { my: 'auto' }
 	}),
-	popupContent: css({ outline: 'none' }),
-	rawScroller: css({ touchAction: 'pan-x pan-y pinch-zoom' }),
 	// The reminder gives way before any button does: a shrink factor far above theirs, on
 	// it and on the group it stands in. The buttons only shrink once it has nothing left.
 	reminderGroup: hstack({ minW: 0, gap: '2xs', flexShrink: 999 }),
@@ -3666,14 +3584,7 @@ export const sidebarIcon = cva({
 	base: { ...gridCenter, ...square('1.75rem'), flexShrink: 0 },
 	variants: {
 		iconTone: { nav: { color: 'scrapscache.text' }, muted: { color: 'scrapscache.textMuted' } },
-		danger: {
-			true: { _hoverable: { bg: 'scrapscache.dangerSubtle', color: 'scrapscache.danger' } }
-		},
 		hitPad: {
-			delete: {
-				position: 'relative',
-				_before: { position: 'absolute', inset: '-0.5rem', content: '""' }
-			},
 			count: { fontSize: 'label', fontVariantNumeric: 'tabular-nums', opacity: 0.7 }
 		}
 	}
@@ -3769,14 +3680,7 @@ export const sidebarStyles = {
 		gap: 'xs',
 		'& > :first-child': { order: 1 }
 	}),
-	dialogPositioner: css({
-		position: 'absolute',
-		inset: 0,
-		display: 'flex',
-		alignItems: { base: 'flex-end', sm: 'center' },
-		justifyContent: 'center',
-		p: 'lg'
-	}),
+	dialogPositioner: css(confirmPositioner),
 	labelHazeOverlay: css({
 		position: 'absolute',
 		inset: 0,
@@ -3955,7 +3859,6 @@ export const historyStyles = {
 		textAlign: 'left',
 		...interactive,
 		rounded: 'row',
-		outline: 'none',
 		transitionProperty: 'background-color, opacity',
 		transitionDuration: '120ms',
 		_hoverable: { bg: 'scrapscache.interactiveHover' },
@@ -4088,7 +3991,6 @@ export const topbarStyles = {
 	phoneTitle: css({ ...flexFill, px: 'xs', textStyle: 'heading', ...truncateText }),
 	/** Beside iPhone Duo's column: the view name heads the bar, ahead of the search field when one is shown. */
 	columnTitle: css({ flexShrink: 0, maxW: '40%', px: 'xs', textStyle: 'heading', ...truncateText }),
-	/** Sync and settings beside iPhone Duo's column: each a glass circle in the column's stack. */
 	/**
 	 * The bar's own holder for the column's controls. Its children go to the column's
 	 * stack (portalToColumnActions) and the holder stays, empty, where it was rendered.
@@ -4155,7 +4057,6 @@ export const phoneTabsStyles = {
 		textStyle: 'caption',
 		...mutedText,
 		cursor: 'pointer',
-		outline: 'none',
 		transition: 'color 120ms ease',
 		'&[aria-current="page"], &[aria-pressed="true"], &[aria-expanded="true"]': {
 			color: 'scrapscache.text'
@@ -4257,7 +4158,6 @@ export const phoneTabsStyles = {
 		rounded: 'full',
 		...mutedText,
 		cursor: 'pointer',
-		outline: 'none',
 		transition: 'background-color 120ms ease, color 120ms ease',
 		// A finger on a place darkens it at once; the current place and an open palette stay lit.
 		_active: { bg: 'scrapscache.columnGlassPressed' },
@@ -4376,73 +4276,6 @@ export const markdownStyles = cx(
 		overflowWrap: 'break-word',
 		wordBreak: 'break-word',
 		color: 'scrapscache.text',
-		'& h1, & h2, & h3, & h4, & h5, & h6': {
-			fontWeight: 'strong',
-			lineHeight: 'tight',
-			color: 'scrapscache.text'
-		},
-		'& h1': { fontSize: '1.35em', mt: 'md', mb: 'xs' },
-		'& h2': { fontSize: '1.2em', mt: 'md', mb: 'xs' },
-		'& h3': { fontSize: '1.05em', mt: 'sm', mb: '2xs' },
-		'& h4, & h5, & h6': { fontSize: '1em', mt: 'xs', mb: '2xs' },
-		'& blockquote': {
-			borderLeftWidth: '3px',
-			borderColor: 'scrapscache.accent',
-			pl: 'md',
-			my: 'sm',
-			color: 'scrapscache.textMuted',
-			fontStyle: 'italic'
-		},
-		'& ul': {
-			listStyleType: 'disc',
-			pl: 'lg',
-			my: 'xs'
-		},
-		'& ol': {
-			listStyleType: 'decimal',
-			pl: 'lg',
-			my: 'xs'
-		},
-		'& li': {
-			my: '2xs'
-		},
-		'& li.task-list-item, & li:has(> input[type="checkbox"])': {
-			listStyleType: 'none',
-			pl: 0
-		},
-		// The editor's task toggle is a checkbox drawn by the checklist recipe, not a rendered Markdown one.
-		'& input[type="checkbox"]:not([data-checklist-toggle])': {
-			accentColor: 'token(colors.scrapscache.accent)',
-			mr: 'xs',
-			verticalAlign: 'middle'
-		},
-		'& hr': {
-			border: 0,
-			borderTopWidth: 'hairline',
-			borderColor: 'scrapscache.border',
-			my: 'md'
-		},
-		'& a, & .markdown-link': {
-			color: 'scrapscache.accent',
-			textDecoration: 'underline',
-			textUnderlineOffset: '2px',
-			_hoverable: { opacity: 0.8 }
-		},
-		'& img': {
-			maxW: 'full',
-			h: 'auto',
-			rounded: 'control',
-			my: 'xs'
-		},
-		'& strong': {
-			fontWeight: 'strong'
-		},
-		'& em': {
-			fontStyle: 'italic'
-		},
-		'& del': {
-			textDecoration: 'line-through'
-		},
 		// Width 0 with min-width 100% keeps the scrollport as wide as the note.
 		// A max-content table otherwise stretches the contenteditable, and the editor clips it.
 		'& .markdown-block-scroll': {
@@ -4453,19 +4286,6 @@ export const markdownStyles = cx(
 			overscrollBehaviorX: 'contain',
 			touchAction: 'pan-x pan-y pinch-zoom',
 			borderRadius: 'inherit'
-		},
-		'& .markdown-raw-table': {
-			fontFamily: 'sans',
-			whiteSpace: 'pre',
-			overflowWrap: 'normal',
-			wordBreak: 'normal'
-		},
-		'&.markdown-content .markdown-raw-table': {
-			maxW: 'full',
-			overflowX: 'auto',
-			overscrollBehaviorX: 'contain',
-			px: 'md',
-			py: 'sm'
 		},
 		'& .markdown-table-scroll, & .markdown-code-block': {
 			w: '0',
@@ -4569,7 +4389,6 @@ export const markdownStyles = cx(
 			display: 'block',
 			position: 'relative',
 			minH: '1lh',
-			outline: 'none',
 			w: 'auto',
 			minW: 'auto',
 			maxW: 'none',
@@ -4578,7 +4397,6 @@ export const markdownStyles = cx(
 			overflowWrap: 'normal',
 			wordBreak: 'normal'
 		},
-		'& .markdown-raw-code-block [data-editor-line]': { padding: '0 2.75rem 0 0.75rem' },
 		'& .markdown-code-line': {
 			display: 'block',
 			minW: 'max-content',
@@ -4593,12 +4411,6 @@ export const markdownStyles = cx(
 		'& .markdown-code-token-type': { color: 'scrapscache.overdue' },
 		'& .markdown-code-token-comment': { color: 'scrapscache.codeComment', fontStyle: 'italic' },
 		'& .markdown-code-token-flag': { color: 'scrapscache.accent' },
-		'& .markdown-editor-table-scroll': {
-			w: '0',
-			minW: 'full',
-			maxW: 'full',
-			overflowX: 'auto'
-		},
 		'& .markdown-editor-table': {
 			display: 'table',
 			w: 'max-content',
@@ -4607,7 +4419,6 @@ export const markdownStyles = cx(
 		},
 		'& .markdown-editor-table [data-markdown-table-row]': { display: 'table-row' },
 		'& .markdown-editor-table-line': { display: 'contents' },
-		'& .markdown-raw-table-marker': { color: 'scrapscache.textMuted' },
 		'& .markdown-editor-table-cell': {
 			display: 'table-cell',
 			minW: '4ch',
@@ -4698,8 +4509,6 @@ export const markdownStyles = cx(
 		'&.markdown-raw': {
 			fontFamily: 'sans',
 			'& [data-line-text]:empty': { flex: '1 1 0%' },
-			'& .markdown-token-marker:not(.markdown-token-marker-hidden)': { display: 'inline' },
-			'& .markdown-token-code': { color: 'var(--markdown-code-color)' },
 			'& :is(.markdown-token-heading-1, .markdown-token-heading-2, .markdown-token-heading-3, .markdown-token-heading-4, .markdown-token-heading-5, .markdown-token-heading-6)':
 				{
 					color: 'var(--markdown-heading-color)',
@@ -4726,22 +4535,6 @@ export const markdownStyles = cx(
 				flex: '1 1 0%',
 				whiteSpace: 'pre-wrap',
 				overflowWrap: 'anywhere',
-				wordBreak: 'normal'
-			},
-			'& .markdown-raw-table [data-editor-line], & .markdown-raw-code-block [data-editor-line]': {
-				w: 'max-content',
-				minW: 'full',
-				flexWrap: 'nowrap',
-				px: 'md'
-			},
-			'& .markdown-raw-table [data-line-text], & .markdown-raw-code-block [data-line-text]': {
-				display: 'block',
-				w: 'max-content',
-				minW: 'max-content',
-				maxW: 'none',
-				flex: '0 0 auto',
-				whiteSpace: 'pre',
-				overflowWrap: 'normal',
 				wordBreak: 'normal'
 			}
 		}
@@ -4854,7 +4647,7 @@ export const multiCursorStyles = {
 
 // Reminders agenda: the month beside grouped rows on a wide window, above them
 // otherwise. A row is a note at one of its times; the open control under it is
-// the keyboard's, the actions at its end sit over it.
+// the keyboard's.
 export const reminderAgendaStyles = {
 	// Beside the list the split runs to the feed's own bottom padding (split).
 	page: css({ mdToLg: { pb: 0 } }),
@@ -4974,13 +4767,6 @@ export const reminderAgendaStyles = {
 		lg: { display: 'block', textStyle: 'caption', ...mutedText, ...truncateText }
 	}),
 	labels: css({ display: 'flex', gap: '2xs', flexWrap: 'wrap', mt: '3xs' }),
-	actions: css({
-		position: 'relative',
-		zIndex: 17,
-		display: 'flex',
-		gap: '3xs',
-		alignItems: 'center'
-	}),
 	empty: css({ px: 'sm', py: 'sm', textStyle: 'bodyMuted' })
 };
 
@@ -5103,7 +4889,6 @@ export const noteComposerStyles = {
 		...mutedText,
 		...truncateText,
 		cursor: 'text',
-		outline: 'none',
 		_focusVisible: { color: 'scrapscache.text' }
 	}),
 	sheet: css({
@@ -5136,13 +4921,11 @@ export const noteComposerStyles = {
 	}),
 	title: css({
 		...growingTitleField,
-		flexShrink: 0,
 		px: 'lg',
 		pt: 'md',
 		// Sets the title off from the first line by about the step between two lines.
 		pb: '2xs',
 		bg: 'transparent',
-		outline: 'none',
 		textStyle: 'subtitleStrong',
 		color: 'scrapscache.text',
 		_placeholder: mutedText
@@ -5157,8 +4940,7 @@ export const noteComposerStyles = {
 		alignSelf: 'flex-start',
 		mx: 'lg',
 		mb: 'xs',
-		rounded: 'pill',
-		outline: 'none'
+		rounded: 'pill'
 	}),
 	done: css({ ml: 'xs' })
 };

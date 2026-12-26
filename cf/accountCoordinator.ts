@@ -6,7 +6,7 @@ import type {
 	WebSocketPair as WorkerSocketPair,
 	WebSocketRequestResponsePair as WorkerAutoResponse
 } from '@cloudflare/workers-types';
-import { batch, execute, type SqlStatement, type SqlResult } from '../src/lib/server/cloudflare/d1';
+import { batch, execute, type SqlStatement } from '../src/lib/server/cloudflare/d1';
 import { ACCOUNT_SEEN_INTERVAL_MS, parseHistoryVersions } from '../src/lib/server/operatorConfig';
 import {
 	deleteHistoryRows,
@@ -150,16 +150,12 @@ export class AccountCoordinator {
 		return Response.json({ error: 'Not found' }, { status: 404 });
 	}
 
-	private async syncRequest(input: SyncInput): Promise<Response> {
+	private syncRequest(input: SyncInput): Promise<Response> {
 		if (input.uploads.length > 0 || input.deletions.length > 0)
 			return this.exclusive('/sync', () => this.sync(input));
 		// A read-only round touches nothing a later round would have to recompute,
 		// so it runs without the lock and can overlap one, including from another device.
-		try {
-			return await this.sync(input);
-		} catch (error) {
-			return this.failure('/sync', error);
-		}
+		return this.sync(input);
 	}
 
 	private deleteRequest(input: DeleteInput): Promise<Response> {
@@ -193,8 +189,6 @@ export class AccountCoordinator {
 				this.state.abort('A write round held the lock too long');
 			}, MAX_WRITE_ROUND_MS);
 			return await work();
-		} catch (error) {
-			return this.failure(path, error);
 		} finally {
 			clearTimeout(watchdog);
 			release();
@@ -371,15 +365,14 @@ export class AccountCoordinator {
 	 */
 	private async sync(input: SyncInput): Promise<Response> {
 		const db = this.env.SCRAPSCACHE_DB;
-		try {
-			const mutates = input.uploads.length > 0 || input.deletions.length > 0;
-			const slots = [...new Set([...input.uploads, ...input.deletions].map(({ slot }) => slot))];
-			const uploadIds = [...new Set(input.uploads.map(({ id }) => id))];
-			const readQueries: SqlStatement[] = [
-				{
-					// The quota is joined here rather than fetched separately: a round
-					// pays one D1 trip, not two, before it can decide anything.
-					sql: `SELECT next_seq AS nextSeq, envelope_count AS envelopeCount,
+		const mutates = input.uploads.length > 0 || input.deletions.length > 0;
+		const slots = [...new Set([...input.uploads, ...input.deletions].map(({ slot }) => slot))];
+		const uploadIds = [...new Set(input.uploads.map(({ id }) => id))];
+		const readQueries: SqlStatement[] = [
+			{
+				// The quota is joined here rather than fetched separately: a round
+				// pays one D1 trip, not two, before it can decide anything.
+				sql: `SELECT next_seq AS nextSeq, envelope_count AS envelopeCount,
 					ciphertext_bytes AS ciphertextBytes, updated_at AS updatedAt,
 					last_seen_at AS lastSeenAt,
 					COALESCE(quota.max_bytes, ?) AS maxBytes,
@@ -389,385 +382,374 @@ export class AccountCoordinator {
 					LEFT JOIN account_quotas AS quota USING (account_id)
 					LEFT JOIN account_history_usage AS history USING (account_id)
 					WHERE account_id = ?`,
-					args: [input.maxAccountBytes, input.accountId]
-				},
-				{
-					sql: `SELECT seq, id, slot, r2_key AS r2Key, ciphertext_bytes AS ciphertextBytes
+				args: [input.maxAccountBytes, input.accountId]
+			},
+			{
+				sql: `SELECT seq, id, slot, r2_key AS r2Key, ciphertext_bytes AS ciphertextBytes
 					FROM envelopes WHERE account_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
-					args: [input.accountId, input.cursor, Math.max(1, input.downloadLimit) + 1]
-				}
-			];
-			if (mutates) {
-				// The live rows this round replaces or reclaims, plus every id the
-				// uploads reuse: ids are unique per account, so committing a second
-				// row for one would fail the whole transaction on the unique index.
-				const slotList = slots.map(() => '?').join(', ');
-				const idList = uploadIds.map(() => '?').join(', ');
-				const clause = uploadIds.length
-					? `slot IN (${slotList}) OR id IN (${idList})`
-					: `slot IN (${slotList})`;
-				readQueries.push({
-					sql: `SELECT seq, id, slot, r2_key AS r2Key, ciphertext_bytes AS ciphertextBytes
+				args: [input.accountId, input.cursor, Math.max(1, input.downloadLimit) + 1]
+			}
+		];
+		if (mutates) {
+			// The live rows this round replaces or reclaims, plus every id the
+			// uploads reuse: ids are unique per account, so committing a second
+			// row for one would fail the whole transaction on the unique index.
+			const slotList = slots.map(() => '?').join(', ');
+			const idList = uploadIds.map(() => '?').join(', ');
+			const clause = uploadIds.length
+				? `slot IN (${slotList}) OR id IN (${idList})`
+				: `slot IN (${slotList})`;
+			readQueries.push({
+				sql: `SELECT seq, id, slot, r2_key AS r2Key, ciphertext_bytes AS ciphertextBytes
 					FROM envelopes WHERE account_id = ? AND (${clause})`,
-					args: [input.accountId, ...slots, ...uploadIds]
-				});
-				readQueries.push({
-					sql: `SELECT COUNT(*) AS versions, COALESCE(SUM(ciphertext_bytes), 0) AS bytes
+				args: [input.accountId, ...slots, ...uploadIds]
+			});
+			readQueries.push({
+				sql: `SELECT COUNT(*) AS versions, COALESCE(SUM(ciphertext_bytes), 0) AS bytes
 					FROM envelope_history AS history
 					WHERE account_id = ? AND slot IN (${slots.map(() => '?').join(', ')}) AND ${OLDER_VERSION}`,
-					args: [input.accountId, ...slots]
-				});
-			}
-			const readResults = await batch(db, readQueries);
-			const accountRead = readResults[0];
-			const pageRead = readResults[1];
-			const currentRead = readResults[2];
-			const olderBeforeRead = readResults[3];
-
-			const account = accountRead?.rows[0] as
-				| {
-						nextSeq: number;
-						envelopeCount: number;
-						ciphertextBytes: number;
-						updatedAt: number;
-						lastSeenAt: number;
-						historyVersions: number;
-						historyBytes: number;
-						maxBytes: number;
-				  }
-				| undefined;
-			if (!account) return Response.json({ error: 'Sync account does not exist' }, { status: 404 });
-
-			const maxBytes = Number(account.maxBytes) || input.maxAccountBytes;
-			let envelopeCount = Number(account.envelopeCount);
-			let ciphertextBytes = Number(account.ciphertextBytes);
-			// Older versions share the quota with live records but never block them:
-			// when the two together exceed it, the oldest versions give way.
-			let historyVersions = Number(account.historyVersions);
-			let historyBytes = Number(account.historyBytes);
-			const storageBytes = (activeCount = envelopeCount, activeBytes = ciphertextBytes) =>
-				activeBytes + activeCount * STORAGE_OVERHEAD_BYTES;
-			const historyStorageBytes = () => historyBytes + historyVersions * STORAGE_OVERHEAD_BYTES;
-			const usage = () => ({
-				envelopeCount,
-				ciphertextBytes,
-				storageBytes: storageBytes() + historyStorageBytes(),
-				maxBytes
+				args: [input.accountId, ...slots]
 			});
-			const now = Math.max(Date.now(), Number(account.updatedAt) + 1);
-			// Last seen is kept to the hour: activity counts and retention work in days,
-			// and a write per round would make every empty sync cost one.
-			const touchDue = now - Number(account.lastSeenAt) >= ACCOUNT_SEEN_INTERVAL_MS;
-			const touch = async () => {
-				if (!touchDue) return;
-				await execute(db, {
-					sql: 'UPDATE accounts SET last_seen_at = ? WHERE account_id = ?',
-					args: [now, input.accountId]
-				});
-			};
+		}
+		const readResults = await batch(db, readQueries);
+		const accountRead = readResults[0];
+		const pageRead = readResults[1];
+		const currentRead = readResults[2];
+		const olderBeforeRead = readResults[3];
 
-			if (input.cursor > Number(account.nextSeq)) {
-				await touch();
-				return Response.json({
-					cursor: 0,
-					envelopes: [],
-					conflicts: [],
-					hasMore: false,
-					reset: true,
-					writesAccepted: false,
-					usage: usage()
-				});
-			}
+		const account = accountRead?.rows[0] as
+			| {
+					nextSeq: number;
+					envelopeCount: number;
+					ciphertextBytes: number;
+					updatedAt: number;
+					lastSeenAt: number;
+					historyVersions: number;
+					historyBytes: number;
+					maxBytes: number;
+			  }
+			| undefined;
+		if (!account) return Response.json({ error: 'Sync account does not exist' }, { status: 404 });
 
-			const { page, hasMore } = fitDownloadPage(
-				(pageRead?.rows ?? []) as EnvelopeRow[],
-				Math.max(1, input.downloadLimit),
-				MAX_DOWNLOAD_PAGE_BYTES,
-				(row) => Number(row.ciphertextBytes)
-			);
-			if (page.length > 0) {
-				await touch();
-				return Response.json({
-					cursor: page.at(-1)?.seq ?? input.cursor,
-					envelopes: await hydrated(this.env, page),
-					conflicts: [],
-					hasMore,
-					reset: false,
-					writesAccepted: !mutates,
-					usage: usage()
-				});
-			}
-
-			const currentBySlot = new Map<string, EnvelopeRow>();
-			const uploadIdSet = new Set(uploadIds);
-			const knownIds = new Set<string>();
-			for (const row of (currentRead?.rows ?? []) as EnvelopeRow[]) {
-				currentBySlot.set(row.slot, row);
-				if (uploadIdSet.has(row.id)) knownIds.add(row.id);
-			}
-			// A conflicting relay state means this call did not see its own uploads,
-			// so the client re-merges with the newer copy instead of covering it.
-			const conflicts = input.uploads
-				.map((upload) => ({ upload, current: currentBySlot.get(upload.slot) }))
-				.filter(
-					(value): value is { upload: Upload; current: EnvelopeRow } =>
-						!!value.current &&
-						value.current.id !== value.upload.id &&
-						value.current.id !== (value.upload.expectedId ?? null)
-				)
-				.map(({ current }) => current);
-			if (conflicts.length > 0) {
-				await touch();
-				return Response.json({
-					cursor: Math.max(input.cursor, Number(account.nextSeq)),
-					envelopes: [],
-					conflicts: await hydrated(this.env, conflicts),
-					hasMore: false,
-					reset: false,
-					writesAccepted: false,
-					usage: usage()
-				});
-			}
-
-			// Uploads whose id the account already holds are dropped, and two uploads
-			// sharing an id in one round deduplicate against the first.
-			const acceptedUploads = input.uploads.filter(({ id }) => {
-				if (knownIds.has(id)) return false;
-				knownIds.add(id);
-				return true;
+		const maxBytes = Number(account.maxBytes) || input.maxAccountBytes;
+		let envelopeCount = Number(account.envelopeCount);
+		let ciphertextBytes = Number(account.ciphertextBytes);
+		// Older versions share the quota with live records but never block them:
+		// when the two together exceed it, the oldest versions give way.
+		let historyVersions = Number(account.historyVersions);
+		let historyBytes = Number(account.historyBytes);
+		const storageBytes = (activeCount = envelopeCount, activeBytes = ciphertextBytes) =>
+			activeBytes + activeCount * STORAGE_OVERHEAD_BYTES;
+		const historyStorageBytes = () => historyBytes + historyVersions * STORAGE_OVERHEAD_BYTES;
+		const usage = () => ({
+			envelopeCount,
+			ciphertextBytes,
+			storageBytes: storageBytes() + historyStorageBytes(),
+			maxBytes
+		});
+		const now = Math.max(Date.now(), Number(account.updatedAt) + 1);
+		// Last seen is kept to the hour: activity counts and retention work in days,
+		// and a write per round would make every empty sync cost one.
+		const touchDue = now - Number(account.lastSeenAt) >= ACCOUNT_SEEN_INTERVAL_MS;
+		const touch = async () => {
+			if (!touchDue) return;
+			await execute(db, {
+				sql: 'UPDATE accounts SET last_seen_at = ? WHERE account_id = ?',
+				args: [now, input.accountId]
 			});
-			// A retry of an upload that never committed finds the object its earlier
-			// attempt reserved. It still writes under a fresh key: reusing the old one
-			// would race the abandoned-upload sweep, which may delete that object after
-			// this request has rewritten and committed it.
-			const supersededKeys = acceptedUploads.length
-				? (
-						await execute(db, {
-							sql: `SELECT r2_key AS r2Key FROM pending_envelopes
+		};
+
+		if (input.cursor > Number(account.nextSeq)) {
+			await touch();
+			return Response.json({
+				cursor: 0,
+				envelopes: [],
+				conflicts: [],
+				hasMore: false,
+				reset: true,
+				writesAccepted: false,
+				usage: usage()
+			});
+		}
+
+		const { page, hasMore } = fitDownloadPage(
+			(pageRead?.rows ?? []) as EnvelopeRow[],
+			Math.max(1, input.downloadLimit),
+			MAX_DOWNLOAD_PAGE_BYTES,
+			(row) => Number(row.ciphertextBytes)
+		);
+		if (page.length > 0) {
+			await touch();
+			return Response.json({
+				cursor: page.at(-1)?.seq ?? input.cursor,
+				envelopes: await hydrated(this.env, page),
+				conflicts: [],
+				hasMore,
+				reset: false,
+				writesAccepted: !mutates,
+				usage: usage()
+			});
+		}
+
+		const currentBySlot = new Map<string, EnvelopeRow>();
+		const uploadIdSet = new Set(uploadIds);
+		const knownIds = new Set<string>();
+		for (const row of (currentRead?.rows ?? []) as EnvelopeRow[]) {
+			currentBySlot.set(row.slot, row);
+			if (uploadIdSet.has(row.id)) knownIds.add(row.id);
+		}
+		// A conflicting relay state means this call did not see its own uploads,
+		// so the client re-merges with the newer copy instead of covering it.
+		const conflicts = input.uploads
+			.map((upload) => ({ upload, current: currentBySlot.get(upload.slot) }))
+			.filter(
+				(value): value is { upload: Upload; current: EnvelopeRow } =>
+					!!value.current &&
+					value.current.id !== value.upload.id &&
+					value.current.id !== (value.upload.expectedId ?? null)
+			)
+			.map(({ current }) => current);
+		if (conflicts.length > 0) {
+			await touch();
+			return Response.json({
+				cursor: Math.max(input.cursor, Number(account.nextSeq)),
+				envelopes: [],
+				conflicts: await hydrated(this.env, conflicts),
+				hasMore: false,
+				reset: false,
+				writesAccepted: false,
+				usage: usage()
+			});
+		}
+
+		// Uploads whose id the account already holds are dropped, and two uploads
+		// sharing an id in one round deduplicate against the first.
+		const acceptedUploads = input.uploads.filter(({ id }) => {
+			if (knownIds.has(id)) return false;
+			knownIds.add(id);
+			return true;
+		});
+		// A retry of an upload that never committed finds the object its earlier
+		// attempt reserved. It still writes under a fresh key: reusing the old one
+		// would race the abandoned-upload sweep, which may delete that object after
+		// this request has rewritten and committed it.
+		const supersededKeys = acceptedUploads.length
+			? (
+					await execute(db, {
+						sql: `SELECT r2_key AS r2Key FROM pending_envelopes
 						 WHERE account_id = ? AND id IN (${acceptedUploads.map(() => '?').join(', ')})`,
-							args: [input.accountId, ...acceptedUploads.map(({ id }) => id)]
-						})
-					).rows.map((row) => String(row.r2Key))
-				: [];
-			const prefix = await accountPrefix(input.accountId);
-			const objectKeys = new Map(
-				acceptedUploads.map(({ id }) => [id, `v1/${prefix}/${crypto.randomUUID()}`] as const)
-			);
+						args: [input.accountId, ...acceptedUploads.map(({ id }) => id)]
+					})
+				).rows.map((row) => String(row.r2Key))
+			: [];
+		const prefix = await accountPrefix(input.accountId);
+		const objectKeys = new Map(
+			acceptedUploads.map(({ id }) => [id, `v1/${prefix}/${crypto.randomUUID()}`] as const)
+		);
 
-			const committed: SqlStatement[] = [];
-			const deletedSlots: string[] = [];
-			for (const deletion of input.deletions) {
-				const removed = currentBySlot.get(deletion.slot);
-				if (!removed || removed.id !== deletion.id) continue;
-				deletedSlots.push(removed.slot);
-				// The deleted copy is staged so its object is found again if this request
-				// is cut short; right after the commit it goes, with every version of the
-				// record.
-				committed.push(
-					{
-						sql: `INSERT OR REPLACE INTO deleted_envelopes(
+		const committed: SqlStatement[] = [];
+		const deletedSlots: string[] = [];
+		for (const deletion of input.deletions) {
+			const removed = currentBySlot.get(deletion.slot);
+			if (!removed || removed.id !== deletion.id) continue;
+			deletedSlots.push(removed.slot);
+			// The deleted copy is staged so its object is found again if this request
+			// is cut short; right after the commit it goes, with every version of the
+			// record.
+			committed.push(
+				{
+					sql: `INSERT OR REPLACE INTO deleted_envelopes(
 					account_id, slot, id, r2_key, ciphertext_bytes, deleted_at
 				) VALUES (?, ?, ?, ?, ?, ?)`,
-						args: [
-							input.accountId,
-							removed.slot,
-							removed.id,
-							removed.r2Key,
-							removed.ciphertextBytes,
-							now
-						]
-					},
-					{
-						sql: 'DELETE FROM envelopes WHERE account_id = ? AND slot = ? AND id = ?',
-						args: [input.accountId, removed.slot, removed.id]
-					}
-				);
-				envelopeCount -= 1;
-				ciphertextBytes -= removed.ciphertextBytes;
-				currentBySlot.delete(deletion.slot);
-			}
-
-			let sequence = Number(account.nextSeq);
-			const continuedIds: string[] = [];
-			for (const upload of acceptedUploads) {
-				const prior = currentBySlot.get(upload.slot);
-				const projectedCount = envelopeCount + (prior ? 0 : 1);
-				const projectedBytes =
-					ciphertextBytes + upload.ciphertext.length - (prior?.ciphertextBytes ?? 0);
-				const projectedStorage = storageBytes(projectedCount, projectedBytes);
-				// Nothing has been reserved or written yet, so a rejection costs no R2
-				// operations and leaves nothing behind to clean up.
-				if (projectedStorage > maxBytes && projectedStorage >= storageBytes()) {
-					return Response.json({ error: 'quota' }, { status: 507 });
+					args: [
+						input.accountId,
+						removed.slot,
+						removed.id,
+						removed.r2Key,
+						removed.ciphertextBytes,
+						now
+					]
+				},
+				{
+					sql: 'DELETE FROM envelopes WHERE account_id = ? AND slot = ? AND id = ?',
+					args: [input.accountId, removed.slot, removed.id]
 				}
-				sequence += 1;
-				if (prior && upload.continues) continuedIds.push(prior.id);
-				if (prior)
-					committed.push({
-						sql: `INSERT INTO envelope_history(account_id, slot, id, r2_key, ciphertext_bytes, saved_at)
+			);
+			envelopeCount -= 1;
+			ciphertextBytes -= removed.ciphertextBytes;
+			currentBySlot.delete(deletion.slot);
+		}
+
+		let sequence = Number(account.nextSeq);
+		const continuedIds: string[] = [];
+		for (const upload of acceptedUploads) {
+			const prior = currentBySlot.get(upload.slot);
+			const projectedCount = envelopeCount + (prior ? 0 : 1);
+			const projectedBytes =
+				ciphertextBytes + upload.ciphertext.length - (prior?.ciphertextBytes ?? 0);
+			const projectedStorage = storageBytes(projectedCount, projectedBytes);
+			// Nothing has been reserved or written yet, so a rejection costs no R2
+			// operations and leaves nothing behind to clean up.
+			if (projectedStorage > maxBytes && projectedStorage >= storageBytes()) {
+				return Response.json({ error: 'quota' }, { status: 507 });
+			}
+			sequence += 1;
+			if (prior && upload.continues) continuedIds.push(prior.id);
+			if (prior)
+				committed.push({
+					sql: `INSERT INTO envelope_history(account_id, slot, id, r2_key, ciphertext_bytes, saved_at)
 					SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
 						SELECT 1 FROM envelope_history WHERE account_id = ? AND id = ?
 					)`,
-						args: [
-							input.accountId,
-							prior.slot,
-							prior.id,
-							prior.r2Key,
-							prior.ciphertextBytes,
-							now,
-							input.accountId,
-							prior.id
-						]
-					});
-				committed.push({
-					sql: `INSERT INTO envelopes(account_id, slot, seq, id, r2_key, ciphertext_bytes)
+					args: [
+						input.accountId,
+						prior.slot,
+						prior.id,
+						prior.r2Key,
+						prior.ciphertextBytes,
+						now,
+						input.accountId,
+						prior.id
+					]
+				});
+			committed.push({
+				sql: `INSERT INTO envelopes(account_id, slot, seq, id, r2_key, ciphertext_bytes)
 				VALUES (?, ?, ?, ?, ?, ?)
 					ON CONFLICT(account_id, slot) DO UPDATE SET
 						seq = excluded.seq, id = excluded.id,
 					r2_key = excluded.r2_key, ciphertext_bytes = excluded.ciphertext_bytes`,
-					args: [
-						input.accountId,
-						upload.slot,
-						sequence,
-						upload.id,
-						objectKeys.get(upload.id)!,
-						upload.ciphertext.length
-					]
-				});
-				committed.push({
-					sql: `INSERT INTO envelope_history(account_id, slot, id, r2_key, ciphertext_bytes, saved_at)
+				args: [
+					input.accountId,
+					upload.slot,
+					sequence,
+					upload.id,
+					objectKeys.get(upload.id)!,
+					upload.ciphertext.length
+				]
+			});
+			committed.push({
+				sql: `INSERT INTO envelope_history(account_id, slot, id, r2_key, ciphertext_bytes, saved_at)
 					VALUES (?, ?, ?, ?, ?, ?)`,
-					args: [
-						input.accountId,
-						upload.slot,
-						upload.id,
-						objectKeys.get(upload.id)!,
-						upload.ciphertext.length,
-						now
-					]
-				});
-				committed.push({
-					sql: 'DELETE FROM pending_envelopes WHERE account_id = ? AND id = ?',
-					args: [input.accountId, upload.id]
-				});
-				// History and the live record can reference the same encrypted object.
-				envelopeCount = projectedCount;
-				ciphertextBytes = projectedBytes;
-				currentBySlot.set(upload.slot, {
-					seq: sequence,
-					id: upload.id,
-					slot: upload.slot,
-					r2Key: objectKeys.get(upload.id)!,
-					ciphertextBytes: upload.ciphertext.length
-				});
-			}
-			const changesAccount = acceptedUploads.length > 0 || deletedSlots.length > 0;
-			if (changesAccount)
-				committed.push({
-					sql: `UPDATE accounts SET next_seq = ?, envelope_count = ?, ciphertext_bytes = ?,
+				args: [
+					input.accountId,
+					upload.slot,
+					upload.id,
+					objectKeys.get(upload.id)!,
+					upload.ciphertext.length,
+					now
+				]
+			});
+			committed.push({
+				sql: 'DELETE FROM pending_envelopes WHERE account_id = ? AND id = ?',
+				args: [input.accountId, upload.id]
+			});
+			// History and the live record can reference the same encrypted object.
+			envelopeCount = projectedCount;
+			ciphertextBytes = projectedBytes;
+			currentBySlot.set(upload.slot, {
+				seq: sequence,
+				id: upload.id,
+				slot: upload.slot,
+				r2Key: objectKeys.get(upload.id)!,
+				ciphertextBytes: upload.ciphertext.length
+			});
+		}
+		const changesAccount = acceptedUploads.length > 0 || deletedSlots.length > 0;
+		if (changesAccount)
+			committed.push({
+				sql: `UPDATE accounts SET next_seq = ?, envelope_count = ?, ciphertext_bytes = ?,
 					updated_at = ?, last_seen_at = ? WHERE account_id = ?`,
-					args: [sequence, envelopeCount, ciphertextBytes, now, now, input.accountId]
-				});
-			// A read-only round holds no lock, so the counters it read may be out of date
-			// by now: it must never write them back.
-			else await touch();
+				args: [sequence, envelopeCount, ciphertextBytes, now, now, input.accountId]
+			});
+		// A read-only round holds no lock, so the counters it read may be out of date
+		// by now: it must never write them back.
+		else await touch();
 
-			// The batch fits. Drop what earlier attempts left, reserve the new object
-			// keys, write the bytes, and only then commit: a crash at any point from
-			// here leaves a pending row the sweep can find, never an object nothing names.
-			if (acceptedUploads.length > 0) {
-				await Promise.all(supersededKeys.map((key) => this.env.SCRAPSCACHE_ENVELOPES.delete(key)));
-				await batch(
-					db,
-					acceptedUploads.map(({ id }) => ({
-						sql: `INSERT OR REPLACE INTO pending_envelopes(account_id, id, r2_key, created_at)
+		// The batch fits. Drop what earlier attempts left, reserve the new object
+		// keys, write the bytes, and only then commit: a crash at any point from
+		// here leaves a pending row the sweep can find, never an object nothing names.
+		if (acceptedUploads.length > 0) {
+			await Promise.all(supersededKeys.map((key) => this.env.SCRAPSCACHE_ENVELOPES.delete(key)));
+			await batch(
+				db,
+				acceptedUploads.map(({ id }) => ({
+					sql: `INSERT OR REPLACE INTO pending_envelopes(account_id, id, r2_key, created_at)
 					VALUES (?, ?, ?, ?)`,
-						args: [input.accountId, id, objectKeys.get(id)!, now]
-					}))
-				);
-				await Promise.all(
-					acceptedUploads.map((upload) =>
-						this.env.SCRAPSCACHE_ENVELOPES.put(objectKeys.get(upload.id)!, upload.ciphertext)
-					)
-				);
-			}
+					args: [input.accountId, id, objectKeys.get(id)!, now]
+				}))
+			);
+			await Promise.all(
+				acceptedUploads.map((upload) =>
+					this.env.SCRAPSCACHE_ENVELOPES.put(objectKeys.get(upload.id)!, upload.ciphertext)
+				)
+			);
+		}
 
-			if (changesAccount) {
-				await batch(db, committed);
-				// Before the cleanup, which may fail: the change is live, and a retry of
-				// this round finds nothing left to commit or announce.
-				this.announce(sequence, input.senderClientId);
-				if (deletedSlots.length > 0)
-					await purgeDeletedRecords(this.env, {
-						accountId: input.accountId,
-						slots: deletedSlots
-					});
-				await this.pruneHistory(
-					input.accountId,
-					touchedSlots(acceptedUploads, input.deletions),
-					continuedIds
-				);
-				const olderBefore = olderBeforeRead?.rows[0] as
-					{ versions: number; bytes: number } | undefined;
-				const olderAfter = await olderVersions(
-					db,
-					input.accountId,
-					touchedSlots(acceptedUploads, input.deletions)
-				);
-				const beforeVersions = Number(olderBefore?.versions ?? 0);
-				const beforeBytes = Number(olderBefore?.bytes ?? 0);
-				historyVersions += olderAfter.versions - beforeVersions;
-				historyBytes += olderAfter.bytes - beforeBytes;
-				if (storageBytes() + historyStorageBytes() > maxBytes && historyVersions > 0) {
-					// Live records come first; the oldest counter-weight goes when there
-					// is nothing else the account can spare.
-					const oldest = (
-						await execute(db, {
-							sql: `SELECT history_id AS historyId, r2_key AS r2Key, ciphertext_bytes AS bytes
+		if (changesAccount) {
+			await batch(db, committed);
+			// Before the cleanup, which may fail: the change is live, and a retry of
+			// this round finds nothing left to commit or announce.
+			this.announce(sequence, input.senderClientId);
+			if (deletedSlots.length > 0)
+				await purgeDeletedRecords(this.env, {
+					accountId: input.accountId,
+					slots: deletedSlots
+				});
+			await this.pruneHistory(input.accountId, slots, continuedIds);
+			const olderBefore = olderBeforeRead?.rows[0] as
+				{ versions: number; bytes: number } | undefined;
+			const olderAfter = await olderVersions(db, input.accountId, slots);
+			const beforeVersions = Number(olderBefore?.versions ?? 0);
+			const beforeBytes = Number(olderBefore?.bytes ?? 0);
+			historyVersions += olderAfter.versions - beforeVersions;
+			historyBytes += olderAfter.bytes - beforeBytes;
+			if (storageBytes() + historyStorageBytes() > maxBytes && historyVersions > 0) {
+				// Live records come first; the oldest counter-weight goes when there
+				// is nothing else the account can spare.
+				const oldest = (
+					await execute(db, {
+						sql: `SELECT history_id AS historyId, r2_key AS r2Key, ciphertext_bytes AS bytes
 						FROM envelope_history AS history
 						WHERE account_id = ? AND ${OLDER_VERSION}
 						ORDER BY history_id ASC`,
-							args: [input.accountId]
-						})
-					).rows as Array<{ historyId: number; r2Key: string; bytes: number }>;
-					const evicted: typeof oldest = [];
-					for (const row of oldest) {
-						if (storageBytes() + historyStorageBytes() <= maxBytes) break;
-						evicted.push(row);
-						historyVersions -= 1;
-						historyBytes -= Number(row.bytes);
-					}
-					await deleteHistoryRows(this.env, evicted);
+						args: [input.accountId]
+					})
+				).rows as Array<{ historyId: number; r2Key: string; bytes: number }>;
+				const evicted: typeof oldest = [];
+				for (const row of oldest) {
+					if (storageBytes() + historyStorageBytes() <= maxBytes) break;
+					evicted.push(row);
+					historyVersions -= 1;
+					historyBytes -= Number(row.bytes);
 				}
-				if (
-					historyVersions !== Number(account.historyVersions) ||
-					historyBytes !== Number(account.historyBytes)
-				)
-					await execute(db, {
-						sql: `INSERT INTO account_history_usage(account_id, versions, bytes) VALUES (?, ?, ?)
-					ON CONFLICT(account_id) DO UPDATE SET versions = excluded.versions, bytes = excluded.bytes`,
-						args: [input.accountId, historyVersions, historyBytes]
-					});
+				await deleteHistoryRows(this.env, evicted);
 			}
-
-			return Response.json({
-				cursor: Math.max(input.cursor, sequence),
-				envelopes: [],
-				conflicts: [],
-				hasMore: false,
-				reset: false,
-				// Unseen downloads, conflicts and resets all returned above, so every write
-				// asked for is now in effect. That includes one that changed nothing: an
-				// upload the account already holds, or a slot already deleted. Reporting
-				// those as refused leaves the client no conflict to merge and nothing to
-				// pull, so it counts the round as stalled and, with the same deletion
-				// planned every round, never leaves that state.
-				writesAccepted: true,
-				usage: usage()
-			});
-		} catch (error) {
-			return this.failure('/sync', error);
+			if (
+				historyVersions !== Number(account.historyVersions) ||
+				historyBytes !== Number(account.historyBytes)
+			)
+				await execute(db, {
+					sql: `INSERT INTO account_history_usage(account_id, versions, bytes) VALUES (?, ?, ?)
+					ON CONFLICT(account_id) DO UPDATE SET versions = excluded.versions, bytes = excluded.bytes`,
+					args: [input.accountId, historyVersions, historyBytes]
+				});
 		}
+
+		return Response.json({
+			cursor: Math.max(input.cursor, sequence),
+			envelopes: [],
+			conflicts: [],
+			hasMore: false,
+			reset: false,
+			// Unseen downloads, conflicts and resets all returned above, so every write
+			// asked for is now in effect. That includes one that changed nothing: an
+			// upload the account already holds, or a slot already deleted. Reporting
+			// those as refused leaves the client no conflict to merge and nothing to
+			// pull, so it counts the round as stalled and, with the same deletion
+			// planned every round, never leaves that state.
+			writesAccepted: true,
+			usage: usage()
+		});
 	}
 
 	/**
@@ -780,7 +762,6 @@ export class AccountCoordinator {
 		slots: string[],
 		continuedIds: string[]
 	): Promise<void> {
-		if (slots.length === 0) return;
 		const continued = continuedIds.map(() => '?').join(', ');
 		// The window counts only the versions that stay, as if the continued ones were gone.
 		const expired = (
@@ -809,8 +790,4 @@ export class AccountCoordinator {
 		).rows as Array<{ historyId: number; r2Key: string }>;
 		await deleteHistoryRows(this.env, expired);
 	}
-}
-
-function touchedSlots(uploads: { slot: string }[], deletions: { slot: string }[]): string[] {
-	return [...new Set([...uploads.map(({ slot }) => slot), ...deletions.map(({ slot }) => slot)])];
 }

@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { SyncAuth, validAuthPublicKey, verifySyncRegistration } from './syncAuth';
 import { createSyncIdentity, signSyncChallenge, signSyncRegistration } from '#lib/syncPairing.js';
 import { testDb, cleanupTestDbs } from './testDb';

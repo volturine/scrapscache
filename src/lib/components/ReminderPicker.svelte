@@ -20,6 +20,7 @@
 		X
 	} from '@lucide/svelte';
 	import {
+		daysInMonth,
 		describeRepeat,
 		firstRepeatTime,
 		localTimeZone,
@@ -90,10 +91,6 @@
 		value: minute,
 		label: String(minute).padStart(2, '0')
 	}));
-
-	function daysInMonth(year: number, month: number): number {
-		return new Date(year, month + 1, 0).getDate();
-	}
 
 	// Initialize once from the existing reminder or now+1h default
 	function initDate(ts: number | null): Date {
@@ -438,7 +435,7 @@
 				const registered = await registerAllReminderDevices();
 				// Allowed only now, the sync of this change may have run before the answer and
 				// counted on no push. After one more, this window leaves the reminders to it.
-				if (registered && permission !== 'granted') void syncScheduler.request(syncStore.activePid);
+				if (registered && permission !== 'granted') void syncScheduler.request(syncStore.activeId);
 			})
 			.catch(() => undefined);
 	}
@@ -603,7 +600,7 @@
 			</div>
 			<span
 				class={cx(
-					badge({ variant: 'subtle', size: 'sm' }),
+					badge(),
 					css({
 						minW: '4.25rem',
 						flexShrink: 0,
@@ -653,7 +650,7 @@
 	<div class={styles.schedule}>
 		<div class={styles.sectionHeading}>Pick date & time</div>
 
-		<div data-schedule-panel bind:this={schedulePanel}>
+		<div bind:this={schedulePanel}>
 			<div class={hstack({ mb: 'md' })}>
 				<button
 					type="button"
@@ -764,7 +761,7 @@
 										value={choiceId}
 										onValueChange={(details) => chooseRepeat(details.value)}
 									>
-										{#each choices as choice (choice.id)}
+										{#each [...choices, { id: 'custom', label: 'Custom…' }] as choice (choice.id)}
 											<Menu.RadioItem value={choice.id} class={repeatItemClass}>
 												<span class={styles.repeatTick}>
 													<Menu.ItemIndicator>
@@ -774,14 +771,6 @@
 												<Menu.ItemText>{choice.label}</Menu.ItemText>
 											</Menu.RadioItem>
 										{/each}
-										<Menu.RadioItem value="custom" class={repeatItemClass}>
-											<span class={styles.repeatTick}>
-												<Menu.ItemIndicator>
-													<Check size={14} aria-hidden="true" />
-												</Menu.ItemIndicator>
-											</span>
-											<Menu.ItemText>Custom…</Menu.ItemText>
-										</Menu.RadioItem>
 									</Menu.RadioItemGroup>
 								</Menu.Content>
 							</Menu.Positioner>

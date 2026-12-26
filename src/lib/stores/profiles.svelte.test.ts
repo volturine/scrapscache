@@ -24,6 +24,7 @@ import { relay } from '#lib/relayClient.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
 import { WORKSPACE_LOCK, withWorkspaceLock } from '#lib/webLock.js';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
+import { testNote } from '../../tests/notes';
 
 vi.mock('#lib/reminderWake.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/reminderWake.js')>();
@@ -31,21 +32,7 @@ vi.mock('#lib/reminderWake.js', async (importOriginal) => {
 });
 
 function note(id: string): Note {
-	return {
-		id,
-		title: 'Keep me',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title: 'Keep me', images: [] });
 }
 
 function workspace(id: string, synced: boolean, createdAt = 1): StoredProfile {
@@ -54,18 +41,6 @@ function workspace(id: string, synced: boolean, createdAt = 1): StoredProfile {
 
 async function noteIds(pid: string): Promise<string[]> {
 	return (await getAllNotesMetadata(pid)).map(({ id }) => id);
-}
-
-/** Web Locks as the browser grants them: one holder at a time, in request order. */
-function serialLocks() {
-	let chain: Promise<unknown> = Promise.resolve();
-	return {
-		request: <T>(_name: string, run: () => Promise<T>): Promise<T> => {
-			const held = chain.then(run);
-			chain = held.catch(() => undefined);
-			return held;
-		}
-	};
 }
 
 async function databaseNames(): Promise<string[]> {
@@ -134,7 +109,7 @@ describe('workspace changes', () => {
 		const retired = workspace('retired', true);
 		syncStore.profiles = [retired];
 		syncStore.activateProfile(retired);
-		syncStore.keyRetired = true;
+		syncStore.state(syncStore.activeId).keyRetired = true;
 		await putNote(retired.id, note('kept-note'));
 		const oldAccount = syncStore.account!.accountId;
 		stubChange();
@@ -391,9 +366,8 @@ describe('workspace changes', () => {
 		expect(await databaseNames()).not.toContain(resolveDbName(target.id));
 		expect(await noteIds(other.id)).toEqual(['remaining-note']);
 		// Nothing of the deleted workspace stays behind in this device's caches.
-		const statusKey = `scrapscache-sync-status:${target.id}`;
 		for (const base of cached) {
-			const key = base === 'scrapscache-sync-status' ? statusKey : `${base}:${target.id}`;
+			const key = `${base}:${target.id}`;
 			expect(localStorage.getItem(key), key).toBeNull();
 			expect(localStorage.getItem(`${base}:${other.id}`), base).not.toBeNull();
 		}
@@ -563,9 +537,7 @@ describe('workspace changes', () => {
 		stubChange();
 		const sync = vi.spyOn(syncScheduler, 'request').mockResolvedValue(true);
 
-		expect(await new ProfileCoordinator().receiveLinkedKey(held.syncKey)).toEqual({
-			outcome: 'linked'
-		});
+		expect(await new ProfileCoordinator().receiveLinkedKey(held.syncKey)).toEqual({});
 
 		expect(syncStore.profiles.map(({ id }) => id)).toEqual([TEST_WORKSPACE, 'held']);
 		expect(sync).toHaveBeenCalledExactlyOnceWith('held');
@@ -605,15 +577,11 @@ describe('workspace changes', () => {
 					return success;
 				});
 				const result = await coordinator.receiveLinkedKey(createSyncIdentity().syncKey);
-				expect(result).toEqual(
-					success
-						? { outcome: 'linked' }
-						: { outcome: 'linked', error: 'Could not sync the received profile' }
-				);
+				expect(result).toEqual(success ? {} : { error: 'Could not sync the received profile' });
 				expect(sync).toHaveBeenCalledExactlyOnceWith(syncStore.activeId);
 				expect(syncStore.activeId).not.toBe(TEST_WORKSPACE);
 				expect(coordinator.switching).toBe(false);
-				expect(await getAllNotesMetadata(syncStore.activePid)).toEqual([]);
+				expect(await getAllNotesMetadata(syncStore.activeId)).toEqual([]);
 				expect(await noteIds(TEST_WORKSPACE)).toContain('keep-local');
 			} finally {
 				vi.unstubAllGlobals();
@@ -622,15 +590,7 @@ describe('workspace changes', () => {
 	);
 });
 
-/**
- * Each window keeps its own workspace, so one can be removed while another
- * still has it open. That window has to hear about it: its dataset has left
- * the device, and the next write would build it back with no keyring entry
- * naming the result.
- */
 describe('renaming a workspace', () => {
-	afterEach(() => vi.restoreAllMocks());
-
 	it('sends a synced workspace\u2019s new name on, and only when it changed', async () => {
 		const synced = workspace('renamed-synced', true, 1);
 		const local = workspace('renamed-local', false, 2);
@@ -651,6 +611,12 @@ describe('renaming a workspace', () => {
 	});
 });
 
+/**
+ * Each window keeps its own workspace, so one can be removed while another
+ * still has it open. That window has to hear about it: its dataset has left
+ * the device, and the next write would build it back with no keyring entry
+ * naming the result.
+ */
 describe('a workspace removed in another window', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -763,30 +729,25 @@ describe('a workspace removed in another window', () => {
 		syncStore.profiles = [removed, kept, chosen];
 		syncStore.activateProfile(removed);
 		const reload = stubChange();
-		vi.stubGlobal('navigator', { ...navigator, locks: serialLocks() });
-		try {
-			let releaseSwitch!: () => void;
-			const switchGate = new Promise<void>((resolve) => (releaseSwitch = resolve));
-			// A switch the user started is holding the workspace lock.
-			const userSwitch = navigator.locks.request(WORKSPACE_LOCK, async () => {
-				await switchGate;
-				syncStore.activateProfile(chosen);
-			});
-			localStorage.setItem('scrapscache-sync-profiles', JSON.stringify([kept, chosen]));
-			const adopting = new ProfileCoordinator().adoptKeyring();
-			// The handover has asked for the lock and waits behind the switch.
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			expect(syncStore.activeId).toBe(removed.id);
+		let releaseSwitch!: () => void;
+		const switchGate = new Promise<void>((resolve) => (releaseSwitch = resolve));
+		// A switch the user started is holding the workspace lock.
+		const userSwitch = withWorkspaceLock(async () => {
+			await switchGate;
+			syncStore.activateProfile(chosen);
+		});
+		localStorage.setItem('scrapscache-sync-profiles', JSON.stringify([kept, chosen]));
+		const adopting = new ProfileCoordinator().adoptKeyring();
+		// The handover has asked for the lock and waits behind the switch.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(syncStore.activeId).toBe(removed.id);
 
-			releaseSwitch();
-			await userSwitch;
-			await adopting;
+		releaseSwitch();
+		await userSwitch;
+		await adopting;
 
-			expect(syncStore.activeId).toBe(chosen.id);
-			expect(reload).not.toHaveBeenCalled();
-		} finally {
-			vi.unstubAllGlobals();
-		}
+		expect(syncStore.activeId).toBe(chosen.id);
+		expect(reload).not.toHaveBeenCalled();
 	});
 
 	it('hands over once when the keyring changes twice in a row', async () => {
@@ -795,18 +756,13 @@ describe('a workspace removed in another window', () => {
 		syncStore.profiles = [removed, kept];
 		syncStore.activateProfile(removed);
 		const reload = stubChange();
-		vi.stubGlobal('navigator', { ...navigator, locks: serialLocks() });
-		try {
-			localStorage.setItem('scrapscache-sync-profiles', JSON.stringify([kept]));
-			const coordinator = new ProfileCoordinator();
+		localStorage.setItem('scrapscache-sync-profiles', JSON.stringify([kept]));
+		const coordinator = new ProfileCoordinator();
 
-			await Promise.all([coordinator.adoptKeyring(), coordinator.adoptKeyring()]);
+		await Promise.all([coordinator.adoptKeyring(), coordinator.adoptKeyring()]);
 
-			expect(syncStore.activeId).toBe(kept.id);
-			expect(reload).toHaveBeenCalledOnce();
-		} finally {
-			vi.unstubAllGlobals();
-		}
+		expect(syncStore.activeId).toBe(kept.id);
+		expect(reload).toHaveBeenCalledOnce();
 	});
 
 	// The keyring only changes once the delete lands, and a third window holding
@@ -901,7 +857,7 @@ describe('a workspace whose sync another window changed', () => {
 		syncStore.profiles = [open];
 		syncStore.activateProfile(open);
 		// A delete retires the key; the retired state must not outlive it.
-		syncStore.keyRetired = true;
+		syncStore.state(syncStore.activeId).keyRetired = true;
 		const reload = stubChange();
 		localStorage.setItem('scrapscache-sync-profiles', JSON.stringify([{ ...open, syncKey: '' }]));
 

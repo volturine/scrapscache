@@ -92,7 +92,6 @@ describe('the sync scheduler', () => {
 			await clearSyncOutbox(profile.id, await getSyncOutboxKeys(profile.id));
 		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
 		syncStore.profiles = [];
-		vi.restoreAllMocks();
 	});
 
 	it('runs workspaces side by side: none waits for another, and none interrupts another', async () => {
@@ -394,7 +393,7 @@ describe('the sync scheduler', () => {
 	});
 
 	it('syncs when the relay says a workspace changed, unless this device already has that', async () => {
-		syncStore.syncedCursor = 7;
+		syncStore.state(syncStore.activeId).syncedCursor = 7;
 
 		expect(await syncScheduler.heard(open.id, 7)).toBe(true);
 		expect(await syncScheduler.heard(open.id, 3)).toBe(true);

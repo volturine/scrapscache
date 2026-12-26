@@ -2,6 +2,7 @@
 // it is writing out of the feed until it is put away, so what is typed does not
 // also grow as a card underneath.
 import type { NoteImage } from '#lib/types.js';
+import { isLockHeld } from '#lib/webLock.js';
 
 export type ComposerSeed = {
 	title?: string;
@@ -28,7 +29,7 @@ const DRAFT_LOCK_PREFIX = 'scrapscache-composer-draft:';
 class ComposerStore {
 	#draftId = $state<string | null>(null);
 	private host: ((seed?: ComposerSeed) => void) | null = null;
-	private finisher: (() => Promise<void>) | null = null;
+	private finisher: (() => void) | null = null;
 	private releaseDraftLock: (() => void) | null = null;
 	private handOffCaret: HandOffCaret | null = null;
 	private seededReminders = new Map<string, number>();
@@ -65,14 +66,9 @@ class ComposerStore {
 	private acquireLock(id: string): void {
 		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
 		if (!locks?.request) return;
-		let release: (() => void) | null = null;
 		const held = new Promise<void>((resolve) => {
-			release = resolve;
+			this.releaseDraftLock = resolve;
 		});
-		this.releaseDraftLock = () => {
-			release?.();
-			release = null;
-		};
 		void locks.request(`${DRAFT_LOCK_PREFIX}${id}`, () => held).catch(() => undefined);
 	}
 
@@ -87,18 +83,7 @@ class ComposerStore {
 	 * the Web Lock for `id`, preventing a second window from deleting an active blank draft.
 	 */
 	async isDraftLive(id: string): Promise<boolean> {
-		if (id === this.#draftId) return true;
-		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-		if (!locks?.request) return false;
-		try {
-			return await locks.request(
-				`${DRAFT_LOCK_PREFIX}${id}`,
-				{ ifAvailable: true },
-				(lock) => !lock
-			);
-		} catch {
-			return false;
-		}
+		return id === this.#draftId || isLockHeld(`${DRAFT_LOCK_PREFIX}${id}`);
 	}
 
 	/** Record a view-default reminder timestamp so an untouched draft is still discarded. */
@@ -149,7 +134,7 @@ class ComposerStore {
 	}
 
 	/** A mounted bar offers itself; the handle given back takes the offer away. */
-	attach(host: (seed?: ComposerSeed) => void, finisher?: () => Promise<void>): () => void {
+	attach(host: (seed?: ComposerSeed) => void, finisher?: () => void): () => void {
 		this.host = host;
 		this.finisher = finisher ?? null;
 		return () => {
@@ -167,9 +152,9 @@ class ComposerStore {
 		return true;
 	}
 
-	/** Finish and close the open bar, waiting for any pending attachment imports. */
-	finish(): Promise<void> {
-		return this.finisher ? this.finisher() : Promise.resolve();
+	/** Finish and close the open bar. */
+	finish(): void {
+		this.finisher?.();
 	}
 }
 

@@ -5,9 +5,6 @@
 export const DEVICE_DB_NAME = 'scrapscache-device';
 export const DEVICE_DB_VERSION = 2;
 export const WORKSPACES_STORE = 'workspaces';
-export const LINK_PREVIEWS_STORE = 'link-previews';
-/** Small device-wide facts that must survive a killed browser, unlike localStorage. */
-export const DEVICE_STATE_STORE = 'device-state';
 
 export const NOTES_STORE = 'notes';
 export const SYNC_STATE_STORE = 'sync-state';

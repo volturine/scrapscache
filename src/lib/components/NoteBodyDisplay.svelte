@@ -106,27 +106,25 @@
 {/snippet}
 
 {#snippet inlineContent(text: string)}
-	<span class:markdown-raw={uiStore.rawMarkdown}>
-		{#if text}
-			{@const inlineTokens = markTokens(parseInlineMarkdown(text), uiStore.search)}
-			{#each inlineTokens as { token, segments }, tokenIndex (tokenIndex)}
-				<span
-					class={[
-						markdownTokenClass(token, uiStore.rawMarkdown),
-						token.kind === 'text' &&
-							token.photo !== undefined &&
-							!photoIds.has(token.photo) &&
-							'markdown-token-photo-missing'
-					]}
-					data-markdown-token={token.kind === 'marker' ? token.marker : token.styles.join(' ')}
-				>
-					{@render marked(segments)}
-				</span>
-			{/each}
-		{:else}
-			&nbsp;
-		{/if}
-	</span>
+	{#if text}
+		{@const inlineTokens = markTokens(parseInlineMarkdown(text), uiStore.search)}
+		{#each inlineTokens as { token, segments }, tokenIndex (tokenIndex)}
+			<span
+				class={[
+					markdownTokenClass(token),
+					token.kind === 'text' &&
+						token.photo !== undefined &&
+						!photoIds.has(token.photo) &&
+						'markdown-token-photo-missing'
+				]}
+				data-markdown-token={token.kind === 'marker' ? token.marker : token.styles.join(' ')}
+			>
+				{@render marked(segments)}
+			</span>
+		{/each}
+	{:else}
+		&nbsp;
+	{/if}
 {/snippet}
 
 {#snippet bodyLine(seg: BodySegment, clearRight: boolean)}
@@ -154,7 +152,6 @@
 	{:else if seg.type === 'bullet'}
 		<div
 			class={[body.row, clearRight && noteActionsStyles.topRoom]}
-			data-bullet-line={seg.lineIndex}
 			style={seg.indent > 0 ? `padding-left: ${seg.indent * 1.25}rem` : undefined}
 		>
 			<span class={body.bullet} aria-hidden="true">•</span>
@@ -268,7 +265,7 @@
 			{/each}
 			{#each links as card (card.url)}
 				<div class={f.row}>
-					<LinkBadge {card} size="display" />
+					<LinkBadge size="display" />
 					<span class={f.title}>{card.title}</span>
 				</div>
 			{/each}

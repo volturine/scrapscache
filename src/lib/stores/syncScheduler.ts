@@ -221,7 +221,7 @@ export class SyncScheduler {
 		lane.asked = true;
 		lane.flight ??= this.takeOff(pid);
 		const { promise } = lane.flight;
-		void this.pump(pid, lane);
+		this.pump(pid, lane);
 		return promise;
 	}
 
@@ -432,24 +432,18 @@ export class SyncScheduler {
 	}
 
 	private post(message: { type: string; pid: string }): void {
-		try {
-			this.channel?.postMessage(message);
-		} catch {
-			/* ignore BroadcastChannel error */
-		}
+		this.channel?.postMessage(message);
 	}
 
 	private async queued(pid: string): Promise<string[]> {
 		// A mark being written is part of what is queued, and so is what is being typed.
-		await localWritesLanded(pid);
+		await localWritesLanded();
 		return (await getSyncOutboxKeys(pid).catch(() => [])).sort();
 	}
 
 	/** Run the rounds a lane was asked for, one after the other, until it is asked no more. */
-	private pump(pid: string, lane: Lane): Promise<void> {
-		if (lane.pumped) return lane.pumped;
-		let done = false;
-		const pumped = (async () => {
+	private pump(pid: string, lane: Lane): void {
+		lane.pumped ??= (async () => {
 			try {
 				while (lane.asked && this.lanes.get(pid) === lane) {
 					await this.fly(pid, lane).catch((err) => {
@@ -462,19 +456,14 @@ export class SyncScheduler {
 			} finally {
 				// In the same step as the last look at the lane: an ask that arrives
 				// after it starts the next pump instead of joining one that is over.
-				done = true;
 				lane.pumped = null;
 			}
 		})();
-		if (!done) lane.pumped = pumped;
-		return pumped;
 	}
 
 	/** One round of a lane, and what its end means for the lane. */
 	private async fly(pid: string, lane: Lane): Promise<void> {
-		const flight = lane.flight;
 		lane.asked = false;
-		if (!flight) return;
 		let before: string[] = [];
 		let end: RoundEnd;
 		let committed: Note[] | null = null;

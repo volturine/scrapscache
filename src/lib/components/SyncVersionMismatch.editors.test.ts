@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SYNC_DELTA_PATH, SYNC_PROTOCOL_VERSION } from '#lib/model/protocol.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
@@ -11,6 +10,8 @@ import { relay, SYNC_VERSION_MISMATCH_MESSAGE } from '#lib/relayClient.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import CanvasEditor from './CanvasEditor.svelte';
 import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { typeBody } from '../../tests/editorInput';
 
 const canvasModule = vi.hoisted(() => ({ mountExcalidraw: vi.fn() }));
 
@@ -61,46 +62,7 @@ type SyncTransport = {
 };
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Title',
-		body: 'Body',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
-}
-
-function caretAtEnd(container: HTMLElement) {
-	const text = container.querySelector('[data-line-text]')!;
-	const range = document.createRange();
-	range.selectNodeContents(text);
-	range.collapse(false);
-	window.getSelection()?.removeAllRanges();
-	window.getSelection()?.addRange(range);
-}
-
-async function typeBody(container: HTMLElement, value: string) {
-	const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-	caretAtEnd(container);
-	for (const data of value) {
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data
-			})
-		);
-	}
-	await tick();
+	return testNote({ id: 'note-1', title: 'Title', body: 'Body', ...partial });
 }
 
 function storedNote(): Note {
@@ -138,9 +100,8 @@ beforeEach(() => {
 		}
 	];
 	syncStore.account = createSyncIdentity();
-	syncStore.lastError = null;
+	syncStore.state(syncStore.activeId).issue = null;
 	notesStore.notes = [note()];
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 	vi.spyOn(notesStore, 'flushNote').mockResolvedValue();
 	vi.spyOn(notesStore, 'discardIfEmpty').mockResolvedValue();
 	vi.spyOn(syncScheduler, 'flush').mockResolvedValue(false);
@@ -168,12 +129,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
-	vi.unstubAllGlobals();
 	syncStore.account = null;
-	syncStore.lastError = null;
-	syncScheduler.onSyncStart = null;
-	syncScheduler.onSyncEnd = null;
+	syncStore.state(syncStore.activeId).issue = null;
 	notesStore.notes = [];
 });
 

@@ -2,7 +2,7 @@ import { uid } from './model';
 import type { NoteImage } from './types';
 import { isAnimated } from './animatedImage';
 import { extractDngJpeg, isDngFile, jpegName } from './dngCanonical';
-import { dataUrlToBlob } from './imageBlob';
+import { blobToDataUrl, dataUrlToBlob } from './imageBlob';
 import { saveFile } from './saveFile';
 import { makeImageThumbDataUrl } from './imageThumb';
 import { optimizeImageBlob, optimizedImageName, type ImageQuality } from './imageOptimize';
@@ -88,13 +88,6 @@ export function dragLeftElement(event: DragEvent, el: EventTarget | null): boole
 		event.clientY <= rect.top ||
 		event.clientY >= rect.bottom
 	);
-}
-
-/** Byte size of a base64 data URL's content. */
-export function dataUrlByteLength(dataUrl: string): number {
-	const i = dataUrl.indexOf(',');
-	const b64 = i >= 0 ? dataUrl.slice(i + 1) : dataUrl;
-	return Math.floor((b64.replace(/=+$/, '').length * 3) / 4);
 }
 
 export function formatBytes(bytes: number): string {
@@ -195,7 +188,7 @@ export async function fileToNoteImage(file: File, imageQuality: ImageQuality): P
 			mime = 'application/octet-stream';
 		}
 	}
-	const dataUrl = await readBlobAsDataUrl(image);
+	const dataUrl = await blobToDataUrl(image);
 	const contentHash = await sha256(dataUrl);
 	const thumbUrl = isImageMime(mime)
 		? ((await makeImageThumbDataUrl(dataUrl)) ?? undefined)
@@ -220,7 +213,7 @@ export async function cropNoteImage(source: NoteImage, cut: PhotoCut): Promise<N
 			`The cropped photo is ${formatBytes(result.byteSize)}; one over ${formatBytes(MAX_ATTACHMENT_BYTES)} cannot sync, so the photo was left as it was.`
 		);
 	}
-	const dataUrl = await readBlobAsDataUrl(result.blob);
+	const dataUrl = await blobToDataUrl(result.blob);
 	return {
 		...source,
 		mime: result.mime,
@@ -242,7 +235,7 @@ export function stripFullPreviewBytes(image: NoteImage): NoteImage {
 	return { ...image, dataUrl: '' };
 }
 
-/** Ensure photos and canvases have a resident preview, then release their full bytes. */
+/** Ensure photos and canvases have a resident preview. */
 export async function ensureAttachmentPreview(image: NoteImage): Promise<NoteImage> {
 	let next = image;
 	if (image.dataUrl && !image.thumbUrl) {
@@ -301,13 +294,4 @@ export async function openAttachment(att: NoteImage): Promise<void> {
 export async function saveAttachment(att: NoteImage): Promise<void> {
 	if (!att.dataUrl) throw new Error('The photo is still loading.');
 	await saveFile(await dataUrlToBlob(att.dataUrl), att.name?.trim() || 'attachment');
-}
-
-function readBlobAsDataUrl(file: Blob): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(String(reader.result));
-		reader.onerror = () => reject(reader.error ?? new Error('Could not read file'));
-		reader.readAsDataURL(file);
-	});
 }

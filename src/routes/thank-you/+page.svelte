@@ -1,11 +1,12 @@
 <script lang="ts">
 	import PageMeta from '#lib/components/PageMeta.svelte';
+	import PublicPageHeader from '#lib/components/PublicPageHeader.svelte';
 	import { writeClipboardText } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import { publicPageStyles as styles } from '$panda/styles';
 	import { cx } from 'styled-system/css';
 	import { button } from 'styled-system/recipes';
-	import { ArrowLeft, Heart, Star, ExternalLink, ShieldCheck, Check, Copy } from '@lucide/svelte';
+	import { Heart, Star, ExternalLink, ShieldCheck, Check, Copy } from '@lucide/svelte';
 
 	let copied = $state(false);
 
@@ -24,15 +25,7 @@
 />
 
 <div class={styles.root}>
-	<header class={styles.header}>
-		<div class={styles.headerInner}>
-			<a href={resolve('')} class={styles.backLink}>
-				<ArrowLeft class={styles.iconSm} aria-hidden="true" />
-				Back to Notes
-			</a>
-			<span class={styles.brand}> Scraps Cache </span>
-		</div>
-	</header>
+	<PublicPageHeader />
 
 	<main class={styles.narrowMain}>
 		<div class={styles.thankYouMark}>

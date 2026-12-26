@@ -13,12 +13,9 @@ export type EncryptedHandshakeGrant = {
 
 export function encryptHandshakePayload(params: {
 	mcpPublicKey: string;
-	syncKey?: string;
-	workspaces?: { name: string; syncKey: string }[];
+	workspaces: { name: string; syncKey: string }[];
 }): EncryptedHandshakeGrant {
-	const plaintext = params.workspaces?.length
-		? JSON.stringify({ v: 1, workspaces: params.workspaces })
-		: params.syncKey || '';
+	const plaintext = JSON.stringify({ v: 1, workspaces: params.workspaces });
 	const clientPrivateKey = crypto.getRandomValues(new Uint8Array(32));
 	const clientPublicKey = bytesToBase64url(x25519.getPublicKey(clientPrivateKey));
 	const mcpPubBytes = base64urlToBytes(params.mcpPublicKey);

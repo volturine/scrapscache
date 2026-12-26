@@ -3,7 +3,6 @@ import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncIdentity, formatPairingCode, identityFromSyncKey } from '#lib/syncPairing.js';
 import type { StoredProfile } from '#lib/profiles.js';
-import { notesStore } from '#lib/stores/notes.svelte.js';
 import { profileCoordinator } from '#lib/stores/profiles.svelte.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { SYNC_VERSION_MISMATCH_MESSAGE } from '#lib/relayClient.js';
@@ -52,23 +51,12 @@ async function expand(name: string) {
 	await fireEvent.click(screen.getByRole('button', { name: `Expand ${name}` }));
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((done, fail) => {
-		resolve = done;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('SyncModal profile interactions', () => {
 	let home: StoredProfile;
 	let main: StoredProfile;
 	let side: StoredProfile;
 
 	beforeEach(() => {
-		vi.restoreAllMocks();
 		for (const mock of Object.values(deviceLink)) mock.mockReset();
 		localStorage.clear();
 		home = { id: 'device-local', name: 'Home', syncKey: '', createdAt: 0 };
@@ -76,16 +64,19 @@ describe('SyncModal profile interactions', () => {
 		side = profile('profile-side', 'Side', 2);
 		syncStore.profiles = [home, main, side];
 		syncStore.activateProfile(main);
-		syncStore.lastError = null;
-		syncStore.progress = null;
-		syncStore.usage = null;
+		syncStore.state(syncStore.activeId).issue = null;
+		syncStore.state(syncStore.activeId).progress = null;
+		syncStore.state(syncStore.activeId).usage = null;
 		profileCoordinator.switching = false;
 		showOpenWorkspaceSyncing(false);
 	});
 
 	it('keeps an incompatibility message visible after a failed manual sync', async () => {
 		const sync = vi.spyOn(syncScheduler, 'request').mockImplementation(async () => {
-			syncStore.lastError = SYNC_VERSION_MISMATCH_MESSAGE;
+			syncStore.state(syncStore.activeId).issue = {
+				kind: 'stopped',
+				message: SYNC_VERSION_MISMATCH_MESSAGE
+			};
 			return false;
 		});
 		render(SyncModal, { props: { onClose: vi.fn() } });
@@ -94,7 +85,6 @@ describe('SyncModal profile interactions', () => {
 		await waitFor(() =>
 			expect(screen.getAllByText(SYNC_VERSION_MISMATCH_MESSAGE).length).toBeGreaterThan(0)
 		);
-		expect(screen.queryByText(/Reloading to update/)).toBeNull();
 		const retry = screen.getByRole('button', { name: 'Sync now' }) as HTMLButtonElement;
 		expect(retry.disabled).toBe(false);
 		await fireEvent.click(retry);
@@ -103,7 +93,7 @@ describe('SyncModal profile interactions', () => {
 	});
 
 	it('finishes a switch and dismisses the sync screen', async () => {
-		const handover = deferred<{ success: boolean }>();
+		const handover = Promise.withResolvers<{ success: boolean }>();
 		vi.spyOn(profileCoordinator, 'switchTo').mockImplementation(async () => {
 			const result = await handover.promise;
 			syncStore.activateProfile(side);
@@ -157,7 +147,8 @@ describe('SyncModal profile interactions', () => {
 
 	it('escapes an inline rename without saving', async () => {
 		const rename = vi.spyOn(profileCoordinator, 'rename');
-		render(SyncModal, { props: { onClose: vi.fn() } });
+		const onClose = vi.fn();
+		render(SyncModal, { props: { onClose } });
 
 		await expand('Side');
 		await fireEvent.click(screen.getByRole('button', { name: 'Rename Side' }));
@@ -166,6 +157,7 @@ describe('SyncModal profile interactions', () => {
 		await fireEvent.keyDown(field, { key: 'Escape' });
 
 		expect(rename).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
 		expect(screen.queryByRole('textbox', { name: 'Workspace name' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Switch to Side' })).toBeTruthy();
 	});
@@ -180,23 +172,6 @@ describe('SyncModal profile interactions', () => {
 		expect(document.activeElement).toBe(field);
 		expect(field.selectionStart).toBe(0);
 		expect(field.selectionEnd).toBe('Side'.length);
-	});
-
-	it('keeps Escape with the row while it edits, and returns it to the dialog after', async () => {
-		const onClose = vi.fn();
-		render(SyncModal, { props: { onClose } });
-
-		await expand('Side');
-		await fireEvent.click(screen.getByRole('button', { name: 'Rename Side' }));
-		const field = screen.getByRole('textbox', { name: 'Workspace name' });
-
-		// The row consumes this one: it cancels the rename without closing the sheet.
-		await fireEvent.keyDown(field, { key: 'Escape' });
-		expect(onClose).not.toHaveBeenCalled();
-		expect(screen.queryByRole('textbox', { name: 'Workspace name' })).toBeNull();
-
-		await tick();
-		expect(screen.getByRole('button', { name: 'Rename Side' })).toBeTruthy();
 	});
 
 	it('closes on Escape in a further step after a row was expanded', async () => {
@@ -313,7 +288,7 @@ describe('SyncModal profile interactions', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Switch to Home' }));
 		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 		expect(syncStore.profiles).toEqual([home, main, side]);
-		expect(syncStore.activePid).toBe(home.id);
+		expect(syncStore.activeId).toBe(home.id);
 	});
 
 	it('lists a synced default workspace as that same row', async () => {
@@ -336,8 +311,11 @@ describe('SyncModal profile interactions', () => {
 
 	it('asks for a new key when a sync finds the key retired, and creates it', async () => {
 		vi.spyOn(syncScheduler, 'request').mockImplementation(async () => {
-			syncStore.keyRetired = true;
-			syncStore.lastError = 'This sync key was deleted from the cloud.';
+			syncStore.state(syncStore.activeId).keyRetired = true;
+			syncStore.state(syncStore.activeId).issue = {
+				kind: 'stopped',
+				message: 'This sync key was deleted from the cloud.'
+			};
 			return false;
 		});
 
@@ -356,7 +334,7 @@ describe('SyncModal profile interactions', () => {
 	});
 
 	it('offers a new key instead of a resync once the key is known to be retired', async () => {
-		syncStore.keyRetired = true;
+		syncStore.state(syncStore.activeId).keyRetired = true;
 		render(SyncModal, { props: { onClose: vi.fn() } });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Create new sync key' }));
@@ -375,7 +353,6 @@ describe('SyncModal profile interactions', () => {
 
 		const create = screen.getByRole('button', { name: '+ New workspace' });
 		expect(create.className).toBe(syncedClass);
-		expect(screen.queryByText('These notes stay on this device.')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull();
 	});
 
@@ -536,18 +513,6 @@ describe('SyncModal profile interactions', () => {
 	it('starts sync only with a token from the isolated challenge frame, then resets it', async () => {
 		vi.mocked(loadTurnstileNeed).mockResolvedValueOnce(CHECK);
 		const create = vi.spyOn(profileCoordinator, 'startSync').mockResolvedValue({ success: false });
-		const post = (
-			frame: HTMLIFrameElement,
-			token: string,
-			origin = 'https://verify.scrapscache.com'
-		) =>
-			window.dispatchEvent(
-				new MessageEvent('message', {
-					origin,
-					source: frame.contentWindow,
-					data: { type: 'scrapscache-turnstile', token }
-				})
-			);
 		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
 		render(SyncModal, { props: { onClose: vi.fn() } });
 		await expand('Home');
@@ -563,11 +528,11 @@ describe('SyncModal profile interactions', () => {
 		expect(submit.disabled).toBe(true);
 
 		// A token from any other origin is ignored.
-		post(frame, 'forged', 'https://evil.example');
+		tokenFrom(frame, 'forged', 'https://evil.example');
 		await tick();
 		expect(submit.disabled).toBe(true);
 
-		post(frame, 'token-1');
+		tokenFrom(frame, 'token-1');
 		await tick();
 		expect(submit.disabled).toBe(false);
 		await fireEvent.click(submit);
@@ -653,7 +618,10 @@ describe('SyncModal profile interactions', () => {
 	});
 
 	it('offers recovery for authentication failure and places joining under new workspace only', async () => {
-		syncStore.issue = { kind: 'sign-in', message: 'Could not start sync authentication' };
+		syncStore.state(syncStore.activeId).issue = {
+			kind: 'sign-in',
+			message: 'Could not start sync authentication'
+		};
 		render(SyncModal, { props: { onClose: vi.fn() } });
 		expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Replace the cloud copy' })).toBeTruthy();
@@ -665,13 +633,12 @@ describe('SyncModal profile interactions', () => {
 		expect(screen.queryByRole('button', { name: /join/i })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: '← Back to workspaces' }));
 		expect(screen.queryByRole('button', { name: 'Connect another device' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Join existing' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: '+ New workspace' }));
 		expect(screen.getByRole('button', { name: /Join a synced workspace/ })).toBeTruthy();
 	});
 
 	it('shows syncing once on the button for a sync started from the modal', async () => {
-		const manualSync = deferred<boolean>();
+		const manualSync = Promise.withResolvers<boolean>();
 		vi.spyOn(syncScheduler, 'request').mockReturnValueOnce(manualSync.promise);
 		render(SyncModal, { props: { onClose: vi.fn() } });
 
@@ -802,13 +769,13 @@ describe('SyncModal profile interactions', () => {
 				syncCode: 'ABCD1234EFGH5678',
 				pake: { ephemeralSecret: 'secret', share: 'share' }
 			};
-			const poll = deferred<{
+			const poll = Promise.withResolvers<{
 				success: boolean;
 				linked: boolean;
 				expired: boolean;
 				receivedSyncKey: string;
 			}>();
-			const handover = deferred<{ outcome: 'linked'; error?: string }>();
+			const handover = Promise.withResolvers<{ error?: string }>();
 			deviceLink.startDeviceLink.mockResolvedValue({ success: true, link });
 			deviceLink.pollDeviceLink.mockReturnValue(poll.promise);
 			const receive = vi
@@ -830,7 +797,7 @@ describe('SyncModal profile interactions', () => {
 			expect(screen.queryByText('Expires in')).toBeNull();
 			expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
 			showOpenWorkspaceSyncing(false);
-			handover.resolve({ outcome: 'linked', error: syncError });
+			handover.resolve({ error: syncError });
 			await waitFor(() => expect(screen.getByText(syncError ?? 'Paired and synced.')).toBeTruthy());
 			expect(screen.queryByText('Connected. Syncing workspace…')).toBeNull();
 		}
@@ -876,7 +843,7 @@ describe('SyncModal profile interactions', () => {
 			syncCode: 'ABCD1234EFGH5678',
 			pake: { ephemeralSecret: 'secret', share: 'share' }
 		};
-		const firstPoll = deferred<{
+		const firstPoll = Promise.withResolvers<{
 			success: boolean;
 			linked: boolean;
 			expired: boolean;

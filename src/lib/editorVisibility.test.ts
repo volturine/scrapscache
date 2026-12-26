@@ -18,7 +18,6 @@ function rect(top: number, bottom: number, left = 0, width = 200): DOMRect {
 }
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	document.body.replaceChildren();
 });
 

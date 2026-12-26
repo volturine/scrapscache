@@ -12,6 +12,7 @@ import { readPendingNotes } from '#lib/noteStorage.js';
 import { rememberRecentNote } from '#lib/recentNotes.js';
 import CommandPalette from './CommandPalette.svelte';
 import NoteEditor from './NoteEditor.svelte';
+import { pasteEvent, typeBody } from '../../tests/editorInput';
 
 const actions = vi.hoisted(() => ({ openNote: vi.fn(), closeNote: vi.fn(async () => {}) }));
 vi.mock('#lib/editorContext.js', () => ({ useEditorActions: () => actions }));
@@ -28,7 +29,6 @@ beforeEach(async () => {
 	notesStore.failedNoteSaves = {};
 	actions.openNote.mockClear();
 	actions.closeNote.mockClear();
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 	vi.spyOn(syncScheduler, 'flush').mockResolvedValue(false);
 	actionUndo.clear();
 });
@@ -40,7 +40,6 @@ afterEach(async () => {
 	notesStore.saving.cancelScheduledMirror();
 	await syncScheduler.reset();
 	syncStore.account = null;
-	vi.restoreAllMocks();
 });
 
 function open() {
@@ -49,23 +48,7 @@ function open() {
 	const view = render(NoteEditor, { props: { noteId: base.id, onClose } });
 	const field = view.container.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
 	const body = view.container.querySelector<HTMLElement>('[data-body-editor]')!;
-	const type = async (data: string) => {
-		body.focus();
-		const range = document.createRange();
-		range.selectNodeContents(body.querySelector('[data-line-text]')!);
-		range.collapse(false);
-		window.getSelection()?.removeAllRanges();
-		window.getSelection()?.addRange(range);
-		body.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data
-			})
-		);
-		await tick();
-	};
+	const type = (data: string) => typeBody(view.container, data);
 	return { ...view, base, onClose, field, body, type };
 }
 
@@ -112,7 +95,7 @@ it('pin and colour changes keep the created activity and expose the pin state', 
 	const { base, getByRole, container } = open();
 	const pin = getByRole('button', { name: 'Pin' });
 	await fireEvent.click(pin);
-	notesStore.setColor(base.id, 'blue');
+	notesStore.updateNote(base.id, { color: 'blue' });
 	await tick();
 	expect(pin.getAttribute('aria-pressed')).toBe('true');
 	expect(container.querySelector('[data-note-meta]')?.textContent).toContain('Created');
@@ -123,8 +106,7 @@ it('cancels the confirmed restore if Escape leaves preview during the upload', a
 	syncStore.account = {
 		syncKey: 'key',
 		accountId: 'account',
-		authPublicKey: 'public',
-		pairingCode: 'code'
+		authPublicKey: 'public'
 	};
 	const version = { ...earlier, title: 'Past' };
 	history.loadNoteHistory.mockResolvedValue([{ historyId: 1, savedAt: 1, note: version }]);
@@ -156,14 +138,7 @@ it('pasting a markdown heading into an empty title joins shared undo for both fi
 	const { container } = render(NoteEditor, { props: { noteId: blank.id, onClose: vi.fn() } });
 	const field = container.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
 	const body = container.querySelector<HTMLElement>('[data-body-editor]')!;
-	const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(paste, 'clipboardData', {
-		value: {
-			getData: (mime: string) => (mime === 'text/plain' ? '# Trip\nPacking list' : ''),
-			files: [],
-			items: []
-		}
-	});
+	const paste = pasteEvent([], '# Trip\nPacking list');
 	field.dispatchEvent(paste);
 	await tick();
 	expect(field.value).toBe('Trip');
@@ -182,10 +157,7 @@ it('keeps trashed notes read-only and rejects file paste on trashed or archived 
 	const field = view.container.querySelector<HTMLTextAreaElement>('[data-note-title]')!;
 	expect(field.readOnly).toBe(true);
 	const file = new File(['hello'], 'note.txt', { type: 'text/plain' });
-	const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(paste, 'clipboardData', {
-		value: { getData: () => '', files: [file], items: [] }
-	});
+	const paste = pasteEvent([file]);
 	view.container.querySelector('[data-editor-overlay]')!.dispatchEvent(paste);
 	expect(paste.defaultPrevented).toBe(false);
 	view.unmount();
@@ -193,10 +165,7 @@ it('keeps trashed notes read-only and rejects file paste on trashed or archived 
 	const archived = notesStore.createNote({ title: 'Stored', body: 'Body' });
 	notesStore.toggleArchive(archived.id);
 	const archivedView = render(NoteEditor, { props: { noteId: archived.id, onClose: vi.fn() } });
-	const archivedPaste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(archivedPaste, 'clipboardData', {
-		value: { getData: () => '', files: [file], items: [] }
-	});
+	const archivedPaste = pasteEvent([file]);
 	archivedView.container.querySelector('[data-editor-overlay]')!.dispatchEvent(archivedPaste);
 	expect(archivedPaste.defaultPrevented).toBe(false);
 });
@@ -209,10 +178,7 @@ it('does not hijack paste inside the find bar', async () => {
 	const findInput = container.querySelector<HTMLInputElement>('[data-editor-find] input')!;
 	expect(findInput).toBeTruthy();
 	const file = new File(['hello'], 'note.txt', { type: 'text/plain' });
-	const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	Object.defineProperty(paste, 'clipboardData', {
-		value: { getData: () => '', files: [file], items: [] }
-	});
+	const paste = pasteEvent([file]);
 	findInput.dispatchEvent(paste);
 	expect(paste.defaultPrevented).toBe(false);
 });
@@ -447,7 +413,7 @@ it('reports a failed history transition during save recovery', async () => {
 it('shows only content activity for a recently pinned note in the command palette', () => {
 	const item = notesStore.createNote({ title: 'Recently pinned' });
 	notesStore.togglePin(item.id);
-	rememberRecentNote(syncStore.activePid, item.id);
+	rememberRecentNote(syncStore.activeId, item.id);
 	const view = render(CommandPalette, { props: { onClose: vi.fn(), onBackup: vi.fn() } });
 	expect(view.getByRole('group', { name: 'Recent' }).textContent).toContain('Created');
 });

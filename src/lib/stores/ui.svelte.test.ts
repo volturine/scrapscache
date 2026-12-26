@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_FILTERS } from '#lib/search.js';
 import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, UIStore, uiStore } from './ui.svelte';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 describe('ui store persistence', () => {
 	afterEach(() => {
@@ -341,19 +342,11 @@ describe('text settings', () => {
 });
 
 describe('the Labels screen', () => {
-	const wide = window.matchMedia;
-	const narrow = (matches: boolean) => {
-		window.matchMedia = ((query: string) => ({
-			...wide.call(window, query),
-			matches: matches && query.includes('max-width'),
-			addEventListener() {},
-			removeEventListener() {}
-		})) as typeof window.matchMedia;
-	};
+	const narrow = (matches: boolean) =>
+		matchMediaWhen((query) => matches && query.includes('max-width'));
 
 	afterEach(() => {
 		uiStore.labelsOpen = false;
-		window.matchMedia = wide;
 	});
 
 	it('is away while the window has the sidebar, and back with the half-typed name after', () => {

@@ -36,21 +36,12 @@ import { emptyWorkspace, TEST_WORKSPACE } from '../../tests/workspace';
 import { createKanbanBoard } from '#lib/kanban.js';
 import { kanbanStore } from './kanban.svelte';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
+import { testNote } from '../../tests/notes';
 
 function remoteNote(id = 'note-1'): Note {
-	return {
+	return testNote({
 		id,
 		title: 'pulled from relay',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [],
 		fieldTimes: {
 			title: 1,
@@ -64,7 +55,7 @@ function remoteNote(id = 'note-1'): Note {
 			images: 1,
 			linkPreviews: 1
 		}
-	};
+	});
 }
 
 describe('notes store sync apply', () => {
@@ -212,9 +203,6 @@ describe('notes store sync apply', () => {
 	});
 
 	beforeEach(() => {
-		vi.useFakeTimers();
-		vi.clearAllTimers();
-		vi.useRealTimers();
 		localStorage.clear();
 		notesStore.notes = [];
 		notesStore.loaded = true;
@@ -223,7 +211,6 @@ describe('notes store sync apply', () => {
 		notesStore.deletedLabelIds = {};
 		notesStore.lastPersistError = null;
 		unlinkTestWorkspace();
-		vi.restoreAllMocks();
 	});
 
 	afterEach(() => {
@@ -240,15 +227,7 @@ describe('notes store sync apply', () => {
 		const pulled = remoteNote();
 		const pulledBoard = { ...createKanbanBoard('Pulled board'), id: 'pulled-board' };
 
-		vi.spyOn(
-			appRelay as unknown as {
-				sendSyncRequest(
-					path: string,
-					payload: string
-				): Promise<{ success: boolean; data?: Record<string, unknown>; error?: string }>;
-			},
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload) => {
+		vi.spyOn(appRelay, 'sendSyncRequest').mockImplementation(async (_path, payload) => {
 			const request = JSON.parse(payload) as { cursor: number };
 			if (request.cursor === 0) {
 				return {
@@ -306,7 +285,7 @@ describe('notes store sync apply', () => {
 			(await getAllNotesMetadata(TEST_WORKSPACE)).map(({ id, title }) => ({ id, title }))
 		).toEqual([{ id: 'note-1', title: 'pulled from relay' }]);
 		expect(await getSyncState(TEST_WORKSPACE, keys.cursor)).toBe(1);
-		const boards = await loadBoardsFromDevice<Array<{ id: string }>>(TEST_WORKSPACE, []);
+		const boards = (await loadBoardsFromDevice<Array<{ id: string }>>(TEST_WORKSPACE)) ?? [];
 		expect(boards.map((board) => board.id)).toContain('pulled-board');
 		// The window shows it too.
 		expect(kanbanStore.boards.map((board) => board.id)).toContain('pulled-board');
@@ -320,12 +299,7 @@ describe('notes store sync apply', () => {
 		lost.updatedAt = 2;
 		await putNote(TEST_WORKSPACE, kept);
 		writeNotesMirror([kept, lost], TEST_WORKSPACE);
-		notesStore.notes = [];
-		notesStore.loaded = true;
-		notesStore.labels = [];
 		notesStore.loaded = false;
-		notesStore.deletedNoteIds = {};
-		notesStore.deletedLabelIds = {};
 
 		await notesStore.init();
 
@@ -356,15 +330,7 @@ describe('notes store sync apply', () => {
 			}
 		};
 		Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
-		vi.spyOn(
-			appRelay as unknown as {
-				sendSyncRequest(
-					path: string,
-					payload: string
-				): Promise<{ success: boolean; data?: Record<string, unknown>; error?: string }>;
-			},
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload) => {
+		vi.spyOn(appRelay, 'sendSyncRequest').mockImplementation(async (_path, payload) => {
 			const request = JSON.parse(payload) as { cursor: number };
 			if (request.cursor > 0) {
 				return {
@@ -461,8 +427,6 @@ describe('notes store sync apply', () => {
 			}
 		];
 		writeNotesMirror([lost], TEST_WORKSPACE);
-		notesStore.notes = [];
-		notesStore.loaded = true;
 		notesStore.loaded = false;
 
 		await notesStore.init();
@@ -496,15 +460,7 @@ describe('notes store sync apply', () => {
 		await deleteSyncState(TEST_WORKSPACE, keys.baseline);
 		await deleteSyncState(TEST_WORKSPACE, keys.recordIds);
 
-		vi.spyOn(
-			appRelay as unknown as {
-				sendSyncRequest(
-					path: string,
-					payload: string
-				): Promise<{ success: boolean; data?: Record<string, unknown>; error?: string }>;
-			},
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload) => {
+		vi.spyOn(appRelay, 'sendSyncRequest').mockImplementation(async (_path, payload) => {
 			const request = JSON.parse(payload) as { cursor: number };
 			if (request.cursor === 0) {
 				return {
@@ -588,7 +544,6 @@ describe('notes store sync apply', () => {
 // neither goes over the other, and showing the result writes nothing.
 describe('edits made while a sync saves', () => {
 	afterEach(() => {
-		vi.restoreAllMocks();
 		unlinkTestWorkspace();
 		notesStore.notes = [];
 		notesStore.labels = [];
@@ -620,7 +575,7 @@ describe('edits made while a sync saves', () => {
 		);
 
 		notesStore.updateNote('racing', { pinned: true });
-		await idb.waitForDeviceWrites(TEST_WORKSPACE);
+		await idb.waitForDeviceWrites();
 
 		const stored = () =>
 			getAllNotesMetadata(TEST_WORKSPACE).then((notes) =>
@@ -633,7 +588,7 @@ describe('edits made while a sync saves', () => {
 		const put = vi.spyOn(idb, 'putNote');
 		const save = vi.spyOn(idb, 'saveNote');
 		await show(syncSnapshot({ notes: [saved!] }));
-		await idb.waitForDeviceWrites(TEST_WORKSPACE);
+		await idb.waitForDeviceWrites();
 
 		expect(notesStore.notes[0]).toMatchObject({ title: 'renamed elsewhere', pinned: true });
 		expect(put).not.toHaveBeenCalled();

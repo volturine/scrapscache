@@ -1,6 +1,8 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ScrapscacheSyncClient } from '../src/syncClient.js';
-import { bytesToBase64Url, identityFromSyncKey, randomBytes } from '../src/crypto.js';
+import { identityFromSyncKey, randomBytes } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
+import { signSyncChallenge } from '../../../src/lib/syncPairing.js';
 import {
 	SYNC_DELTA_PATH,
 	SYNC_PROTOCOL_HEADER,
@@ -8,12 +10,25 @@ import {
 } from '../../../src/lib/model/protocol.js';
 
 describe('ScrapscacheSyncClient', () => {
-	const syncKey = bytesToBase64Url(randomBytes(32));
+	const syncKey = bytesToBase64url(randomBytes(32));
 	const baseUrl = 'https://notes.example.com';
 
-	beforeEach(() => {
-		vi.restoreAllMocks();
-	});
+	/** Answers the sync auth handshake and passes every other request on; returns the sign-in count. */
+	function stubRelay(respond: (url: string, init?: RequestInit) => Response) {
+		let signIns = 0;
+		globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.includes('/api/sync/auth/challenge')) {
+				return Response.json({ challengeId: 'chal', challenge: 'nonce' });
+			}
+			if (url.includes('/api/sync/auth/session')) {
+				signIns += 1;
+				return Response.json({ accessToken: 'token', expiresAt: Date.now() + 3600_000 });
+			}
+			return respond(url, init);
+		}) as typeof fetch;
+		return () => signIns;
+	}
 
 	it('successfully authenticates via challenge and fetches delta', async () => {
 		const client = new ScrapscacheSyncClient(baseUrl, syncKey);
@@ -44,7 +59,9 @@ describe('ScrapscacheSyncClient', () => {
 				sessionCalled = true;
 				const body = JSON.parse(String(init?.body || '{}'));
 				expect(body.challengeId).toBe('chal_123');
-				expect(body.signature).toBeDefined();
+				expect(body.signature).toBe(
+					signSyncChallenge(syncKey, body.accountId, 'sample_challenge_nonce')
+				);
 				return new Response(
 					JSON.stringify({ accessToken: 'test_token_abc', expiresAt: Date.now() + 3600_000 }),
 					{ status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -82,44 +99,17 @@ describe('ScrapscacheSyncClient', () => {
 
 	it('automatically re-authenticates if delta returns 401', async () => {
 		const client = new ScrapscacheSyncClient(baseUrl, syncKey);
-
 		let deltaAttempts = 0;
-		let authCount = 0;
-
-		globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-			const urlStr = typeof input === 'string' ? input : input.toString();
-
-			if (urlStr.includes('/api/sync/auth/challenge')) {
-				return new Response(
-					JSON.stringify({ challengeId: `chal_${authCount}`, challenge: 'nonce' }),
-					{ status: 200, headers: { 'Content-Type': 'application/json' } }
-				);
-			}
-
-			if (urlStr.includes('/api/sync/auth/session')) {
-				authCount += 1;
-				return new Response(
-					JSON.stringify({ accessToken: `token_${authCount}`, expiresAt: Date.now() + 3600_000 }),
-					{ status: 200, headers: { 'Content-Type': 'application/json' } }
-				);
-			}
-
-			if (urlStr.includes(SYNC_DELTA_PATH)) {
-				deltaAttempts += 1;
-				if (deltaAttempts === 1) {
-					return new Response('Unauthorized', { status: 401 });
-				}
-				return new Response(JSON.stringify({ cursor: 5, envelopes: [], hasMore: false }), {
-					status: 200,
-					headers: { 'Content-Type': 'application/json' }
-				});
-			}
-
-			return new Response('Not Found', { status: 404 });
-		}) as unknown as typeof fetch;
+		const signIns = stubRelay((url) => {
+			expect(url).toBe(baseUrl + SYNC_DELTA_PATH);
+			deltaAttempts += 1;
+			return deltaAttempts === 1
+				? new Response('Unauthorized', { status: 401 })
+				: Response.json({ cursor: 5, envelopes: [], hasMore: false });
+		});
 
 		const result = await client.syncDelta(0);
-		expect(authCount).toBe(2);
+		expect(signIns()).toBe(2);
 		expect(deltaAttempts).toBe(2);
 		expect(result.cursor).toBe(5);
 	});
@@ -127,68 +117,37 @@ describe('ScrapscacheSyncClient', () => {
 	it('does not retry authentication when delta requires a newer protocol', async () => {
 		const client = new ScrapscacheSyncClient(baseUrl, syncKey);
 		let deltaAttempts = 0;
-		let authCount = 0;
-
-		globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			const urlStr = typeof input === 'string' ? input : input.toString();
-			if (urlStr.includes('/api/sync/auth/challenge')) {
-				return new Response(JSON.stringify({ challengeId: 'chal', challenge: 'nonce' }), {
-					status: 200
-				});
-			}
-			if (urlStr.includes('/api/sync/auth/session')) {
-				authCount += 1;
-				return new Response(
-					JSON.stringify({ accessToken: 'token', expiresAt: Date.now() + 3600_000 }),
-					{ status: 200 }
-				);
-			}
-			if (urlStr.includes(SYNC_DELTA_PATH)) {
-				deltaAttempts += 1;
-				expect(new Headers(init?.headers).get(SYNC_PROTOCOL_HEADER)).toBe(SYNC_PROTOCOL_VERSION);
-				return Response.json(
-					{
-						error: 'Sync protocol version mismatch. Reload the app or update the MCP server.',
-						requiredVersion: SYNC_PROTOCOL_VERSION
-					},
-					{ status: 409 }
-				);
-			}
-			return new Response('Not Found', { status: 404 });
-		}) as typeof fetch;
+		const signIns = stubRelay((url, init) => {
+			expect(url).toBe(baseUrl + SYNC_DELTA_PATH);
+			deltaAttempts += 1;
+			expect(new Headers(init?.headers).get(SYNC_PROTOCOL_HEADER)).toBe(SYNC_PROTOCOL_VERSION);
+			return Response.json(
+				{
+					error: 'Sync protocol version mismatch. Reload the app or update the MCP server.',
+					requiredVersion: SYNC_PROTOCOL_VERSION
+				},
+				{ status: 409 }
+			);
+		});
 
 		await expect(client.syncDelta(0)).rejects.toThrow('status 409');
-		expect(authCount).toBe(1);
+		expect(signIns()).toBe(1);
 		expect(deltaAttempts).toBe(1);
 	});
 
 	it('explains that an older relay needs an update when the v2 route is missing', async () => {
 		const client = new ScrapscacheSyncClient(baseUrl, syncKey);
-		let authCount = 0;
 		let deltaAttempts = 0;
-
-		globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-			const urlStr = typeof input === 'string' ? input : input.toString();
-			if (urlStr.includes('/api/sync/auth/challenge')) {
-				return new Response(JSON.stringify({ challengeId: 'chal', challenge: 'nonce' }), {
-					status: 200
-				});
-			}
-			if (urlStr.includes('/api/sync/auth/session')) {
-				authCount += 1;
-				return Response.json({ accessToken: 'token', expiresAt: Date.now() + 3600_000 });
-			}
-			if (urlStr.includes(SYNC_DELTA_PATH)) {
-				deltaAttempts += 1;
-				return new Response('Not Found', { status: 404 });
-			}
+		const signIns = stubRelay((url) => {
+			expect(url).toBe(baseUrl + SYNC_DELTA_PATH);
+			deltaAttempts += 1;
 			return new Response('Not Found', { status: 404 });
-		}) as typeof fetch;
+		});
 
 		await expect(client.syncDelta(0)).rejects.toThrow(
 			'The sync server needs an update to support this app version.'
 		);
-		expect(authCount).toBe(1);
+		expect(signIns()).toBe(1);
 		expect(deltaAttempts).toBe(1);
 	});
 
@@ -197,26 +156,13 @@ describe('ScrapscacheSyncClient', () => {
 		const wake = { id: 'a'.repeat(43), fireAt: 1_900_000_000_000 };
 		const bodies: unknown[] = [];
 		let status = 200;
-
-		globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-			const urlStr = typeof input === 'string' ? input : input.toString();
-			if (urlStr.includes('/api/sync/auth/challenge')) {
-				return new Response(JSON.stringify({ challengeId: 'chal', challenge: 'nonce' }), {
-					status: 200
-				});
-			}
-			if (urlStr.includes('/api/sync/auth/session')) {
-				return new Response(
-					JSON.stringify({ accessToken: 'token', expiresAt: Date.now() + 3600_000 }),
-					{ status: 200 }
-				);
-			}
-			expect(urlStr).toBe(`${baseUrl}/api/sync/push/wakes`);
+		stubRelay((url, init) => {
+			expect(url).toBe(`${baseUrl}/api/sync/push/wakes`);
 			expect(init?.method).toBe('PUT');
 			expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer token');
 			bodies.push(JSON.parse(String(init?.body)));
 			return new Response(null, { status });
-		}) as typeof fetch;
+		});
 
 		expect(await client.putReminderWakes(7, [wake])).toBe(true);
 		expect(bodies).toEqual([{ revision: 7, wakes: [wake] }]);

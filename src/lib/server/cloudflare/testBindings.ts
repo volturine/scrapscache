@@ -59,3 +59,17 @@ export function testR2(): {
 	};
 	return { bucket: bucket as unknown as R2Bucket, objects, writes: () => writes };
 }
+
+/** Node's Response refuses status 101, which the Workers runtime allows for upgrades. */
+export class UpgradeResponse extends Response {
+	private readonly upgrade?: number;
+	readonly webSocket?: unknown;
+	constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: unknown }) {
+		super(body, init?.status === 101 ? { ...init, status: 200 } : init);
+		if (init?.status === 101) this.upgrade = 101;
+		this.webSocket = init?.webSocket;
+	}
+	override get status() {
+		return this.upgrade ?? super.status;
+	}
+}

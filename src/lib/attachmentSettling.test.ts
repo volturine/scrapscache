@@ -1,12 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { settleAttachments } from './attachmentSettling';
 import { attachmentWritesLock } from '#lib/db/idb.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { TEST_WORKSPACE } from '../tests/workspace';
 
 describe('settling attachments', () => {
-	afterEach(() => vi.unstubAllGlobals());
-
 	// Reading what the device holds waits for every write of bytes that has begun. A
 	// write that keeps failing, in any window, holds that wait up for as long as it is
 	// retried, and the sync waiting there holds the sync lock.

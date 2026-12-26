@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let root: string;
 
@@ -15,11 +15,13 @@ beforeAll(() => {
 		"# comment\n/*\n  Content-Security-Policy: default-src 'self'\n  X-Frame-Options: DENY\n"
 	);
 	writeFileSync(join(root, 'build/secret.txt'), 'not for you');
+});
+
+beforeEach(() => {
 	vi.spyOn(process, 'cwd').mockReturnValue(root);
 });
 
 afterAll(() => {
-	vi.restoreAllMocks();
 	rmSync(root, { recursive: true, force: true });
 });
 

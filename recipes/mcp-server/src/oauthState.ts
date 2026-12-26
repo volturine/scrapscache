@@ -51,13 +51,7 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
 
 	private consume(entries: Map<string, ExpiringEntry>, key: string, now: number): boolean {
 		this.prune(now);
-		const entry = entries.get(key);
-		if (!entry || entry.expiresAt <= now) {
-			entries.delete(key);
-			return false;
-		}
-		entries.delete(key);
-		return true;
+		return entries.delete(key);
 	}
 
 	registerSession(sessionId: string, expiresAt: number): Promise<void> {
@@ -85,8 +79,7 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
 
 	hasAccessToken(accessToken: string, now: number): Promise<boolean> {
 		this.prune(now);
-		const entry = this.accessTokens.get(accessToken);
-		return Promise.resolve(Boolean(entry && entry.expiresAt > now));
+		return Promise.resolve(this.accessTokens.has(accessToken));
 	}
 
 	revokeAccessToken(accessToken: string): Promise<void> {
@@ -109,12 +102,8 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
 	consumeRefreshToken(refreshToken: string, now: number): Promise<string | null> {
 		this.prune(now);
 		const entry = this.refreshTokens.get(refreshToken);
-		if (!entry || entry.expiresAt <= now) {
-			this.refreshTokens.delete(refreshToken);
-			return Promise.resolve(null);
-		}
 		this.refreshTokens.delete(refreshToken);
-		return Promise.resolve(entry.accessToken);
+		return Promise.resolve(entry?.accessToken ?? null);
 	}
 }
 

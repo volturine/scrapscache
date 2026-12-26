@@ -18,8 +18,6 @@ function scriptValue(value: string): string {
 	return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
-const notFound = () => new Response('Not found\n', { status: 404 });
-
 /**
  * The only page that runs Turnstile's script, served only on the challenge
  * origin. It holds no keys and no notes, can be framed only by the app, and
@@ -33,7 +31,8 @@ const notFound = () => new Response('Not found\n', { status: 404 });
  */
 export const GET: RequestHandler = ({ url }) => {
 	const challenge = turnstileChallenge();
-	if (!challenge || url.origin.toLowerCase() !== challenge.origin.toLowerCase()) return notFound();
+	if (!challenge || url.origin !== challenge.origin)
+		return new Response('Not found\n', { status: 404 });
 	const action = url.searchParams.get('action') ?? '';
 	if (!ACTIONS.has(action)) return new Response('Unknown action\n', { status: 400 });
 	const parents = [challenge.appOrigin, ...APP_ORIGINS];

@@ -23,6 +23,7 @@ import {
 	type CanvasFile,
 	type CanvasScene
 } from './canvasAttachment';
+import { blobToDataUrl } from './imageBlob';
 import { stableStringify } from './model/stableStringify';
 import { linkStylesheet } from './stylesheetLink';
 
@@ -50,30 +51,12 @@ interface HostOptions {
 	onDrawingChange?(differs: boolean): void;
 }
 
-function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const read = (blob: Blob | null) => {
-			if (!blob) {
-				canvas.toBlob(readPng, 'image/png');
-				return;
-			}
-			const reader = new FileReader();
-			reader.onload = () => resolve(String(reader.result));
-			reader.onerror = () => reject(reader.error ?? new Error('Could not read canvas preview.'));
-			reader.readAsDataURL(blob);
-		};
-		const readPng = (blob: Blob | null) => {
-			if (blob) {
-				const reader = new FileReader();
-				reader.onload = () => resolve(String(reader.result));
-				reader.onerror = () => reject(reader.error ?? new Error('Could not read canvas preview.'));
-				reader.readAsDataURL(blob);
-				return;
-			}
-			reject(new Error('Could not create a canvas preview.'));
-		};
-		canvas.toBlob(read, 'image/webp', 0.82);
-	});
+async function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
+	const encode = (type: string, quality?: number) =>
+		new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+	const blob = (await encode('image/webp', 0.82)) ?? (await encode('image/png'));
+	if (!blob) throw new Error('Could not create a canvas preview.');
+	return blobToDataUrl(blob);
 }
 
 /**
@@ -173,15 +156,11 @@ export async function renderCanvasThumbnail(
 }
 
 export async function restoreSceneFromBlob(blob: Blob): Promise<CanvasScene> {
-	if (typeof loadFromBlob !== 'function') throw new Error('loadFromBlob is not available.');
 	const restored = await loadFromBlob(blob, null, null);
 	return {
 		elements: keptElements(restored.elements ?? []) as unknown as CanvasElement[],
 		appState: (restored.appState ?? {}) as Record<string, unknown>,
-		files: sceneFiles(restored.files as unknown as Record<string, CanvasFile>) as unknown as Record<
-			string,
-			CanvasFile
-		>
+		files: (restored.files ?? {}) as unknown as Record<string, CanvasFile>
 	};
 }
 

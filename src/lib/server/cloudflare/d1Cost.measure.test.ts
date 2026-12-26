@@ -23,7 +23,6 @@ vi.mock('cloudflare:workers', () => ({
 }));
 vi.mock('#lib/server/db.js', () => import('./db'));
 vi.mock('#lib/server/syncStore.js', () => import('./syncStore'));
-vi.mock('#lib/server/pairingSessions.js', () => import('./pairingSessions'));
 vi.mock('#lib/server/metrics.js', () => import('./metrics'));
 vi.mock('#lib/server/wakeTimer.js', () => ({ armWakeTimer: async () => undefined }));
 

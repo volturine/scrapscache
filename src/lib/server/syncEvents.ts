@@ -6,15 +6,7 @@ class SyncEventEmitter {
 	private readonly listeners = new Map<string, Set<Subscription>>();
 
 	notify(accountId: string, seq: number, senderClientId?: string): void {
-		const set = this.listeners.get(accountId);
-		if (!set) return;
-		for (const { listener } of set) {
-			try {
-				listener(seq, senderClientId);
-			} catch {
-				/* ignore listener error */
-			}
-		}
+		for (const { listener } of this.listeners.get(accountId) ?? []) listener(seq, senderClientId);
 	}
 
 	/** `end` runs when the account is deleted, so a live stream can close. */
@@ -37,13 +29,7 @@ class SyncEventEmitter {
 		const set = this.listeners.get(accountId);
 		if (!set) return;
 		this.listeners.delete(accountId);
-		for (const { end } of set) {
-			try {
-				end?.();
-			} catch {
-				/* ignore a stream that is already closing */
-			}
-		}
+		for (const { end } of set) end?.();
 	}
 
 	listenerCount(accountId: string): number {

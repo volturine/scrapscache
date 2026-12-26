@@ -84,8 +84,6 @@
 		positioner: cx(d.positioner, layout.narrow && page.phonePositioner),
 		panel: cx(d.panel, page.panel, layout.narrow && page.phonePanel)
 	}}
-	lazyMount
-	unmountOnExit
 >
 	<div class={cx(page.header, layout.narrow && page.phoneHeader)}>
 		{#if layout.narrow}

@@ -25,22 +25,27 @@ function awaited(): string[] {
 	return reminderStore.upcoming().map((item) => item.title);
 }
 
+/** The app, once it has handed its notes to the reminders. */
+async function openLayout() {
+	const activated = vi.spyOn(reminderStore, 'activateProfile');
+	const { unmount } = render(Layout, { props: { children: empty } });
+	await waitFor(() => expect(activated).toHaveBeenCalled());
+	await activated.mock.results.at(-1)?.value;
+	return { activated, unmount };
+}
+
 describe('the reminders a window watches', () => {
 	beforeEach(() => {
 		vi.spyOn(syncScheduler, 'flush').mockResolvedValue(false);
 	});
 
 	afterEach(() => {
-		vi.restoreAllMocks();
 		notesStore.notes = [];
 		reminderStore.alerts = [];
 	});
 
 	it('follow a note made with one, archived or trashed, without a picker in between', async () => {
-		const activated = vi.spyOn(reminderStore, 'activateProfile');
-		const { unmount } = render(Layout, { props: { children: empty } });
-		await waitFor(() => expect(activated).toHaveBeenCalled());
-		await reminderStore.whenReady();
+		const { unmount } = await openLayout();
 		notesStore.notes = [];
 
 		const tea = notesStore.createNote({ title: 'Tea', reminder: Date.now() + HOUR });
@@ -58,10 +63,7 @@ describe('the reminders a window watches', () => {
 	});
 
 	it('are not read again for text typed in a note', async () => {
-		const activated = vi.spyOn(reminderStore, 'activateProfile');
-		const { unmount } = render(Layout, { props: { children: empty } });
-		await waitFor(() => expect(activated).toHaveBeenCalled());
-		await reminderStore.whenReady();
+		const { unmount } = await openLayout();
 		const note = notesStore.createNote({ title: 'Tea', reminder: Date.now() + HOUR });
 		await waitFor(() => expect(awaited()).toContain('Tea'));
 
@@ -73,38 +75,32 @@ describe('the reminders a window watches', () => {
 	});
 
 	it('hear of a preview hidden, also after the reminder itself was taken off', async () => {
-		const activated = vi.spyOn(reminderStore, 'activateProfile');
-		const { unmount } = render(Layout, { props: { children: empty } });
-		await waitFor(() => expect(activated).toHaveBeenCalled());
-		await reminderStore.whenReady();
+		const { unmount } = await openLayout();
 		notesStore.notes = [];
 		const note = notesStore.createNote({ body: 'PIN 1234', reminder: Date.now() + HOUR });
 		await waitFor(() => expect(awaited()).toEqual(['PIN 1234']));
 
-		notesStore.toggleSecret(note.id);
+		notesStore.updateNote(note.id, { secret: true });
 		await waitFor(() => expect(awaited()).toEqual(['Untitled note']));
 
-		notesStore.toggleSecret(note.id);
+		notesStore.updateNote(note.id, { secret: false });
 		notesStore.setReminder(note.id, null);
 		await waitFor(() => expect(awaited()).toEqual([]));
 		const sync = vi.spyOn(reminderStore, 'sync');
-		notesStore.toggleSecret(note.id);
+		notesStore.updateNote(note.id, { secret: true });
 		await waitFor(() => expect(sync).toHaveBeenCalled());
 		unmount();
 	});
 
 	it('leave an alert on screen while the open workspace is loaded again', async () => {
-		const activated = vi.spyOn(reminderStore, 'activateProfile');
-		const { unmount } = render(Layout, { props: { children: empty } });
-		await waitFor(() => expect(activated).toHaveBeenCalled());
-		await reminderStore.whenReady();
+		const { activated, unmount } = await openLayout();
 		notesStore.createNote({ title: 'Pills', reminder: Date.now() - 5 });
 		const shown = () => reminderStore.alerts.map((alert) => alert.title);
 		await waitFor(() => expect(shown()).toContain('Pills'));
 		await notesStore.waitForPendingProfileWrites();
 
 		await notesStore.reloadForProfile();
-		await reminderStore.whenReady();
+		await activated.mock.results.at(-1)?.value;
 		await tick();
 		expect(notesStore.notes.some((note) => note.title === 'Pills')).toBe(true);
 		expect(shown()).toContain('Pills');

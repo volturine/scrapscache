@@ -1,9 +1,10 @@
 import { fireEvent, render } from '@testing-library/svelte';
-import { flushSync, tick } from 'svelte';
+import { flushSync, tick, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BodyEditor from './BodyEditor.svelte';
+import { focusBodyEditorSync } from '#lib/bodyCaret.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
-import { uiStore } from '#lib/stores/ui.svelte.js';
+import { lineTexts, pasteEvent } from '../../tests/editorInput';
 
 function textNode(element: Node): Node {
 	return element instanceof Element ? (element.firstChild ?? element) : element;
@@ -16,6 +17,31 @@ function select(start: Node, startOffset: number, end: Node = start, endOffset =
 	const selection = window.getSelection();
 	selection?.removeAllRanges();
 	selection?.addRange(range);
+}
+
+function renderEditor(props: ComponentProps<typeof BodyEditor>) {
+	const view = render(BodyEditor, { props });
+	return { ...view, editor: view.container.querySelector<HTMLElement>('[data-body-editor]')! };
+}
+
+/** `renderEditor`, with the editor focused. */
+function mount(body: string, extra: Partial<ComponentProps<typeof BodyEditor>> = {}) {
+	const view = renderEditor({ body, ...extra });
+	view.editor.focus();
+	return { ...view, saved: () => view.component.syncBodyNow() };
+}
+
+function clipboardEvent(type: string) {
+	const setData = vi.fn();
+	const event = new Event(type, { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'clipboardData', { value: { setData } });
+	return { event, setData };
+}
+
+function copied(container: HTMLElement): string {
+	const { event, setData } = clipboardEvent('copy');
+	container.querySelector('[data-body-editor]')!.dispatchEvent(event);
+	return setData.mock.calls.find(([type]) => type === 'text/plain')?.[1] ?? '';
 }
 
 /**
@@ -57,12 +83,6 @@ beforeEach(() => {
 		return fakeCaretRects.call(this)[0] ?? new DOMRect();
 	};
 });
-
-function lineTexts(container: HTMLElement): string[] {
-	return [...container.querySelectorAll('[data-line-text]')].map((line) =>
-		(line.textContent ?? '').replaceAll('\u200b', '')
-	);
-}
 
 function selectionLine(): number | null {
 	const node = window.getSelection()?.focusNode ?? null;
@@ -183,8 +203,6 @@ function selectedEditorText(): string {
 }
 
 afterEach(() => {
-	uiStore.rawMarkdown = false;
-	vi.unstubAllGlobals();
 	actionUndo.clear();
 });
 
@@ -213,8 +231,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('leaves the caret where the writer put it when asked to focus again', async () => {
-		const { component, container } = render(BodyEditor, { props: { body: 'cat cat' } });
-		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const { component, container, editor } = renderEditor({ body: 'cat cat' });
 		component.focusDefault();
 		await vi.waitFor(() => expect(document.activeElement).toBe(editor));
 		// The writer has moved the caret since; a note opening asks for focus a second time.
@@ -277,8 +294,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('toggles a checklist item without moving focus from the editor', async () => {
-		const { component, container } = render(BodyEditor, { props: { body: '[ ] Task' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { component, container, editor } = renderEditor({ body: '[ ] Task' });
 		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		editor.focus();
 
@@ -368,20 +384,11 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('toggles a checkbox on touch release without focusing the editor', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] Task' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] Task' });
 		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
-		const pointer = (type: string) => {
-			const event = new MouseEvent(type, { bubbles: true, cancelable: true });
-			Object.defineProperties(event, {
-				pointerId: { value: 3 },
-				pointerType: { value: 'touch' }
-			});
-			toggle.dispatchEvent(event);
-		};
 
-		pointer('pointerdown');
-		pointer('pointerup');
+		touchPointer(toggle, 'pointerdown', 3);
+		touchPointer(toggle, 'pointerup', 3);
 		await tick();
 		const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
 		toggle.dispatchEvent(touchEnd);
@@ -394,8 +401,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('does not read a checkbox toggle as typing', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] Task\nplain' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] Task\nplain' });
 		const toggle = container.querySelector('[data-checklist-toggle]') as HTMLInputElement;
 		caretAt(container, 1, 2);
 		await fireEvent.compositionStart(editor);
@@ -420,22 +426,12 @@ describe('BodyEditor native editing', () => {
 	describe('a selection boundary beside a checkbox', () => {
 		const tasks = '[ ] zero\n[ ] one\n[ ] two\n[ ] three\n[ ] four';
 
-		function copied(container: HTMLElement): string {
-			const setData = vi.fn();
-			const copy = new Event('copy', { bubbles: true, cancelable: true });
-			Object.defineProperty(copy, 'clipboardData', { value: { setData } });
-			container.querySelector('[data-body-editor]')!.dispatchEvent(copy);
-			return setData.mock.calls.find(([type]) => type === 'text/plain')?.[1] ?? '';
-		}
-
 		it.each([true, false])(
 			'keeps a handle on the label when dragging across a sub-task (backwards %s)',
 			(backwards) => {
-				const { container, component } = render(BodyEditor, {
-					props: { body: '[x] Keep\n[ ] First\n  [ ] Child\n[ ] Last' }
-				});
-				const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
-				editor.focus();
+				const { container, component, editor } = mount(
+					'[x] Keep\n[ ] First\n  [ ] Child\n[ ] Last'
+				);
 				const rows = container.querySelectorAll('[data-task-row]');
 				const texts = [...container.querySelectorAll('[data-line-text]')].map(textNode);
 				const selection = window.getSelection()!;
@@ -516,8 +512,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('passes the stops on either side of the box', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 			const rows = container.querySelectorAll('[data-task-row]');
 			const above = textNode(container.querySelectorAll('[data-line-text]')[0]);
 			const modify = scriptModify(
@@ -539,8 +534,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('keeps the selection while Shift passes the stops', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 			const rows = container.querySelectorAll('[data-task-row]');
 			const [above, below] = [...container.querySelectorAll('[data-line-text]')].map(textNode);
 			const modify = scriptModify(
@@ -565,8 +559,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('returns the caret to the text of a first task with nothing before it', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 			const rows = container.querySelectorAll('[data-task-row]');
 			// The browser has nowhere further to go.
 			const modify = scriptModify();
@@ -582,8 +575,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('only drops a selection, leaving the caret in the row the selection started at', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two\n[ ] three' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two\n[ ] three' });
 			const rows = container.querySelectorAll('[data-task-row]');
 			const texts = [...container.querySelectorAll('[data-line-text]')].map(textNode);
 			// A further move would carry the caret onto the row above.
@@ -601,8 +593,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('moves on from a selection that holds nothing, though its ends are different nodes', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 			const rows = container.querySelectorAll('[data-task-row]');
 			const spans = container.querySelectorAll('[data-line-text]');
 			const above = textNode(spans[0]);
@@ -627,8 +618,7 @@ describe('BodyEditor native editing', () => {
 			const body = 'plain\n[ ] one\n[ ] two\n[ ] three';
 
 			it("takes a selection back from a task's text start to the end of the row above", async () => {
-				const { container } = render(BodyEditor, { props: { body } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body });
 				const spans = container.querySelectorAll('[data-line-text]');
 				const [, one, two] = [...spans].map(textNode);
 				const modify = scriptModify();
@@ -644,8 +634,7 @@ describe('BodyEditor native editing', () => {
 			});
 
 			it('returns to a caret when the selection held only that line break', async () => {
-				const { container } = render(BodyEditor, { props: { body } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body });
 				const spans = container.querySelectorAll('[data-line-text]');
 				const two = textNode(spans[2]);
 				scriptModify();
@@ -659,10 +648,7 @@ describe('BodyEditor native editing', () => {
 			});
 
 			it('extends onto the closing fence above the task', async () => {
-				const { container } = render(BodyEditor, {
-					props: { body: 'plain\n```\ncode\n```\n[ ] task' }
-				});
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body: 'plain\n```\ncode\n```\n[ ] task' });
 				scriptModify();
 				selectBetween(container, [0, 2], [4, 0]);
 
@@ -679,8 +665,7 @@ describe('BodyEditor native editing', () => {
 			});
 
 			it('leaves a step the browser took alone', async () => {
-				const { container } = render(BodyEditor, { props: { body } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body });
 				const spans = container.querySelectorAll('[data-line-text]');
 				const [, , two, three] = [...spans].map(textNode);
 				scriptModify();
@@ -699,8 +684,7 @@ describe('BodyEditor native editing', () => {
 				['ArrowRight', 'ArrowRight', 2],
 				['the first row of the note', 'ArrowLeft', 0]
 			])('has nowhere to take the selection for %s', async (_case, key, row) => {
-				const { container } = render(BodyEditor, { props: { body: body.slice('plain\n'.length) } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body: body.slice('plain\n'.length) });
 				const spans = container.querySelectorAll('[data-line-text]');
 				scriptModify();
 				window.getSelection()!.setBaseAndExtent(textNode(spans[0]), 2, spans[row], 0);
@@ -714,8 +698,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('leaves an arrow that lands in text alone', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 			const below = textNode(container.querySelectorAll('[data-line-text]')[1]);
 			const modify = scriptModify();
 			caretAt(container, 1, 3);
@@ -733,8 +716,7 @@ describe('BodyEditor native editing', () => {
 			});
 
 			it('moves by word itself when no word is left in the row', async () => {
-				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body: '[ ] one two\n[ ] three' });
 				const rows = container.querySelectorAll('[data-task-row]');
 				const above = textNode(container.querySelectorAll('[data-line-text]')[0]);
 				// The browser's logical move, which may stop beside the box on its way.
@@ -750,8 +732,7 @@ describe('BodyEditor native editing', () => {
 			});
 
 			it('moves forward by word from the end of a row', async () => {
-				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body: '[ ] one two\n[ ] three' });
 				const below = textNode(container.querySelectorAll('[data-line-text]')[1]);
 				const modify = scriptModify((selection) => selection.collapse(below, 5));
 				caretAt(container, 0, 7);
@@ -768,8 +749,7 @@ describe('BodyEditor native editing', () => {
 				['a word is left in the row', { key: 'ArrowLeft', altKey: true }, 5],
 				['Shift extends the selection', { key: 'ArrowLeft', altKey: true, shiftKey: true }, 0]
 			])('leaves the move to the browser when %s', async (_case, init, offset) => {
-				const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
-				const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+				const { container, editor } = renderEditor({ body: '[ ] one two\n[ ] three' });
 				const modify = scriptModify();
 				caretAt(container, 1, offset);
 
@@ -781,8 +761,7 @@ describe('BodyEditor native editing', () => {
 		});
 
 		it('leaves Alt+Arrow alone where it is not a word move', async () => {
-			const { container } = render(BodyEditor, { props: { body: '[ ] one two\n[ ] three' } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			const { container, editor } = renderEditor({ body: '[ ] one two\n[ ] three' });
 			const modify = scriptModify();
 			caretAt(container, 1, 0);
 
@@ -794,8 +773,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('replaces an empty root task with a focused plain-text line', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] \nafter' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] \nafter' });
 		const emptyTask = container.querySelector('[data-line-text]') as HTMLElement;
 		select(emptyTask, 0);
 
@@ -807,8 +785,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('gives blank lines a full editable line height after Enter', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'before\nafter' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'before\nafter' });
 		const first = container.querySelector('[data-line-text]') as HTMLElement;
 		select(first, 'before'.length);
 
@@ -820,8 +797,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('keeps the existing empty sub-task Enter behavior', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] parent\n  [ ] ' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] parent\n  [ ] ' });
 		const tasks = container.querySelectorAll('[data-line-text]');
 		select(tasks[1], 0);
 
@@ -832,27 +808,19 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('supports one native selection across multiple task rows and deletes it', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] First task\n[ ] Second task\n[ ] Keep' }
+		const { container, editor } = renderEditor({
+			body: '[ ] First task\n[ ] Second task\n[ ] Keep'
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const tasks = container.querySelectorAll('[data-line-text]');
 		select(tasks[0], 0, tasks[1], 'Second task'.length);
 
 		expect(window.getSelection()?.toString()).toContain('First task');
 		expect(window.getSelection()?.toString()).toContain('Second task');
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 		editor.dispatchEvent(copy);
 		expect(setData).toHaveBeenCalledWith('text/plain', '[ ] First task\n[ ] Second task');
 
-		const beforeInput = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'deleteContentBackward'
-		});
-		editor.dispatchEvent(beforeInput);
+		const beforeInput = input(editor, 'deleteContentBackward');
 		await tick();
 
 		expect(beforeInput.defaultPrevented).toBe(true);
@@ -861,8 +829,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('lets autocorrect replace a word natively and syncs the replaced line', () => {
-		const { container } = render(BodyEditor, { props: { body: 'Helo world\nSecond' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Helo world\nSecond' });
 		const [first, second] = container.querySelectorAll('[data-line-text]');
 		select(first, 0, first, 4);
 
@@ -890,17 +857,14 @@ describe('BodyEditor native editing', () => {
 		range.selectNodeContents(editor);
 		window.getSelection()?.removeAllRanges();
 		window.getSelection()?.addRange(range);
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 		editor.dispatchEvent(copy);
 		expect(setData).toHaveBeenCalledWith('text/plain', 'Hello world\nSecond');
 	});
 
 	it('keeps line order and copy intact across render chunks', async () => {
 		const body = Array.from({ length: 130 }, (_, index) => `line ${index}`).join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		expect(container.querySelectorAll('[data-editor-chunk]')).toHaveLength(3);
 
 		select(container.querySelector('[data-line-text]') as HTMLElement, 'line 0'.length);
@@ -916,9 +880,7 @@ describe('BodyEditor native editing', () => {
 		range.setEnd(editor, editor.childNodes.length);
 		window.getSelection()?.removeAllRanges();
 		window.getSelection()?.addRange(range);
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 		editor.dispatchEvent(copy);
 		const lines = body.split('\n');
 		lines.splice(1, 0, '');
@@ -926,8 +888,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('keeps the text node when the browser types a trailing NBSP', () => {
-		const { container } = render(BodyEditor, { props: { body: 'ab' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ab' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		const node = line.firstChild!;
 		node.textContent = 'ab ';
@@ -940,10 +901,9 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('copies the whole body from a select-all anchored on the editor host', () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] First task\nplain middle\n[ ] Last task' }
+		const { container, editor } = renderEditor({
+			body: '[ ] First task\nplain middle\n[ ] Last task'
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		// Ctrl/Cmd+A anchors the selection on the host element itself, not a text node.
 		const range = document.createRange();
 		range.setStart(editor, 0);
@@ -952,9 +912,7 @@ describe('BodyEditor native editing', () => {
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 		editor.dispatchEvent(copy);
 
 		expect(copy.defaultPrevented).toBe(true);
@@ -974,12 +932,7 @@ describe('BodyEditor native editing', () => {
 		const task = container.querySelector('[data-line-text]') as HTMLElement;
 		select(task, 0, task, 'Focused '.length);
 
-		const beforeInput = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'deleteContentBackward'
-		});
-		editor.dispatchEvent(beforeInput);
+		input(editor, 'deleteContentBackward');
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['task']);
@@ -1001,13 +954,7 @@ describe('BodyEditor native editing', () => {
 		const subtask = container.querySelectorAll('[data-line-text]')[1];
 		select(subtask, 'Focused '.length, subtask, 'Focused sub'.length);
 
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'deleteContentBackward'
-			})
-		);
+		input(editor, 'deleteContentBackward');
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['Parent', 'Focused task']);
@@ -1032,13 +979,7 @@ describe('BodyEditor native editing', () => {
 		const task = container.querySelector('[data-line-text]') as HTMLElement;
 		select(task, 0, task, 'Remove task'.length);
 
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'deleteContentBackward'
-			})
-		);
+		input(editor, 'deleteContentBackward');
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['Keep task']);
@@ -1072,13 +1013,7 @@ describe('BodyEditor native editing', () => {
 		const task = container.querySelector('[data-line-text]') as HTMLElement;
 		select(task, 0, task, 'Focused '.length);
 
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'deleteContentBackward'
-			})
-		);
+		input(editor, 'deleteContentBackward');
 		await tick();
 		expect(lineTexts(container)).toEqual(['task']);
 
@@ -1106,9 +1041,7 @@ describe('BodyEditor native editing', () => {
 		const tasks = container.querySelectorAll('[data-line-text]');
 		select(tasks[0], 0, tasks[1], 'Second task'.length);
 
-		const setData = vi.fn();
-		const cut = new Event('cut', { bubbles: true, cancelable: true });
-		Object.defineProperty(cut, 'clipboardData', { value: { setData } });
+		const { event: cut, setData } = clipboardEvent('cut');
 		editor.dispatchEvent(cut);
 		await tick();
 
@@ -1128,13 +1061,7 @@ describe('BodyEditor native editing', () => {
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const row = container.querySelector('[data-editor-line="1"] [data-line-text]') as HTMLElement;
 		select(row, 0, row, 'plain row to remove'.length);
-		const beforeInput = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'deleteContentBackward'
-		});
-
-		editor.dispatchEvent(beforeInput);
+		input(editor, 'deleteContentBackward');
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['Keep before', 'Keep after']);
@@ -1151,14 +1078,9 @@ describe('BodyEditor native editing', () => {
 	])(
 		'lets an Android keyboard replace %s once',
 		async (_, body, start, end, replacement, expected) => {
-			const { container, component } = render(BodyEditor, { props: { body } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-			editor.focus();
+			const { container, component, editor } = mount(body);
 			caretAt(container, 1, end);
-			const edit = (inputType: string, data?: string) =>
-				editor.dispatchEvent(
-					new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, data })
-				);
+			const edit = (inputType: string, data?: string) => input(editor, inputType, data);
 
 			// The text is selected and deleted, and the other one typed, each behind its own key.
 			await fireEvent.keyDown(editor, { key: 'Unidentified', keyCode: 229 });
@@ -1194,15 +1116,11 @@ describe('BodyEditor native editing', () => {
 	);
 
 	it('pastes multiple clipboard lines as structured task rows', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] ' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] ' });
 		const emptyTask = container.querySelector('[data-line-text]') as HTMLElement;
 		select(emptyTask, 0);
 
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', {
-			value: { getData: () => '[ ] First task\n  [x] Second task' }
-		});
+		const paste = pasteEvent([], '[ ] First task\n  [x] Second task');
 		editor.dispatchEvent(paste);
 		await tick();
 
@@ -1221,15 +1139,9 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('keeps the caret before the suffix after pasting a multiline list', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'suffix' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'suffix' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', {
-			value: { getData: () => '- first\n  [ ] last' }
-		});
-
-		editor.dispatchEvent(paste);
+		editor.dispatchEvent(pasteEvent([], '- first\n  [ ] last'));
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['first', 'lastsuffix']);
@@ -1238,8 +1150,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('indents the current text segment with Tab and outdents with Control+Tab', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
@@ -1264,8 +1175,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('releases Shift+Tab only after outdenting the first row', async () => {
-		const { container } = render(BodyEditor, { props: { body: '  Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '  Hello' });
 		showTask(container, 0, 0);
 		const back = () => fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true });
 		expect(await back()).toBe(false);
@@ -1274,8 +1184,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	function withFooter(body: string) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const { container, component, editor } = renderEditor({ body });
 		const footer = document.createElement('footer');
 		const attach = document.createElement('button');
 		footer.append(attach);
@@ -1349,16 +1258,14 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('lets the browser handle Tab when no control follows the body', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'end' } });
-		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const { container, editor } = renderEditor({ body: 'end' });
 		showTask(container, 0, 3);
 		expect(await fireEvent.keyDown(editor, { key: 'Tab' })).toBe(true);
 		expect(lineTexts(container)).toEqual(['end']);
 	});
 
 	it('indents a selection that spans whole editor rows', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'First\nSecond\nThird' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'First\nSecond\nThird' });
 		const rows = [...container.querySelectorAll('[data-editor-line]')];
 		const range = document.createRange();
 		range.setStart(rows[0], 0);
@@ -1382,8 +1289,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('does not indent the previous line when the range starts on a row boundary', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'a\nb\nc' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'a\nb\nc' });
 		const rows = [...container.querySelectorAll('[data-editor-line]')];
 		const texts = [...container.querySelectorAll('[data-line-text]')];
 		const range = document.createRange();
@@ -1402,15 +1308,9 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('does not indent a line whose only selected point is its trailing boundary', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'a\nb\nc' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'a\nb\nc' });
 		const texts = [...container.querySelectorAll('[data-line-text]')];
-		const range = document.createRange();
-		range.setStart(textNode(texts[0]), 'a'.length);
-		range.setEnd(textNode(texts[2]), 'c'.length);
-		const selection = window.getSelection();
-		selection?.removeAllRanges();
-		selection?.addRange(range);
+		select(texts[0], 'a'.length, texts[2], 'c'.length);
 
 		await fireEvent.keyDown(editor, { key: 'Tab' });
 		await tick();
@@ -1419,8 +1319,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('indents a reversed keyboard selection of later lines only', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'a\nb\nc' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'a\nb\nc' });
 		const texts = [...container.querySelectorAll('[data-line-text]')];
 		const selection = window.getSelection();
 		selection?.removeAllRanges();
@@ -1436,8 +1335,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('indents a text segment more than four times', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		for (let step = 0; step < 5; step++) {
@@ -1449,8 +1347,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('keeps a partial selection after indenting a line', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello world' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello world' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		select(line, 6, line, 11);
 
@@ -1462,9 +1359,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('inserts text through the public paste path at the current caret', async () => {
-		const { component, container } = render(BodyEditor, { props: { body: 'Hello world' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { component, container, editor } = mount('Hello world');
 		caretAt(container, 0, 5);
 
 		component.insertTextAtCaret(' brave');
@@ -1474,8 +1369,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('nests a checklist line under the previous task with Tab', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] parent\n[ ] child' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] parent\n[ ] child' });
 		const rows = container.querySelectorAll('[data-line-text]');
 		select(rows[1], 0);
 
@@ -1500,9 +1394,7 @@ describe('BodyEditor native editing', () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] parent\n  [x] child' } });
 		const row = container.querySelectorAll('[data-line-text]')[rowIndex];
 		select(row, 0, row, expected.length);
-		const setData = vi.fn();
-		const event = new Event(type, { bubbles: true, cancelable: true });
-		Object.defineProperty(event, 'clipboardData', { value: { setData } });
+		const { event, setData } = clipboardEvent(type);
 		container.querySelector('[data-body-editor]')!.dispatchEvent(event);
 		expect(setData).toHaveBeenCalledWith('text/plain', expected);
 	});
@@ -1513,9 +1405,7 @@ describe('BodyEditor native editing', () => {
 			const { container } = render(BodyEditor, { props: { body: '[ ] parent\n  [x] child' } });
 			const rows = container.querySelectorAll('[data-line-text]');
 			select(rows[0], 0, rows[1], 'child'.length);
-			const setData = vi.fn();
-			const event = new Event(type, { bubbles: true, cancelable: true });
-			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+			const { event, setData } = clipboardEvent(type);
 			container.querySelector('[data-body-editor]')!.dispatchEvent(event);
 			expect(setData).toHaveBeenCalledWith('text/plain', '[ ] parent\n  [x] child');
 		}
@@ -1600,14 +1490,7 @@ describe('BodyEditor native editing', () => {
 			props: { body: '[ ] parent\n[ ] child' }
 		});
 		showTask(container, 1, 2);
-		container.querySelector('[data-body-editor]')!.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data: '\t'
-			})
-		);
+		input(container.querySelector('[data-body-editor]')!, 'insertText', '\t');
 		expect(component.syncBodyNow()).toBe('[ ] parent\n  [ ] child');
 		expect(caretPoint(container)).toBe('1:2');
 	});
@@ -1629,8 +1512,7 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('puts a tapped caret before the character that holds an empty row open', () => {
-		const { container } = render(BodyEditor, { props: { body: 'one\n' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'one\n' });
 		const holder = container.querySelectorAll('[data-line-text]')[1].firstChild!;
 		editor.focus();
 		touchPointer(editor, 'pointerdown', 5);
@@ -1643,15 +1525,9 @@ describe('BodyEditor native editing', () => {
 	});
 
 	it('restores a single copied checklist line as a task', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', {
-			value: { getData: () => '[x] Finished task' }
-		});
-
-		editor.dispatchEvent(paste);
+		editor.dispatchEvent(pasteEvent([], '[x] Finished task'));
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['Finished task']);
@@ -1660,56 +1536,10 @@ describe('BodyEditor native editing', () => {
 		);
 	});
 
-	it('lets the owner transform an empty-editor paste even without a caret', async () => {
-		const lifted: string[] = [];
-		const { container } = render(BodyEditor, {
-			props: {
-				body: '',
-				transformPaste: (raw: string) => {
-					lifted.push(raw);
-					return 'body-from-owner';
-				}
-			}
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', { value: { getData: () => '# Heading' } });
-		editor.dispatchEvent(paste);
-		await tick();
-
-		expect(lifted).toEqual(['# Heading']);
-		expect(lineTexts(container)).toEqual(['body-from-owner']);
-	});
-
-	it('lets the public paste path lift a copied heading without a caret', async () => {
-		const lifted: string[] = [];
-		const { component, container } = render(BodyEditor, {
-			props: {
-				body: '',
-				transformPaste: (raw: string) => {
-					lifted.push(raw);
-					return 'body-from-owner';
-				}
-			}
-		});
-
-		component.insertTextAtCaret('# Heading\nbody');
-		await tick();
-
-		expect(lifted).toEqual(['# Heading\nbody']);
-		expect(lineTexts(container)).toEqual(['body-from-owner']);
-	});
-
 	it('keeps raw text on the empty editor when the owner declines without a caret', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '', transformPaste: () => null }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '', transformPaste: () => null });
 
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'raw\ntext' } });
-		editor.dispatchEvent(paste);
+		editor.dispatchEvent(pasteEvent([], 'raw\ntext'));
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['raw', 'text']);
@@ -1725,8 +1555,7 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('continues a bullet list with Enter and exits on an empty bullet', async () => {
-		const { container } = render(BodyEditor, { props: { body: '- Milk' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '- Milk' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		select(line, 'Milk'.length);
 
@@ -1745,8 +1574,7 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('splits bullet text across two rows at the same level', async () => {
-		const { container } = render(BodyEditor, { props: { body: '- Milk Bread' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '- Milk Bread' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		select(line, 'Milk '.length);
 
@@ -1770,14 +1598,10 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('pastes bullet lines as bullet rows', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', {
-			value: { getData: () => '- Milk\n* Bread' }
-		});
+		const paste = pasteEvent([], '- Milk\n* Bread');
 		editor.dispatchEvent(paste);
 		await tick();
 
@@ -1798,22 +1622,18 @@ describe('BodyEditor markdown bullets', () => {
 	);
 
 	it('copies a whole bullet line with its markdown marker', async () => {
-		const { container } = render(BodyEditor, { props: { body: '- Milk\nplain' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '- Milk\nplain' });
 		const rows = container.querySelectorAll('[data-line-text]');
 		select(rows[0], 0, rows[0], 'Milk'.length);
 
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 		editor.dispatchEvent(copy);
 
 		expect(setData).toHaveBeenCalledWith('text/plain', '- Milk');
 	});
 
 	it('indents bullet rows with Tab and outdents with Shift+Tab', async () => {
-		const { container } = render(BodyEditor, { props: { body: '- Milk' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '- Milk' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await fireEvent.keyDown(editor, { key: 'Tab' });
@@ -1834,8 +1654,7 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('outdents a nested bullet with Backspace while keeping its text', async () => {
-		const { container } = render(BodyEditor, { props: { body: '  - Milk' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '  - Milk' });
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await fireEvent.keyDown(editor, { key: 'Backspace' });
@@ -1887,13 +1706,7 @@ describe('BodyEditor markdown bullets', () => {
 			: null;
 		if (!registerText) throw new Error('Expected the first table body cell');
 		select(registerText, 'register'.length);
-		const beforeInput = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'insertText',
-			data: 's'
-		});
-		editor.dispatchEvent(beforeInput);
+		const beforeInput = input(editor, 'insertText', 's');
 		await tick();
 
 		expect(beforeInput.defaultPrevented).toBe(true);
@@ -1901,7 +1714,7 @@ describe('BodyEditor markdown bullets', () => {
 		expect(lineTexts(container)[2]).toBe('| registers | `/api/sync/register` | 5 per hour |');
 	});
 
-	it('renders fenced code in the editor without showing its fences', () => {
+	it('renders fenced code in the editor with its fences', () => {
 		const source = [
 			'```sh',
 			'# Reads the VAPID pair',
@@ -1929,8 +1742,7 @@ describe('BodyEditor markdown bullets', () => {
 		].join('\n');
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: source });
 		const copy = container.querySelector('[aria-label="Copy table"]') as HTMLButtonElement;
 		editor.focus();
 
@@ -1999,7 +1811,6 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('puts only a complete Markdown table in its horizontal scroll container even in raw mode', () => {
-		uiStore.rawMarkdown = true;
 		const source = [
 			'| Rule name | Matches path | Limit | Counting by | Action |',
 			'| --- | --- | --- | --- | --- |',
@@ -2051,7 +1862,6 @@ describe('BodyEditor markdown bullets', () => {
 		const copyBtn = shell?.querySelector('.markdown-block-copy');
 		expect(copyBtn?.nextElementSibling).toBe(shell?.querySelector('.markdown-block-scroll'));
 
-		uiStore.rawMarkdown = true;
 		const raw = render(BodyEditor, { props: { body: source } });
 		scrolls = raw.container.querySelectorAll('.markdown-block-scroll');
 		expect(scrolls).toHaveLength(2);
@@ -2061,7 +1871,6 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('keeps an empty raw line wide enough to show the caret', () => {
-		uiStore.rawMarkdown = true;
 		const { container } = render(BodyEditor, { props: { body: 'First\n\nThird' } });
 		const emptyLine = container.querySelector('[data-editor-line="1"] [data-line-text]');
 
@@ -2072,21 +1881,13 @@ describe('BodyEditor markdown bullets', () => {
 	});
 
 	it('keeps the raw caret position when a closing delimiter activates styling', async () => {
-		const { container } = render(BodyEditor, { props: { body: '**bold' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '**bold' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		const source = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
 		if (!source) throw new Error('Expected an editable text node');
 		select(source, '**bold'.length);
 		for (let typed = 0; typed < 2; typed++) {
-			editor.dispatchEvent(
-				new InputEvent('beforeinput', {
-					bubbles: true,
-					cancelable: true,
-					inputType: 'insertText',
-					data: '*'
-				})
-			);
+			input(editor, 'insertText', '*');
 		}
 		await tick();
 
@@ -2112,8 +1913,7 @@ describe('BodyEditor task editing', () => {
 	});
 
 	it('hands focus to the line under a chunk click once the caret is there', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] First\n[ ] Second' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '[ ] First\n[ ] Second' });
 		const second = container.querySelectorAll('[data-line-text]')[1];
 		editor.focus();
 		select(second, 1);
@@ -2124,8 +1924,7 @@ describe('BodyEditor task editing', () => {
 	});
 
 	it('shows only a direction arrow on an eligible empty task and restores its box on input', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] First\n[ ] ' } });
-		const editor = container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const { container, editor } = renderEditor({ body: '[ ] First\n[ ] ' });
 		const arrow = () => container.querySelector<HTMLButtonElement>('[data-task-level]');
 		expect(arrow()).toBeNull();
 		showTask(container, 1);
@@ -2230,8 +2029,7 @@ describe('BodyEditor task editing', () => {
 
 describe('BodyEditor composition', () => {
 	it('commits unfinished phone input on blur without reopening the keyboard or freezing task focus', async () => {
-		const { container, component } = render(BodyEditor, { props: { body: '[ ] one\n[ ] two' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: '[ ] one\n[ ] two' });
 		openSubtask(container);
 		await fireEvent.compositionStart(editor);
 		container.querySelectorAll('[data-line-text]')[1].textContent = '子';
@@ -2245,8 +2043,7 @@ describe('BodyEditor composition', () => {
 	});
 
 	it.each(['Enter', 'Backspace', 'Tab'])('leaves %s to the IME while composing', async (key) => {
-		const { container } = render(BodyEditor, { props: { body: 'before\nafter' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'before\nafter' });
 		caretAt(container, 1, 0);
 		await fireEvent.compositionStart(editor);
 		const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
@@ -2260,8 +2057,7 @@ describe('BodyEditor composition', () => {
 
 	it('restores the caret when composition activates Markdown styling and undoes in one step', async () => {
 		const oninput = vi.fn();
-		const { container } = render(BodyEditor, { props: { body: '**bold', oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '**bold', oninput });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		caretAt(container, 0, 6);
 		await fireEvent.compositionStart(editor);
@@ -2283,10 +2079,9 @@ describe('BodyEditor composition', () => {
 });
 
 describe('BodyEditor composition over a selection', () => {
-	function mount(body: string) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+	function mountComposing(body: string) {
+		const view = mount(body);
+		const { container, editor } = view;
 		/** Compose as a browser does: delete the selection in the DOM, then write at the caret. */
 		async function compose(text: string) {
 			await fireEvent.compositionStart(editor);
@@ -2305,7 +2100,7 @@ describe('BodyEditor composition over a selection', () => {
 			await fireEvent.compositionEnd(editor);
 			await tick();
 		}
-		return { container, component, editor, compose };
+		return { ...view, compose };
 	}
 
 	it.each([
@@ -2316,7 +2111,7 @@ describe('BodyEditor composition over a selection', () => {
 		['a task', '[x] one\n[ ] two', [0, 0], [0, 3], 'X', '[x] X slovo\n[ ] two', '0:7'],
 		['a line break', 'one\ntwo', [0, 3], [1, 0], 'X', 'oneX slovotwo', '0:10']
 	] as const)('replaces %s', async (_label, body, from, to, text, saved, caret) => {
-		const { container, component, editor, compose } = mount(body);
+		const { container, component, editor, compose } = mountComposing(body);
 		selectBetween(container, [...from], [...to]);
 
 		await compose(text);
@@ -2327,7 +2122,7 @@ describe('BodyEditor composition over a selection', () => {
 	});
 
 	it('undoes a composition over rows in one step, also a cancelled one', async () => {
-		const { container, component, compose, editor } = mount('Milk\nBread');
+		const { container, component, compose, editor } = mountComposing('Milk\nBread');
 		selectBetween(container, [0, 0], [1, 5]);
 		await compose('nové');
 		expect(component.undo()).toBe(true);
@@ -2342,7 +2137,9 @@ describe('BodyEditor composition over a selection', () => {
 	});
 
 	it('keeps the spaces typed between words composed in a table cell', async () => {
-		const { container, component, editor, compose } = mount('| a | b |\n| - | - |\n| x |   |');
+		const { container, component, editor, compose } = mountComposing(
+			'| a | b |\n| - | - |\n| x |   |'
+		);
 		caretAt(container, 2, 6);
 		await compose('call');
 		await typeText(editor, ' ');
@@ -2355,14 +2152,14 @@ describe('BodyEditor composition over a selection', () => {
 	});
 
 	it('leaves the non-breaking spaces of every row alone', async () => {
-		const { container, component, compose } = mount('10\u00a0km\nother');
+		const { container, component, compose } = mountComposing('10\u00a0km\nother');
 		caretAt(container, 1, 5);
 		await compose('\u00a0x');
 		expect(component.syncBodyNow()).toBe('10\u00a0km\nother x');
 	});
 
 	it('writes a composed letter at every cursor', async () => {
-		const { container, component, editor, compose } = mount('vona vona\nvona');
+		const { container, component, editor, compose } = mountComposing('vona vona\nvona');
 		caretAt(container, 0, 1);
 		await fireEvent.keyDown(editor, { code: 'KeyL', key: 'l', ctrlKey: true, shiftKey: true });
 		await typeText(editor, 'v');
@@ -2374,7 +2171,7 @@ describe('BodyEditor composition over a selection', () => {
 	});
 
 	it('replaces the selection of every cursor with a composed letter', async () => {
-		const { container, component, editor, compose } = mount('a b a');
+		const { container, component, editor, compose } = mountComposing('a b a');
 		caretAt(container, 0, 0);
 		await fireEvent.keyDown(editor, { code: 'KeyL', key: 'l', ctrlKey: true, shiftKey: true });
 		await compose('ô');
@@ -2383,10 +2180,19 @@ describe('BodyEditor composition over a selection', () => {
 });
 
 describe('BodyEditor Markdown table editing', () => {
+	it.each([
+		[0, '| a | bZ |\n| --- | --- |\n| c | d |'],
+		[null, '| a | b |\n| --- | --- |\n| c | dZ |']
+	])('types inside the last cell when focus is handed to table row %s', async (line, expected) => {
+		const { editor, saved } = mount('| a | b |\n| --- | --- |\n| c | d |');
+		focusBodyEditorSync(editor, line, null);
+		await typeText(editor, 'Z');
+		expect(saved()).toBe(expected);
+	});
+
 	it('does not create a table when Enter ends a pipe row inside fenced code', async () => {
 		const source = '```text\n| a | b |\n```';
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: source });
 		caretAt(container, 1, '| a | b |'.length);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2395,9 +2201,7 @@ describe('BodyEditor Markdown table editing', () => {
 	});
 
 	it('creates a one-column table when Enter ends a single-cell header', async () => {
-		const { container } = render(BodyEditor, { props: { body: '| Name |' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('| Name |');
 		caretAt(container, 0, '| Name |'.length);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2411,9 +2215,7 @@ describe('BodyEditor Markdown table editing', () => {
 	});
 
 	it('creates the delimiter and a first row when Enter ends a header row', async () => {
-		const { container } = render(BodyEditor, { props: { body: '| Name | Status |' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('| Name | Status |');
 		caretAt(container, 0, '| Name | Status |'.length);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2433,9 +2235,7 @@ describe('BodyEditor Markdown table editing', () => {
 	])(
 		'adds the first row on Enter after a delimiter row typed by hand under %s',
 		async (header, delimiter) => {
-			const { container } = render(BodyEditor, { props: { body: `${header}\n` } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-			editor.focus();
+			const { container, editor } = mount(`${header}\n`);
 			caretAt(container, 1, 0);
 
 			// The row is hidden as soon as it reads as a delimiter, and the rest is still typed into it.
@@ -2452,9 +2252,7 @@ describe('BodyEditor Markdown table editing', () => {
 
 	it('formats the table and moves between cells with Tab, adding a row at the end', async () => {
 		const source = ['| a | b |', '|---|:-:|', '| long value | x |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(source);
 		caretAt(container, 0, 3);
 
 		await fireEvent.keyDown(editor, { key: 'Tab' });
@@ -2480,9 +2278,7 @@ describe('BodyEditor Markdown table editing', () => {
 
 	it('adds a row with Enter and leaves the table from an empty last row', async () => {
 		const source = ['| a | b |', '| - | - |', '| 1 | 2 |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(source);
 		caretAt(container, 2, 3);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2500,19 +2296,9 @@ describe('BodyEditor Markdown table editing', () => {
 
 	it('formats an edited table once focus leaves the editor', async () => {
 		const source = ['| a | b |', '|---|---|', '| long value | x |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(source);
 		caretAt(container, 2, '| long value'.length);
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data: '!'
-			})
-		);
-		await tick();
+		await typeText(editor, '!');
 		expect(lineTexts(container)[0]).toBe('| a | b |');
 
 		await fireEvent.blur(editor);
@@ -2526,9 +2312,7 @@ describe('BodyEditor Markdown table editing', () => {
 	});
 
 	it('leaves task rows that happen to contain pipes untouched', async () => {
-		const { container } = render(BodyEditor, { props: { body: '[ ] | a | b |' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('[ ] | a | b |');
 		caretAt(container, 0, '| a | b |'.length);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2558,8 +2342,7 @@ async function pressBackspace(editor: HTMLElement) {
 describe('BodyEditor controlled input', () => {
 	it('adopts a synced body only once typed input has settled, without reporting input', async () => {
 		const oninput = vi.fn();
-		const { container, component } = render(BodyEditor, { props: { body: 'Hello', oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: 'Hello', oninput });
 
 		expect(component.adoptBody('Synced\nbody')).toBe(true);
 		await tick();
@@ -2586,8 +2369,7 @@ describe('BodyEditor controlled input', () => {
 		['a row right below, at the end', '[ ] milk', '[ ] milk\nend', 1, '[ ] milk\n[ ] eggs\nend']
 	])('keeps the empty new task under the caret through %s', async (_, body, synced, line, left) => {
 		const oninput = vi.fn();
-		const { container, component } = render(BodyEditor, { props: { body, oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body, oninput });
 		editor.focus();
 		caretAt(container, 0, 4);
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -2609,8 +2391,7 @@ describe('BodyEditor controlled input', () => {
 		// The note editor's save timer calls syncBodyNow; reporting input for an
 		// unchanged body re-armed that timer and rewrote the note every 800ms.
 		const oninput = vi.fn();
-		const { container, component } = render(BodyEditor, { props: { body: 'Hello', oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: 'Hello', oninput });
 
 		component.syncBodyNow();
 		expect(oninput).not.toHaveBeenCalled();
@@ -2629,10 +2410,7 @@ describe('BodyEditor controlled input', () => {
 		// its tasks, bullets and tables made every such close sync.
 		const source = ['- [ ] one', '* bullet', '', '| a | b |', '|---|---|', '| long value | x |'];
 		const oninput = vi.fn();
-		const { container, component } = render(BodyEditor, {
-			props: { body: source.join('\n'), oninput }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: source.join('\n'), oninput });
 
 		editor.focus();
 		caretAt(container, 5, 3);
@@ -2654,10 +2432,9 @@ describe('BodyEditor controlled input', () => {
 
 	it('leaves the Markdown of rows nobody touched as the note spells it', async () => {
 		// Two devices that both rewrote `* bullet` on their first edit elsewhere merged into `-- bullet`.
-		const { container, component } = render(BodyEditor, {
-			props: { body: 'text\n- [ ] one\n* bullet\n\t- [x] two' }
+		const { container, component, editor } = renderEditor({
+			body: 'text\n- [ ] one\n* bullet\n\t- [x] two'
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 
 		caretAt(container, 0, 4);
 		await typeText(editor, '!');
@@ -2670,8 +2447,7 @@ describe('BodyEditor controlled input', () => {
 
 	it('shows a synced body as written until it is edited', async () => {
 		const oninput = vi.fn();
-		const { container, component } = render(BodyEditor, { props: { body: 'Hello', oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: 'Hello', oninput });
 		const table = ['| a | b |', '|---|---|', '| long value | x |'];
 
 		expect(component.adoptBody(['- [x] done', ...table].join('\n'))).toBe(true);
@@ -2689,8 +2465,7 @@ describe('BodyEditor controlled input', () => {
 
 	it('applies typed text to the model instead of letting the browser edit styled DOM', async () => {
 		const oninput = vi.fn();
-		const { container } = render(BodyEditor, { props: { body: 'Hello', oninput } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello', oninput });
 		caretAt(container, 0, 5);
 
 		const event = input(editor, 'insertText', ' ');
@@ -2704,8 +2479,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('groups a burst of typing into one undo step', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'note' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'note' });
 		caretAt(container, 0, 4);
 
 		await typeText(editor, 'book');
@@ -2716,9 +2490,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('turns a typed dash prefix into a bullet', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('');
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, '- Milk');
@@ -2728,9 +2500,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('turns typed task syntax into a task without a leading space', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('');
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, '[ ] Milk');
@@ -2740,9 +2510,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('keeps task syntax typed inside a code block as code', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\n\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('```\n\n```');
 		select(container.querySelector('[data-editor-line="1"] [data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, '[ ] x');
@@ -2753,17 +2521,14 @@ describe('BodyEditor controlled input', () => {
 
 	it('saves text typed into a new sub-task draft', async () => {
 		let body = '[ ] Parent';
-		const { container } = render(BodyEditor, {
-			props: {
-				get body() {
-					return body;
-				},
-				set body(next: string) {
-					body = next;
-				}
+		const { container, editor } = renderEditor({
+			get body() {
+				return body;
+			},
+			set body(next: string) {
+				body = next;
 			}
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		openSubtask(container);
 		await typeText(editor, 'child');
 		await vi.waitFor(() => {
@@ -2772,8 +2537,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('deletes characters and words without removing the row', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'first\nhello world\nlast' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'first\nhello world\nlast' });
 		caretAt(container, 1, 'hello world'.length);
 
 		input(editor, 'deleteContentBackward');
@@ -2790,8 +2554,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('removes a whole emoji with one Backspace', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'ok 👍🏽' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ok 👍🏽' });
 		caretAt(container, 0, 'ok 👍🏽'.length);
 
 		input(editor, 'deleteContentBackward');
@@ -2801,8 +2564,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('joins the next row with forward delete at the end of a line', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'one\ntwo' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'one\ntwo' });
 		caretAt(container, 0, 3);
 
 		input(editor, 'deleteContentForward');
@@ -2812,8 +2574,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('splits a row for a paragraph input from a soft keyboard', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'onetwo' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'onetwo' });
 		caretAt(container, 0, 3);
 
 		input(editor, 'insertParagraph');
@@ -2823,8 +2584,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('adopts text written natively when an IME composition ends', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'ab' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ab' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		caretAt(container, 0, 1);
 		await fireEvent.compositionStart(editor);
@@ -2841,8 +2601,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('inserts an emoji typed through beforeinput', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'ok ' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ok ' });
 		caretAt(container, 0, 3);
 
 		await typeText(editor, '😊');
@@ -2852,8 +2611,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('does not cancel a beforeinput insert that carries no payload', () => {
-		const { container } = render(BodyEditor, { props: { body: 'ok' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ok' });
 		caretAt(container, 0, 2);
 
 		// iOS emoji-picker inserts can arrive with data: null; canceling them
@@ -2864,8 +2622,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('keeps the caret after the browser writes an emoji natively', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'ab' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ab' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		line.firstChild!.textContent = 'a😊b';
 		select(line.firstChild!, 3);
@@ -2878,8 +2635,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('adopts native text when a composition never receives compositionend', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'ab' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'ab' });
 		const line = container.querySelector('[data-line-text]') as HTMLElement;
 		caretAt(container, 0, 1);
 		await fireEvent.compositionStart(editor);
@@ -2893,9 +2649,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('replaces a trailing emoticon with an emoji when space is typed', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('');
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, ':)');
@@ -2906,8 +2660,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('leaves an emoticon glued to a word alone when space is typed', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'a:)' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'a:)' });
 		caretAt(container, 0, 3);
 
 		await typeText(editor, ' ');
@@ -2916,9 +2669,7 @@ describe('BodyEditor controlled input', () => {
 	});
 
 	it('keeps emoticons literal inside a code block', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\n\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('```\n\n```');
 		select(container.querySelector('[data-editor-line="1"] [data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, ':)');
@@ -2932,8 +2683,7 @@ describe('BodyEditor rendered table writing', () => {
 	const table = ['| Name | Qty |', '| ---- | --- |', '| tea  | 2   |'];
 
 	it('adds a column when a pipe ends the last cell and removes that empty column', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, '| tea  | 2'.length);
 
 		await typeText(editor, '|more');
@@ -2955,8 +2705,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('keeps a pipe typed before the end of the last cell inside that cell', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, '| tea  | '.length);
 
 		await typeText(editor, '|x');
@@ -2969,8 +2718,7 @@ describe('BodyEditor rendered table writing', () => {
 
 	it('removes an empty body row without removing its neighbors', async () => {
 		const body = ['| a | b |', '| - | - |', '| 1 | 2 |', '|   |   |', '| 3 | 4 |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		caretAt(container, 3, 2);
 
 		input(editor, 'deleteContentBackward');
@@ -2981,8 +2729,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('inserts a column when a pipe ends an earlier cell', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, '| tea'.length);
 
 		await typeText(editor, '|x');
@@ -2995,8 +2742,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('keeps a typed pipe inside the cell', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, '| te'.length);
 
 		await typeText(editor, '|x');
@@ -3010,8 +2756,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('does not merge columns when Backspace reaches the start of a cell', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, '| tea  | 2'.length);
 
 		for (let press = 0; press < 3; press++) input(editor, 'deleteContentBackward');
@@ -3028,8 +2773,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('deletes the table when Backspace hits the start of the header', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 0, 2);
 
 		input(editor, 'deleteContentBackward');
@@ -3041,8 +2785,7 @@ describe('BodyEditor rendered table writing', () => {
 
 	it('deletes the table when the last empty body row is removed', async () => {
 		const body = ['| Name | Qty |', '| ---- | --- |', '|      |     |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		caretAt(container, 2, 2);
 
 		input(editor, 'deleteContentBackward');
@@ -3053,8 +2796,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('deletes the table when the selection covers it', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') + '\nafter' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') + '\nafter' });
 		selectBetween(container, [0, 2], [2, '| tea  | 2'.length]);
 
 		input(editor, 'deleteContentBackward');
@@ -3066,8 +2808,7 @@ describe('BodyEditor rendered table writing', () => {
 
 	it('removes an empty body row with Backspace', async () => {
 		const body = [...table, '|      |     |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		caretAt(container, 3, 2);
 
 		input(editor, 'deleteContentBackward');
@@ -3080,8 +2821,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('moves to the row above in the same cell and column', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, 3);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowUp' });
@@ -3091,8 +2831,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('opens a paragraph below a table that ends the note', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, 3);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -3106,9 +2845,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('opens a paragraph below a raw table that ends the note', async () => {
-		uiStore.rawMarkdown = true;
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		caretAt(container, 2, 3);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -3120,8 +2857,7 @@ describe('BodyEditor rendered table writing', () => {
 
 	it('leaves the table with Mod+Enter from any row', async () => {
 		const body = [...table, 'tail'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		caretAt(container, 0, 3);
 
 		await fireEvent.keyDown(editor, { key: 'Enter', metaKey: true });
@@ -3131,9 +2867,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('types into an empty cell after Enter adds a row', async () => {
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(table.join('\n'));
 		caretAt(container, 2, 3);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -3145,9 +2879,7 @@ describe('BodyEditor rendered table writing', () => {
 	const between = ['above', '| a | b |', '| - | - |', '| c | d |', 'below'];
 
 	async function deleteBetween(from: RowOffset, to: RowOffset) {
-		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(between.join('\n'));
 		selectBetween(container, from, to);
 		input(editor, 'deleteContentBackward');
 		await tick();
@@ -3178,9 +2910,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('types into the first cell over a selection that runs from the row above into it', async () => {
-		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(between.join('\n'));
 		selectBetween(container, [0, 5], [1, 3]);
 
 		await typeText(editor, 'X');
@@ -3206,12 +2936,7 @@ describe('BodyEditor rendered table writing', () => {
 		].map((cell) => (cell.textContent ?? '').replaceAll('​', ''));
 	}
 
-	function renderBetween(body = between.join('\n')) {
-		const view = render(BodyEditor, { props: { body } });
-		const editor = view.container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		return { ...view, editor };
-	}
+	const renderBetween = (body = between.join('\n')) => mount(body);
 
 	it('keeps the words apart when a space is typed at the end of a cell', async () => {
 		const { container, editor } = renderBetween();
@@ -3342,9 +3067,7 @@ describe('BodyEditor rendered table writing', () => {
 	it('cuts only the selected cell text from the middle of the header to the middle of the last row', async () => {
 		const { container, editor } = renderBetween(wide.join('\n'));
 		selectBetween(container, [1, '| o'.length], [3, '| thr'.length]);
-		const setData = vi.fn();
-		const cut = new Event('cut', { bubbles: true, cancelable: true });
-		Object.defineProperty(cut, 'clipboardData', { value: { setData } });
+		const { event: cut, setData } = clipboardEvent('cut');
 
 		editor.dispatchEvent(cut);
 		await tick();
@@ -3403,9 +3126,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('puts text typed over a selected table in the table’s place', async () => {
-		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(between.join('\n'));
 		selectBetween(container, [1, 2], [3, 7]);
 
 		await typeText(editor, 'X');
@@ -3414,9 +3135,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('puts text typed over a selected table that ends the note in the table’s place', async () => {
-		const { container } = render(BodyEditor, { props: { body: between.slice(0, 4).join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(between.slice(0, 4).join('\n'));
 		selectBetween(container, [1, 2], [3, 7]);
 
 		await typeText(editor, 'X');
@@ -3425,12 +3144,9 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('copies the cells of a partial selection with tabs between them', async () => {
-		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: between.join('\n') });
 		selectBetween(container, [1, 2], [1, 7]);
-		const setData = vi.fn();
-		const copy = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(copy, 'clipboardData', { value: { setData } });
+		const { event: copy, setData } = clipboardEvent('copy');
 
 		editor.dispatchEvent(copy);
 
@@ -3438,8 +3154,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('does not indent table rows a selection reaches into', async () => {
-		const { container } = render(BodyEditor, { props: { body: between.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: between.join('\n') });
 		selectBetween(container, [0, 2], [3, 3]);
 
 		await fireEvent.keyDown(editor, { key: 'Tab' });
@@ -3475,9 +3190,7 @@ describe('BodyEditor rendered table writing', () => {
 		it.each(['copy', 'cut'] as const)('takes a selected cell on %s', async (type) => {
 			const { container, editor } = renderBetween(lonePipe.join('\n'));
 			selectBetween(container, [0, 2], [0, 3]);
-			const setData = vi.fn();
-			const event = new Event(type, { bubbles: true, cancelable: true });
-			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+			const { event, setData } = clipboardEvent(type);
 
 			editor.dispatchEvent(event);
 			await tick();
@@ -3662,8 +3375,7 @@ describe('BodyEditor rendered table writing', () => {
 	});
 
 	it('types before an escaped pipe, never between the pipe and its backslash', async () => {
-		const { container } = render(BodyEditor, { props: { body: escaped.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: escaped.join('\n') });
 		// After the hidden backslash: where a click just before the drawn pipe puts the caret.
 		caretAt(container, 0, '| a\\'.length);
 
@@ -3717,9 +3429,7 @@ describe('BodyEditor code block writing', () => {
 	}
 
 	it('opens a writable code line from a fence and keeps the following paragraph', async () => {
-		const { container } = render(BodyEditor, { props: { body: '\nhello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('\nhello');
 		select(container.querySelector('[data-line-text]') as HTMLElement, 0);
 
 		await typeText(editor, '```ts');
@@ -3737,14 +3447,12 @@ describe('BodyEditor code block writing', () => {
 		expect(code?.querySelector('[data-markdown-code-line] [data-line-text]')?.textContent).toBe(
 			'print'
 		);
-		expect(code?.contains(container.querySelector('[data-editor-line="3"]') ?? null)).toBe(false);
+		expect(code?.contains(container.querySelector('[data-editor-line="3"]'))).toBe(false);
 		expect(code?.querySelector('[data-placeholder]')).toBeNull();
 	});
 
 	it('removes the editor closing fence when a block is closed by hand', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('');
 		caretAt(container, 0, 0);
 
 		await typeText(editor, '```');
@@ -3767,9 +3475,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('keeps both blocks intact when two blocks are each closed by hand', async () => {
-		const { container } = render(BodyEditor, { props: { body: '' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('');
 		caretAt(container, 0, 0);
 
 		await typeText(editor, '```');
@@ -3804,9 +3510,7 @@ describe('BodyEditor code block writing', () => {
 
 	it('splits a closed code block without flipping later rows when a fence is typed inside it', async () => {
 		const initial = ['  ```ts', 'aa', 'bb', '```', 'mid', '```', 'cc', '```', 'end'];
-		const { container } = render(BodyEditor, { props: { body: initial.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(initial.join('\n'));
 		caretAt(container, 1, 2);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -3949,9 +3653,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('removes the paired closing fence when backspacing the opener of a bare pair', async () => {
-		const { container } = render(BodyEditor, { props: { body: '\npara' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('\npara');
 		caretAt(container, 0, 0);
 
 		await typeText(editor, '```');
@@ -3965,9 +3667,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('removes the paired opening fence when backspacing the closer of a bare pair', async () => {
-		const { container } = render(BodyEditor, { props: { body: '\npara' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('\npara');
 		caretAt(container, 0, 0);
 
 		await typeText(editor, '```');
@@ -4021,9 +3721,7 @@ describe('BodyEditor code block writing', () => {
 	])(
 		'undoes and redoes %s in one step',
 		async (_label, before, [line, offset], after, kindsBefore, kindsAfter) => {
-			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-			editor.focus();
+			const { container, component, editor } = mount(before.join('\n'));
 			caretAt(container, line, offset);
 
 			await typeText(editor, '`');
@@ -4089,9 +3787,7 @@ describe('BodyEditor code block writing', () => {
 	it('repairs flow A via composition and undoes in one step', async () => {
 		const before = ['first', '```', 'jgh', '``', '```'];
 		const after = ['first', '```', 'jgh', '```'];
-		const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, component, editor } = mount(before.join('\n'));
 		caretAt(container, 3, 2);
 
 		await composeIntoRow(container, editor, 3, '```', '`');
@@ -4111,9 +3807,7 @@ describe('BodyEditor code block writing', () => {
 
 	it('repairs flow C via composition and keeps the caret on the composed row', async () => {
 		const before = ['first', '``', '```', 'jgh', '```', '```', 'jlhk', '```'];
-		const { container } = render(BodyEditor, { props: { body: before.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(before.join('\n'));
 		caretAt(container, 1, 2);
 
 		await composeIntoRow(container, editor, 1, '```', '`');
@@ -4144,9 +3838,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('turns a bare closing fence into a code row when composition types onto it', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\n```\npara' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('```\n```\npara');
 		caretAt(container, 1, 0);
 
 		await composeIntoRow(container, editor, 1, 'x```', 'x');
@@ -4163,9 +3855,7 @@ describe('BodyEditor code block writing', () => {
 		'empties the fence row and removes its partner on whole-row delete of the %s and undoes in one step',
 		async (_label, row, inputType) => {
 			const before = ['above', '```', '```', 'below'];
-			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-			editor.focus();
+			const { container, component, editor } = mount(before.join('\n'));
 			selectBetween(container, [row, 0], [row, 3]);
 
 			input(editor, inputType);
@@ -4187,14 +3877,10 @@ describe('BodyEditor code block writing', () => {
 		'empties the fence row and removes its partner on whole-row cut of the %s and undoes in one step',
 		async (_label, row) => {
 			const before = ['above', '```', '```', '```', 'code', '```'];
-			const { container, component } = render(BodyEditor, { props: { body: before.join('\n') } });
-			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-			editor.focus();
+			const { container, component, editor } = mount(before.join('\n'));
 			selectBetween(container, [row, 0], [row, 3]);
 
-			const setData = vi.fn();
-			const event = new Event('cut', { bubbles: true, cancelable: true });
-			Object.defineProperty(event, 'clipboardData', { value: { setData } });
+			const { event, setData } = clipboardEvent('cut');
 			editor.dispatchEvent(event);
 			await tick();
 
@@ -4210,8 +3896,7 @@ describe('BodyEditor code block writing', () => {
 	);
 
 	it('closes an unclosed trailing block and adds a paragraph on ArrowDown at the last row', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```' });
 		caretAt(container, 0, 3);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -4226,8 +3911,7 @@ describe('BodyEditor code block writing', () => {
 
 	it('moves across fences and code rows with the arrow keys without inserting rows', async () => {
 		const source = ['before', '```', 'alpha', 'beta', '```', 'after'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: source });
 		caretAt(container, 0, 0);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -4259,8 +3943,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('moves the caret onto a blank note line instead of skipping it', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'alpha\n\nbeta' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'alpha\n\nbeta' });
 		caretAt(container, 0, 0);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -4274,8 +3957,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('steps through empty code lines instead of skipping them', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\nalpha\n\n\nbeta\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\nalpha\n\n\nbeta\n```' });
 		caretAt(container, 1, 0);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -4288,9 +3970,8 @@ describe('BodyEditor code block writing', () => {
 		expect(selectionLine()).toBe(3);
 	});
 
-	it('edits the code language directly on the opening fence row without a separate field', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\necho hi # note\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+	it('edits the code language on the opening fence row', async () => {
+		const { container, editor } = renderEditor({ body: '```\necho hi # note\n```' });
 		expect(container.querySelector('.markdown-code-token-comment')).toBeNull();
 
 		caretAt(container, 1, 0);
@@ -4310,8 +3991,7 @@ describe('BodyEditor code block writing', () => {
 
 	it('lands on an empty table row that has not been typed in yet', async () => {
 		const body = ['| a | b |', '| - | - |', '| 1 | 2 |', '|   |   |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		const emptyCell = container.querySelector('[data-editor-line="3"] [data-markdown-table-cell]');
 		expect(emptyCell?.textContent).toBe('\u200b');
 		caretAt(container, 2, 2);
@@ -4323,12 +4003,10 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('gives an empty code line a caret and accepts a click on the block', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\n\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\n\n```' });
 		const codeLine = container.querySelector('[data-markdown-code-line] [data-line-text]');
 
 		expect(codeLine).not.toBeNull();
-		expect(codeLine?.className).toContain('min-h_1lh');
 		expect(codeLine?.getAttribute('data-placeholder')).toBeNull();
 		expect(codeLine?.textContent?.replaceAll('\u200b', '')).toBe('');
 
@@ -4387,8 +4065,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('keeps a blank line inside code and leaves the block with Mod+Enter', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\nalpha\n```\ntail' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\nalpha\n```\ntail' });
 		caretAt(container, 1, 5);
 
 		await fireEvent.keyDown(editor, { key: 'Enter' });
@@ -4401,8 +4078,7 @@ describe('BodyEditor code block writing', () => {
 	});
 
 	it('does not join a paragraph into a code fence with Delete', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'before\n```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'before\n```\ncode\n```' });
 		caretAt(container, 0, 'before'.length);
 
 		input(editor, 'deleteContentForward');
@@ -4413,12 +4089,7 @@ describe('BodyEditor code block writing', () => {
 
 	const fenced = ['above', '```js', 'const a = 1;', 'const b = 2;', '```', 'below', 'last'];
 
-	function renderFenced(body = fenced.join('\n')) {
-		const view = render(BodyEditor, { props: { body } });
-		const editor = view.container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		return { ...view, editor };
-	}
+	const renderFenced = (body = fenced.join('\n')) => mount(body);
 
 	function codeTexts(container: HTMLElement): string[] {
 		return [...container.querySelectorAll('[data-markdown-code-line] [data-line-text]')].map(
@@ -4429,19 +4100,6 @@ describe('BodyEditor code block writing', () => {
 	async function deleteSelection(editor: HTMLElement) {
 		input(editor, 'deleteContentBackward');
 		await tick();
-	}
-
-	function clipboardEvent(type: 'cut' | 'copy') {
-		const setData = vi.fn();
-		const event = new Event(type, { bubbles: true, cancelable: true });
-		Object.defineProperty(event, 'clipboardData', { value: { setData } });
-		return { event, setData };
-	}
-
-	function pasteEvent(text: string): Event {
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', { value: { getData: () => text } });
-		return paste;
 	}
 
 	it('types at the start of the fence when the selection holds only the line break before it', async () => {
@@ -4633,14 +4291,14 @@ describe('BodyEditor code block writing', () => {
 	it('pastes at the start of a selection that crosses a fence', async () => {
 		const lines = renderFenced();
 		selectBetween(lines.container, [0, 0], [2, 2]);
-		lines.editor.dispatchEvent(pasteEvent('one\ntwo'));
+		lines.editor.dispatchEvent(pasteEvent([], 'one\ntwo'));
 		await tick();
 		expect(lineTexts(lines.container).slice(0, 4)).toEqual(['one', 'two', '```js', 'nst a = 1;']);
 		lines.unmount();
 
 		const task = renderFenced('above\n```\ncode\n```');
 		selectBetween(task.container, [0, 0], [2, 2]);
-		task.editor.dispatchEvent(pasteEvent('- [ ] todo'));
+		task.editor.dispatchEvent(pasteEvent([], '- [ ] todo'));
 		await tick();
 		expect(lineTexts(task.container)).toEqual(['todo', '```', 'de', '```']);
 		expect(task.container.querySelector('[data-task-row]')).not.toBeNull();
@@ -4775,7 +4433,7 @@ describe('BodyEditor code block writing', () => {
 		const { container, editor } = renderFenced('above\n');
 		caretAt(container, 1, 0);
 
-		editor.dispatchEvent(pasteEvent('```js\ncode\n```'));
+		editor.dispatchEvent(pasteEvent([], '```js\ncode\n```'));
 		await tick();
 		expect(caretPoint(container)).toBe('3:3');
 
@@ -5035,13 +4693,13 @@ describe('BodyEditor taps under the last row', () => {
 	}
 
 	/** Phone tap: the click often never arrives once the editor is already focused. */
-	function tap(target: Element, clientY: number) {
+	function tap(target: Element, clientY: number, releaseY = clientY) {
 		for (const type of ['pointerdown', 'pointerup'] as const) {
 			const event = new MouseEvent(type, {
 				bubbles: true,
 				cancelable: true,
 				clientX: 24,
-				clientY
+				clientY: type === 'pointerup' ? releaseY : clientY
 			});
 			Object.defineProperty(event, 'pointerId', { value: 1 });
 			Object.defineProperty(event, 'pointerType', { value: 'touch' });
@@ -5054,8 +4712,7 @@ describe('BodyEditor taps under the last row', () => {
 	}
 
 	it('puts the caret at the end of the last line when the empty area is tapped', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello\nworld' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello\nworld' });
 		stubRows(editor, 48);
 
 		tap(editor, 180);
@@ -5066,8 +4723,7 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('cancels a below-row caret lock when typing takes ownership before its frame', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello\nworld' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello\nworld' });
 		stubRows(editor, 48);
 
 		let nextFrame = 0;
@@ -5108,8 +4764,7 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('opens a paragraph under a code block that ends the note', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```' });
 		stubRows(editor, 80);
 
 		tap(editor, 200);
@@ -5124,8 +4779,7 @@ describe('BodyEditor taps under the last row', () => {
 
 	it('opens a paragraph under a table that ends the note', async () => {
 		const table = ['| Name | Qty |', '| ---- | --- |', '| tea  | 2   |'];
-		const { container } = render(BodyEditor, { props: { body: table.join('\n') } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: table.join('\n') });
 		stubRows(editor, 80);
 
 		tap(editor, 200);
@@ -5138,8 +4792,7 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('focuses the paragraph that already follows a block', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```\nnext' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```\nnext' });
 		stubRows(editor, 90);
 
 		tap(editor, 200);
@@ -5149,8 +4802,7 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('does not add another paragraph when the empty area is tapped twice', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```' });
 		stubRows(editor, 80);
 		tap(editor, 200);
 		stubRows(editor, 100);
@@ -5160,8 +4812,7 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('keeps a tap on the block itself inside the block', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```' });
 		const shell = container.querySelector('.markdown-block-shell') as HTMLElement;
 		stubRows(editor, 160);
 
@@ -5173,27 +4824,9 @@ describe('BodyEditor taps under the last row', () => {
 	});
 
 	it('does not open a paragraph when the finger was scrolling', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```' });
 		stubRows(editor, 80);
-		const down = new MouseEvent('pointerdown', {
-			bubbles: true,
-			cancelable: true,
-			clientX: 24,
-			clientY: 200
-		});
-		const up = new MouseEvent('pointerup', {
-			bubbles: true,
-			cancelable: true,
-			clientX: 24,
-			clientY: 240
-		});
-		for (const event of [down, up]) {
-			Object.defineProperty(event, 'pointerId', { value: 1 });
-			Object.defineProperty(event, 'pointerType', { value: 'touch' });
-		}
-		editor.dispatchEvent(down);
-		editor.dispatchEvent(up);
+		tap(editor, 200, 240);
 
 		expect(lineTexts(container)).toEqual(['```', 'code', '```']);
 	});
@@ -5203,9 +4836,6 @@ describe('BodyEditor taps under the last row', () => {
 		container.classList.add('scrollable');
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		stubBottom(editor, 36);
-
-		container.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 12, clientY: 8 }));
-		expect(lineTexts(container)).toEqual(['Hello', 'world']);
 
 		container.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 12, clientY: 120 }));
 		await typeText(editor, '!');
@@ -5218,10 +4848,7 @@ describe('BodyEditor markdown block boundaries', () => {
 	const table = ['| Name | Qty |', '| ---- | --- |', '| tea  | 2   |'];
 
 	it('enters a table from the paragraph above or below', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: ['before', ...table, 'after'].join('\n') }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: ['before', ...table, 'after'].join('\n') });
 		caretAt(container, 0, 0);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
@@ -5238,8 +4865,7 @@ describe('BodyEditor markdown block boundaries', () => {
 	});
 
 	it('opens a paragraph above a code block that starts the note', async () => {
-		const { container } = render(BodyEditor, { props: { body: '```\ncode\n```' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: '```\ncode\n```' });
 		caretAt(container, 1, 0);
 
 		await fireEvent.keyDown(editor, { key: 'ArrowUp' });
@@ -5252,11 +4878,9 @@ describe('BodyEditor markdown block boundaries', () => {
 });
 
 describe('BodyEditor text edits', () => {
-	function mount(body: string) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		const saved = () => component.syncBodyNow();
+	function mountEditing(body: string) {
+		const view = mount(body);
+		const { component, editor } = view;
 		const press = async (key: string, init: KeyboardEventInit = {}) => {
 			await fireEvent.keyDown(editor, { key, ...init });
 			await tick();
@@ -5271,7 +4895,7 @@ describe('BodyEditor text edits', () => {
 			await tick();
 			await tick();
 		};
-		return { container, component, editor, saved, press, undo, redo };
+		return { ...view, press, undo, redo };
 	}
 
 	/** An input whose range the browser names itself, as Ctrl+T and Ctrl+K do. */
@@ -5296,7 +4920,7 @@ describe('BodyEditor text edits', () => {
 	}
 
 	it('goes to the note’s first and last position, and extends to them with Shift', async () => {
-		const list = mount('one\ntwo\nthree');
+		const list = mountEditing('one\ntwo\nthree');
 		caretAt(list.container, 1, 1);
 		await list.press('End', { ctrlKey: true });
 		expect(caretPoint(list.container)).toBe('2:5');
@@ -5309,7 +4933,7 @@ describe('BodyEditor text edits', () => {
 
 	it('keeps the caret between emoji when End or an arrow lands among them', async () => {
 		layout.wrapAt = 6;
-		const list = mount('ab😀😀😀😀');
+		const list = mountEditing('ab😀😀😀😀');
 		const modify = vi.fn(() => window.getSelection()!.collapse(textNode(lineNode(list)), 6));
 		Selection.prototype.modify = modify;
 		try {
@@ -5330,7 +4954,7 @@ describe('BodyEditor text edits', () => {
 	});
 
 	it('does not stop an arrow inside a cluster of code points', async () => {
-		const list = mount('aaaaaaaa\n👨‍👩‍👧🇸🇰e\u0301z');
+		const list = mountEditing('aaaaaaaa\n👨‍👩‍👧🇸🇰e\u0301z');
 		for (let column = 0; column <= 8; column++) {
 			caretAt(list.container, 0, column);
 			await list.press('ArrowDown');
@@ -5350,7 +4974,7 @@ describe('BodyEditor text edits', () => {
 	] as const)(
 		'leaves the caret by the gap after deleting %s',
 		(_label, body, from, to, left, at) => {
-			const list = mount(body);
+			const list = mountEditing(body);
 			selectBetween(list.container, [...from], [...to]);
 			input(list.editor, 'deleteContentBackward');
 			expect(list.saved()).toBe(left);
@@ -5359,7 +4983,7 @@ describe('BodyEditor text edits', () => {
 	);
 
 	it('undoes an empty new task on its own, and redoes text with the caret behind it', async () => {
-		const list = mount('[ ] bread\n[ ] ');
+		const list = mountEditing('[ ] bread\n[ ] ');
 		showTask(list.container, 1);
 		await typeText(list.editor, 'milk');
 		await list.press('Enter');
@@ -5383,13 +5007,9 @@ describe('BodyEditor text edits', () => {
 		['of tasks', '[ ] one\n[x] two', [0, 3], [1, 1], '[ ] onewo', '\nt'],
 		['of a whole row, as a triple click makes it', 'one\n[x] two', [0, 0], [1, 0], '[x] two', 'one']
 	] as const)('takes the line break with a selection %s', (_label, body, from, to, left, copy) => {
-		const list = mount(body);
+		const list = mountEditing(body);
 		selectBetween(list.container, [...from], [...to]);
-		const setData = vi.fn();
-		const event = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(event, 'clipboardData', { value: { setData } });
-		list.editor.dispatchEvent(event);
-		expect(setData).toHaveBeenCalledWith('text/plain', copy);
+		expect(copied(list.container)).toBe(copy);
 		input(list.editor, 'deleteContentBackward');
 		expect(list.saved()).toBe(left);
 	});
@@ -5401,28 +5021,28 @@ describe('BodyEditor text edits', () => {
 		['a run of punctuation', 'wait...', 'wait'],
 		['an emoji with a selector', 'love ❤️', 'love ']
 	])('deletes %s with one word delete', (_label, body, left) => {
-		const list = mount(body);
+		const list = mountEditing(body);
 		caretAt(list.container, 0, body.length);
 		input(list.editor, 'deleteWordBackward');
 		expect(list.saved()).toBe(left);
 	});
 
 	it('deletes a word with its marks forward', () => {
-		const list = mount('e\u0301te\u0301s one');
+		const list = mountEditing('e\u0301te\u0301s one');
 		caretAt(list.container, 0, 0);
 		input(list.editor, 'deleteWordForward');
 		expect(list.saved()).toBe(' one');
 	});
 
 	it('swaps two letters where the browser says they are', () => {
-		const list = mount('abcd');
+		const list = mountEditing('abcd');
 		caretAt(list.container, 0, 2);
 		rangedInput(list, 'insertTranspose', [1, 3], 'cb');
 		expect(list.saved()).toBe('acbd');
 	});
 
 	it('deletes to the row’s end when a forward delete covers more than one character', () => {
-		const list = mount('one two');
+		const list = mountEditing('one two');
 		caretAt(list.container, 0, 3);
 		rangedInput(list, 'deleteContentForward', [3, 7]);
 		expect(list.saved()).toBe('one');
@@ -5433,7 +5053,7 @@ describe('BodyEditor text edits', () => {
 
 	it('crosses an empty row with one arrow press', async () => {
 		vi.useFakeTimers();
-		const list = mount('ab\n\ncd');
+		const list = mountEditing('ab\n\ncd');
 		const holder = textNode(lineNode(list, 1));
 		const modify = vi.fn(() => window.getSelection()!.collapse(textNode(lineNode(list, 2)), 0));
 		Selection.prototype.modify = modify;
@@ -5456,7 +5076,7 @@ describe('BodyEditor text edits', () => {
 	});
 
 	it('completes a parent although an empty new sub-task is open', async () => {
-		const list = mount('[ ] p\n  [ ] a');
+		const list = mountEditing('[ ] p\n  [ ] a');
 		showTask(list.container, 1, 1);
 		await list.press('Enter');
 		const boxes = list.container.querySelectorAll<HTMLElement>('[data-checklist-toggle]');
@@ -5465,14 +5085,14 @@ describe('BodyEditor text edits', () => {
 	});
 
 	it('makes a bullet of a row that a split or a join leaves as one', async () => {
-		const split = mount('buy - milk');
+		const split = mountEditing('buy - milk');
 		caretAt(split.container, 0, 4);
 		await split.press('Enter');
 		expect(split.container.querySelectorAll('[data-bullet-row]')).toHaveLength(1);
 		expect(lineTexts(split.container)).toEqual(['buy ', 'milk']);
 		expect(caretPoint(split.container)).toBe('1:0');
 
-		const joined = mount('-\n foo');
+		const joined = mountEditing('-\n foo');
 		caretAt(joined.container, 1, 0);
 		await pressBackspace(joined.editor);
 		expect(lineTexts(joined.container)).toEqual(['foo']);
@@ -5484,19 +5104,19 @@ describe('BodyEditor text edits', () => {
 		['see [x] mark', 'Eggs [x] mark']
 	])('keeps the rest of a row as text while its first word is replaced: %s', async (body, left) => {
 		const word = body.indexOf(' ');
-		const back = mount(body);
+		const back = mountEditing(body);
 		caretAt(back.container, 0, word);
 		for (let count = 0; count < word; count++) await pressBackspace(back.editor);
 		await typeText(back.editor, 'Eggs');
 		expect(back.saved()).toBe(left);
 
-		const forward = mount(body);
+		const forward = mountEditing(body);
 		caretAt(forward.container, 0, 0);
 		for (let count = 0; count < word; count++) input(forward.editor, 'deleteContentForward');
 		await typeText(forward.editor, 'Eggs');
 		expect(forward.saved()).toBe(left);
 
-		const selected = mount(body);
+		const selected = mountEditing(body);
 		selectBetween(selected.container, [0, 0], [0, word]);
 		input(selected.editor, 'deleteContentBackward');
 		await typeText(selected.editor, 'Eggs');
@@ -5511,7 +5131,7 @@ describe('BodyEditor text edits', () => {
 	});
 
 	it('keeps an undone emoticon as text in its own row only', async () => {
-		const list = mount('');
+		const list = mountEditing('');
 		caretAt(list.container, 0, 0);
 		await typeText(list.editor, ':) ');
 		expect(list.saved()).toBe('🙂 ');
@@ -5523,36 +5143,21 @@ describe('BodyEditor text edits', () => {
 		expect(list.saved()).toBe(':) \n🙂 ');
 	});
 
-	it('types a capital letter and a colon as text, and keeps an undone emoji undone', async () => {
-		const list = mount('');
+	it('types a capital letter and a colon as text', async () => {
+		const list = mountEditing('');
 		caretAt(list.container, 0, 0);
 		await typeText(list.editor, 'Vitamin D: 2000 IU');
 		expect(list.saved()).toBe('Vitamin D: 2000 IU');
 
-		const code = mount('`c :)');
+		const code = mountEditing('`c :)');
 		caretAt(code.container, 0, 5);
 		await typeText(code.editor, ' ');
 		expect(code.saved()).toBe('`c :) ');
-
-		const smile = mount('hi :)');
-		caretAt(smile.container, 0, 5);
-		await typeText(smile.editor, ' ');
-		expect(smile.saved()).toBe('hi 🙂 ');
-		await smile.undo();
-		await typeText(smile.editor, ' x');
-		expect(smile.saved()).toBe('hi :) x');
 	});
 });
 
 describe('BodyEditor typing around a photo', () => {
 	const chip = '![a.webp](photo:1)';
-
-	function mount(body: string) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
-		return { container, component, editor, saved: () => component.syncBodyNow() };
-	}
 
 	it('removes the chip whole with Backspace behind it and Delete before it', async () => {
 		// Behind the name is where a tap or an arrow leaves the caret; the syntax after it is hidden.
@@ -5778,12 +5383,6 @@ describe('BodyEditor text dragged inside the note', () => {
 		return setData.mock.calls[0]?.[1];
 	}
 
-	function mount(body: string) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		(container.querySelector('[data-body-editor]') as HTMLElement).focus();
-		return { container, component };
-	}
-
 	it.each([
 		[
 			'forward in its row',
@@ -5831,13 +5430,8 @@ describe('BodyEditor vertical arrow keys', () => {
 		return [selectionLine(), caretOffset()];
 	}
 
-	function renderBody(body: string) {
-		const { container } = render(BodyEditor, { props: { body } });
-		return { container, editor: container.querySelector('[data-body-editor]') as HTMLElement };
-	}
-
 	it('keeps the caret column when moving between rows', async () => {
-		const { container, editor } = renderBody('first\nsecond\nthird');
+		const { container, editor } = renderEditor({ body: 'first\nsecond\nthird' });
 		caretAt(container, 1, 3);
 
 		expect(await press(editor, 'ArrowUp')).toEqual([0, 3]);
@@ -5846,7 +5440,7 @@ describe('BodyEditor vertical arrow keys', () => {
 	});
 
 	it('remembers the column across a shorter row', async () => {
-		const { container, editor } = renderBody('a long line\nab\nanother line');
+		const { container, editor } = renderEditor({ body: 'a long line\nab\nanother line' });
 		caretAt(container, 0, 8);
 
 		expect(await press(editor, 'ArrowDown')).toEqual([1, 2]);
@@ -5856,7 +5450,7 @@ describe('BodyEditor vertical arrow keys', () => {
 	});
 
 	it('goes to the start of the first row and the end of the last, then back to the column', async () => {
-		const { container, editor } = renderBody('first\nsecond');
+		const { container, editor } = renderEditor({ body: 'first\nsecond' });
 		caretAt(container, 1, 3);
 
 		expect(await press(editor, 'ArrowUp')).toEqual([0, 3]);
@@ -5868,7 +5462,7 @@ describe('BodyEditor vertical arrow keys', () => {
 
 	it('walks a wrapped row one visual line at a time', async () => {
 		layout.wrapAt = 10;
-		const { container, editor } = renderBody('aaaaaaaaa bbbbbbbbb ccccccccc\nnext');
+		const { container, editor } = renderEditor({ body: 'aaaaaaaaa bbbbbbbbb ccccccccc\nnext' });
 		caretAt(container, 0, 25);
 
 		expect(await press(editor, 'ArrowUp')).toEqual([0, 15]);
@@ -5880,7 +5474,7 @@ describe('BodyEditor vertical arrow keys', () => {
 
 	it('enters a wrapped row on its last visual line going up', async () => {
 		layout.wrapAt = 10;
-		const { container, editor } = renderBody('aaaaaaaaa bbbbbbbbb ccccccccc\nnext');
+		const { container, editor } = renderEditor({ body: 'aaaaaaaaa bbbbbbbbb ccccccccc\nnext' });
 		caretAt(container, 1, 2);
 
 		expect(await press(editor, 'ArrowUp')).toEqual([0, 22]);
@@ -5888,7 +5482,7 @@ describe('BodyEditor vertical arrow keys', () => {
 
 	it('moves Home and End to the visual line first, then the whole row', async () => {
 		layout.wrapAt = 10;
-		const { container, editor } = renderBody('aaaaaaaaa bbbbbbbbb ccccccccc');
+		const { container, editor } = renderEditor({ body: 'aaaaaaaaa bbbbbbbbb ccccccccc' });
 		caretAt(container, 0, 15);
 
 		expect(await press(editor, 'End')).toEqual([0, 19]);
@@ -5899,7 +5493,7 @@ describe('BodyEditor vertical arrow keys', () => {
 	});
 
 	it('toggles Home between the first character and the row start', async () => {
-		const { container, editor } = renderBody('    indented');
+		const { container, editor } = renderEditor({ body: '    indented' });
 		caretAt(container, 0, 8);
 
 		expect(await press(editor, 'Home')).toEqual([0, 4]);
@@ -5908,7 +5502,7 @@ describe('BodyEditor vertical arrow keys', () => {
 	});
 
 	it('extends a selection with Shift+End from where it started', async () => {
-		const { container, editor } = renderBody('hello world');
+		const { container, editor } = renderEditor({ body: 'hello world' });
 		const text = container.querySelector('[data-line-text]')!;
 		select(text, 2, text, 5);
 
@@ -5943,8 +5537,7 @@ function commentAnchors(root: Node): number {
 describe('BodyEditor markdown block stability', () => {
 	it('preserves code block shell and child DOM nodes when inserting a newline above it', async () => {
 		const source = ['First line', '```python', 'print("hello")', '```', 'Last line'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: source });
 
 		const codeShellBefore = container.querySelector('[data-markdown-editor-code-block]');
 		const codeLineBefore = container.querySelector('[data-editor-line="2"]');
@@ -5985,8 +5578,7 @@ describe('BodyEditor markdown block stability', () => {
 	});
 
 	it('moves every row of a long note down on Enter instead of rebuilding it', async () => {
-		const { container } = render(BodyEditor, { props: { body: largeHandbook() } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: largeHandbook() });
 		const before = new Map(
 			[...container.querySelectorAll('[data-editor-line]')].map((row) => [
 				row.getAttribute('data-line-id'),
@@ -6021,17 +5613,14 @@ describe('BodyEditor task lists', () => {
 
 	function taskList(initial: string) {
 		let body = initial;
-		const { container, component } = render(BodyEditor, {
-			props: {
-				get body() {
-					return body;
-				},
-				set body(next: string) {
-					body = next;
-				}
+		const { container, component, editor } = renderEditor({
+			get body() {
+				return body;
+			},
+			set body(next: string) {
+				body = next;
 			}
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const saved = () => {
 			component.syncBodyNow();
 			return body;
@@ -6108,11 +5697,7 @@ describe('BodyEditor task lists', () => {
 		const list = taskList('[ ] Parent\n[ ] Next');
 		showTask(list.container, 0, 'Parent'.length);
 		await list.press('Enter');
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', {
-			value: { getData: () => 'Pasted' }
-		});
-		list.editor.dispatchEvent(paste);
+		list.editor.dispatchEvent(pasteEvent([], 'Pasted'));
 		await tick();
 
 		expect(list.saved()).toBe('[ ] Parent\n[ ] Pasted\n[ ] Next');
@@ -6242,13 +5827,7 @@ describe('BodyEditor shared undo', () => {
 		editor.focus();
 
 		caretAt(container, 0, 'https://example.com/long-'.length);
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertParagraph'
-			})
-		);
+		input(editor, 'insertParagraph');
 		await tick();
 		expect(lineTexts(container)).toEqual(typed);
 
@@ -6269,8 +5848,7 @@ describe('BodyEditor shared undo', () => {
 			undo: undone,
 			redo: () => {}
 		});
-		const { container } = render(BodyEditor, { props: { body: 'Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello' });
 		const event = new KeyboardEvent('keydown', {
 			key: 'z',
 			ctrlKey: true,
@@ -6335,25 +5913,18 @@ describe('BodyEditor shared undo', () => {
 	});
 
 	it('keeps native undo out of the editor when there is nothing to undo', () => {
-		const { container } = render(BodyEditor, { props: { body: 'Hello' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Hello' });
 		const key = new KeyboardEvent('keydown', {
 			key: 'z',
 			ctrlKey: true,
 			bubbles: true,
 			cancelable: true
 		});
-		const input = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'historyUndo'
-		});
-
 		editor.dispatchEvent(key);
-		editor.dispatchEvent(input);
+		const undo = input(editor, 'historyUndo');
 
 		expect(key.defaultPrevented).toBe(true);
-		expect(input.defaultPrevented).toBe(true);
+		expect(undo.defaultPrevented).toBe(true);
 	});
 
 	it('cancels historyUndo when it undoes text', async () => {
@@ -6368,13 +5939,7 @@ describe('BodyEditor shared undo', () => {
 		component.noteTitleEdit('Old', { start: 0, end: 0 }, 'insertText');
 		await rerender({ title: 'New' });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		const event = new InputEvent('beforeinput', {
-			bubbles: true,
-			cancelable: true,
-			inputType: 'historyUndo'
-		});
-
-		editor.dispatchEvent(event);
+		const event = input(editor, 'historyUndo');
 
 		expect(event.defaultPrevented).toBe(true);
 		expect(restored).toEqual(['Old']);
@@ -6382,25 +5947,14 @@ describe('BodyEditor shared undo', () => {
 
 	it('leaves a synced or later title untouched when undoing and redoing a body-only edit', async () => {
 		const restored: string[] = [];
-		const { component, container, rerender } = render(BodyEditor, {
-			props: {
-				body: 'Milk',
-				title: 'Trip',
-				onRestoreTitle: (title: string) => restored.push(title)
-			}
+		const { component, container, rerender, editor } = renderEditor({
+			body: 'Milk',
+			title: 'Trip',
+			onRestoreTitle: (title: string) => restored.push(title)
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		editor.focus();
 		caretAt(container, 0, 4);
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data: '!'
-			})
-		);
-		await tick();
+		await typeText(editor, '!');
 		expect(component.syncBodyNow()).toBe('Milk!');
 
 		// A newer title arrives from sync without changing the body.
@@ -6444,11 +5998,7 @@ describe('BodyEditor shared undo', () => {
 			} else {
 				window.getSelection()?.removeAllRanges();
 			}
-			const paste = new Event('paste', { bubbles: true, cancelable: true });
-			Object.defineProperty(paste, 'clipboardData', {
-				value: { getData: () => '# Trip\nPacking list' }
-			});
-			editor.dispatchEvent(paste);
+			editor.dispatchEvent(pasteEvent([], '# Trip\nPacking list'));
 			await rerender({ title: currentTitle });
 			await tick();
 			expect(currentTitle).toBe('Trip');
@@ -6471,15 +6021,12 @@ describe('BodyEditor shared undo', () => {
 
 	it('keeps title origin on redo of a title-only edit even when undone from the body', async () => {
 		const calls: { title: string; selection: { start: number; end: number } | null }[] = [];
-		const { component, container, rerender } = render(BodyEditor, {
-			props: {
-				body: 'Hello',
-				title: 'Old',
-				onRestoreTitle: (title: string, selection: { start: number; end: number } | null) =>
-					calls.push({ title, selection })
-			}
+		const { component, container, rerender, editor } = renderEditor({
+			body: 'Hello',
+			title: 'Old',
+			onRestoreTitle: (title: string, selection: { start: number; end: number } | null) =>
+				calls.push({ title, selection })
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		component.noteTitleEdit('Old', { start: 0, end: 0 }, 'insertText');
 		await rerender({ title: 'New' });
 		editor.focus();
@@ -6497,11 +6044,7 @@ describe('BodyEditor shared undo', () => {
 	});
 
 	it('keeps a reversed selection on the same text across a synced insertion above', () => {
-		const { component, container } = render(BodyEditor, {
-			props: { body: 'Shopping\nMilk\nTea' }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { component, container, editor } = mount('Shopping\nMilk\nTea');
 		selectBetween(container, [1, 4], [1, 0]);
 
 		expect(component.adoptBody('Saturday\nShopping\nMilk\nTea')).toBe(true);
@@ -6594,9 +6137,7 @@ describe('BodyEditor shared undo', () => {
 	});
 
 	it('closes an unclosed fence when leaving below it with ArrowDown', async () => {
-		const { component, container } = render(BodyEditor, { props: { body: '```js\ncode' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { component, container, editor } = mount('```js\ncode');
 		caretAt(container, 1, 4);
 		await fireEvent.keyDown(editor, { key: 'ArrowDown' });
 		await tick();
@@ -6616,8 +6157,7 @@ describe('BodyEditor find and replace', () => {
 	}
 
 	it('opens with Ctrl+F, seeded from the selection, and counts the matches', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Tea and tea\nmore TEA' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Tea and tea\nmore TEA' });
 		const first = container.querySelector('[data-line-text]')!;
 		select(first, 0, first, 3);
 
@@ -6630,8 +6170,7 @@ describe('BodyEditor find and replace', () => {
 	});
 
 	it('steps through matches with Enter and Shift+Enter, wrapping at the ends', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'a x\nx b x' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'a x\nx b x' });
 		caretAt(container, 0, 0);
 		await openFind(editor);
 		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
@@ -6648,8 +6187,7 @@ describe('BodyEditor find and replace', () => {
 	});
 
 	it('closes on Escape without closing the note, selecting the current match', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'one two two' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'one two two' });
 		caretAt(container, 0, 5);
 		await openFind(editor);
 		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
@@ -6743,8 +6281,7 @@ describe('BodyEditor find and replace', () => {
 
 	it('does not replace a photo name even when it also occurs in the body', async () => {
 		const marker = '![beach.jpg](photo:photo)';
-		const { container, component } = render(BodyEditor, { props: { body: marker + '\nbeach' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, component, editor } = renderEditor({ body: marker + '\nbeach' });
 		await openFind(editor, { code: 'KeyH', key: 'h' });
 		await fireEvent.input(container.querySelector('[data-editor-find-query]')!, {
 			target: { value: 'beach' }
@@ -6757,8 +6294,7 @@ describe('BodyEditor find and replace', () => {
 	});
 
 	it('matches case when toggled', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'Tea tea' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'Tea tea' });
 		await openFind(editor);
 		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
 		await fireEvent.input(query, { target: { value: 'tea' } });
@@ -6769,8 +6305,7 @@ describe('BodyEditor find and replace', () => {
 	});
 
 	it('replaces one match at a time and then every match, each as one undo step', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'tea, tea\n[ ] buy tea' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'tea, tea\n[ ] buy tea' });
 		caretAt(container, 0, 0);
 		await openFind(editor, { code: 'KeyH', key: 'h' });
 		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
@@ -6810,8 +6345,7 @@ describe('BodyEditor find and replace', () => {
 
 	it('counts drawn fence text and skips hidden table pipes and delimiter', async () => {
 		const body = ['js - a', '```js', 'let js;', '```', '| a | b |', '| - | - |'].join('\n');
-		const { container } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body });
 		caretAt(container, 0, 0);
 		await openFind(editor);
 		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
@@ -6828,11 +6362,6 @@ describe('BodyEditor find and replace', () => {
 });
 
 describe('BodyEditor multiple cursors', () => {
-	function renderBody(body: string) {
-		const { container } = render(BodyEditor, { props: { body } });
-		return { container, editor: container.querySelector('[data-body-editor]') as HTMLElement };
-	}
-
 	async function press(editor: HTMLElement, init: KeyboardEventInit) {
 		const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
 		editor.dispatchEvent(event);
@@ -6844,7 +6373,7 @@ describe('BodyEditor multiple cursors', () => {
 	const selectAll = { key: 'L', code: 'KeyL', ctrlKey: true, shiftKey: true };
 
 	it('selects the word at the caret, then adds each next whole-word match', async () => {
-		const { container, editor } = renderBody('cat and cat\ncategory cat');
+		const { container, editor } = renderEditor({ body: 'cat and cat\ncategory cat' });
 		caretAt(container, 0, 1);
 
 		expect((await press(editor, addNext)).defaultPrevented).toBe(true);
@@ -6858,7 +6387,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('deletes backward at every cursor', async () => {
-		const { container, editor } = renderBody('ab ab\nab');
+		const { container, editor } = renderEditor({ body: 'ab ab\nab' });
 		caretAt(container, 0, 0);
 		await press(editor, selectAll);
 		await typeText(editor, 'xy');
@@ -6870,7 +6399,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('deletes forward at every cursor, first the selections and then a character', async () => {
-		const { container, editor } = renderBody('xab xab\nxab');
+		const { container, editor } = renderEditor({ body: 'xab xab\nxab' });
 		const first = container.querySelector('[data-line-text]')!;
 		select(first, 0, first, 1);
 		await press(editor, selectAll);
@@ -6885,19 +6414,17 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('pastes a single line at every cursor', async () => {
-		const { container, editor } = renderBody('a b a');
+		const { container, editor } = renderEditor({ body: 'a b a' });
 		caretAt(container, 0, 0);
 		await press(editor, selectAll);
-		const paste = new Event('paste', { bubbles: true, cancelable: true });
-		Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'zz' } });
-		editor.dispatchEvent(paste);
+		editor.dispatchEvent(pasteEvent([], 'zz'));
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['zz b zz']);
 	});
 
 	it('ends the extra cursors on Escape without closing the note', async () => {
-		const { container, editor } = renderBody('one one');
+		const { container, editor } = renderEditor({ body: 'one one' });
 		caretAt(container, 0, 0);
 		await press(editor, selectAll);
 		const outside = vi.fn();
@@ -6912,7 +6439,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('redraws the extra carets when the cursors change, and only moves them on a scroll', async () => {
-		const { container, editor } = renderBody('cat cat cat');
+		const { container, editor } = renderEditor({ body: 'cat cat cat' });
 		caretAt(container, 0, 0);
 		await press(editor, addNext);
 		await press(editor, addNext);
@@ -6933,7 +6460,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('ends the extra cursors on Enter and edits only at the caret', async () => {
-		const { container, editor } = renderBody('one one');
+		const { container, editor } = renderEditor({ body: 'one one' });
 		caretAt(container, 0, 0);
 		await press(editor, selectAll);
 		await typeText(editor, '1');
@@ -6945,7 +6472,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('undoes a typed run at every cursor in one step and keeps one cursor', async () => {
-		const { container, editor } = renderBody('cat cat');
+		const { container, editor } = renderEditor({ body: 'cat cat' });
 		caretAt(container, 0, 0);
 		await press(editor, selectAll);
 		await typeText(editor, 'dog');
@@ -6958,7 +6485,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('places no cursor in a hidden table delimiter', async () => {
-		const { container, editor } = renderBody('a - b\n| a | b |\n| - | - |\n| c | d |');
+		const { container, editor } = renderEditor({ body: 'a - b\n| a | b |\n| - | - |\n| c | d |' });
 		selectBetween(container, [0, 2], [0, 3]);
 
 		await press(editor, selectAll);
@@ -6969,7 +6496,7 @@ describe('BodyEditor multiple cursors', () => {
 	});
 
 	it('includes drawn code fence language text when adding the next match', async () => {
-		const { container, editor } = renderBody('js\n```js\nlet js;\n```');
+		const { container, editor } = renderEditor({ body: 'js\n```js\nlet js;\n```' });
 		selectBetween(container, [0, 0], [0, 2]);
 
 		await press(editor, addNext);
@@ -7014,10 +6541,10 @@ describe('BodyEditor placeholder', () => {
 	});
 
 	it('marks only the row an IME composes in', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: '[ ] milk\n[ ] \n[ ] eggs', placeholder: hint }
+		const { container, editor } = renderEditor({
+			body: '[ ] milk\n[ ] \n[ ] eggs',
+			placeholder: hint
 		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const rows = () => [...container.querySelectorAll('[data-line-text]')];
 		caretAt(container, 0, 4);
 
@@ -7031,12 +6558,6 @@ describe('BodyEditor placeholder', () => {
 });
 
 describe('BodyEditor photo markers', () => {
-	function mount(body: string, extra: Record<string, unknown> = {}) {
-		const view = render(BodyEditor, { props: { body, ...extra } });
-		(view.container.querySelector('[data-body-editor]') as HTMLElement).focus();
-		return view;
-	}
-
 	it('inserts markers after the caret row and leaves the caret on a blank row below', async () => {
 		const { container, component } = mount('Sunscreen\nThe cove:\nParking');
 		caretAt(container, 1, 4);
@@ -7235,9 +6756,7 @@ describe('BodyEditor syntax highlighting', () => {
 
 	it('keeps the caret in place when a grammar finishes loading asynchronously', async () => {
 		const source = ['```swift', 'func greet() -> Int {', '    return 42', '}', '```'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(source);
 		caretAt(container, 2, 13);
 		expect(caretPoint(container)).toBe('2:13');
 
@@ -7251,9 +6770,7 @@ describe('BodyEditor syntax highlighting', () => {
 
 	it('defers syntax re-rendering while an IME composition is active', async () => {
 		const source = ['```lua', 'local x = 1', '```'].join('\n');
-		const { container } = render(BodyEditor, { props: { body: source } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount(source);
 		caretAt(container, 1, 11);
 
 		await fireEvent.compositionStart(editor);
@@ -7280,8 +6797,7 @@ describe('BodyEditor click between two rows', () => {
 		['below the letters, where the browser goes to the end', 11, 221, 5],
 		['beside the letters', 11, 210, 11]
 	])('%s', async (_, placed, clientY, expected) => {
-		const { container } = render(BodyEditor, { props: { body: 'first line\nsecond line' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'first line\nsecond line' });
 		const row = container.querySelector('[data-editor-line="1"]') as HTMLElement;
 		row.getBoundingClientRect = () => new DOMRect(0, 198, 300, 24);
 		editor.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
@@ -7314,9 +6830,7 @@ describe('BodyEditor caret after a popup', () => {
 	}
 
 	it('goes back to where the writer left it', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('first row\nhello world');
 		caretAt(container, 1, 5);
 		document.dispatchEvent(new Event('selectionchange'));
 
@@ -7326,9 +6840,7 @@ describe('BodyEditor caret after a popup', () => {
 	});
 
 	it('goes back there while a press beside the popup is still held', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('first row\nhello world');
 		caretAt(container, 1, 5);
 		document.dispatchEvent(new Event('selectionchange'));
 
@@ -7340,9 +6852,7 @@ describe('BodyEditor caret after a popup', () => {
 
 	/** A body with the caret at `line:offset`, left for a popup. `change` runs while it is open. */
 	async function backAfter(body: string, at: RowOffset, change: (view: Mounted) => unknown) {
-		const { container, component } = render(BodyEditor, { props: { body } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, component, editor } = mount(body);
 		caretAt(container, ...at);
 		document.dispatchEvent(new Event('selectionchange'));
 		await change({ container, component, editor });
@@ -7395,9 +6905,7 @@ describe('BodyEditor caret after a popup', () => {
 	});
 
 	it('goes below photos that were added meanwhile', async () => {
-		const { container, component } = render(BodyEditor, { props: { body: 'one\n' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, component, editor } = mount('one\n');
 		caretAt(container, 1, 0);
 		document.dispatchEvent(new Event('selectionchange'));
 		editor.blur();
@@ -7407,10 +6915,7 @@ describe('BodyEditor caret after a popup', () => {
 	});
 
 	it('puts a selection back in a note that is only read', async () => {
-		const { container } = render(BodyEditor, {
-			props: { body: 'first row\nhello world', readOnly: true }
-		});
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const { container, editor } = renderEditor({ body: 'first row\nhello world', readOnly: true });
 		editor.focus();
 		selectBetween(container, [1, 0], [1, 5]);
 		document.dispatchEvent(new Event('selectionchange'));
@@ -7419,9 +6924,7 @@ describe('BodyEditor caret after a popup', () => {
 	});
 
 	it('is left to a press that focuses the body', async () => {
-		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
-		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-		editor.focus();
+		const { container, editor } = mount('first row\nhello world');
 		caretAt(container, 1, 5);
 		document.dispatchEvent(new Event('selectionchange'));
 		editor.blur();

@@ -16,16 +16,14 @@ function isQuotaExceeded(error: unknown): boolean {
 /**
  * Write a fast-boot mirror to localStorage. A full localStorage is not the
  * caller's failure: the mirror only speeds the next boot, and the sync or
- * import that wrote it has its durable copy elsewhere. Returns whether the
- * write landed; any other error is the caller's to see.
+ * import that wrote it has its durable copy elsewhere. Any other error is the
+ * caller's to see.
  */
-export function writeMirror(key: string, value: string): boolean {
+export function writeMirror(key: string, value: string): void {
 	try {
 		localStorage.setItem(key, value);
-		return true;
 	} catch (error) {
 		if (!isQuotaExceeded(error)) throw error;
 		console.warn('[storage] localStorage is full; mirror not updated:', key);
-		return false;
 	}
 }

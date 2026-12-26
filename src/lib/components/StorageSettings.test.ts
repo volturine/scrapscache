@@ -1,16 +1,16 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import StorageSettings from './StorageSettingsMenuHost.svelte';
+import StorageSettings from './StorageSettings.svelte';
+import SettingsMenuHost from './SettingsMenuHost.svelte';
 import { storagePersistenceStore } from '#lib/stores/storagePersistence.svelte.js';
 
 afterEach(() => {
 	storagePersistenceStore.state = 'unsupported';
 	storagePersistenceStore.denied = false;
-	vi.restoreAllMocks();
 });
 
 async function openMenu() {
-	render(StorageSettings);
+	render(SettingsMenuHost, { settings: StorageSettings });
 	await fireEvent.click(screen.getByRole('button', { name: 'Open settings menu' }));
 }
 

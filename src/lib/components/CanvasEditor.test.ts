@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasScene } from '#lib/canvasAttachment.js';
 import { getSyncStateEntries } from '#lib/db/idb.js';
 import type { UnfinishedAttachment } from '#lib/unfinishedAttachments.js';
@@ -56,7 +56,6 @@ describe('CanvasEditor', () => {
 		excalidraw.change = null;
 		await emptyWorkspace(TEST_WORKSPACE);
 	});
-	afterEach(() => vi.restoreAllMocks());
 
 	async function open(props: Record<string, unknown> = {}) {
 		const onClose = vi.fn();

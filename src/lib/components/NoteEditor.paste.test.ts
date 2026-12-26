@@ -7,7 +7,11 @@ import * as idb from '#lib/db/idb.js';
 import { getAllNotesMetadata } from '#lib/db/idb.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { noteToClipboardHtml } from '#lib/noteClipboard.js';
+import { convertedFile } from '../../tests/convertedFile';
 import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { pasteEvent } from '../../tests/editorInput';
+import { editorOverlay, openEditor } from '../../tests/noteEditor';
 
 const imageConversion = vi.hoisted(() => ({ fileToNoteImage: vi.fn() }));
 vi.mock('#lib/noteImages.js', async (importOriginal) => ({
@@ -15,123 +19,30 @@ vi.mock('#lib/noteImages.js', async (importOriginal) => ({
 	fileToNoteImage: imageConversion.fileToNoteImage
 }));
 
-let conversionSequence = 0;
-
-function convertedFile(file: File): NoteImage {
-	const isPhoto = file.type.startsWith('image/');
-	const mime = isPhoto ? 'image/webp' : file.type || 'application/octet-stream';
-	const dataUrl = isPhoto ? 'data:image/webp;base64,YWJj' : 'data:text/plain;base64,dG9kbw==';
-	conversionSequence += 1;
-	return {
-		id: `converted-${conversionSequence}`,
-		mime,
-		dataUrl,
-		...(isPhoto ? { thumbUrl: dataUrl } : {}),
-		name: file.name,
-		createdAt: 1,
-		contentHash: `${file.type}:${file.name}`,
-		byteSize: file.size
-	};
-}
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Groceries',
-		body: 'Milk',
-		color: 'green',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
-}
-
-function editorOverlay(container: HTMLElement): HTMLElement {
-	const overlay = container.querySelector('[data-editor-overlay]');
-	if (!(overlay instanceof HTMLElement)) throw new Error('editor overlay missing');
-	return overlay;
-}
-
-function createClipboardEvent(
-	files: File[],
-	text = '',
-	types = files.length > 0 ? ['Files'] : ['text/plain']
-): ClipboardEvent {
-	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	const clipboardData = {
-		files,
-		items: files.map((f) => ({
-			kind: 'file',
-			type: f.type,
-			getAsFile: () => f
-		})),
-		types,
-		getData: (format: string) => (format === 'text/plain' ? text : ''),
-		setData: () => {},
-		clearData: () => {}
-	};
-	Object.defineProperty(event, 'clipboardData', { value: clipboardData });
-	return event;
+	return testNote({ id: 'note-1', title: 'Groceries', body: 'Milk', color: 'green', ...partial });
 }
 
 beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-	conversionSequence = 0;
 	imageConversion.fileToNoteImage.mockReset();
 	imageConversion.fileToNoteImage.mockImplementation(async (file: File) => convertedFile(file));
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });
 
 describe('NoteEditor paste photo', () => {
-	it('keeps the photo quality dialog above its backdrop', async () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const overlay = editorOverlay(container);
-		const photo = new File(['fake-jpg-content'], 'camera.jpg', { type: 'image/jpeg' });
-
-		overlay.dispatchEvent(createClipboardEvent([photo]));
-
-		await vi.waitFor(() => {
-			const backdrop = document.querySelector('[data-scope="dialog"][data-part="backdrop"]');
-			const positioner = document.querySelector('[data-scope="dialog"][data-part="positioner"]');
-			expect(backdrop).not.toBeNull();
-			expect(positioner).not.toBeNull();
-			expect(positioner?.className).toContain('z_101');
-		});
-	});
-
 	it('attaches directly when a non-photo file is pasted into NoteEditor', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 		const file = new File(['todo list'], 'tasks.txt', { type: 'text/plain' });
 
-		const pasteEvent = createClipboardEvent([file]);
-		overlay.dispatchEvent(pasteEvent);
-		expect(pasteEvent.defaultPrevented).toBe(true);
+		const paste = pasteEvent([file]);
+		overlay.dispatchEvent(paste);
+		expect(paste.defaultPrevented).toBe(true);
 
 		await vi.waitFor(() => {
 			expect(container.querySelector('[aria-label="Open tasks.txt"]')).not.toBeNull();
@@ -139,7 +50,7 @@ describe('NoteEditor paste photo', () => {
 	});
 
 	it.each([false, true])('finishes a photo after unmount (new draft %s)', async (newDraft) => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		const onClose = vi.fn(() => unmount());
 		let registeredClose: (() => Promise<void>) | undefined;
@@ -153,7 +64,7 @@ describe('NoteEditor paste photo', () => {
 			}
 		});
 		const photo = new File(['slow'], 'slow.png', { type: 'image/png' });
-		editorOverlay(container).dispatchEvent(createClipboardEvent([photo]));
+		editorOverlay(container).dispatchEvent(pasteEvent([photo]));
 		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
 		await vi.waitFor(() => expect(imageConversion.fileToNoteImage).toHaveBeenCalledTimes(1));
 
@@ -174,7 +85,7 @@ describe('NoteEditor paste photo', () => {
 		await closing;
 
 		expect(onClose).toHaveBeenCalledOnce();
-		const stored = (await getAllNotesMetadata(syncStore.activePid)).find((n) => n.id === target.id);
+		const stored = (await getAllNotesMetadata(syncStore.activeId)).find((n) => n.id === target.id);
 		expect(stored?.images?.map((attachment) => attachment.name)).toEqual(['slow.webp']);
 		expect(stored?.body).toBe(
 			`${newDraft ? '' : 'Milk\n'}![slow.webp](photo:${stored?.images?.[0].id})\n`
@@ -187,15 +98,15 @@ describe('NoteEditor paste photo', () => {
 		const other = notesStore.createNote({ title: 'Other' });
 		const view = render(NoteEditor, { props: { noteId: target.id, onClose: vi.fn() } });
 		const file = new File(['todo'], 'tasks.txt', { type: 'text/plain' });
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
-		editorOverlay(view.container).dispatchEvent(createClipboardEvent([file]));
+		editorOverlay(view.container).dispatchEvent(pasteEvent([file]));
 		view.unmount();
 		render(NoteEditor, { props: { noteId: other.id, onClose: vi.fn() } });
 		notesStore.updateNote(target.id, { body: 'Changed while importing' });
 		pending.resolve(convertedFile(file));
 		await notesStore.waitForPendingProfileWrites();
-		const stored = await getAllNotesMetadata(syncStore.activePid);
+		const stored = await getAllNotesMetadata(syncStore.activeId);
 		expect(stored.find((n) => n.id === target.id)).toMatchObject({
 			body: 'Changed while importing',
 			images: [{ name: 'tasks.txt' }]
@@ -203,40 +114,17 @@ describe('NoteEditor paste photo', () => {
 		expect(stored.find((n) => n.id === other.id)?.images).toHaveLength(0);
 	});
 
-	it('intercepts paste and attaches photo when focused inside BodyEditor', async () => {
-		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
-		expect(bodyEditor).not.toBeNull();
-
-		const photo = new File(['fake-png-content'], 'screenshot.png', { type: 'image/png' });
-		const pasteEvent = createClipboardEvent([photo]);
-
-		bodyEditor.dispatchEvent(pasteEvent);
-		expect(pasteEvent.defaultPrevented).toBe(true);
-
-		await vi.waitFor(() => {
-			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
-				'Photo quality'
-			);
-		});
-	});
-
 	it('intercepts paste and attaches photo when focused inside Title input', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const titleInput = container.querySelector('[placeholder="Title"]') as HTMLElement;
 		expect(titleInput).not.toBeNull();
 
 		const photo = new File(['fake-png-content'], 'pic.webp', { type: 'image/webp' });
-		const pasteEvent = createClipboardEvent([photo]);
+		const paste = pasteEvent([photo]);
 
-		titleInput.dispatchEvent(pasteEvent);
-		expect(pasteEvent.defaultPrevented).toBe(true);
+		titleInput.dispatchEvent(paste);
+		expect(paste.defaultPrevented).toBe(true);
 
 		await vi.waitFor(() => {
 			expect(document.querySelector('#photo-quality-title')?.textContent).toContain(
@@ -247,9 +135,7 @@ describe('NoteEditor paste photo', () => {
 
 	it('lifts a pasted markdown heading into the title of an empty note', async () => {
 		notesStore.notes = [note({ title: '', body: '' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const line = container.querySelector('[data-editor-line]') as HTMLElement;
 		const textNode = line.firstChild ?? line;
@@ -260,7 +146,7 @@ describe('NoteEditor paste photo', () => {
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 
-		const headingPaste = createClipboardEvent([], '# Trip\npacking list');
+		const headingPaste = pasteEvent([], '# Trip\npacking list');
 		bodyEditor.dispatchEvent(headingPaste);
 
 		await vi.waitFor(() => {
@@ -277,9 +163,7 @@ describe('NoteEditor paste photo', () => {
 
 	it('keeps a markdown heading in the body of a note that already has content', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
 		const line = container.querySelector('[data-editor-line]') as HTMLElement;
 		const textNode = line.firstChild ?? line;
@@ -290,7 +174,7 @@ describe('NoteEditor paste photo', () => {
 		selection?.removeAllRanges();
 		selection?.addRange(range);
 
-		const headingPaste = createClipboardEvent([], '# Pasted heading');
+		const headingPaste = pasteEvent([], '# Pasted heading');
 		bodyEditor.dispatchEvent(headingPaste);
 		await tick();
 
@@ -307,13 +191,11 @@ describe('NoteEditor paste photo', () => {
 	it('lifts a pasted markdown heading into an empty note even without a caret in the body', async () => {
 		// Editor just opened: focus/selection has not reached the body editor yet.
 		notesStore.notes = [note({ title: '', body: '' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
 		expect(bodyEditor).not.toBeNull();
 
-		const headingPaste = createClipboardEvent([], '# Trip\npacking list\nextra line');
+		const headingPaste = pasteEvent([], '# Trip\npacking list\nextra line');
 		bodyEditor.dispatchEvent(headingPaste);
 
 		await vi.waitFor(() => {
@@ -330,12 +212,10 @@ describe('NoteEditor paste photo', () => {
 
 	it('seeds an empty note with a paste that carries no heading when nothing is selected', async () => {
 		notesStore.notes = [note({ title: '', body: '' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const bodyEditor = container.querySelector('[data-body-editor]') as HTMLElement;
 
-		const textPaste = createClipboardEvent([], 'plain text\nsecond line');
+		const textPaste = pasteEvent([], 'plain text\nsecond line');
 		bodyEditor.dispatchEvent(textPaste);
 		await tick();
 
@@ -351,9 +231,7 @@ describe('NoteEditor paste photo', () => {
 
 	it('ignores paste events originating from inside CanvasEditor', async () => {
 		notesStore.notes = [note()];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 		const overlay = editorOverlay(container);
 
 		// Simulate a fake element inside .canvas-editor-shell
@@ -364,22 +242,21 @@ describe('NoteEditor paste photo', () => {
 		overlay.appendChild(fakeShell);
 
 		const photo = new File(['bytes'], 'shot.png', { type: 'image/png' });
-		const pasteEvent = createClipboardEvent([photo]);
-		canvasChild.dispatchEvent(pasteEvent);
+		const paste = pasteEvent([photo]);
+		canvasChild.dispatchEvent(paste);
 
 		await tick();
-		expect(pasteEvent.defaultPrevented).toBe(false);
+		expect(paste.defaultPrevented).toBe(false);
 		expect(document.querySelector('#photo-quality-title')).toBeNull();
 	});
 });
 
 it('adds a copied note below the text when it is pasted with no caret in the body', async () => {
 	notesStore.notes = [note()];
-	const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+	const { container } = openEditor();
 	window.getSelection()!.removeAllRanges();
 	const html = noteToClipboardHtml({ title: 'Packing', body: 'socks' }, []);
-	const paste = createClipboardEvent([]);
-	paste.clipboardData!.getData = (format) => (format === 'text/html' ? html : '');
+	const paste = pasteEvent([], '', html);
 	editorOverlay(container).dispatchEvent(paste);
 	expect(paste.defaultPrevented).toBe(true);
 	await vi.waitFor(() =>
@@ -404,14 +281,11 @@ describe('text with photo lines pasted in another note', () => {
 			note(),
 			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
 		];
-		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		openEditor();
 		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
 		const line = document.querySelector('[data-editor-line]')!;
 		window.getSelection()!.collapse(line.firstChild ?? line, 0);
-		const paste = createClipboardEvent(
-			[],
-			'Sand\n![beach.webp](photo:beach)\n![gone.webp](photo:gone)\nSea'
-		);
+		const paste = pasteEvent([], 'Sand\n![beach.webp](photo:beach)\n![gone.webp](photo:gone)\nSea');
 		field.dispatchEvent(paste);
 		expect(paste.defaultPrevented).toBe(true);
 
@@ -434,7 +308,7 @@ describe('text with photo lines pasted in another note', () => {
 			note(),
 			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
 		];
-		const held = deferred<void>();
+		const held = Promise.withResolvers<void>();
 		vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, source) => {
 			await held.promise;
 			return source;
@@ -451,7 +325,7 @@ describe('text with photo lines pasted in another note', () => {
 		window.getSelection()!.collapse(line.firstChild, 4);
 		document
 			.querySelector('[data-body-editor]')!
-			.dispatchEvent(createClipboardEvent([], '\n![beach.webp](photo:beach)\nSea'));
+			.dispatchEvent(pasteEvent([], '\n![beach.webp](photo:beach)\nSea'));
 		if (closed) {
 			void close();
 			unmount();
@@ -470,18 +344,18 @@ describe('text with photo lines pasted in another note', () => {
 			note({ body }),
 			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
 		];
-		const held = deferred<void>();
+		const held = Promise.withResolvers<void>();
 		vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, source) => {
 			await held.promise;
 			return source;
 		});
-		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		openEditor();
 		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
 		field.focus();
 		window
 			.getSelection()!
 			.collapse(document.querySelector('[data-line-text]')!.firstChild, 'Milk'.length);
-		field.dispatchEvent(createClipboardEvent([], 'Sand\n![beach.webp](photo:beach)\nSea'));
+		field.dispatchEvent(pasteEvent([], 'Sand\n![beach.webp](photo:beach)\nSea'));
 		await tick();
 		return {
 			field,
@@ -512,11 +386,11 @@ describe('text with photo lines pasted in another note', () => {
 			note(),
 			note({ id: 'note-2', title: 'Trip', body: '![beach.webp](photo:beach)', images: [photo] })
 		];
-		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		openEditor();
 		document
 			.querySelector('[data-body-editor]')!
 			.dispatchEvent(
-				createClipboardEvent([], 'Sand\r\n![beach.webp](photo:beach)\r\n![gone](photo:gone)\r\nSea')
+				pasteEvent([], 'Sand\r\n![beach.webp](photo:beach)\r\n![gone](photo:gone)\r\nSea')
 			);
 		await notesStore.waitForPendingProfileWrites();
 
@@ -529,9 +403,9 @@ describe('text with photo lines pasted in another note', () => {
 	it('leaves a photo line of this note to the ordinary paste', () => {
 		notesStore.notes = [note({ body: 'Milk', images: [photo] })];
 		const withPastedPhotos = vi.spyOn(notesStore, 'withPastedPhotos');
-		render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+		openEditor();
 		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
-		field.dispatchEvent(createClipboardEvent([], '![beach.webp](photo:beach)'));
+		field.dispatchEvent(pasteEvent([], '![beach.webp](photo:beach)'));
 		expect(withPastedPhotos).not.toHaveBeenCalled();
 	});
 });

@@ -1,42 +1,33 @@
 // The upload queue of a workspace: which records it owes the relay, and since when.
 
 import { type IDBPTransaction } from 'idb';
-import { resolveDbName, SYNC_STATE_STORE } from './names.js';
+import { SYNC_STATE_STORE } from './names.js';
 
-import { SYNC_OUTBOX_STORE, enqueueDeviceWrite, getDB, outboxGenerations } from './connection.js';
+import { SYNC_OUTBOX_STORE, enqueueDeviceWrite, getDB } from './connection.js';
 
 export const OUTBOX_GENERATION_KEY = 'scrapscache-outbox-generation';
 
-export function abortWrite(
-	tx:
-		| IDBPTransaction<unknown, string[], 'readwrite'>
-		| IDBPTransaction<unknown, string[], 'readonly'>,
-	dbName: string,
-	previousGeneration: number | null
-): Promise<void> {
+export function abortWrite(tx: IDBPTransaction<unknown, string[], 'readwrite'>): Promise<void> {
 	try {
 		tx.abort();
 	} catch {
 		// The transaction may already have aborted after a failed request.
 	}
-	if (previousGeneration != null) {
-		outboxGenerations.set(dbName, previousGeneration);
-	} else {
-		outboxGenerations.delete(dbName);
-	}
 	return tx.done.catch(() => undefined);
 }
 
-export async function nextOutboxGeneration(
+/** Queue records to upload with the write `tx` is; one with none need not span the queue's stores. */
+export async function queueOutbox(
 	tx: IDBPTransaction<unknown, string[], 'readwrite'>,
-	dbName: string
+	keys: readonly string[]
 ): Promise<number> {
+	if (keys.length === 0) return 0;
 	// Read where it is written: another window may have moved it on since this one
 	// last looked, and it must never repeat or go back, whatever the clock does.
 	const stored = Number((await tx.objectStore(SYNC_STATE_STORE).get(OUTBOX_GENERATION_KEY)) ?? 0);
-	const generation = Math.max(Date.now(), stored + 1, (outboxGenerations.get(dbName) ?? 0) + 1);
-	outboxGenerations.set(dbName, generation);
+	const generation = Math.max(Date.now(), stored + 1);
 	await tx.objectStore(SYNC_STATE_STORE).put(generation, OUTBOX_GENERATION_KEY);
+	for (const key of keys) await tx.objectStore(SYNC_OUTBOX_STORE).put(generation, key);
 	return generation;
 }
 
@@ -56,14 +47,7 @@ export async function uploadGeneration(pid: string): Promise<number> {
  * settle that too.
  */
 export function getOutboxGeneration(pid: string): Promise<number> {
-	const dbName = resolveDbName(pid);
-	return enqueueDeviceWrite(async () => {
-		const db = await getDB(pid);
-		const stored = Number((await db.get(SYNC_STATE_STORE, OUTBOX_GENERATION_KEY)) ?? 0);
-		const generation = Math.max(stored, outboxGenerations.get(dbName) ?? 0);
-		outboxGenerations.set(dbName, generation);
-		return generation;
-	});
+	return enqueueDeviceWrite(() => uploadGeneration(pid));
 }
 
 export function uniqueOutboxKeys(keys: Iterable<string>): string[] {
@@ -78,19 +62,15 @@ export function uniqueOutboxKeys(keys: Iterable<string>): string[] {
 export async function markSyncOutbox(pid: string, keys: Iterable<string>): Promise<number> {
 	const unique = uniqueOutboxKeys(keys);
 	if (unique.length === 0) return 0;
-	const dbName = resolveDbName(pid);
 	return enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);
-		const previousGeneration = outboxGenerations.get(dbName) ?? null;
 		const tx = db.transaction([SYNC_STATE_STORE, SYNC_OUTBOX_STORE], 'readwrite');
 		try {
-			const generation = await nextOutboxGeneration(tx, dbName);
-			const outbox = tx.objectStore(SYNC_OUTBOX_STORE);
-			for (const key of unique) await outbox.put(generation, key);
+			const generation = await queueOutbox(tx, unique);
 			await tx.done;
 			return generation;
 		} catch (error) {
-			await abortWrite(tx, dbName, previousGeneration);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
@@ -102,22 +82,12 @@ export async function getSyncOutboxKeys(pid: string): Promise<string[]> {
 	return keys.map(String);
 }
 
-export async function clearSyncOutbox(
+export function clearSyncOutbox(
 	pid: string,
 	keys: Iterable<string>,
 	through: number = Number.POSITIVE_INFINITY
 ): Promise<void> {
-	const unique = uniqueOutboxKeys(keys);
-	if (unique.length === 0) return;
-	await enqueueDeviceWrite(async () => {
-		const db = await getDB(pid);
-		const tx = db.transaction(SYNC_OUTBOX_STORE, 'readwrite');
-		for (const key of unique) {
-			const markedAt = Number(await tx.store.get(key));
-			if (markedAt > 0 && markedAt <= through) await tx.store.delete(key);
-		}
-		await tx.done;
-	});
+	return commitSyncControl(pid, [], [{ keys, through }]);
 }
 
 export async function commitSyncControl(
@@ -145,15 +115,8 @@ export async function commitSyncControl(
 			}
 			await tx.done;
 		} catch (error) {
-			try {
-				tx.abort();
-			} catch {
-				// aborted
-			}
-			await tx.done.catch(() => undefined);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
 }
-
-// --- Profiles ---------------------------------------------------------------

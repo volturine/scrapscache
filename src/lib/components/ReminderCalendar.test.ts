@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tickAppClock } from '#lib/appClock.svelte.js';
 import ReminderCalendarTestWrapper from '../../tests/ReminderCalendarTestWrapper.svelte';
 import type { ReminderDayFilter } from './ReminderCalendar.svelte';
+import { testNote } from '../../tests/notes';
 
 function getFilterState(container: HTMLElement): ReminderDayFilter | null {
 	const el = container.querySelector('[data-testid="selected-json"]');
@@ -14,10 +15,6 @@ function getFilterState(container: HTMLElement): ReminderDayFilter | null {
 describe('ReminderCalendar daily and range filtering', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
 	});
 
 	it('selects a single day on regular click by default and toggles off on repeat click', async () => {
@@ -250,21 +247,12 @@ describe('ReminderCalendar with a repeating reminder', () => {
 		const { container } = render(ReminderCalendarTestWrapper, {
 			props: {
 				notes: [
-					{
+					testNote({
 						id: 'weekly',
 						title: 'Bins',
-						body: '',
-						color: 'default',
-						pinned: false,
-						archived: false,
-						trashed: false,
-						trashedAt: null,
-						createdAt: 1,
-						updatedAt: 1,
 						reminder: first,
-						repeat: { unit: 'week', every: 1, weekdays: [1, 4], zone },
-						labels: []
-					}
+						repeat: { unit: 'week', every: 1, weekdays: [1, 4], zone }
+					})
 				]
 			}
 		});
@@ -283,25 +271,16 @@ describe('ReminderCalendar with a repeating reminder', () => {
 		const { container } = render(ReminderCalendarTestWrapper, {
 			props: {
 				notes: [
-					{
+					testNote({
 						id: 'daily',
 						title: 'Pills',
-						body: '',
-						color: 'default',
-						pinned: false,
-						archived: false,
-						trashed: false,
-						trashedAt: null,
-						createdAt: 1,
-						updatedAt: 1,
 						reminder: now,
 						repeat: {
 							unit: 'day',
 							every: 1,
 							zone: Intl.DateTimeFormat().resolvedOptions().timeZone
-						},
-						labels: []
-					}
+						}
+					})
 				]
 			}
 		});

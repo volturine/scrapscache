@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { postToApple } from './apnsTransport';
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("a Worker's request to Apple's push service", () => {
 	it('posts to the host and path it is given, and hands back the status and the reply', async () => {

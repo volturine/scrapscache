@@ -7,21 +7,13 @@
  * is never put in a URL.
  */
 
+import type {
+	AccountSummary,
+	RuntimeSettingsPatch,
+	RuntimeSettingsState
+} from '#lib/operatorTypes.js';
+
 const TOKEN_KEY = 'scrapscache-admin-token';
-
-export type AccountSummary = {
-	accountId: string;
-	envelopeCount: number;
-	ciphertextBytes: number;
-	storageBytes: number;
-	lastSeenAt: number;
-	maxBytes: number;
-	maxBytesOverridden: boolean;
-	syncPerMinute: number;
-	syncPerMinuteOverridden: boolean;
-};
-
-export type AccountDetail = AccountSummary;
 
 export type OperatorSnapshot = {
 	generatedAt: number;
@@ -47,31 +39,10 @@ export type TelemetryReport = {
 	note?: string;
 };
 
-export type RuntimeSettings = {
-	maxAccountBytes: number;
-	syncPerMinute: number;
-	maxConcurrentSyncRequests: number;
-	retentionInactiveDays: number;
-	allowIndexing: boolean;
-	vapidSubject: string;
-};
-
-export type RuntimeSettingsState = {
-	values: RuntimeSettings;
-	defaults: RuntimeSettings;
-	overrides: Partial<RuntimeSettings>;
-};
-
-export type RuntimeSettingsPatch = Partial<{
-	[Key in keyof RuntimeSettings]: RuntimeSettings[Key] | null;
-}>;
-
 export class AdminUnauthorized extends Error {}
 
 export class AdminClient {
-	token = $state(
-		typeof sessionStorage === 'undefined' ? '' : (sessionStorage.getItem(TOKEN_KEY) ?? '')
-	);
+	token = $state(sessionStorage.getItem(TOKEN_KEY) ?? '');
 
 	get signedIn(): boolean {
 		return this.token.length > 0;
@@ -79,19 +50,18 @@ export class AdminClient {
 
 	remember(token: string): void {
 		this.token = token.trim();
-		if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(TOKEN_KEY, this.token);
+		sessionStorage.setItem(TOKEN_KEY, this.token);
 	}
 
 	forget(): void {
 		this.token = '';
-		if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(TOKEN_KEY);
+		sessionStorage.removeItem(TOKEN_KEY);
 	}
 
 	private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
 		const response = await fetch(path, {
 			...init,
 			headers: {
-				...(init.headers ?? {}),
 				...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
 				...(init.body ? { 'content-type': 'application/json' } : {})
 			}
@@ -138,7 +108,7 @@ export class AdminClient {
 		return this.call(`/api/admin/accounts?${query}`);
 	}
 
-	account(accountId: string): Promise<AccountDetail> {
+	account(accountId: string): Promise<AccountSummary> {
 		return this.call(`/api/admin/accounts?accountId=${encodeURIComponent(accountId)}`);
 	}
 
@@ -146,7 +116,7 @@ export class AdminClient {
 		accountId: string;
 		maxBytes?: number | null;
 		syncPerMinute?: number | null;
-	}): Promise<AccountDetail> {
+	}): Promise<AccountSummary> {
 		return this.call('/api/admin/accounts', { method: 'PATCH', body: JSON.stringify(patch) });
 	}
 }

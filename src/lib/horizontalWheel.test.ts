@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-	horizontalScrollerAt,
-	horizontalWheelDelta,
-	installHorizontalWheel,
-	panHorizontalWheel
-} from './horizontalWheel';
+import { horizontalScrollerAt, horizontalWheelDelta, panHorizontalWheel } from './horizontalWheel';
 
 function wheel(init: WheelEventInit = {}): WheelEvent {
 	return new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
@@ -76,30 +71,5 @@ describe('panHorizontalWheel', () => {
 		Object.defineProperty(event, 'target', { configurable: true, value: badge });
 		expect(panHorizontalWheel(event)).toBe(true);
 		expect(strip.scrollLeft).toBe(20);
-	});
-});
-
-describe('installHorizontalWheel', () => {
-	it('is idempotent per target and answers wheel on that target', () => {
-		// Disconnected from document so the suite's window-level installer stays out of the way.
-		const host = document.createElement('div');
-		const strip = scroller();
-		// A detached element has no computed style, so the strip carries the attribute marker.
-		strip.setAttribute('data-card-hscroll', '');
-		host.append(strip);
-
-		const uninstall = installHorizontalWheel(host);
-		const second = installHorizontalWheel(host);
-		second();
-
-		const event = wheel({ shiftKey: true, deltaY: 35, clientX: 0, clientY: 0 });
-		strip.dispatchEvent(event);
-		expect(strip.scrollLeft).toBe(35);
-
-		uninstall();
-		const after = wheel({ shiftKey: true, deltaY: 10, clientX: 0, clientY: 0 });
-		strip.dispatchEvent(after);
-		expect(strip.scrollLeft).toBe(35);
-		expect(after.defaultPrevented).toBe(false);
 	});
 });

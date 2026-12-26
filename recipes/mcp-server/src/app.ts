@@ -9,7 +9,7 @@ import {
 	MCP_TOKEN_TTL_MS
 } from './oauth.js';
 import { decryptHandshakePayload, sha256 } from './crypto.js';
-import { parseHandshakeGrant, type GrantedWorkspace } from './grant.js';
+import { grantedWorkspaces, parseHandshakeGrant, type GrantedWorkspace } from './grant.js';
 import { VaultSession } from './vaults.js';
 
 export const MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024;
@@ -77,17 +77,22 @@ async function readOAuthParams(req: Request): Promise<Record<string, string>> {
 	);
 }
 
+function json(status: number, body: unknown, headers: Record<string, string>): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json', ...headers }
+	});
+}
+
 function bodyErrorResponse(error: unknown, corsHeaders: Record<string, string>): Response {
 	const tooLarge = error instanceof RequestBodyTooLargeError;
-	return new Response(
-		JSON.stringify({
+	return json(
+		tooLarge ? 413 : 400,
+		{
 			error: tooLarge ? 'request_entity_too_large' : 'invalid_request',
 			error_description: tooLarge ? 'Request body is too large' : 'Invalid request body'
-		}),
-		{
-			status: tooLarge ? 413 : 400,
-			headers: { 'Content-Type': 'application/json', ...corsHeaders }
-		}
+		},
+		corsHeaders
 	);
 }
 
@@ -241,10 +246,7 @@ export class McpApp {
 		syncKey: string,
 		workspaces?: GrantedWorkspace[]
 	): McpSession | VaultSession {
-		const granted =
-			workspaces && workspaces.length > 0
-				? workspaces
-				: [{ name: 'Workspace', syncKey, accountId }];
+		const granted = grantedWorkspaces(syncKey, accountId, workspaces);
 		const cacheKey = granted
 			.map((workspace) => `${workspace.accountId}:${workspace.name}`)
 			.join('\n');
@@ -275,11 +277,7 @@ export class McpApp {
 		return tokenStore.resolveToken(token);
 	}
 
-	async handleRequest(req: Request, tokenStore?: TokenStore): Promise<Response> {
-		return this.fetch(req, tokenStore);
-	}
-
-	async fetch(req: Request, requestTokenStore?: TokenStore): Promise<Response> {
+	async handleRequest(req: Request, requestTokenStore?: TokenStore): Promise<Response> {
 		const tokenStore = requestTokenStore ?? this.config.tokenStore;
 		if (!tokenStore) throw new Error('MCP token store is not configured');
 		const url = new URL(req.url);
@@ -292,6 +290,7 @@ export class McpApp {
 			'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id',
 			'Access-Control-Expose-Headers': 'Mcp-Session-Id'
 		};
+		const noStoreHeaders = { ...corsHeaders, ...NO_STORE_HEADERS };
 
 		if (req.method === 'OPTIONS') {
 			return new Response(null, { status: 204, headers: corsHeaders });
@@ -299,17 +298,15 @@ export class McpApp {
 
 		// 1. Health check
 		if (pathname === '/health') {
-			return new Response(JSON.stringify({ status: 'healthy', version: '1.0.0' }), {
-				status: 200,
-				headers: { 'Content-Type': 'application/json', ...corsHeaders }
-			});
+			return json(200, { status: 'healthy', version: '1.0.0' }, corsHeaders);
 		}
 
 		// 2. OAuth Authorization Server Metadata (RFC 8414)
 		if (pathname === '/.well-known/oauth-authorization-server') {
 			const baseUrl = this.publicOrigin(req);
-			return new Response(
-				JSON.stringify({
+			return json(
+				200,
+				{
 					issuer: baseUrl,
 					authorization_endpoint: `${baseUrl}/oauth/authorize`,
 					token_endpoint: `${baseUrl}/oauth/token`,
@@ -319,22 +316,23 @@ export class McpApp {
 					code_challenge_methods_supported: ['S256'],
 					scopes_supported: ['mcp'],
 					token_endpoint_auth_methods_supported: ['none']
-				}),
-				{ status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+				},
+				corsHeaders
 			);
 		}
 
 		// 3. MCP OAuth Protected Resource Metadata
 		if (pathname === '/.well-known/oauth-protected-resource') {
 			const baseUrl = this.publicOrigin(req);
-			return new Response(
-				JSON.stringify({
+			return json(
+				200,
+				{
 					resource: baseUrl,
 					authorization_servers: [baseUrl],
 					scopes_supported: ['mcp'],
 					bearer_methods_supported: ['header']
-				}),
-				{ status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+				},
+				corsHeaders
 			);
 		}
 
@@ -346,30 +344,26 @@ export class McpApp {
 					MAX_OAUTH_BODY_BYTES
 				);
 				const client = tokenStore.getOAuthManager().registerClient(body);
-				return new Response(
-					JSON.stringify({
+				return json(
+					201,
+					{
 						client_id: client.id,
 						client_name: client.name,
 						redirect_uris: client.redirectUris
-					}),
-					{
-						status: 201,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders }
-					}
+					},
+					corsHeaders
 				);
 			} catch (error) {
 				if (error instanceof RequestBodyTooLargeError) {
 					return bodyErrorResponse(error, corsHeaders);
 				}
-				return new Response(
-					JSON.stringify({
+				return json(
+					400,
+					{
 						error: 'invalid_request',
 						error_description: 'Invalid client registration payload'
-					}),
-					{
-						status: 400,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders }
-					}
+					},
+					corsHeaders
 				);
 			}
 		}
@@ -405,12 +399,10 @@ export class McpApp {
 					clientId,
 					redirectUri,
 					state,
-					codeChallenge,
-					codeChallengeMethod
+					codeChallenge
 				});
 				const callbackUrl = `${this.publicOrigin(req)}/oauth/callback`;
-				const scrapscacheUrl = this.config.scrapscacheUrl || 'https://scrapscache.com';
-				const authorizeUrl = new URL('/mcp/authorize', scrapscacheUrl);
+				const authorizeUrl = new URL('/mcp/authorize', this.config.scrapscacheUrl);
 				authorizeUrl.searchParams.set('session_id', session.sessionId);
 				authorizeUrl.searchParams.set('mcp_public_key', session.mcpPublicKey);
 				authorizeUrl.searchParams.set('mcp_callback', callbackUrl);
@@ -441,36 +433,22 @@ export class McpApp {
 						clientPublicKey?: string;
 						ciphertext?: string;
 						nonce?: string;
-						error?: string;
 					}>(req, MAX_OAUTH_BODY_BYTES);
 
 					const session = await oauth.consumeAuthSession(body.sessionId || '');
 					if (!session) {
-						return new Response(
-							JSON.stringify({ error: 'Session expired or invalid authorization session' }),
-							{
-								status: 400,
-								headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-							}
+						return json(
+							400,
+							{ error: 'Session expired or invalid authorization session' },
+							noStoreHeaders
 						);
 					}
 
 					const redirectTarget = new URL(session.redirectUri);
 					if (session.state) redirectTarget.searchParams.set('state', session.state);
 
-					if (body.error) {
-						redirectTarget.searchParams.set('error', body.error);
-						return new Response(JSON.stringify({ redirectTo: redirectTarget.toString() }), {
-							status: 200,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						});
-					}
-
 					if (!body.clientPublicKey || !body.ciphertext || !body.nonce) {
-						return new Response(JSON.stringify({ error: 'Missing encrypted handshake payload' }), {
-							status: 400,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						});
+						return json(400, { error: 'Missing encrypted handshake payload' }, noStoreHeaders);
 					}
 
 					let plaintext = '';
@@ -482,23 +460,14 @@ export class McpApp {
 							nonce: body.nonce
 						});
 					} catch {
-						return new Response(JSON.stringify({ error: 'Failed to decrypt handshake payload' }), {
-							status: 400,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						});
+						return json(400, { error: 'Failed to decrypt handshake payload' }, noStoreHeaders);
 					}
 
 					let granted: GrantedWorkspace[] = [];
 					try {
 						granted = parseHandshakeGrant(plaintext);
 					} catch {
-						return new Response(
-							JSON.stringify({ error: 'Invalid sync key in decrypted payload' }),
-							{
-								status: 400,
-								headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-							}
-						);
+						return json(400, { error: 'Invalid sync key in decrypted payload' }, noStoreHeaders);
 					}
 
 					const code = await oauth.createAuthorizationCode({
@@ -511,20 +480,15 @@ export class McpApp {
 					});
 
 					redirectTarget.searchParams.set('code', code);
-					return new Response(JSON.stringify({ redirectTo: redirectTarget.toString() }), {
-						status: 200,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-					});
+					return json(200, { redirectTo: redirectTarget.toString() }, noStoreHeaders);
 				} catch (error) {
 					if (error instanceof RequestBodyTooLargeError) {
 						return bodyErrorResponse(error, corsHeaders);
 					}
-					return new Response(
-						JSON.stringify({ error: 'Internal error processing handshake callback' }),
-						{
-							status: 500,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						}
+					return json(
+						500,
+						{ error: 'Internal error processing handshake callback' },
+						noStoreHeaders
 					);
 				}
 			}
@@ -537,83 +501,40 @@ export class McpApp {
 			try {
 				params = await readOAuthParams(req);
 			} catch (error) {
-				return bodyErrorResponse(error, { ...corsHeaders, ...NO_STORE_HEADERS });
+				return bodyErrorResponse(error, noStoreHeaders);
 			}
 
-			const grantType = params.grant_type;
-			if (grantType === 'authorization_code') {
-				const code = params.code || '';
-				const clientId = params.client_id || '';
-				const redirectUri = params.redirect_uri || '';
-				const codeVerifier = params.code_verifier || '';
-
-				const token = await oauth.exchangeCode({
-					code,
-					clientId,
-					redirectUri,
-					codeVerifier
-				});
-
-				if (!token) {
-					return new Response(
-						JSON.stringify({
-							error: 'invalid_grant',
-							error_description: 'Invalid or expired authorization code'
-						}),
-						{
-							status: 400,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						}
-					);
-				}
-
-				return new Response(
-					JSON.stringify({
-						access_token: token.accessToken,
-						token_type: 'Bearer',
-						expires_in: Math.floor(MCP_TOKEN_TTL_MS / 1000),
-						refresh_token: token.refreshToken,
-						scope: 'mcp'
-					}),
-					{
-						status: 200,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-					}
-				);
-			} else if (grantType === 'refresh_token') {
-				const refreshToken = params.refresh_token || '';
-				const token = await oauth.refreshAccessToken(refreshToken);
-				if (!token) {
-					return new Response(
-						JSON.stringify({
-							error: 'invalid_grant',
-							error_description: 'Invalid or expired refresh token'
-						}),
-						{
-							status: 400,
-							headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-						}
-					);
-				}
-				return new Response(
-					JSON.stringify({
-						access_token: token.accessToken,
-						token_type: 'Bearer',
-						expires_in: Math.floor(MCP_TOKEN_TTL_MS / 1000),
-						refresh_token: token.refreshToken,
-						scope: 'mcp'
-					}),
-					{
-						status: 200,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-					}
+			const isCodeGrant = params.grant_type === 'authorization_code';
+			if (!isCodeGrant && params.grant_type !== 'refresh_token') {
+				return json(400, { error: 'unsupported_grant_type' }, noStoreHeaders);
+			}
+			const token = isCodeGrant
+				? await oauth.exchangeCode({
+						code: params.code || '',
+						clientId: params.client_id || '',
+						redirectUri: params.redirect_uri || '',
+						codeVerifier: params.code_verifier || ''
+					})
+				: await oauth.refreshAccessToken(params.refresh_token || '');
+			if (!token) {
+				const grant = isCodeGrant ? 'authorization code' : 'refresh token';
+				return json(
+					400,
+					{ error: 'invalid_grant', error_description: `Invalid or expired ${grant}` },
+					noStoreHeaders
 				);
 			}
-
-			return new Response(JSON.stringify({ error: 'unsupported_grant_type' }), {
-				status: 400,
-				headers: { 'Content-Type': 'application/json', ...corsHeaders, ...NO_STORE_HEADERS }
-			});
+			return json(
+				200,
+				{
+					access_token: token.accessToken,
+					token_type: 'Bearer',
+					expires_in: Math.floor(MCP_TOKEN_TTL_MS / 1000),
+					refresh_token: token.refreshToken,
+					scope: 'mcp'
+				},
+				noStoreHeaders
+			);
 		}
 
 		// 8. MCP Authentication Check for /mcp
@@ -624,22 +545,13 @@ export class McpApp {
 			try {
 				auth = await this.authenticate(req, tokenStore);
 			} catch {
-				return new Response(JSON.stringify({ error: 'Authentication service unavailable' }), {
-					status: 503,
-					headers: { 'Content-Type': 'application/json', ...corsHeaders }
-				});
+				return json(503, { error: 'Authentication service unavailable' }, corsHeaders);
 			}
 			if (!auth) {
-				return new Response(
-					JSON.stringify({ error: 'Unauthorized: missing or invalid Bearer token' }),
-					{
-						status: 401,
-						headers: {
-							'Content-Type': 'application/json',
-							'WWW-Authenticate': 'Bearer error="invalid_token"',
-							...corsHeaders
-						}
-					}
+				return json(
+					401,
+					{ error: 'Unauthorized: missing or invalid Bearer token' },
+					{ 'WWW-Authenticate': 'Bearer error="invalid_token"', ...corsHeaders }
 				);
 			}
 
@@ -653,21 +565,19 @@ export class McpApp {
 					if (response === null) {
 						return new Response(null, { status: 204, headers: corsHeaders });
 					}
-					return new Response(JSON.stringify(response), {
-						status: 200,
-						headers: { 'Content-Type': 'application/json', ...corsHeaders }
-					});
+					return json(200, response, corsHeaders);
 				} catch (error) {
 					if (error instanceof RequestBodyTooLargeError) {
 						return bodyErrorResponse(error, corsHeaders);
 					}
-					return new Response(
-						JSON.stringify({
+					return json(
+						400,
+						{
 							jsonrpc: '2.0',
 							id: null,
 							error: { code: -32700, message: 'Parse error: invalid JSON payload' }
-						}),
-						{ status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders } }
+						},
+						corsHeaders
 					);
 				}
 			}

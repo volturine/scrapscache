@@ -25,7 +25,7 @@
 		/** Slot this card occupies now, so a pick-up opens the gap where it stood. */
 		index: number;
 		onOpen: (id: string) => void;
-		onDrop: (noteId: string, columnId: string, target: KanbanDropTarget | null) => void;
+		onDrop: (noteId: string, columnId: string, target: KanbanDropTarget) => void;
 		/** The other columns, for the "…" menu's Move to; a drag is not the only way. */
 		moveTo?: MoveTargets;
 	} = $props();

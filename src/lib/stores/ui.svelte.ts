@@ -1,4 +1,4 @@
-// Rune-based UI store: sidebar open, dark mode, density, Markdown mode, active view, search.
+// Rune-based UI store: sidebar open, dark mode, density, active view, search.
 import { layout } from '#lib/layout.svelte.js';
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
@@ -18,10 +18,6 @@ interface UIState {
 	dark: boolean | null; // null = follow system
 	layout: Layout;
 	view: View;
-	activeLabelId: string | null;
-	search: string;
-	settingsOpen: boolean;
-	rawMarkdown: boolean;
 	reminderLanguages: ReminderLanguage[];
 	textSize: number;
 	titleSize: number;
@@ -164,7 +160,6 @@ export class UIStore {
 	private systemDark = $state(prefersDark());
 	#layout = $state<Layout>('grid');
 	#view = $state<View>('notes');
-	#rawMarkdown = $state(false);
 	#textSize = $state<number>(TEXT_SIZE.default);
 	#titleSize = $state<number>(TITLE_SIZE.default);
 	#codeSize = $state<number>(CODE_SIZE.default);
@@ -315,15 +310,6 @@ export class UIStore {
 		);
 	}
 
-	get rawMarkdown() {
-		// One editor view: source you can still read, with tables and code drawn as blocks.
-		return true;
-	}
-	set rawMarkdown(value: boolean) {
-		this.#rawMarkdown = value;
-		this.#persist();
-	}
-
 	get view() {
 		return this.#view;
 	}
@@ -387,7 +373,6 @@ export class UIStore {
 					if (typeof parsed.dark === 'boolean' || parsed.dark === null) this.#dark = parsed.dark;
 					if (parsed.layout === 'grid' || parsed.layout === 'list') this.#layout = parsed.layout;
 					if (isView(parsed.view)) this.#view = parsed.view;
-					if (typeof parsed.rawMarkdown === 'boolean') this.#rawMarkdown = parsed.rawMarkdown;
 					if (Array.isArray(parsed.reminderLanguages)) {
 						const languages = [...new Set(parsed.reminderLanguages.filter(isReminderLanguage))];
 						if (languages.length > 0) this.#reminderLanguages = languages;
@@ -404,16 +389,10 @@ export class UIStore {
 			}
 		}
 		this.#open(this.#view);
+		// Before saving is on: a start does not write back what it just read.
+		this.#applyText();
 		this.#persistable = true;
 		applyDocumentTheme(this.effectiveDark);
-		applyDocumentText(
-			this.#textSize,
-			this.#titleSize,
-			this.#codeSize,
-			this.#codeWrap,
-			this.#markdownColor,
-			this.#markdownColors
-		);
 
 		// Watch system theme changes when following system.
 		if (typeof matchMedia !== 'undefined') {
@@ -437,7 +416,6 @@ export class UIStore {
 			dark: this.#dark,
 			layout: this.#layout,
 			view: this.#view,
-			rawMarkdown: this.#rawMarkdown,
 			reminderLanguages: this.#reminderLanguages,
 			textSize: this.#textSize,
 			titleSize: this.#titleSize,
@@ -468,10 +446,6 @@ export class UIStore {
 		this.dark = theme === 'system' ? null : theme === 'dark';
 	}
 
-	toggleRawMarkdown() {
-		this.rawMarkdown = !this.rawMarkdown;
-	}
-
 	/** Show a view with a fresh search. */
 	setView(view: View, labelId: string | null = null) {
 		this.view = view;
@@ -485,16 +459,10 @@ export class UIStore {
 	}
 
 	/** Restore persisted UI preferences from a full device backup. */
-	restoreState(state: {
-		sidebarOpen?: boolean;
-		dark?: boolean | null;
-		layout?: Layout;
-		rawMarkdown?: boolean;
-	}): void {
+	restoreState(state: { sidebarOpen?: boolean; dark?: boolean | null; layout?: Layout }): void {
 		if (typeof state.sidebarOpen === 'boolean') this.sidebarOpen = state.sidebarOpen;
 		if (typeof state.dark === 'boolean' || state.dark === null) this.dark = state.dark;
 		if (state.layout === 'grid' || state.layout === 'list') this.layout = state.layout;
-		if (typeof state.rawMarkdown === 'boolean') this.rawMarkdown = state.rawMarkdown;
 	}
 }
 

@@ -16,7 +16,7 @@ export function sanitizeTombstones(value: unknown): Tombstones {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
 	return Object.fromEntries(
 		Object.entries(value as Record<string, unknown>).flatMap(([id, at]) =>
-			typeof id === 'string' && Number(at) > 0 ? [[id, Number(at)]] : []
+			Number.isFinite(Number(at)) && Number(at) > 0 ? [[id, Number(at)]] : []
 		)
 	);
 }
@@ -42,9 +42,8 @@ export function newestTombstones(held: Tombstones, other: Tombstones): Tombstone
 export async function addTombstones(
 	pid: string,
 	added: Tombstones,
-	uploads: readonly string[] | { expected: ReadonlyMap<string, Note> } = []
+	expected: ReadonlyMap<string, Note>
 ): Promise<Tombstones> {
-	const expected = 'expected' in uploads ? uploads.expected : undefined;
 	const state = await mergeWorkspaceState(
 		pid,
 		[NOTE_IDB],
@@ -53,7 +52,7 @@ export async function addTombstones(
 				Object.entries(added).filter(([id]) => {
 					const stored = notes.get(id);
 					if (!stored) return true;
-					const selected = expected?.get(id);
+					const selected = expected.get(id);
 					return (
 						selected &&
 						selected.trashed === stored.trashed &&
@@ -69,13 +68,10 @@ export async function addTombstones(
 			);
 			return {
 				value: { [NOTE_IDB]: newestTombstones(sanitizeTombstones(current[NOTE_IDB]), accepted) },
-				outboxKeys:
-					'expected' in uploads
-						? Object.keys(accepted).map((id) => recordKey('note-tombstone', id))
-						: uploads
+				outboxKeys: Object.keys(accepted).map((id) => recordKey('note-tombstone', id))
 			};
 		},
-		expected ? Object.keys(added) : []
+		Object.keys(added)
 	);
 	return state[NOTE_IDB];
 }
@@ -108,17 +104,9 @@ export async function readStoredTombstones(pid: string): Promise<WorkspaceTombst
 	};
 }
 
-/**
- * Boards a workspace saved on this device.
- *
- * The workspace is named outright rather than inferred from how many arguments
- * turned up: a caller whose fallback is `undefined` used to read as one with no
- * workspace at all, so a signed-in workspace silently read the anonymous one's
- * boards, found none, and started over with an empty board on every load.
- */
-export async function loadBoardsFromDevice<T>(pid: string, fallback: T): Promise<T> {
-	const stored = await getSyncState<T>(pid, BOARDS_IDB);
-	return stored ?? fallback;
+/** Boards a workspace saved on this device, or undefined when it never saved any. */
+export function loadBoardsFromDevice<T>(pid: string): Promise<T | undefined> {
+	return getSyncState<T>(pid, BOARDS_IDB);
 }
 
 /**
@@ -134,7 +122,7 @@ export async function writeKanbanState<T>(
 	merge: (stored: unknown, mine: T[], deleted: Tombstones) => T[]
 ): Promise<void> {
 	const mine = sanitizeTombstones(boardTombstones);
-	const plain = JSON.parse(JSON.stringify(boards ?? [])) as T[];
+	const plain = JSON.parse(JSON.stringify(boards)) as T[];
 	await mergeWorkspaceState(pid, [BOARDS_IDB, BOARD_IDB], (current) => {
 		const deleted = newestTombstones(sanitizeTombstones(current[BOARD_IDB]), mine);
 		return {

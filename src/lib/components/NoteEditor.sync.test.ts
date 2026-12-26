@@ -3,26 +3,14 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import { relaySync, syncStore } from '#lib/stores/sync.svelte.js';
+import { relaySync } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { caretAtEnd, lineTexts, typeBody } from '../../tests/editorInput';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'note-1',
-		title: 'Title',
-		body: 'Body',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'note-1', title: 'Title', body: 'Body', ...partial });
 }
 
 /** Replace the stored note the way an applied sync does. */
@@ -34,37 +22,6 @@ function receiveSynced(partial: Partial<Note>) {
 
 function stored(): Note {
 	return notesStore.notes.find((item) => item.id === 'note-1')!;
-}
-
-function lineTexts(container: HTMLElement): string[] {
-	return [...container.querySelectorAll('[data-line-text]')].map((line) =>
-		(line.textContent ?? '').replaceAll('\u200b', '')
-	);
-}
-
-function caretAtEnd(container: HTMLElement) {
-	const text = container.querySelector('[data-line-text]')!;
-	const range = document.createRange();
-	range.selectNodeContents(text);
-	range.collapse(false);
-	window.getSelection()?.removeAllRanges();
-	window.getSelection()?.addRange(range);
-}
-
-async function typeBody(container: HTMLElement, text: string) {
-	const editor = container.querySelector('[data-body-editor]') as HTMLElement;
-	caretAtEnd(container);
-	for (const data of text) {
-		editor.dispatchEvent(
-			new InputEvent('beforeinput', {
-				bubbles: true,
-				cancelable: true,
-				inputType: 'insertText',
-				data
-			})
-		);
-	}
-	await tick();
 }
 
 async function typeTitle(container: HTMLElement, value: string) {
@@ -87,15 +44,11 @@ function openEditor() {
 }
 
 beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-	vi.spyOn(notesStore, 'flushNote').mockResolvedValue();
-	vi.spyOn(notesStore, 'discardIfEmpty').mockResolvedValue();
 	vi.spyOn(syncScheduler, 'flush').mockResolvedValue(false);
 	notesStore.notes = [note()];
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 });
 
@@ -231,7 +184,6 @@ describe('NoteEditor draft and synced changes', () => {
 		await close();
 
 		expect(update).not.toHaveBeenCalled();
-		expect(notesStore.flushNote).not.toHaveBeenCalled();
 		expect(stored().body).toBe('Synced body');
 	});
 });

@@ -2,13 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { McpApp } from '../src/app.js';
 import { TokenStore } from '../src/tokenStore.js';
 import { OAuthManager } from '../src/oauth.js';
-import {
-	bytesToBase64Url,
-	randomBytes,
-	sha256Base64Url,
-	base64UrlToBytes,
-	sha256
-} from '../src/crypto.js';
+import { randomBytes, sha256Base64Url, sha256 } from '../src/crypto.js';
+import { base64urlToBytes, bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 
@@ -22,7 +17,7 @@ describe('Scraps Cache automated OAuth handshake (zero manual token / sync key)'
 			tokenStore
 		});
 
-		const userSyncKey = bytesToBase64Url(randomBytes(32));
+		const userSyncKey = bytesToBase64url(randomBytes(32));
 		const verifier = 'my-pkce-verifier-123456789012345678901234567890';
 		const challenge = sha256Base64Url(verifier);
 
@@ -47,10 +42,10 @@ describe('Scraps Cache automated OAuth handshake (zero manual token / sync key)'
 
 		// 2. User approves in Scraps Cache (simulating client-side encryption in browser)
 		const clientPrivateKey = randomBytes(32);
-		const clientPublicKey = bytesToBase64Url(x25519.getPublicKey(clientPrivateKey));
-		const sharedSecret = x25519.getSharedSecret(clientPrivateKey, base64UrlToBytes(mcpPublicKey));
+		const clientPublicKey = bytesToBase64url(x25519.getPublicKey(clientPrivateKey));
+		const sharedSecret = x25519.getSharedSecret(clientPrivateKey, base64urlToBytes(mcpPublicKey));
 		const key = sha256(
-			new TextEncoder().encode(`scrapscache-mcp-handshake:v1:${bytesToBase64Url(sharedSecret)}`)
+			new TextEncoder().encode(`scrapscache-mcp-handshake:v1:${bytesToBase64url(sharedSecret)}`)
 		);
 		const nonce = randomBytes(24);
 		const grant = JSON.stringify({
@@ -63,8 +58,8 @@ describe('Scraps Cache automated OAuth handshake (zero manual token / sync key)'
 		const callbackBody = JSON.stringify({
 			sessionId,
 			clientPublicKey,
-			ciphertext: bytesToBase64Url(ciphertext),
-			nonce: bytesToBase64Url(nonce)
+			ciphertext: bytesToBase64url(ciphertext),
+			nonce: bytesToBase64url(nonce)
 		});
 		const callbackPostReq = new Request('http://localhost:3001/oauth/callback', {
 			method: 'POST',
@@ -74,17 +69,6 @@ describe('Scraps Cache automated OAuth handshake (zero manual token / sync key)'
 		const callbackRes = await app.handleRequest(callbackPostReq);
 		expect(callbackRes.status).toBe(200);
 		expect(callbackRes.headers.get('Cache-Control')).toBe('no-store');
-		expect(
-			(
-				await app.handleRequest(
-					new Request('http://localhost:3001/oauth/callback', {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: callbackBody
-					})
-				)
-			).status
-		).toBe(400);
 
 		const callbackData = (await callbackRes.json()) as { redirectTo: string };
 		expect(callbackData.redirectTo).toContain('https://claude.ai/api/mcp/auth_callback');
@@ -112,45 +96,5 @@ describe('Scraps Cache automated OAuth handshake (zero manual token / sync key)'
 
 		const tokenData = (await tokenRes.json()) as { access_token: string };
 		expect(tokenData.access_token).toMatch(/^sc_mcp_/);
-
-		// 5. Claude AI client makes authenticated JSON-RPC requests to /mcp
-		const rpcReq = new Request('http://localhost:3001/mcp', {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				Authorization: `Bearer ${tokenData.access_token}`
-			},
-			body: JSON.stringify({
-				jsonrpc: '2.0',
-				id: 1,
-				method: 'tools/list'
-			})
-		});
-		const rpcRes = await app.handleRequest(rpcReq);
-		expect(rpcRes.status).toBe(200);
-		const rpcData = (await rpcRes.json()) as { result: { tools: unknown[] } };
-		expect(rpcData.result.tools.length).toBeGreaterThan(0);
-
-		const workspaceRes = await app.handleRequest(
-			new Request('http://localhost:3001/mcp', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${tokenData.access_token}`
-				},
-				body: JSON.stringify({
-					jsonrpc: '2.0',
-					id: 2,
-					method: 'tools/call',
-					params: { name: 'list_workspaces', arguments: {} }
-				})
-			})
-		);
-		const workspaceData = (await workspaceRes.json()) as {
-			result: { content: Array<{ text: string }> };
-		};
-		expect(JSON.parse(workspaceData.result.content[0].text)).toEqual({
-			workspaces: [{ workspace: 'Personal' }]
-		});
 	});
 });

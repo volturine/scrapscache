@@ -65,7 +65,7 @@
 		// has said yet that it replaces it.
 		if (noteId)
 			kept = keepDrawing(
-				syncStore.activePid,
+				syncStore.activeId,
 				noteId,
 				attachment ? 'Canvas (edited copy)' : 'Canvas'
 			);
@@ -234,13 +234,10 @@
 		{#if !readOnly}
 			<button
 				type="button"
-				class={[
-					'canvas-done',
-					cx(
-						button({ variant: 'primary', size: 'md' }),
-						css({ rounded: 'pill', fontWeight: 'heading', flexShrink: 0 })
-					)
-				]}
+				class={cx(
+					button({ variant: 'primary', size: 'md' }),
+					css({ rounded: 'pill', fontWeight: 'heading', flexShrink: 0 })
+				)}
 				disabled={loading || saving}
 				onclick={() => void save()}
 			>

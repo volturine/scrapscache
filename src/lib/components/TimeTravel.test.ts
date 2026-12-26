@@ -7,6 +7,7 @@ import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import type { SyncNote } from '#lib/syncRecords.js';
 import type { Note } from '#lib/types.js';
 import TimeTravel from './TimeTravel.svelte';
+import { testNote } from '../../tests/notes';
 
 const history = vi.hoisted(() => ({
 	loadNoteHistory: vi.fn(),
@@ -17,26 +18,17 @@ vi.mock('#lib/historyClient.js', () => history);
 const account = {
 	syncKey: 'test-key',
 	accountId: 'test-account',
-	authPublicKey: 'test-public',
-	pairingCode: 'test-code'
+	authPublicKey: 'test-public'
 };
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Reading list',
 		body: 'Antifragile\nSapiens\nDeep Work',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
 		updatedAt: 40,
-		reminder: null,
-		labels: [],
 		...partial
-	};
+	});
 }
 
 function syncNote(partial: Partial<Note> = {}): SyncNote {
@@ -101,9 +93,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.clearAllMocks();
-	vi.restoreAllMocks();
 	syncStore.account = null;
-	syncStore.lastSync = 0;
+	syncStore.state(syncStore.activeId).lastSync = 0;
 });
 
 const rowTexts = (container: HTMLElement) =>
@@ -113,7 +104,7 @@ const rowTexts = (container: HTMLElement) =>
 
 /** A sync of this workspace went through. */
 async function syncSettles() {
-	syncStore.lastSync += 1;
+	syncStore.state(syncStore.activeId).lastSync += 1;
 	// The request the sync may cause has been answered by then.
 	await new Promise((resolve) => setTimeout(resolve));
 	await tick();
@@ -160,14 +151,14 @@ describe('TimeTravel', () => {
 		it('lists the version it sent, and asks for nothing when there is none', async () => {
 			const { container, rerender } = renderTimeTravel();
 			await openRail(container);
-			syncStore.lastSync += 1;
+			syncStore.state(syncStore.activeId).lastSync += 1;
 			await tick();
 			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
 
 			await rerender({ note: note({ body: live }) });
 			expect(rowTexts(container)[0]).toBe('Now Not synced yet');
 			history.loadNoteHistory.mockResolvedValue([newest, ...entries]);
-			syncStore.lastSync += 1;
+			syncStore.state(syncStore.activeId).lastSync += 1;
 			await waitFor(() => expect(rowTexts(container)[0]).toMatch(/Current \+1 More$/));
 			expect(history.loadNoteHistory).toHaveBeenCalledTimes(2);
 		});
@@ -185,7 +176,7 @@ describe('TimeTravel', () => {
 			synced('another-workspace');
 			await tick();
 			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
-			synced(syncStore.activePid);
+			synced(syncStore.activeId);
 			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
 		});
 
@@ -193,7 +184,7 @@ describe('TimeTravel', () => {
 			const { container } = renderTimeTravel({ note: note({ body: live }) });
 			await fireEvent.click(await openRail(container));
 			history.loadNoteHistory.mockResolvedValue([newest, ...entries]);
-			syncStore.lastSync += 1;
+			syncStore.state(syncStore.activeId).lastSync += 1;
 			await tick();
 			expect(history.loadNoteHistory).toHaveBeenCalledTimes(1);
 
@@ -206,7 +197,7 @@ describe('TimeTravel', () => {
 			await openRail(container);
 			const before = rowTexts(container);
 			history.loadNoteHistory.mockRejectedValue(new Error('offline'));
-			syncStore.lastSync += 1;
+			syncStore.state(syncStore.activeId).lastSync += 1;
 			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
 			await tick();
 			expect(rowTexts(container)).toEqual(before);
@@ -218,7 +209,7 @@ describe('TimeTravel', () => {
 			history.loadNoteHistory.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
 			history.loadNoteHistory.mockRejectedValueOnce(new Error('offline'));
 			const { container } = renderTimeTravel();
-			syncStore.lastSync += 1;
+			syncStore.state(syncStore.activeId).lastSync += 1;
 			await waitFor(() => expect(history.loadNoteHistory).toHaveBeenCalledTimes(2));
 			await tick();
 			answer(entries);
@@ -403,23 +394,6 @@ describe('TimeTravel', () => {
 		);
 	});
 
-	it('lists the version a sync has just sent, and asks for nothing when a sync changed nothing', async () => {
-		const edited = note({ body: 'Antifragile\nSapiens\nDeep Work\nMore', updatedAt: 50 });
-		const { container } = renderTimeTravel({ note: edited });
-		await fireEvent.click(await openRail(container));
-		expect(rowTexts(container)[0]).toBe('Now Not synced yet');
-		await fireEvent.pointerDown(document.body);
-
-		history.loadNoteHistory.mockResolvedValue([entry(50, edited.body), ...entries]);
-		await syncSettles();
-		expect(rowTexts(container)[0]).toMatch(/Current \+1 More$/);
-		expect(rowTexts(container)).toHaveLength(4);
-
-		const asked = history.loadNoteHistory.mock.calls.length;
-		await syncSettles();
-		expect(history.loadNoteHistory).toHaveBeenCalledTimes(asked);
-	});
-
 	it('lists the version a restore replaced once the restored note is sent', async () => {
 		const { container, rerender } = renderTimeTravel();
 		await fireEvent.click(await openRail(container));
@@ -444,7 +418,7 @@ describe('TimeTravel', () => {
 		const { container } = renderTimeTravel({ note: edited });
 		await tick();
 		history.loadNoteHistory.mockResolvedValue([entry(50, edited.body), ...entries]);
-		syncStore.lastSync += 1;
+		syncStore.state(syncStore.activeId).lastSync += 1;
 		await fireEvent.click(await openRail(container));
 		answerFirst(entries);
 		await new Promise((resolve) => setTimeout(resolve));

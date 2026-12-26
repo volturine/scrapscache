@@ -214,7 +214,6 @@ export async function decodeCanvasAttachment(
 export async function canvasThumbnailDataUrl(
 	attachment: Pick<NoteImage, 'mime' | 'dataUrl'>
 ): Promise<string | undefined> {
-	if (!isCanvasAttachment(attachment) || !attachment.dataUrl) return undefined;
 	try {
 		return (await decodeCanvasAttachment(attachment)).previewDataUrl;
 	} catch {

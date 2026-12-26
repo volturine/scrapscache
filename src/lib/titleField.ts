@@ -38,23 +38,17 @@ export function growWithText(node: HTMLTextAreaElement, _value?: string) {
 		}
 	};
 	resize();
-	let frame = 0;
-	if (typeof requestAnimationFrame !== 'undefined') {
-		frame = requestAnimationFrame(resize);
-	}
+	const frame = requestAnimationFrame(resize);
 	let lastWidth: number | null = null;
 	// Re-measure when the field's own width changes (expand/shrink, sidebar toggle, rotation),
 	// even when window.resize does not fire.
-	const observer =
-		typeof ResizeObserver === 'undefined'
-			? null
-			: new ResizeObserver((entries) => {
-					const width = entries[0]?.contentRect.width ?? node.clientWidth;
-					if (width === lastWidth) return;
-					lastWidth = width;
-					if (width > 0) resize();
-				});
-	observer?.observe(node);
+	const observer = new ResizeObserver((entries) => {
+		const width = entries[0]?.contentRect.width ?? node.clientWidth;
+		if (width === lastWidth) return;
+		lastWidth = width;
+		if (width > 0) resize();
+	});
+	observer.observe(node);
 	node.addEventListener('input', resize);
 	window.addEventListener('resize', resize);
 	return {
@@ -62,8 +56,8 @@ export function growWithText(node: HTMLTextAreaElement, _value?: string) {
 			resize();
 		},
 		destroy() {
-			if (frame && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(frame);
-			observer?.disconnect();
+			cancelAnimationFrame(frame);
+			observer.disconnect();
 			node.removeEventListener('input', resize);
 			window.removeEventListener('resize', resize);
 		}

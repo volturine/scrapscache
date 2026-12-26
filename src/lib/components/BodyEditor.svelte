@@ -11,6 +11,7 @@
 		parseCheckLine,
 		toggleCheckEntries
 	} from '#lib/checklistBody.js';
+	import { CARET_HOLDER, caretWithin, type DomPoint } from '#lib/bodyCaret.js';
 	import { composing as composingKey } from '#lib/imeEnter.js';
 	import { offsetNearestX, sameVisualLine, type CaretStop } from '#lib/caretLines.js';
 	import { revealEditorField, scrollTopForReveal } from '#lib/editorVisibility.js';
@@ -34,7 +35,13 @@
 	} from '#lib/multiCursor.js';
 	import { pressOnTouchRelease } from '#lib/touchPress.js';
 	import { isApplePlatform } from '#lib/platform.js';
-	import { coversTable, mapRowSpan, rangePieces, type RowSpan } from '#lib/rangePieces.js';
+	import {
+		compare as comparePoints,
+		coversTable,
+		mapRowSpan,
+		rangePieces,
+		type RowSpan
+	} from '#lib/rangePieces.js';
 	import { matchTrailingEmoticon } from '#lib/emoticons.js';
 	import { css } from 'styled-system/css';
 	import { checklist, noteBody } from 'styled-system/recipes';
@@ -42,14 +49,12 @@
 	import {
 		emptyMarkdownTableRow,
 		formatMarkdownTable,
-		isClosingCodeFence,
 		isEscaped,
 		isMarkdownTableHeaderRow,
 		markdownTableCellRanges,
 		markdownTableCells,
 		markdownTableDelimiterRow,
 		markdownTokenClass,
-		matchOpeningCodeFence,
 		parseEditorMarkdownBlocks,
 		parseInlineMarkdown,
 		parseMarkdownBlocks,
@@ -59,19 +64,17 @@
 		type EditorMarkdownBlockInfo,
 		type MarkdownBlock
 	} from '#lib/markdown.js';
+	import { isClosingCodeFence, matchOpeningCodeFence } from '#lib/codeFence.js';
 	import { codeHighlightVersion, highlightCodeBlock } from '#lib/codeHighlight.svelte.js';
 	import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
 	import { isPhotoMarkerLine, splitPhotoMarkers } from '#lib/photoMarker.js';
 	import { shortcutLetter } from '#lib/shortcutLetter.js';
-	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { actionUndo, undoStamp } from '#lib/stores/actionUndo.svelte.js';
 	import { tableScroll } from '#lib/tableScroll.js';
 	import EditorFindBar from './EditorFindBar.svelte';
 	import MarkdownCopyButton from './MarkdownCopyButton.svelte';
 
 	const MAX_TASK_INDENT = 1;
-	/** Gives an empty line a text node Chrome can draw a caret in. Stripped before it is saved. */
-	const CARET_HOLDER = '\u200b';
 	// Rows render in fixed-size chunks that the browser skips while offscreen.
 	const CHUNK_SIZE = 64;
 
@@ -316,14 +319,6 @@
 		return match ? { marker: match[1], info: match[2] } : { marker: text, info: '' };
 	}
 
-	/** The first drawn row at `from` or beyond it in `direction`, or null. */
-	function drawnRow(from: number, direction: 1 | -1): number | null {
-		for (let index = from; index >= 0 && index < lines.length; index += direction) {
-			if (!hiddenRow(index)) return index;
-		}
-		return null;
-	}
-
 	/** An escaped pipe in a table cell is drawn as one character: nothing stands between it and its backslash. */
 	function splitsEscapedPipe(text: string, offset: number): boolean {
 		return text[offset] === '|' && isEscaped(text, offset);
@@ -359,15 +354,13 @@
 	function drawnPoint(point: EditorPoint, toward?: 1 | -1): EditorPoint {
 		let drawn = point;
 		if (hiddenRow(point.line)) {
-			const first = toward ?? (markdownBlockAt(point.line)?.lineIndex === point.line ? 1 : -1);
-			for (const direction of first === 1 ? ([1, -1] as const) : ([-1, 1] as const)) {
-				const line = drawnRow(point.line + direction, direction);
-				if (line === null) continue;
-				drawn = { line, offset: direction > 0 ? 0 : lines[line].text.length };
-				break;
-			}
+			const line = point.line - 1;
+			drawn =
+				toward === 1 && point.line + 1 < lines.length
+					? { line: point.line + 1, offset: 0 }
+					: { line, offset: lines[line].text.length };
 		}
-		if (markdownBlockAt(drawn.line)?.type !== 'table' || hiddenRow(drawn.line)) return drawn;
+		if (markdownBlockAt(drawn.line)?.type !== 'table') return drawn;
 		const offset = tableOffset(lines[drawn.line].text, drawn.offset, toward);
 		return offset === drawn.offset ? drawn : { line: drawn.line, offset };
 	}
@@ -376,11 +369,7 @@
 
 	function tableSpanAt(index: number): TableSpan | null {
 		const block = markdownBlockAt(index);
-		if (block?.type !== 'table') return null;
-		const span = { start: block.lineIndex, end: block.end };
-		// Task and bullet rows keep their own prefixes; never rewrite those as table source.
-		const rows = lines.slice(span.start, span.end);
-		return rows.some((line) => line.isCheck || line.isBullet) ? null : span;
+		return block?.type === 'table' ? { start: block.lineIndex, end: block.end } : null;
 	}
 
 	/** Source of each table as last formatted, keyed by its first row, to skip clean tables. */
@@ -610,7 +599,7 @@
 			syncBody();
 			tablesNeedFormat = false;
 			caretTableId = null;
-			focusAt(index, 0, exit.id);
+			selectAt(index, 0);
 			return true;
 		}
 
@@ -630,7 +619,7 @@
 		const line = newLine();
 		lines.splice(span.end, 0, line);
 		syncBody();
-		focusAt(span.end, 0, line.id);
+		selectAt(span.end, 0);
 		return true;
 	}
 
@@ -665,7 +654,7 @@
 			const insertAt = target < 0 ? 0 : lines.length;
 			lines.splice(insertAt, 0, line);
 			syncBody();
-			focusAt(insertAt, 0, line.id);
+			selectAt(insertAt, 0);
 			return true;
 		}
 		const goal = goalFor(range.start);
@@ -682,16 +671,10 @@
 		return indexes;
 	}
 
-	function focusLineAt(index: number, offset: number) {
-		const line = lines[index];
-		if (!line) return;
-		focusAt(index, offset, line.id);
-	}
-
 	/** The caret at the end of a row's drawn text: in a table that is the end of its last cell. */
 	function focusRowEnd(index: number) {
 		const end = drawnPoint({ line: index, offset: lines[index].text.length });
-		focusLineAt(end.line, end.offset);
+		selectAt(end.line, end.offset);
 	}
 
 	function focusTableEdge(span: TableSpan, edge: 'start' | 'end'): boolean {
@@ -699,7 +682,7 @@
 		if (row === span.start + 1) row += edge === 'start' ? 1 : -1;
 		if (row < span.start || row >= span.end) return false;
 		const cell = markdownTableCellRanges(lines[row]?.text ?? '')[0];
-		focusLineAt(row, cell?.start ?? 0);
+		selectAt(row, cell?.start ?? 0);
 		return true;
 	}
 
@@ -832,7 +815,7 @@
 			if (direction > 0) return exitCode(range);
 			lines.unshift(newLine());
 			syncBody();
-			focusLineAt(0, 0);
+			selectAt(0, 0);
 			return true;
 		}
 		const goal = goalFor(range.start);
@@ -870,27 +853,15 @@
 		const point = caretNode(index, offset);
 		if (!point) return null;
 		const range = document.createRange();
-		try {
-			range.setStart(point.node, point.offset);
-		} catch {
-			return null;
-		}
+		range.setStart(point.node, point.offset);
 		const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
 		return rect.height > 0 ? rect : null;
 	}
 
 	function characterBox(index: number, offset: number): DOMRect | null {
-		const start = caretNode(index, offset);
-		const end = caretNode(index, graphemeAfter(lines[index]?.text ?? '', offset));
-		if (!start || !end) return null;
-		const range = document.createRange();
-		try {
-			range.setStart(start.node, start.offset);
-			range.setEnd(end.node, end.offset);
-		} catch {
-			return null;
-		}
-		return [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0) ?? null;
+		const end = graphemeAfter(lines[index]?.text ?? '', offset);
+		const rects = matchRange({ line: index, start: offset, end })?.getClientRects() ?? [];
+		return [...rects].find((rect) => rect.width > 0 && rect.height > 0) ?? null;
 	}
 
 	function caretStop(index: number, offset: number): CaretStop | null {
@@ -982,7 +953,7 @@
 	}
 
 	function landVertical(index: number, offset: number, goal: VerticalGoal) {
-		focusLineAt(index, offset);
+		selectAt(index, offset);
 		verticalGoal = { ...goal, lineId: lines[index]?.id ?? -1, offset };
 	}
 
@@ -1175,12 +1146,8 @@
 		const end = caretNode(match.line, match.end);
 		if (!start || !end) return null;
 		const range = document.createRange();
-		try {
-			range.setStart(start.node, start.offset);
-			range.setEnd(end.node, end.offset);
-		} catch {
-			return null;
-		}
+		range.setStart(start.node, start.offset);
+		range.setEnd(end.node, end.offset);
 		return range;
 	}
 
@@ -1387,7 +1354,6 @@
 
 	$effect(() => {
 		void editorItems;
-		void uiStore.rawMarkdown;
 		void activeHighlightVersion;
 		// The cursors or the text changed: every caret is drawn afresh.
 		paintCursors(true);
@@ -1474,7 +1440,7 @@
 		}
 		lines.splice(index, 0, newLine());
 		syncBody();
-		focusLineAt(index, 0);
+		selectAt(index, 0);
 		return index;
 	}
 
@@ -1771,11 +1737,6 @@
 		return Number.isInteger(index) && lines[index] ? index : null;
 	}
 
-	function comparePoints(a: EditorPoint, b: EditorPoint): number {
-		if (a.line !== b.line) return a.line - b.line;
-		return a.offset - b.offset;
-	}
-
 	/** Resolve a boundary between the host's or a chunk's children to a line point. */
 	function pointBetweenRows(parent: Element, offset: number): EditorPoint | null {
 		for (
@@ -1836,11 +1797,9 @@
 				range.selectNodeContents(text);
 				range.setEnd(node, offset);
 				local = domText(text, range).length;
-			} else if (row.contains(node)) {
+			} else {
 				const position = text.compareDocumentPosition(node);
 				local = position & Node.DOCUMENT_POSITION_FOLLOWING ? lines[line].text.length : 0;
-			} else if (node.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING) {
-				local = lines[line].text.length;
 			}
 		} catch {
 			local = 0;
@@ -1852,27 +1811,23 @@
 		const text = row.querySelector('[data-line-text]');
 		if (!text) return false;
 		const lineRange = document.createRange();
-		try {
-			const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-			const first = walker.nextNode();
-			if (first) {
-				let last = first;
-				for (let next = walker.nextNode(); next; next = walker.nextNode()) last = next;
-				lineRange.setStart(first, 0);
-				lineRange.setEnd(last, last.textContent?.length ?? 0);
-			} else {
-				lineRange.selectNode(text);
-			}
-			// Exclusive overlap against the text node. A Shift+ArrowUp caret parked at
-			// the end of the previous line is the same visual start as this row, but
-			// Range.intersectsNode still reports that previous line as selected.
-			return (
-				nativeRange.compareBoundaryPoints(Range.END_TO_START, lineRange) < 0 &&
-				nativeRange.compareBoundaryPoints(Range.START_TO_END, lineRange) > 0
-			);
-		} catch {
-			return false;
+		const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+		const first = walker.nextNode();
+		if (first) {
+			let last = first;
+			for (let next = walker.nextNode(); next; next = walker.nextNode()) last = next;
+			lineRange.setStart(first, 0);
+			lineRange.setEnd(last, last.textContent?.length ?? 0);
+		} else {
+			lineRange.selectNode(text);
 		}
+		// Exclusive overlap against the text node. A Shift+ArrowUp caret parked at
+		// the end of the previous line is the same visual start as this row, but
+		// Range.intersectsNode still reports that previous line as selected.
+		return (
+			nativeRange.compareBoundaryPoints(Range.END_TO_START, lineRange) < 0 &&
+			nativeRange.compareBoundaryPoints(Range.START_TO_END, lineRange) > 0
+		);
 	}
 
 	function intersectingLines(selection: Selection, startLine: number, endLine: number): number[] {
@@ -2220,43 +2175,6 @@
 		return true;
 	}
 
-	type DomPoint = { node: Node; offset: number };
-
-	/**
-	 * Resolve a source offset to a DOM position inside `root`. Hidden Markdown
-	 * markers cannot hold a caret, so offsets touching them land on the nearest
-	 * visible text instead.
-	 */
-	function caretWithin(root: Node, caret: number): DomPoint | null {
-		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-		let consumed = 0;
-		let lastVisible: { node: Node; end: number } | null = null;
-		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-			const length = node.textContent?.length ?? 0;
-			const hidden = node.parentElement?.closest('.markdown-token-marker-hidden');
-			if (hidden && root.contains(hidden)) {
-				if (caret < consumed + length) {
-					if (lastVisible?.end === caret) {
-						return { node: lastVisible.node, offset: lastVisible.node.textContent?.length ?? 0 };
-					}
-					const parent = hidden.parentNode;
-					if (!parent) return null;
-					const index = Array.prototype.indexOf.call(parent.childNodes, hidden);
-					return { node: parent, offset: index + (caret > consumed ? 1 : 0) };
-				}
-				consumed += length;
-				continue;
-			}
-			if (length > 0 && caret <= consumed + length) return { node, offset: caret - consumed };
-			consumed += length;
-			if (length > 0) lastVisible = { node, end: consumed };
-		}
-		if (lastVisible?.end === caret) {
-			return { node: lastVisible.node, offset: lastVisible.node.textContent?.length ?? 0 };
-		}
-		return null;
-	}
-
 	function caretNode(index: number, offset: number): DomPoint | null {
 		const resolved = Math.max(0, Math.min(index, lines.length - 1));
 		const text = textElement(resolved);
@@ -2397,16 +2315,6 @@
 		return true;
 	}
 
-	function focusAt(index: number, offset: number | null = 0, lineId: number | null = null) {
-		let resolved = index;
-		if (lineId !== null && lines[index]?.id !== lineId) {
-			const byId = lines.findIndex((line) => line.id === lineId);
-			if (byId >= 0) resolved = byId;
-		}
-		const caret = offset ?? lines[resolved]?.text.length ?? 0;
-		selectAt(resolved, caret);
-	}
-
 	function selectionEnds(): { anchor: EditorPoint; focus: EditorPoint } | null {
 		const selection = window.getSelection();
 		if (!selection || selection.rangeCount === 0) return null;
@@ -2416,16 +2324,8 @@
 	}
 
 	function selectionIsReversed(): boolean {
-		const selection = window.getSelection();
-		if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
-		const anchor = pointFromDom(selection.anchorNode, selection.anchorOffset);
-		const focus = pointFromDom(selection.focusNode, selection.focusOffset);
-		return !!anchor && !!focus && comparePoints(anchor, focus) > 0;
-	}
-
-	async function focusAfterRender(index: number, offset: number, lineId: number | null = null) {
-		await tick();
-		focusAt(index, offset, lineId);
+		const ends = selectionEnds();
+		return !!ends && comparePoints(ends.anchor, ends.focus) > 0;
 	}
 
 	function parentTaskIndex(index: number): number {
@@ -2498,7 +2398,7 @@
 			// A note opening asks twice. Once the body has focus the writer may already be
 			// typing, and moving the caret then would put their next keys mid-word.
 			if (container?.contains(document.activeElement)) return;
-			focusAt(0, lines[0]?.text.length ?? 0, lines[0]?.id ?? null);
+			selectAt(0, lines[0]?.text.length ?? 0);
 		});
 	}
 
@@ -2548,7 +2448,8 @@
 			// The composer adds a photo without taking the writer to the keyboard: a
 			// focus here would raise the keyboard while the writer is still picking photos.
 			if (options.focus !== false) {
-				await focusAfterRender(caretIndex, 0, lines[caretIndex]?.id ?? null);
+				await tick();
+				selectAt(caretIndex, 0);
 			} else {
 				moveLastSelection(() => ({ line: caretIndex, offset: 0 }));
 			}
@@ -2566,7 +2467,7 @@
 			syncBody();
 			await tick();
 			const last = lines.length - 1;
-			await focusAfterRender(last, lines[last]?.text.length ?? 0, lines[last]?.id ?? null);
+			selectAt(last, lines[last].text.length);
 		} finally {
 			applyingEdit = false;
 		}
@@ -2594,7 +2495,7 @@
 	let pointerGesture: number | null = null;
 	let gestureSettleTimer: ReturnType<typeof setTimeout> | null = null;
 	/** A press that started in the empty area under the last row, so the release can place the caret. */
-	let belowPress: { x: number; y: number; id: number } | null = null;
+	let belowPress: { x: number; y: number } | null = null;
 	/** Set once that release has placed the caret, so the click that follows does not place it again. */
 	let belowPressHandled = false;
 	/** Click usually ends a tap. A tap in an already-focused editing host may never send one. */
@@ -2661,15 +2562,13 @@
 		pointerGesture = event.pointerId;
 		belowPressHandled = false;
 		belowPress =
-			!readOnly && eventBelowLastRow(event)
-				? { x: event.clientX, y: event.clientY, id: event.pointerId }
-				: null;
+			!readOnly && eventBelowLastRow(event) ? { x: event.clientX, y: event.clientY } : null;
 	}
 
 	/** Watched on the window: a press can end outside the editor it started in. */
 	function releasePointerGesture(event: PointerEvent) {
 		if (event.pointerId !== pointerGesture) return;
-		if (belowPress && event.pointerId === belowPress.id) {
+		if (belowPress) {
 			const moved =
 				Math.hypot(event.clientX - belowPress.x, event.clientY - belowPress.y) > TAP_MOVE_PX;
 			belowPress = null;
@@ -2788,7 +2687,7 @@
 			return;
 		}
 		const offset = lines[last].text.length;
-		focusAt(last, offset, lines[last].id);
+		selectAt(last, offset);
 		lockCaret(last, offset);
 	}
 
@@ -2807,14 +2706,14 @@
 			}
 			const start = Number(shell.getAttribute('data-markdown-block-line'));
 			const block = markdownBlockAt(start);
-			if (block?.type === 'code') focusLineAt(codeBodyIndexes(block)[0] ?? block.lineIndex, 0);
+			if (block?.type === 'code') selectAt(codeBodyIndexes(block)[0] ?? block.lineIndex, 0);
 			else if (block?.type === 'table')
 				focusTableEdge({ start: block.lineIndex, end: block.end }, 'start');
 			return;
 		}
 		const code = markdownBlockAt(index);
 		if (code?.type === 'code' && !isCodeFenceLine(code, index) && lines[index].text.length === 0) {
-			focusLineAt(index, 0);
+			selectAt(index, 0);
 		}
 	}
 
@@ -3020,8 +2919,7 @@
 		if (entry) pushEdit(entry);
 		syncBody();
 		if (targetLine === null) return;
-		const line = Math.min(targetLine, lines.length - 1);
-		focusAt(line, Math.max(0, Math.min(caret, lines[line]?.text.length ?? 0)), lines[line]?.id);
+		selectAt(targetLine, caret);
 	}
 
 	/** An insert the browser is about to write over rows; see `watchNativeReplace`. */
@@ -3411,7 +3309,7 @@
 	}
 
 	function finishEdit(caret: EditorPoint) {
-		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
+		selectAt(caret.line, caret.offset);
 	}
 
 	/**
@@ -3679,26 +3577,23 @@
 			syncBody();
 			const previous = index - 1 === span.start + 1 ? span.start : index - 1;
 			const previousCells = markdownTableCellRanges(lines[previous].text);
-			focusAt(previous, previousCells.at(-1)?.end ?? 0, lines[previous].id);
+			selectAt(previous, previousCells.at(-1)?.end ?? 0);
 			return;
 		}
 		if (cellIndex > 0) {
 			const previous = cells[cellIndex - 1];
-			focusAt(index, previous?.end ?? 0, lines[index].id);
+			selectAt(index, previous?.end ?? 0);
 			return;
 		}
-		if (index > span.start) {
-			const previous = index === span.start + 2 ? span.start : index - 1;
-			const previousCells = markdownTableCellRanges(lines[previous].text);
-			selectAt(previous, previousCells.at(-1)?.end ?? lines[previous].text.length);
-		}
+		const previous = index === span.start + 2 ? span.start : index - 1;
+		const previousCells = markdownTableCellRanges(lines[previous].text);
+		selectAt(previous, previousCells.at(-1)?.end ?? lines[previous].text.length);
 	}
 
-	/** The range an input targets: a spellcheck replacement names its word, Ctrl+T its two letters. */
+	/** The range an input targets: Ctrl+T names its two letters. */
 	function inputTargetRange(event: InputEvent): EditorRange | null {
 		const target = event.getTargetRanges?.()[0];
-		if (!target || !['insertReplacementText', 'insertTranspose'].includes(event.inputType))
-			return editorRange();
+		if (!target || event.inputType !== 'insertTranspose') return editorRange();
 		const start = pointFromDom(target.startContainer, target.startOffset);
 		const end = pointFromDom(target.endContainer, target.endOffset);
 		if (!start || !end) return editorRange();
@@ -4063,20 +3958,9 @@
 			const parsedText = check ? check.text : bullet ? bullet.text : parts[index];
 			inserted.push(
 				check
-					? newLine(
-							parsedText + trailing,
-							true,
-							check.checked,
-							Math.min(MAX_TASK_INDENT, check.indent)
-						)
+					? newLine(parsedText + trailing, true, check.checked, check.indent)
 					: bullet
-						? newLine(
-								parsedText + trailing,
-								false,
-								false,
-								Math.min(MAX_LIST_INDENT, bullet.indent),
-								true
-							)
+						? newLine(parsedText + trailing, false, false, bullet.indent, true)
 						: isPhotoMarkerLine(parts[index] + trailing)
 							? newLine(parts[index] + trailing)
 							: newLine(parts[index] + trailing, first.isCheck, false, first.indent, first.isBullet)
@@ -4094,8 +3978,8 @@
 		};
 	}
 
-	function insertPastedText(text: string, cancelLock = true): boolean {
-		if (cancelLock) cancelCaretLock();
+	function insertPastedText(text: string): boolean {
+		cancelCaretLock();
 		if (readOnly || !text) return false;
 		const range = editorRange();
 		if (extraCursors.length > 0) {
@@ -4121,7 +4005,7 @@
 			draftTaskId = null;
 			syncBody();
 			const last = lines.length - 1;
-			focusAt(last, lines[last]?.text.length ?? 0, lines[last]?.id ?? null);
+			selectAt(last, lines[last].text.length);
 			return true;
 		}
 
@@ -4132,7 +4016,7 @@
 			markdownBlockAt(range.start.line)?.type === 'code' ? pasted : joinWrappedHttpUrls(pasted);
 		// A pasted block ends in its closing fence, a pasted table in a pipe: the caret goes to what is drawn.
 		const caret = drawnPoint(replaceRangeWithText(range, bodyText));
-		focusAt(caret.line, caret.offset, lines[caret.line]?.id ?? null);
+		selectAt(caret.line, caret.offset);
 		return true;
 	}
 
@@ -4203,7 +4087,7 @@
 		if (!event.clipboardData) return;
 		const text = event.clipboardData.getData('text/plain');
 		if (!text) return;
-		if (insertPastedText(text, false)) event.preventDefault();
+		if (insertPastedText(text)) event.preventDefault();
 	}
 
 	/**
@@ -4509,7 +4393,7 @@
 		if (removed.some((line) => line.id === draftTaskId)) draftTaskId = null;
 		syncBody();
 		const caret = drawnPoint({ line: start.line + 1, offset: 0 });
-		focusAt(caret.line, caret.offset, lines[caret.line].id);
+		selectAt(caret.line, caret.offset);
 		return true;
 	}
 
@@ -4537,7 +4421,7 @@
 				lines.splice(index, 1, replacement);
 				if (line.id === draftTaskId) draftTaskId = null;
 				syncBody();
-				focusAt(index, 0, replacement.id);
+				selectAt(index, 0);
 				return;
 			}
 			// Leaving a sub-list: the task moves below its later siblings, which keep their parent.
@@ -4549,7 +4433,7 @@
 				lines.splice(end - 1, 0, line);
 			}
 			syncBody();
-			focusAt(end - 1, 0, line.id);
+			selectAt(end - 1, 0);
 			return;
 		}
 		if (line.isBullet && line.text.trim() === '') {
@@ -4557,12 +4441,12 @@
 				const replacement = newLine();
 				lines.splice(index, 1, replacement);
 				syncBody();
-				focusAt(index, 0, replacement.id);
+				selectAt(index, 0);
 				return;
 			}
 			line.indent -= 1;
 			syncBody();
-			focusAt(index, 0, line.id);
+			selectAt(index, 0);
 			return;
 		}
 
@@ -4574,7 +4458,7 @@
 			// its text, its checkmark and its sub-tasks.
 			lines.splice(index, 0, newLine('', true, false, line.indent));
 			syncBody();
-			focusAt(index + 1, 0, line.id);
+			selectAt(index + 1, 0);
 			return;
 		}
 
@@ -4602,7 +4486,6 @@
 	}
 
 	function handleBackspace(range: EditorRange) {
-		if (!range.collapsed || range.start.offset !== 0) return false;
 		const index = range.start.line;
 		const line = lines[index];
 		if (index === 0) {
@@ -4610,14 +4493,14 @@
 			if (line.indent > 0 && line.text.trim() !== '') {
 				line.indent -= 1;
 				syncBody();
-				focusAt(0, 0, line.id);
+				selectAt(0, 0);
 				return true;
 			}
 			const replacement = newLine(line.text);
 			lines.splice(0, 1, replacement);
 			if (line.id === draftTaskId) draftTaskId = null;
 			syncBody();
-			focusAt(0, 0, replacement.id);
+			selectAt(0, 0);
 			return true;
 		}
 		if (line.isCheck && line.text.trim() === '') {
@@ -4631,21 +4514,20 @@
 		if (line.isBullet && line.text.trim() === '') {
 			const replacement = newLine();
 			lines.splice(index, 1, replacement);
-			if (lines.length === 0) lines.push(newLine());
 			syncBody();
-			focusAt(Math.min(index, lines.length - 1), 0, lines[Math.min(index, lines.length - 1)].id);
+			selectAt(index, 0);
 			return true;
 		}
 		if (line.isBullet && line.indent > 0) {
 			line.indent -= 1;
 			syncBody();
-			focusAt(index, 0, line.id);
+			selectAt(index, 0);
 			return true;
 		}
 		if (line.isCheck && line.indent > 0) {
 			line.indent = 0;
 			syncBody();
-			focusAt(index, 0, line.id);
+			selectAt(index, 0);
 			return true;
 		}
 		if (codeFenceBetween(index - 1, index)) {
@@ -4659,7 +4541,7 @@
 			if (blankRow(previous)) {
 				lines.splice(index - 1, 1);
 				syncBody();
-				focusAt(index - 1, 0, line.id);
+				selectAt(index - 1, 0);
 				return true;
 			}
 			focusRowEnd(index - 1);
@@ -4683,7 +4565,7 @@
 		if (blankRow(previous) && (line.isCheck || line.isBullet)) {
 			lines.splice(index - 1, 1);
 			syncBody();
-			focusAt(index - 1, 0, line.id);
+			selectAt(index - 1, 0);
 			return true;
 		}
 		const join = previous.text.length;
@@ -4877,7 +4759,7 @@
 				return;
 			}
 		}
-		if (event.key === 'Enter' || event.key === 'NumpadEnter') {
+		if (event.key === 'Enter') {
 			event.preventDefault();
 			rememberEdit(range);
 			lastTyping = null;
@@ -5062,7 +4944,7 @@
 		{:else}
 			<span
 				class={[
-					markdownTokenClass(token, uiStore.rawMarkdown),
+					markdownTokenClass(token),
 					token.kind === 'text' &&
 						token.photo !== undefined &&
 						!(hasPhoto?.(token.photo) ?? true) &&
@@ -5227,7 +5109,7 @@
 					class={[
 						markdownStyles,
 						'markdown-inline-content',
-						uiStore.rawMarkdown && 'markdown-raw',
+						'markdown-raw',
 						css({ minH: '1lh' }),
 						noteBody({ mode: 'editor', checked: line.checked, indented: line.indent > 0 }).line
 					]}
@@ -5243,7 +5125,7 @@
 						class={[
 							markdownStyles,
 							'markdown-inline-content',
-							uiStore.rawMarkdown && 'markdown-raw',
+							'markdown-raw',
 							css({ minH: '1lh' }),
 							noteBody({ mode: 'editor', checked: line.checked, indented: line.indent > 0 }).line
 						]}
@@ -5293,9 +5175,7 @@
 		finishPointer(event);
 		releasePointerGesture(event);
 	}}
-	onpointercancel={(event) => {
-		releasePointerGesture(event);
-	}}
+	onpointercancel={releasePointerGesture}
 />
 
 {#if findOpen}
@@ -5331,7 +5211,7 @@
 		markdownStyles,
 		editorFindStyles.highlights,
 		multiCursorStyles.look,
-		uiStore.rawMarkdown && 'markdown-raw'
+		'markdown-raw'
 	]}
 	onbeforeinput={readOnly ? undefined : handleBeforeInput}
 	oninput={readOnly ? undefined : handleInput}

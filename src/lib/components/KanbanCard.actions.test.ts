@@ -5,24 +5,16 @@ import { kanbanDrag } from '#lib/kanbanDrag.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { noteActionsStyles } from '$panda/styles';
 import KanbanCard from './KanbanCard.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Ship it',
 		body: 'release notes',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [],
 		...partial
-	};
+	});
 }
 
 function card(onOpen = vi.fn()) {
@@ -44,7 +36,6 @@ beforeEach(() => {
 afterEach(() => {
 	kanbanDrag.cancel();
 	notesStore.notes = [];
-	vi.restoreAllMocks();
 });
 
 describe('KanbanCard actions menu', () => {

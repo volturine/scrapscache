@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { StoragePersistenceStore, storagePersistenceStore } from './storagePersistence.svelte.js';
 
 function stubStorage(persisted: boolean, grant: boolean) {
@@ -9,10 +9,6 @@ function stubStorage(persisted: boolean, grant: boolean) {
 	vi.stubGlobal('navigator', { ...navigator, storage });
 	return storage;
 }
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-});
 
 describe('StoragePersistenceStore', () => {
 	it('reports best-effort storage until persistence is granted', async () => {

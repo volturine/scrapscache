@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import cronWorker from '../../../cf/cron';
-
-afterEach(() => vi.restoreAllMocks());
 
 function invokeScheduled(response: Response): Promise<unknown> {
 	let task: Promise<unknown> | undefined;

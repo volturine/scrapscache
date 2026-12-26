@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloneNote } from './utils';
+import { copyNote } from './model/copy';
 import { stableStringify } from './model';
 import type { Note } from './types';
 
@@ -41,7 +41,7 @@ function noteWithPhoto(): Note {
 describe('full backup note clone', () => {
 	it('preserves full-resolution image bytes and all note fields', () => {
 		const source = noteWithPhoto();
-		const backup = cloneNote(source);
+		const backup = copyNote(source);
 		expect(backup.title).toBe('Trip');
 		expect(backup.body).toBe('line one\nline two');
 		expect(backup.pinned).toBe(true);
@@ -57,7 +57,7 @@ describe('full backup note clone', () => {
 		const source = noteWithPhoto() as Partial<Note>;
 		delete source.images;
 		delete source.linkPreviews;
-		const cloned = cloneNote(source as Note);
+		const cloned = copyNote(source as Note);
 		expect('images' in cloned).toBe(false);
 		expect(stableStringify(cloned)).toBe(stableStringify(source));
 	});

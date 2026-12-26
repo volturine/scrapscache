@@ -1,26 +1,19 @@
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
-import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { matchMediaWhen } from '../../tests/matchMedia';
+import { openEditor } from '../../tests/noteEditor';
 
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Wasm',
 		body: 'shopify uses it\nhttps://webassembly.org/',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [
 			{
 				id: 'photo-1',
@@ -31,15 +24,10 @@ function note(partial: Partial<Note> = {}): Note {
 			}
 		],
 		...partial
-	};
+	});
 }
 
-beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-});
-
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 	document.documentElement.classList.remove('keyboard-open', 'editor-filled', 'editor-expanded');
@@ -49,9 +37,7 @@ afterEach(() => {
 describe('NoteEditor Keep-style layout', () => {
 	it('docks the merged files-and-links list and the photo strip below the body scroller', async () => {
 		notesStore.notes = [note()];
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, getByRole } = openEditor();
 
 		// Previews start collapsed behind the footer-line toggle.
 		await fireEvent.click(getByRole('button', { name: 'Show previews' }));
@@ -85,9 +71,7 @@ describe('NoteEditor Keep-style layout', () => {
 				body: 'Multiple links:\nhttps://one.example.com\nhttps://two.example.com\nhttps://three.example.com\nhttps://four.example.com'
 			})
 		];
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, getByRole } = openEditor();
 
 		await fireEvent.click(getByRole('button', { name: 'Show previews' }));
 
@@ -110,9 +94,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('keeps the photo strip open without a toggle in fill mode', () => {
 		notesStore.notes = [note({ body: '' })];
-		const { container, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, queryByRole } = openEditor();
 
 		// Fill mode forces the panel open, so there is nothing for the toggle to do.
 		expect(queryByRole('button', { name: 'Show previews' })).toBeNull();
@@ -123,9 +105,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('expands previews as a card that carries its toggle on its top edge', async () => {
 		notesStore.notes = [note()];
-		const { container, getByRole, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, getByRole, queryByRole } = openEditor();
 
 		// Collapsed by default: content hidden, toggle alone in the empty dock
 		// right above the footer, so it sits on the footer line.
@@ -156,9 +136,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('allows resizing the preview card via the top resize handle', async () => {
 		notesStore.notes = [note()];
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, getByRole } = openEditor();
 
 		await fireEvent.click(getByRole('button', { name: 'Show previews' }));
 
@@ -187,9 +165,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('summarises what the collapsed toggle hides', () => {
 		notesStore.notes = [note()];
-		const { getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { getByRole } = openEditor();
 
 		// One link and one photo in the fixture note.
 		expect(getByRole('button', { name: 'Show previews' }).textContent?.replace(/\s/g, '')).toBe(
@@ -199,9 +175,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('hides the toggle when a note has nothing to preview', () => {
 		notesStore.notes = [note({ body: 'Plain note', images: [] })];
-		const { queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { queryByRole } = openEditor();
 
 		expect(queryByRole('button', { name: 'Show previews' })).toBeNull();
 		expect(queryByRole('button', { name: 'Hide previews' })).toBeNull();
@@ -209,9 +183,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('lets the photo strip pan sideways on touch', () => {
 		notesStore.notes = [note({ body: '' })];
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container } = openEditor();
 
 		const photos = container.querySelector('[aria-label="Photos"]')!;
 		// The global .scrollable class restricts touch to vertical pans.
@@ -221,9 +193,7 @@ describe('NoteEditor Keep-style layout', () => {
 
 	it('toggles the expanded note sheet from the header', async () => {
 		notesStore.notes = [note()];
-		const { getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { getByRole } = openEditor();
 
 		const expand = getByRole('button', { name: 'Expand note' });
 		expect(expand.hasAttribute('aria-pressed')).toBe(false);
@@ -237,21 +207,10 @@ describe('NoteEditor Keep-style layout', () => {
 	});
 
 	describe('typing-filled document bands', () => {
-		const originalMatchMedia = window.matchMedia;
 		const originalResizeObserver = globalThis.ResizeObserver;
 
 		function mockPointer(coarse: boolean) {
-			window.matchMedia = (query: string) =>
-				({
-					matches: coarse && query === '(pointer: coarse)',
-					media: query,
-					onchange: null,
-					addEventListener: () => {},
-					removeEventListener: () => {},
-					addListener: () => {},
-					removeListener: () => {},
-					dispatchEvent: () => false
-				}) as MediaQueryList;
+			matchMediaWhen((query) => coarse && query === '(pointer: coarse)');
 		}
 
 		function mockOverlayWidth(getWidth: () => number) {
@@ -285,7 +244,6 @@ describe('NoteEditor Keep-style layout', () => {
 		}
 
 		afterEach(() => {
-			window.matchMedia = originalMatchMedia;
 			globalThis.ResizeObserver = originalResizeObserver;
 		});
 
@@ -294,7 +252,7 @@ describe('NoteEditor Keep-style layout', () => {
 			mockOverlayWidth(() => 393);
 			mockDialogBg(() => 'rgb(219, 234, 254)');
 			notesStore.notes = [note({ color: 'blue' })];
-			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+			openEditor();
 
 			const root = document.documentElement;
 			expect(root.classList.contains('editor-filled')).toBe(false);
@@ -316,7 +274,7 @@ describe('NoteEditor Keep-style layout', () => {
 			mockOverlayWidth(() => 768);
 			mockDialogBg(() => 'rgb(255, 255, 255)');
 			notesStore.notes = [note()];
-			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+			openEditor();
 
 			const root = document.documentElement;
 			root.classList.add('keyboard-open');
@@ -331,7 +289,7 @@ describe('NoteEditor Keep-style layout', () => {
 			mockOverlayWidth(() => 393);
 			mockDialogBg(() => 'rgb(255, 255, 255)');
 			notesStore.notes = [note()];
-			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+			openEditor();
 
 			const root = document.documentElement;
 			root.classList.add('keyboard-open');
@@ -357,7 +315,7 @@ describe('NoteEditor Keep-style layout', () => {
 			mockOverlayWidth(() => width);
 			mockDialogBg(() => 'rgb(254, 243, 199)');
 			notesStore.notes = [note({ color: 'yellow' })];
-			render(NoteEditor, { props: { noteId: 'note-1', onClose: () => {} } });
+			openEditor();
 
 			const root = document.documentElement;
 			root.classList.add('keyboard-open');
@@ -376,9 +334,7 @@ describe('NoteEditor Keep-style layout', () => {
 			notesStore.notes = [note({ color: 'green' })];
 			const root = document.documentElement;
 			root.classList.add('keyboard-open');
-			const { unmount } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { unmount } = openEditor();
 
 			expect(root.classList.contains('editor-filled')).toBe(true);
 			expect(root.style.getPropertyValue('--editor-page-bg')).toBe('rgb(220, 252, 231)');
@@ -421,9 +377,7 @@ describe('NoteEditor Keep-style layout', () => {
 		it('expands when the note area fits sixteen body lines or fewer', async () => {
 			layOut(100 + 16 * 24);
 			notesStore.notes = [note()];
-			const { getByRole } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { getByRole } = openEditor();
 
 			await vi.waitFor(() => expect(getByRole('button', { name: 'Shrink note' })).toBeTruthy());
 
@@ -441,9 +395,7 @@ describe('NoteEditor Keep-style layout', () => {
 			try {
 				layOut(100 + 17 * 24);
 				notesStore.notes = [note()];
-				const { getByRole } = render(NoteEditor, {
-					props: { noteId: 'note-1', onClose: () => {} }
-				});
+				const { getByRole } = openEditor();
 				await frames();
 				expect(getByRole('button', { name: 'Expand note' })).toBeTruthy();
 
@@ -470,9 +422,7 @@ describe('NoteEditor Keep-style layout', () => {
 			try {
 				layOut(100 + 17 * 24);
 				notesStore.notes = [note()];
-				const { getByRole } = render(NoteEditor, {
-					props: { noteId: 'note-1', onClose: () => {} }
-				});
+				const { getByRole } = openEditor();
 				const frames = async () => {
 					await new Promise((resolve) => requestAnimationFrame(resolve));
 					await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -498,9 +448,7 @@ describe('NoteEditor Keep-style layout', () => {
 		it('keeps the normal sheet when more than sixteen lines fit', async () => {
 			layOut(100 + 17 * 24);
 			notesStore.notes = [note()];
-			const { getByRole } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { getByRole } = openEditor();
 
 			await new Promise((resolve) => requestAnimationFrame(resolve));
 			await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -510,9 +458,7 @@ describe('NoteEditor Keep-style layout', () => {
 		it('keeps the normal sheet for a photo-only note on a tall screen', async () => {
 			layOut(100 + 17 * 24);
 			notesStore.notes = [note({ body: '' })];
-			const { container, getByRole } = render(NoteEditor, {
-				props: { noteId: 'note-1', onClose: () => {} }
-			});
+			const { container, getByRole } = openEditor();
 
 			await new Promise((resolve) => requestAnimationFrame(resolve));
 			await new Promise((resolve) => requestAnimationFrame(resolve));

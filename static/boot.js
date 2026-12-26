@@ -40,7 +40,6 @@
 			el.style.backgroundColor = '#1a1a1a';
 			el.style.colorScheme = 'dark';
 		} else {
-			el.classList.remove('dark');
 			el.style.backgroundColor = '#ffffff';
 			el.style.colorScheme = 'light';
 		}

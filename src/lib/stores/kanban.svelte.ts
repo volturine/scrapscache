@@ -49,7 +49,6 @@ const pendingBoards = new PendingJournal<PendingChange<KanbanBoard>>(
  */
 export function clearBoardsMirror(pid: string): void {
 	kanbanStore.dropUnsaved(pid);
-	if (typeof localStorage === 'undefined') return;
 	for (const key of [BOARDS_KEY, ACTIVE_BOARD_KEY, BOARD_TOMBSTONES_KEY]) {
 		localStorage.removeItem(workspaceKey(key, pid));
 	}
@@ -61,7 +60,6 @@ export function clearBoardsMirror(pid: string): void {
  * needs the truth, or an empty shelf would look like a board worth keeping.
  */
 function readBoards(pid: string): KanbanBoard[] {
-	if (typeof localStorage === 'undefined') return [];
 	try {
 		return normalizeBoards(JSON.parse(localStorage.getItem(workspaceKey(BOARDS_KEY, pid)) || '[]'));
 	} catch {
@@ -74,7 +72,6 @@ function boardsOrFresh(boards: KanbanBoard[]): KanbanBoard[] {
 }
 
 function readTombstones(pid: string): Record<string, number> {
-	if (typeof localStorage === 'undefined') return {};
 	try {
 		return sanitizeTombstones(
 			JSON.parse(localStorage.getItem(workspaceKey(BOARD_TOMBSTONES_KEY, pid)) || '{}')
@@ -85,17 +82,16 @@ function readTombstones(pid: string): Record<string, number> {
 }
 
 export class KanbanStore {
-	#boards = $state<KanbanBoard[]>(boardsOrFresh(readBoards(syncStore.activePid)));
+	#boards = $state<KanbanBoard[]>(boardsOrFresh(readBoards(syncStore.activeId)));
 	#activeBoardId = $state<string>('');
-	#boardTombstones = $state<Record<string, number>>(readTombstones(syncStore.activePid));
+	#boardTombstones = $state<Record<string, number>>(readTombstones(syncStore.activeId));
 	private pendingDeviceWrites: Promise<void> = Promise.resolve();
 	/** Saves that failed and wait to be tried again, by workspace, with the upload marks they owe. */
 	private unsaved = new UnsavedChanges(pendingBoards, 'boards');
 	/** The workspace whose boards this store holds: the one last loaded, not always the one shown. */
-	private holding = syncStore.activePid;
+	private holding = syncStore.activeId;
 	/** Nothing was on the shelf at the start, and the board on show was made up for it. */
-	private madeUp = readBoards(syncStore.activePid).length === 0;
-	#persistable = false;
+	private madeUp = readBoards(syncStore.activeId).length === 0;
 
 	get boards() {
 		return this.#boards;
@@ -122,15 +118,10 @@ export class KanbanStore {
 	}
 
 	constructor() {
-		if (typeof localStorage !== 'undefined') {
-			const storedId = localStorage.getItem(workspaceKey(ACTIVE_BOARD_KEY, syncStore.activePid));
-			this.#activeBoardId = this.#boards.some((board) => board.id === storedId)
-				? storedId!
-				: this.#boards[0].id;
-		} else {
-			this.#activeBoardId = this.#boards[0].id;
-		}
-		this.#persistable = true;
+		const storedId = localStorage.getItem(workspaceKey(ACTIVE_BOARD_KEY, syncStore.activeId));
+		this.#activeBoardId = this.#boards.some((board) => board.id === storedId)
+			? storedId!
+			: this.#boards[0].id;
 	}
 
 	/**
@@ -138,15 +129,14 @@ export class KanbanStore {
 	 * before its boards are here, and what is on show until then is still the last one's.
 	 */
 	private get pid(): string {
-		return this.holding || syncStore.activePid;
+		return this.holding || syncStore.activeId;
 	}
 
 	/** The fast-boot mirror; IndexedDB holds the durable copy, so a full localStorage only skips it. */
 	#persist() {
 		const pid = this.pid;
-		if (!this.#persistable || typeof localStorage === 'undefined' || !pid) return;
 		// One that is gone from this device gets no mirror back.
-		if (isProfileReleased(pid)) return;
+		if (!pid || isProfileReleased(pid)) return;
 		writeMirror(workspaceKey(BOARDS_KEY, pid), JSON.stringify(this.#boards));
 		writeMirror(workspaceKey(ACTIVE_BOARD_KEY, pid), this.#activeBoardId);
 		writeMirror(workspaceKey(BOARD_TOMBSTONES_KEY, pid), JSON.stringify(this.#boardTombstones));
@@ -169,10 +159,7 @@ export class KanbanStore {
 		// to the workspace being left.
 		const mirroredBoards = readBoards(pid);
 		const mirroredTombstones = readTombstones(pid);
-		const selected =
-			typeof localStorage === 'undefined'
-				? null
-				: localStorage.getItem(workspaceKey(ACTIVE_BOARD_KEY, pid));
+		const selected = localStorage.getItem(workspaceKey(ACTIVE_BOARD_KEY, pid));
 		const boardsBefore = new Set(this.boards);
 		const tombstonesBefore = this.boardTombstones;
 		// Board changes whose save never landed: the board as changed, or when it was deleted.
@@ -183,7 +170,7 @@ export class KanbanStore {
 		let stored: KanbanBoard[] | undefined;
 		let deviceReadError: unknown = null;
 		try {
-			stored = await loadBoardsFromDevice<KanbanBoard[] | undefined>(pid, undefined);
+			stored = await loadBoardsFromDevice<KanbanBoard[]>(pid);
 		} catch (error) {
 			deviceReadError = error;
 		}
@@ -251,7 +238,7 @@ export class KanbanStore {
 			]);
 			// Once that has landed, what the journal held when this load read it is saved,
 			// or lost to something newer. With nothing to save, it is that already.
-			if (keys.size) void this.requestSync(keys, unsaved);
+			if (keys.size) this.requestSync(keys, unsaved);
 			else this.unsaved.settle(pid, unsaved);
 		}
 		await this.pendingDeviceWrites;
@@ -263,15 +250,7 @@ export class KanbanStore {
 	}
 
 	boardsForSync(): KanbanBoard[] {
-		return this.boards.map((board) => ({
-			...board,
-			columns: board.columns.map((column) => ({ ...column, order: [...column.order] })),
-			backlogFilter: {
-				...board.backlogFilter,
-				labelIds: [...board.backlogFilter.labelIds]
-			},
-			noteFilter: { ...board.noteFilter, labelIds: [...board.noteFilter.labelIds] }
-		}));
+		return $state.snapshot(this.boards) as KanbanBoard[];
 	}
 
 	boardTombstonesForSync(): Record<string, number> {
@@ -280,10 +259,7 @@ export class KanbanStore {
 
 	/** Merge delta results without scheduling another upload. */
 	applySync(remoteBoards: KanbanBoard[], remoteTombstones: Record<string, number> = {}): void {
-		const tombstones = { ...this.boardTombstones };
-		for (const [id, deletedAt] of Object.entries(remoteTombstones)) {
-			if (Number(deletedAt) > (tombstones[id] || 0)) tombstones[id] = Number(deletedAt);
-		}
+		const tombstones = newestTombstones(this.boardTombstones, remoteTombstones);
 		const remote = normalizeBoards(remoteBoards);
 		const merged = mergeKanbanBoards(this.boards, remote, tombstones);
 		this.boardTombstones = tombstones;
@@ -526,34 +502,26 @@ export class KanbanStore {
 	private requestSync(
 		keys: Iterable<string> = [],
 		replayed?: Pending<PendingChange<KanbanBoard>>
-	): Promise<boolean> {
+	): void {
 		const pid = this.pid;
 		const marks = this.unsaved.begin(pid, keys);
-		const saved = this.save(pid, marks, replayed).then(
+		void this.save(pid, marks, replayed).then(
 			() => {
 				this.unsaved.succeeded(pid);
 				syncScheduler.landed(pid);
-				return true;
 			},
 			(err) => {
 				console.error('[kanban] could not save the boards:', err);
 				this.unsaved.failed(pid, marks, () => {
 					// Between a switch and its load the store still holds the boards of the
 					// workspace being left: those are never saved into another one.
-					if (pid === syncStore.activePid && pid === this.holding) void this.requestSync();
+					if (pid === syncStore.activeId && pid === this.holding) this.requestSync();
 					else this.unsaved.forget(pid);
 				});
-				return false;
 			}
 		);
 		// The save queues the keys itself, in its own transaction: this only says so.
 		syncScheduler.changed(pid);
-		return saved;
-	}
-
-	/** No save of this workspace's boards waits to be tried again. The journal keeps what it has. */
-	forgetUnsaved(pid: string): void {
-		this.unsaved.forget(pid);
 	}
 
 	/** Nothing unsaved of this workspace's boards is kept: what replaced them stands. */

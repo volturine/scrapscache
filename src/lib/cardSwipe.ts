@@ -1,4 +1,4 @@
-/** Shared pointer swipe for note cards (touch + trackpad + mouse). */
+/** Shared pointer swipe for note cards. */
 
 export type CardSwipeHandlers = {
 	onPointerDown: (e: PointerEvent) => void;
@@ -9,8 +9,6 @@ export type CardSwipeHandlers = {
 	cancel: () => void;
 	/** True briefly after a drag so click does not open the note. */
 	wasDrag: () => boolean;
-	getOffsetX: () => number;
-	isDragging: () => boolean;
 	/** Cancels pending swipe/click timers; call on component teardown. */
 	dispose: () => void;
 };
@@ -22,11 +20,10 @@ export function createCardSwipe(opts: {
 	canSwipeLeft?: () => boolean;
 	/** Whether a right swipe is allowed (defaults to true). */
 	canSwipeRight?: () => boolean;
-	threshold?: number;
 	/** Reactive sink so Svelte re-renders while dragging. */
 	setVisual: (state: { offsetX: number; dragging: boolean }) => void;
 }): CardSwipeHandlers {
-	const threshold = opts.threshold ?? 80;
+	const threshold = 80;
 	const canLeft = () => opts.canSwipeLeft?.() ?? true;
 	const canRight = () => opts.canSwipeRight?.() ?? true;
 	let offsetX = 0;
@@ -149,8 +146,6 @@ export function createCardSwipe(opts: {
 		onPointerCancel,
 		cancel,
 		wasDrag: () => justDragged,
-		getOffsetX: () => offsetX,
-		isDragging: () => dragging,
 		dispose: () => {
 			if (dragResetTimer !== null) clearTimeout(dragResetTimer);
 			dragResetTimer = null;

@@ -1,11 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { matchMediaWhen } from '../tests/matchMedia';
 import { cardSwipeStyle, createCardSwipe } from './cardSwipe';
-
-const originalMatchMedia = window.matchMedia;
-
-afterEach(() => {
-	window.matchMedia = originalMatchMedia;
-});
 
 function makePointer(type: string, x: number, y: number, target: HTMLElement): PointerEvent {
 	const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
@@ -21,14 +16,12 @@ function makePointer(type: string, x: number, y: number, target: HTMLElement): P
 
 describe('cardSwipeStyle', () => {
 	it('returns to rest without animation when reduced motion is requested', () => {
-		window.matchMedia = vi.fn().mockReturnValue({ matches: true });
+		matchMediaWhen(() => true);
 
 		expect(cardSwipeStyle(0, false)).toContain('transition: none;');
 	});
 
 	it('keeps the return animation when reduced motion is not requested', () => {
-		window.matchMedia = vi.fn().mockReturnValue({ matches: false });
-
 		expect(cardSwipeStyle(0, false)).toContain('transition: transform 0.25s');
 	});
 });
@@ -120,7 +113,6 @@ describe('createCardSwipe', () => {
 		swipe.onPointerDown(makePointer('pointerdown', 200, 40, el));
 		swipe.onPointerMove(makePointer('pointermove', 180, 40, el));
 		swipe.cancel();
-		expect(swipe.getOffsetX()).toBe(0);
 		expect(setVisual).toHaveBeenLastCalledWith({ offsetX: 0, dragging: false });
 		swipe.onPointerMove(makePointer('pointermove', 60, 40, el));
 		swipe.onPointerUp(makePointer('pointerup', 60, 40, el));

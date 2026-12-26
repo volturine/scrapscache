@@ -5,6 +5,7 @@ import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import TrashView from './TrashView.svelte';
+import { testNote } from '../../../tests/notes';
 
 const openNote = vi.fn();
 
@@ -17,20 +18,15 @@ vi.mock('#lib/editorContext.js', () => ({
 
 function trashedNote(): Note {
 	const at = new Date(2026, 9, 10, 10, 0).getTime();
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Trip',
 		body: 'Pack socks',
-		color: 'default',
-		pinned: false,
-		archived: false,
 		trashed: true,
 		trashedAt: at,
 		createdAt: at,
-		updatedAt: at,
-		reminder: null,
-		labels: []
-	};
+		updatedAt: at
+	});
 }
 
 afterEach(() => {

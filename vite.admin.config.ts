@@ -1,4 +1,4 @@
-import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
@@ -19,8 +19,7 @@ export default defineConfig({
 	base: './',
 	plugins: [
 		svelte({
-			compilerOptions: { runes: true },
-			preprocess: vitePreprocess()
+			compilerOptions: { runes: true }
 		}),
 		viteStaticCopy({
 			targets: [{ src: fromRoot('./static/favicon.png'), dest: '.', rename: { stripBase: true } }]

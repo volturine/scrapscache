@@ -36,7 +36,7 @@ interface RepeatWords {
 	/** Between the week and its day: "every week on Monday". */
 	on?: string[];
 	/** Between two days: "Monday and Wednesday". */
-	and?: string[];
+	and: string[];
 	/** Monday to Friday. */
 	workweek?: string[];
 	/** Around and between the ends of a run of days: "from Monday to Friday". A dash always joins one. */
@@ -44,7 +44,7 @@ interface RepeatWords {
 	/** What makes a number a day of the month, and the words it may take before or after it. */
 	monthDay?: { ordinal: string[]; before?: string[]; after?: string[] };
 	/** Whole words for a repeat: "daily", "fortnightly", "隔週". */
-	phrases?: [words: string[], unit: RepeatUnit, every?: number][];
+	phrases: [words: string[], unit: RepeatUnit, every?: number][];
 	/** Whole words for one weekday each, Sunday first: "mondays", "montags", "по понедельникам". */
 	dayPhrases?: string[][];
 	/** After a count and unit: "2 viikon välein", "2週間ごと". */
@@ -736,7 +736,7 @@ function compile(lexicon: RepeatWords): Pattern[] {
 	const days = words(lexicon.days.map((forms, day) => [forms, day]));
 	const on = lexicon.on?.length ? `(?:${words([[lexicon.on, true]]).pattern}${gap})?` : '';
 	// Arabic writes its "and" joined to the day after it.
-	const and = `(?:\\s*,\\s*|${gap}${words([[lexicon.and ?? [], true]]).pattern}\\s*|\\s*、\\s*)`;
+	const and = `(?:\\s*,\\s*|${gap}${words([[lexicon.and, true]]).pattern}\\s*|\\s*、\\s*)`;
 	const toCount = (word: string | undefined) =>
 		word === undefined ? 1 : /^\d+$/.test(word) ? Number(word) : (numbers.of.get(fold(word)) ?? 1);
 	const dayList = (text: string) =>
@@ -797,9 +797,7 @@ function compile(lexicon: RepeatWords): Pattern[] {
 		const { ordinal, before = [], after = [] } = lexicon.monthDay;
 		const month = words([[lexicon.units.month, true]]).pattern;
 		const monthly = words(
-			(lexicon.phrases ?? []).flatMap(([forms, unit, n]) =>
-				unit === 'month' && !n ? [[forms, true]] : []
-			)
+			lexicon.phrases.flatMap(([forms, unit, n]) => (unit === 'month' && !n ? [[forms, true]] : []))
 		).pattern;
 		const often = `(?:${every}${gap}(?:${count}${gap})?${month}|${monthly})`;
 		const day = `(\\d{1,2})${words([[ordinal, true]]).pattern}`;
@@ -820,15 +818,13 @@ function compile(lexicon: RepeatWords): Pattern[] {
 			monthDay: (match) => Number(match[1])
 		});
 	}
-	if (lexicon.phrases?.length) {
-		const phrases = words(
-			lexicon.phrases.map(([forms, unit, n]) => [forms, { unit, every: n ?? 1 }])
-		);
-		patterns.push({
-			regex: new RegExp(`${start}${phrases.pattern}${stop}`, flags),
-			read: (match) => phrases.of.get(fold(match[0])) ?? null
-		});
-	}
+	const phrases = words(
+		lexicon.phrases.map(([forms, unit, n]) => [forms, { unit, every: n ?? 1 }])
+	);
+	patterns.push({
+		regex: new RegExp(`${start}${phrases.pattern}${stop}`, flags),
+		read: (match) => phrases.of.get(fold(match[0])) ?? null
+	});
 	if (lexicon.dayPhrases?.length) {
 		const dayPhrases = words(lexicon.dayPhrases.map((forms, day) => [forms, day]));
 		patterns.push({
@@ -931,7 +927,7 @@ export function endsInEvery(text: string, language: ReminderLanguage): boolean {
  * but not "and", which adds something the one reminder does not have.
  */
 export function joins(text: string, language: ReminderLanguage): boolean {
-	const { tight, on = [], and = [], monthDay } = WORDS[language];
+	const { tight, on = [], and, monthDay } = WORDS[language];
 	const known = words([[[...on, ...(monthDay?.before ?? [])], true]]).pattern;
 	const more = words([[and, true]]).pattern;
 	const joining = tight

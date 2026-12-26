@@ -17,7 +17,7 @@ describe('kanban persist during sync', () => {
 		const store = new KanbanStore();
 		store.selectBoard(store.boards[0].id);
 		await tick();
-		expect(await loadBoardsFromDevice(TEST_WORKSPACE, null)).toBeNull();
+		expect(await loadBoardsFromDevice(TEST_WORKSPACE)).toBeUndefined();
 		expect(await getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
 	});
 
@@ -41,7 +41,7 @@ describe('kanban persist during sync', () => {
 		store.boards = [{ ...base, name: 'from-ls', updatedAt: 2 }];
 		await store.hydrateFromDevice(TEST_WORKSPACE);
 		expect(store.boards[0]?.name).toBe('from-ls');
-		expect((await loadBoardsFromDevice(TEST_WORKSPACE, store.boardsForSync()))[0]?.name).toBe(
+		expect((await loadBoardsFromDevice<typeof store.boards>(TEST_WORKSPACE))?.[0]?.name).toBe(
 			'from-ls'
 		);
 	});
@@ -65,10 +65,10 @@ describe('kanban persist during sync', () => {
 		release();
 		await store.waitForPendingWrites();
 
-		expect((await loadBoardsFromDevice<typeof store.boards>('board-a', [])).at(0)?.name).toBe(
+		expect((await loadBoardsFromDevice<typeof store.boards>('board-a'))?.at(0)?.name).toBe(
 			'Saved in A'
 		);
-		expect(await loadBoardsFromDevice('board-b', null)).toBeNull();
+		expect(await loadBoardsFromDevice('board-b')).toBeUndefined();
 		expect(await getSyncOutboxKeys('board-a')).toEqual([`board:${store.boards[0].id}`]);
 		expect(await getSyncOutboxKeys('board-b')).toEqual([]);
 		syncStore.account = null;

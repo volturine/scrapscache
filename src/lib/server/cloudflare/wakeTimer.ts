@@ -40,9 +40,6 @@ export function rescheduleWakeTimer(
 /** Alarms live in the scheduler's storage and survive restarts; nothing to start. */
 export async function startWakeTimer(): Promise<void> {}
 
-/** Tests only; nothing to reset on Workers. */
-export function resetWakeTimer(): void {}
-
 /** A completion may only replace alarms observed before this delivery began. */
 export async function beginWakeDelivery(accountId: string): Promise<number> {
 	const response = await callScheduler('/begin', accountId, null);

@@ -5,7 +5,8 @@ import { getVapidKeys } from '#lib/server/webPush.js';
 export const GET: RequestHandler = async () => {
 	try {
 		return Response.json({ publicKey: (await getVapidKeys()).publicKey });
-	} catch {
+	} catch (error) {
+		console.error('[sync] VAPID keys unavailable:', error);
 		return Response.json({ error: 'Push is temporarily unavailable' }, { status: 503 });
 	}
 };

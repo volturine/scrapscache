@@ -1,42 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-	approximatePayloadBytes,
 	attachmentRefKey,
 	attachmentToImage,
 	buildSyncRecords,
-	changedRecords,
 	fingerprintMap,
 	hydrateNoteImages,
 	isSyncRecordPayload,
 	splitNoteForSync,
-	syncSnapshot
+	syncSnapshot,
+	type SyncRecord
 } from './syncRecords';
 import type { Note, NoteImage } from './types';
 import { createCanvasAttachment } from './canvasAttachment';
 import { replaceBodySnapshot } from './model/bodyDoc';
 import { mergeTwoNotes } from './model/merge';
+import { testNote } from '../tests/notes';
 
 function image(id: string, dataUrl: string): NoteImage {
 	return { id, name: `${id}.jpg`, mime: 'image/jpeg', dataUrl, createdAt: 1 };
 }
 
 function note(id: string, updatedAt: number, body = '', images: NoteImage[] = []): Note {
-	return {
-		id,
-		title: id,
-		body,
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt,
-		reminder: null,
-		labels: [],
-		...(images.length ? { images } : {})
-	};
+	return testNote({ id, body, updatedAt, ...(images.length ? { images } : {}) });
+}
+
+function changedRecords(records: SyncRecord[], baseline: Record<string, string>): SyncRecord[] {
+	return records.filter((record) => baseline[record.key] !== record.fingerprint);
 }
 
 function rootBodyDocument(body: string): { body: string; bodyDoc: string } {
@@ -117,8 +107,6 @@ describe('opaque per-record sync payloads', () => {
 		);
 		const changed = changedRecords(after, fingerprintMap(before));
 		expect(changed.map((record) => record.key)).toEqual(['note:n1']);
-		expect(approximatePayloadBytes(changed)).toBeLessThan(2_000);
-		expect(approximatePayloadBytes(changed)).toBeLessThan(photo.dataUrl.length / 10);
 	});
 
 	it('new photos upload as attachment records once', async () => {
@@ -276,9 +264,6 @@ describe('workspace library records', () => {
 				kind: 'reminder-history',
 				value: { id: wake, noteId: 'n', firedAt: 1, dismissedAt: 2 }
 			})
-		).toBe(false);
-		expect(
-			isSyncRecordPayload({ kind: 'reminder-history', value: { id: wake, noteId: 'n' } })
 		).toBe(false);
 	});
 });

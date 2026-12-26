@@ -3,7 +3,6 @@ import { composerPrompt, createNote, openEmptyApp } from './app';
 
 type ThemeSwitchProbeWindow = Window & {
 	__themeSwitchProbe?: {
-		classActive: boolean;
 		settingsTransitionDuration: string | null;
 		cardTransitionDuration: string | null;
 	};
@@ -22,7 +21,6 @@ test('theme changes do not animate every control', async ({ page }) => {
 			const settings = document.querySelector<HTMLElement>('button[aria-label="Settings"]');
 			const card = document.querySelector<HTMLElement>('article');
 			probeWindow.__themeSwitchProbe = {
-				classActive: true,
 				settingsTransitionDuration: settings ? getComputedStyle(settings).transitionDuration : null,
 				cardTransitionDuration: card ? getComputedStyle(card).transitionDuration : null
 			};
@@ -37,7 +35,6 @@ test('theme changes do not animate every control', async ({ page }) => {
 	await expect
 		.poll(() => page.evaluate(() => (window as ThemeSwitchProbeWindow).__themeSwitchProbe ?? null))
 		.toEqual({
-			classActive: true,
 			settingsTransitionDuration: '0s',
 			cardTransitionDuration: '0s'
 		});

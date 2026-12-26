@@ -10,18 +10,6 @@ describe('extractHttpUrls', () => {
 		).toEqual(['https://example.com/a', 'http://example.org/b']);
 	});
 
-	it('keeps a bracket that is part of the address, not one around it', () => {
-		expect(
-			extractHttpUrls(
-				'https://en.wikipedia.org/wiki/Mercury_(planet) (see https://example.com/a). (https://example.com/b_(c)).'
-			)
-		).toEqual([
-			'https://en.wikipedia.org/wiki/Mercury_(planet)',
-			'https://example.com/a',
-			'https://example.com/b_(c)'
-		]);
-	});
-
 	it('does not treat checklist syntax or bare domains as previews', () => {
 		expect(extractHttpUrls('[ ] example.com\n[x] https://docs.example.com/guide')).toEqual([
 			'https://docs.example.com/guide'

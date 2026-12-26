@@ -17,27 +17,14 @@ import {
 	saveNote
 } from './idb';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 // Every edit is saved merged with the copy stored at that moment. The database
 // only moves forward: a window, a sync and another window can save the same note
 // in any order, and none of them goes over what another saved.
 
 function blank(id: string): Note {
-	return {
-		id,
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1_000,
-		updatedAt: 1_000,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title: '', createdAt: 1_000, updatedAt: 1_000, images: [] });
 }
 
 const stored = async (id: string) =>

@@ -45,7 +45,6 @@ describe('the iPhone app and notifications allowed in iOS Settings', () => {
 	afterEach(() => {
 		stop();
 		window.removeEventListener(NOTIFICATION_BACKEND_EVENT, changed);
-		vi.restoreAllMocks();
 	});
 
 	it('asks again on the way back, tells the settings row, and schedules what waits', async () => {

@@ -130,7 +130,7 @@ export class NoteSaving {
 		try {
 			// A move to Trash in this window may still be queued for the device.
 			await Promise.all([...expected.keys()].map((id) => this.waitForNote(id)));
-			return await addTombstones(pid, deletes, { expected });
+			return await addTombstones(pid, deletes, expected);
 		} finally {
 			pendingNoteDeletes.settle(pid, deletes);
 		}

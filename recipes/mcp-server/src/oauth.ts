@@ -3,14 +3,12 @@ import {
 	createHandshakeKeyPair,
 	sealPayload,
 	unsealPayload,
-	bytesToBase64Url,
-	base64UrlToBytes,
 	isValidSyncKey
 } from './crypto.js';
+import { base64urlToBytes, bytesToBase64url } from '../../../src/lib/model/base64url.js';
 import { grantedWorkspaces, type GrantedWorkspace } from './grant.js';
 import { InMemoryOAuthStateStore, type OAuthStateStore } from './oauthState.js';
 
-export const MCP_OAUTH_SCOPE = 'mcp';
 export const MCP_OAUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const MCP_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 /** Outlives the access token, so a connection left idle past its expiry can still refresh. */
@@ -27,10 +25,8 @@ export type OAuthClientInfo = {
 	 * client_id, which a dynamically registered client replaces with its own.
 	 */
 	redirectPatterns?: RegExp[];
-	clientSecret?: string;
 };
 
-const CLAUDE_REDIRECT_RE = /^https:\/\/claude\.(?:ai|com)\/api\/mcp\/auth_callback$/;
 const CHATGPT_REDIRECT_RE =
 	/^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]+)$/;
 const GROK_REDIRECT_RE =
@@ -50,8 +46,7 @@ export const WELL_KNOWN_CLIENTS: OAuthClientInfo[] = [
 		redirectUris: [
 			'https://claude.ai/api/mcp/auth_callback',
 			'https://claude.com/api/mcp/auth_callback'
-		],
-		redirectPatterns: [CLAUDE_REDIRECT_RE]
+		]
 	},
 	{
 		id: 'chatgpt',
@@ -169,8 +164,7 @@ function validClientRegistration(name: unknown, redirectUris: unknown): boolean 
 	);
 }
 
-export type StoredOAuthCode = {
-	code: string;
+type StoredOAuthCode = {
 	clientId: string;
 	redirectUri: string;
 	codeChallenge: string;
@@ -202,10 +196,13 @@ export type EphemeralAuthSession = {
 	redirectUri: string;
 	state: string;
 	codeChallenge: string;
-	codeChallengeMethod: string;
 	mcpPrivateKey: Uint8Array;
 	mcpPublicKey: string;
 	expiresAt: number;
+};
+
+type SealedAuthSession = Omit<EphemeralAuthSession, 'sessionId' | 'mcpPrivateKey'> & {
+	mcpPrivateKey: string;
 };
 
 export class OAuthManager {
@@ -242,15 +239,13 @@ export class OAuthManager {
 	getClient(clientId: string, redirectUri?: string): OAuthClientInfo | null {
 		if (!clientId) return null;
 
+		const byId = WELL_KNOWN_CLIENTS.find((client) => client.id === clientId.toLowerCase());
+		if (byId) return byId;
+
 		// A client's own registration wins over the well-known list. Providers
 		// register a per-connection callback (ChatGPT) or an ephemeral loopback
 		// port (CLI clients), and matching those against a well-known template
 		// that merely shares their host rejects the redirect they registered.
-		const byId = clientId
-			? WELL_KNOWN_CLIENTS.find((client) => client.id === clientId.toLowerCase())
-			: undefined;
-		if (byId) return byId;
-
 		if (clientId.startsWith('client_')) {
 			const data = unsealPayload<{ name?: string; redirectUris?: string[] }>(
 				clientId.slice(7),
@@ -279,79 +274,35 @@ export class OAuthManager {
 		return null;
 	}
 
-	createAuthSession(params: {
-		clientId: string;
-		redirectUri: string;
-		state: string;
-		codeChallenge: string;
-		codeChallengeMethod: string;
-		now?: number;
-		ttlMs?: number;
-	}): Promise<EphemeralAuthSession> {
-		const now = params.now ?? Date.now();
+	async createAuthSession(
+		params: Pick<EphemeralAuthSession, 'clientId' | 'redirectUri' | 'state' | 'codeChallenge'>
+	): Promise<EphemeralAuthSession> {
 		const { privateKey, publicKey } = createHandshakeKeyPair();
-		const sessionData = {
-			clientId: params.clientId,
-			redirectUri: params.redirectUri,
-			state: params.state,
-			codeChallenge: params.codeChallenge,
-			codeChallengeMethod: params.codeChallengeMethod,
-			mcpPrivateKey: bytesToBase64Url(privateKey),
+		const session = {
+			...params,
 			mcpPublicKey: publicKey,
-			expiresAt: now + (params.ttlMs ?? 10 * 60 * 1000)
+			expiresAt: Date.now() + 10 * 60 * 1000
 		};
-		const sessionId = `sess_${sealPayload(sessionData, this.secret)}`;
-		const session: EphemeralAuthSession = {
-			sessionId,
-			clientId: params.clientId,
-			redirectUri: params.redirectUri,
-			state: params.state,
-			codeChallenge: params.codeChallenge,
-			codeChallengeMethod: params.codeChallengeMethod,
-			mcpPrivateKey: privateKey,
-			mcpPublicKey: publicKey,
-			expiresAt: sessionData.expiresAt
-		};
-		return this.stateStore.registerSession(sessionId, session.expiresAt).then(() => session);
+		const sealed: SealedAuthSession = { ...session, mcpPrivateKey: bytesToBase64url(privateKey) };
+		const sessionId = `sess_${sealPayload(sealed, this.secret)}`;
+		await this.stateStore.registerSession(sessionId, session.expiresAt);
+		return { ...session, sessionId, mcpPrivateKey: privateKey };
 	}
 
-	getAuthSession(sessionId: string, now = Date.now()): EphemeralAuthSession | null {
-		if (sessionId.startsWith('sess_')) {
-			try {
-				const data = unsealPayload<{
-					clientId: string;
-					redirectUri: string;
-					state: string;
-					codeChallenge: string;
-					codeChallengeMethod: string;
-					mcpPrivateKey: string;
-					mcpPublicKey: string;
-					expiresAt: number;
-				}>(sessionId.slice(5), this.secret);
-				if (data && data.expiresAt > now) {
-					return {
-						sessionId,
-						clientId: data.clientId,
-						redirectUri: data.redirectUri,
-						state: data.state,
-						codeChallenge: data.codeChallenge,
-						codeChallengeMethod: data.codeChallengeMethod,
-						mcpPrivateKey: base64UrlToBytes(data.mcpPrivateKey),
-						mcpPublicKey: data.mcpPublicKey,
-						expiresAt: data.expiresAt
-					};
-				}
-			} catch {
-				return null;
-			}
+	private getAuthSession(sessionId: string, now: number): EphemeralAuthSession | null {
+		if (!sessionId.startsWith('sess_')) return null;
+		const data = unsealPayload<SealedAuthSession>(sessionId.slice(5), this.secret);
+		if (!data || data.expiresAt <= now) return null;
+		try {
+			return { ...data, sessionId, mcpPrivateKey: base64urlToBytes(data.mcpPrivateKey) };
+		} catch {
+			// Another kind of token sealed with the same secret has no private key.
+			return null;
 		}
-		return null;
 	}
 
-	async consumeAuthSession(
-		sessionId: string,
-		now = Date.now()
-	): Promise<EphemeralAuthSession | null> {
+	async consumeAuthSession(sessionId: string): Promise<EphemeralAuthSession | null> {
+		const now = Date.now();
 		const session = this.getAuthSession(sessionId, now);
 		if (!session || !(await this.stateStore.consumeSession(sessionId, now))) return null;
 		return session;
@@ -364,10 +315,8 @@ export class OAuthManager {
 		syncKey: string;
 		accountId: string;
 		workspaces?: GrantedWorkspace[];
-		now?: number;
 	}): Promise<string> {
-		if (!isValidGrantSyncKey(params.syncKey)) throw new Error('Invalid sync key');
-		const now = params.now ?? Date.now();
+		if (!isValidSyncKey(params.syncKey)) throw new Error('Invalid sync key');
 		const codeData = {
 			clientId: params.clientId,
 			redirectUri: params.redirectUri,
@@ -375,7 +324,7 @@ export class OAuthManager {
 			syncKey: params.syncKey,
 			accountId: params.accountId,
 			...(params.workspaces?.length ? { workspaces: params.workspaces } : {}),
-			expiresAt: now + MCP_OAUTH_CODE_TTL_MS
+			expiresAt: Date.now() + MCP_OAUTH_CODE_TTL_MS
 		};
 		const code = `code_${sealPayload(codeData, this.secret)}`;
 		return this.stateStore.registerCode(code, codeData.expiresAt).then(() => code);
@@ -386,29 +335,13 @@ export class OAuthManager {
 		clientId: string;
 		redirectUri: string;
 		codeVerifier: string;
-		now?: number;
 	}): Promise<StoredOAuthToken | null> {
-		const now = params.now ?? Date.now();
-		let storedCode: StoredOAuthCode | null = null;
-		if (params.code.startsWith('code_')) {
-			const data = unsealPayload<{
-				clientId: string;
-				redirectUri: string;
-				codeChallenge: string;
-				syncKey: string;
-				accountId: string;
-				workspaces?: GrantedWorkspace[];
-				expiresAt: number;
-			}>(params.code.slice(5), this.secret);
-			if (data) {
-				storedCode = {
-					code: params.code,
-					...data
-				};
-			}
-		}
+		const now = Date.now();
+		const storedCode = params.code.startsWith('code_')
+			? unsealPayload<StoredOAuthCode>(params.code.slice(5), this.secret)
+			: null;
 
-		if (!storedCode || !isValidGrantSyncKey(storedCode.syncKey)) return null;
+		if (!storedCode || !isValidSyncKey(storedCode.syncKey)) return null;
 		if (storedCode.expiresAt <= now) return null;
 		if (storedCode.redirectUri !== params.redirectUri) return null;
 		if (storedCode.clientId !== params.clientId) {
@@ -462,7 +395,7 @@ export class OAuthManager {
 		}>(token.slice(7), this.secret);
 		if (
 			!data ||
-			!isValidGrantSyncKey(data.syncKey) ||
+			!isValidSyncKey(data.syncKey) ||
 			data.expiresAt <= now ||
 			!(await this.stateStore.hasAccessToken(token, now))
 		) {
@@ -487,15 +420,11 @@ export class OAuthManager {
 			workspaces?: GrantedWorkspace[];
 			expiresAt: number;
 		}>(refreshToken.slice(7), this.secret);
-		if (!data || !isValidGrantSyncKey(data.syncKey) || data.expiresAt <= now) return null;
+		if (!data || !isValidSyncKey(data.syncKey) || data.expiresAt <= now) return null;
 		const oldAccessToken = await this.stateStore.consumeRefreshToken(refreshToken, now);
 		if (!oldAccessToken) return null;
 		await this.stateStore.revokeAccessToken(oldAccessToken);
 
 		return this.issueTokens(data, now);
 	}
-}
-
-function isValidGrantSyncKey(value: string): boolean {
-	return isValidSyncKey(value);
 }

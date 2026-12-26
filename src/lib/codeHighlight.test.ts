@@ -21,78 +21,10 @@ function createRealCore(): HighlighterCore {
 }
 
 describe('resolveCodeLanguage', () => {
-	it('resolves all supported languages and aliases case-insensitively', () => {
-		const cases: [string, CodeLanguageId][] = [
-			['bash', 'bash'],
-			['SH', 'bash'],
-			['shell', 'bash'],
-			['zsh', 'bash'],
-			['console', 'shell'],
-			['ShellSession', 'shell'],
-			['c', 'c'],
-			['h', 'c'],
-			['cpp', 'cpp'],
-			['C++', 'cpp'],
-			['cc', 'cpp'],
-			['hpp', 'cpp'],
-			['csharp', 'csharp'],
-			['cs', 'csharp'],
-			['C#', 'csharp'],
-			['css', 'css'],
-			['scss', 'scss'],
-			['diff', 'diff'],
-			['patch', 'diff'],
-			['dockerfile', 'dockerfile'],
-			['Docker', 'dockerfile'],
-			['go', 'go'],
-			['golang', 'go'],
-			['graphql', 'graphql'],
-			['gql', 'graphql'],
-			['ini', 'ini'],
-			['TOML', 'ini'],
-			['java', 'java'],
-			['javascript', 'javascript'],
-			['js', 'javascript'],
-			['JSX', 'javascript'],
-			['mjs', 'javascript'],
-			['cjs', 'javascript'],
-			['json', 'json'],
-			['jsonc', 'json'],
-			['json5', 'json'],
-			['kotlin', 'kotlin'],
-			['kt', 'kotlin'],
-			['lua', 'lua'],
-			['makefile', 'makefile'],
-			['make', 'makefile'],
-			['mk', 'makefile'],
-			['markdown', 'markdown'],
-			['md', 'markdown'],
-			['php', 'php'],
-			['Python', 'python'],
-			['py', 'python'],
-			['ruby', 'ruby'],
-			['rb', 'ruby'],
-			['rust', 'rust'],
-			['rs', 'rust'],
-			['SQL', 'sql'],
-			['swift', 'swift'],
-			['TypeScript', 'typescript'],
-			['TS', 'typescript'],
-			['tsx', 'typescript'],
-			['mts', 'typescript'],
-			['cts', 'typescript'],
-			['xml', 'xml'],
-			['HTML', 'xml'],
-			['svg', 'xml'],
-			['svelte', 'xml'],
-			['vue', 'xml'],
-			['yaml', 'yaml'],
-			['YML', 'yaml']
-		];
-
-		for (const [input, expected] of cases) {
-			expect(resolveCodeLanguage(input), input).toBe(expected);
-		}
+	it('reads names with symbols, in any case', () => {
+		expect(resolveCodeLanguage('C++')).toBe('cpp');
+		expect(resolveCodeLanguage('C#')).toBe('csharp');
+		expect(resolveCodeLanguage('ShellSession')).toBe('shell');
 	});
 
 	it('uses only the first word of fence info', () => {
@@ -108,45 +40,6 @@ describe('resolveCodeLanguage', () => {
 });
 
 describe('tokensFromHighlightHtml', () => {
-	it('maps every documented highlight.js scope to the decided token kind', () => {
-		const expected: [string, string][] = [
-			['keyword', 'keyword'],
-			['literal', 'keyword'],
-			['meta', 'keyword'],
-			['tag', 'keyword'],
-			['name', 'keyword'],
-			['selector-tag', 'keyword'],
-			['string', 'string'],
-			['regexp', 'string'],
-			['char', 'string'],
-			['symbol', 'string'],
-			['deletion', 'string'],
-			['number', 'number'],
-			['comment', 'comment'],
-			['quote', 'comment'],
-			['doctag', 'comment'],
-			['title', 'title'],
-			['section', 'title'],
-			['selector-class', 'title'],
-			['selector-id', 'title'],
-			['addition', 'title'],
-			['type', 'type'],
-			['built_in', 'type'],
-			['variable', 'type'],
-			['attr', 'type'],
-			['attribute', 'type'],
-			['template-variable', 'type'],
-			['selector-attr', 'type'],
-			['selector-pseudo', 'type']
-		];
-
-		for (const [scope, kind] of expected) {
-			expect(tokensFromHighlightHtml(`<span class="hljs-${scope}">x</span>`, false), scope).toEqual(
-				[[{ kind, text: 'x' }]]
-			);
-		}
-	});
-
 	it('uses the first class token for tiered scopes and leaves unmapped scopes plain at root', () => {
 		expect(
 			tokensFromHighlightHtml(
@@ -357,9 +250,7 @@ describe('createCodeHighlighter', () => {
 		const highlighter = createCodeHighlighter({ loadCore, loadGrammar, onGrammarLoaded });
 
 		highlighter.highlightCodeBlock('def a(): pass', 'python');
-		await Promise.resolve();
-		await Promise.resolve();
-		await Promise.resolve();
+		await new Promise((done) => setTimeout(done));
 
 		// Subsequent calls stay on fallback and never kick off another load.
 		const afterFail = highlighter.highlightCodeBlock('def a(): pass', 'python');

@@ -7,7 +7,7 @@ import type { Note, NoteImage } from './types';
 import { noteAttachments, noteToPlainText } from './checklistBody';
 import { dataUrlToBlob } from './imageBlob';
 import { pngBlobFromImage } from './imageOptimize';
-import { dataUrlByteLength, isImageAttachment, MAX_ATTACHMENT_BYTES } from './noteImages';
+import { isImageAttachment, MAX_ATTACHMENT_BYTES } from './noteImages';
 import {
 	bodyIsOnlyPhotoMarkers,
 	parsePhotoMarker,
@@ -15,10 +15,9 @@ import {
 	stripPhotoMarkers
 } from './photoMarker';
 import { uid } from './model/uid';
-import { stableStringify } from './model/stableStringify';
 import { writeClipboardText } from './utils';
-import { sha256 as sha256Bytes } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import { dataUrlByteLength } from './storageCapacity';
+import { sha256Now } from './syncHash';
 
 function escapeHtml(text: string): string {
 	return text
@@ -110,10 +109,6 @@ function parsedPhotoIndex(value: string | null): number | null {
 	return Number(value);
 }
 
-function copiedPhotoContentHash(dataUrl: string): string {
-	return bytesToHex(sha256Bytes(new TextEncoder().encode(stableStringify(dataUrl))));
-}
-
 /** The plain text of a paste. A Windows clipboard ends its lines with CRLF; a body has only LF. */
 export function pastedText(clipboardData: DataTransfer | null): string {
 	return (clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
@@ -126,20 +121,11 @@ export function pastedText(clipboardData: DataTransfer | null): string {
  */
 export function readCopiedNotePaste(clipboardData: DataTransfer | null): CopiedNotePaste | null {
 	if (!clipboardData || typeof document === 'undefined') return null;
-	let html: string;
-	try {
-		html = clipboardData.getData('text/html');
-	} catch {
-		return null;
-	}
+	const html = clipboardData.getData('text/html');
 	if (!html) return null;
 	const template = document.createElement('template');
-	try {
-		// Template contents are inert while parsed, so hostile URLs cannot load before validation.
-		template.innerHTML = html;
-	} catch {
-		return null;
-	}
+	// Template contents are inert while parsed, so hostile URLs cannot load before validation.
+	template.innerHTML = html;
 	const markers = template.content.querySelectorAll('[data-scrapscache-note]');
 	if (markers.length !== 1) return null;
 	const wrapper = markers[0];
@@ -190,7 +176,7 @@ export function readCopiedNotePaste(clipboardData: DataTransfer | null): CopiedN
 			name,
 			createdAt: 0,
 			byteSize,
-			contentHash: copiedPhotoContentHash(dataUrl),
+			contentHash: sha256Now(dataUrl),
 			...(width && height ? { width, height } : {})
 		});
 	}

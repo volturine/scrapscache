@@ -54,7 +54,7 @@ describe('inline Markdown tokenizer', () => {
 			{ kind: 'marker', text: '](photo:k3f9x2)', marker: 'photo' }
 		]);
 		const [open] = parseInlineMarkdown('![beach.webp](photo:k3f9x2)');
-		expect(markdownTokenClass(open, true)).toContain('markdown-token-marker-hidden');
+		expect(markdownTokenClass(open)).toContain('markdown-token-marker-hidden');
 		expect(
 			parseInlineMarkdown('see ![beach.webp](photo:k3f9x2)').some(
 				(token) => token.kind === 'text' && token.styles.includes('photo')
@@ -142,12 +142,11 @@ describe('inline Markdown tokenizer', () => {
 		});
 	});
 
-	it('hides delimiters only outside raw Markdown mode', () => {
+	it('leaves delimiters visible', () => {
 		const marker = parseInlineMarkdown('**bold**').find((token) => token.kind === 'marker');
 		if (!marker) throw new Error('Expected a marker token');
 
-		expect(markdownTokenClass(marker, false)).toContain('markdown-token-marker-hidden');
-		expect(markdownTokenClass(marker, true)).not.toContain('markdown-token-marker-hidden');
+		expect(markdownTokenClass(marker)).not.toContain('markdown-token-marker-hidden');
 	});
 
 	it('leaves escaped, malformed, and word-internal delimiters literal', () => {
@@ -295,9 +294,7 @@ describe('Markdown block tokenizer', () => {
 			},
 			{
 				type: 'table',
-				header: ['Col 1', 'Col 2'],
 				alignments: ['left', 'left'],
-				rows: [['val 1', 'val 2']],
 				lineIndex: 5,
 				end: 8
 			}

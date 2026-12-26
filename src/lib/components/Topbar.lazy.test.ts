@@ -34,7 +34,6 @@ async function chooseMenuItem(name: string) {
 describe('Topbar when on-demand code fails to load', () => {
 	afterEach(() => {
 		chunk.missing = false;
-		vi.restoreAllMocks();
 	});
 
 	it('tells the person to reload instead of leaving the sync dialog closed', async () => {

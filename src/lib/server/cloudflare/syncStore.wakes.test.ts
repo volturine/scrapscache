@@ -6,6 +6,8 @@ vi.mock('./env', () => ({ cloudflareBindings: () => bindings.value }));
 
 import { SyncStore, WAKE_CLAIM_ACCOUNT_LIMIT, WAKE_CLAIM_LEASE_MS } from './syncStore';
 
+const wake = (letter: string, fireAt: number) => ({ id: letter.repeat(43), fireAt });
+
 let store: SyncStore;
 let client: ReturnType<typeof testD1>['client'];
 let database: ReturnType<typeof testD1>['db'];
@@ -22,8 +24,7 @@ beforeEach(async () => {
 describe('Workers reminder wake schedule', () => {
 	it('reports the next wake a registered device still waits for', async () => {
 		await store.createAccount('account', 'credential');
-		const wake = (letter: string, fireAt: number) => ({ id: letter.repeat(43), fireAt });
-		await store.replaceReminderWakes('account', [wake('a', 1_000), wake('b', 5_000)]);
+		await store.replaceReminderWakes('account', [wake('a', 1_000), wake('b', 5_000)], 1);
 		expect(await store.nextWakeAt(0)).toBeNull();
 		await store.savePushDevice({
 			deviceId: 'device-aaaaaaaaaaaa',
@@ -84,7 +85,7 @@ describe('Workers reminder wake schedule', () => {
 		expect(await store.countPushDevices('old-owner')).toBe(0);
 		expect(await store.countPushDevices('new-owner')).toBe(2);
 
-		await store.replaceReminderWakes('new-owner', [{ id: 'w'.repeat(43), fireAt: 1_000 }]);
+		await store.replaceReminderWakes('new-owner', [{ id: 'w'.repeat(43), fireAt: 1_000 }], 1);
 		const due = await store.claimDueWakes(1_000, 100, 'new-owner');
 		expect(due.map((w) => ({ deviceId: w.deviceId, endpoint: w.endpoint }))).toEqual([
 			{ deviceId: 'device-new00000000', endpoint: 'https://push.example/endpoint-b' },
@@ -108,9 +109,10 @@ describe('Workers reminder wake schedule', () => {
 			Array.from({ length: WAKE_CLAIM_ACCOUNT_LIMIT + 8 }, (_, index) => ({
 				id: String(index).padStart(43, 'w'),
 				fireAt: 1_000 + index
-			}))
+			})),
+			1
 		);
-		await store.replaceReminderWakes('other', [{ id: 'o'.repeat(43), fireAt: 2_000 }]);
+		await store.replaceReminderWakes('other', [{ id: 'o'.repeat(43), fireAt: 2_000 }], 1);
 
 		const claimed = await store.claimDueWakes(5_000, 100);
 
@@ -124,7 +126,6 @@ describe('Workers reminder wake schedule', () => {
 
 describe('Workers reminder wakes for a phone that shows reminders itself', () => {
 	const DAY = 24 * 60 * 60 * 1000;
-	const wake = (letter: string, fireAt: number) => ({ id: letter.repeat(43), fireAt });
 	const phone = (accountId: string, deviceId = 'device-phone000000') => ({
 		accountId,
 		deviceId,
@@ -288,7 +289,6 @@ describe('Workers reminder wakes for a phone that shows reminders itself', () =>
 });
 
 describe('Workers reminder wake publishing', () => {
-	const wake = (letter: string, fireAt: number) => ({ id: letter.repeat(43), fireAt });
 	const list = [wake('a', 1_000), wake('b', 5_000), wake('c', 9_000)];
 
 	/** Every row written to `reminder_wakes` from here on, as SQLite counts them. */

@@ -3,9 +3,10 @@ import type { StoredProfile } from '#lib/profiles.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { ProfileCoordinator } from './profiles.svelte';
 import { notesStore } from './notes.svelte';
-import { SYNC_LOCK, syncScheduler } from './syncScheduler';
+import { syncScheduler } from './syncScheduler';
 import { relaySync, syncStore } from './sync.svelte';
 import { relay as appRelay } from '#lib/relayClient.js';
+import { serialLocks } from '../../tests/locks';
 import { TEST_WORKSPACE } from '../../tests/workspace';
 
 // A sync runs for as long as the relay takes to answer. On a poor connection that
@@ -58,24 +59,6 @@ class RelayXhr {
 		this.onabort?.();
 		this.onloadend?.();
 	}
-}
-
-/** A workspace's sync lock as the browser grants it: one holder at a time, in request order. */
-function serialLocks() {
-	const chains = new Map<string, Promise<unknown>>();
-	return {
-		request: <T>(name: string, ...rest: unknown[]): Promise<T> => {
-			const run = rest.at(-1) as () => Promise<T>;
-			// Only the sync locks are under test; the others are theirs to take.
-			if (!name.startsWith(SYNC_LOCK)) return run();
-			const held = (chains.get(name) ?? Promise.resolve()).then(run);
-			chains.set(
-				name,
-				held.catch(() => undefined)
-			);
-			return held;
-		}
-	};
 }
 
 function workspace(id: string, synced: boolean, createdAt: number): StoredProfile {

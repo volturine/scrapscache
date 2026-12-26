@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Note } from '#lib/types.js';
-	import type { Snippet } from 'svelte';
 	import { flushSync, onMount } from 'svelte';
 	import NoteCard from './NoteCard.svelte';
 	import { css } from 'styled-system/css';
@@ -10,14 +9,10 @@
 
 	let {
 		notes,
-		onOpen,
-		class: className = '',
-		children
+		onOpen
 	}: {
 		notes: Note[];
 		onOpen: (id: string) => void;
-		class?: string;
-		children?: Snippet<[Note]>;
 	} = $props();
 
 	/** Column count tracks the grid's own width, so cards keep a consistent size
@@ -44,7 +39,6 @@
 	 *  the desktop sidebar and feed horizontal padding so first paint avoids a
 	 *  column-count jump. */
 	function fallbackGridWidth(): number {
-		if (typeof window === 'undefined') return 1024;
 		const scale = uiStore.textSize / TEXT_SIZE.default;
 		const sidebar = uiStore.sidebarOpen && window.innerWidth >= 768 ? 256 * scale : 0;
 		const feedPad = 32 * scale;
@@ -161,7 +155,7 @@
 
 	onMount(() => {
 		const root = gridEl;
-		if (!root || typeof ResizeObserver === 'undefined') return;
+		if (!root) return;
 		let relayoutFrame: number | undefined;
 		let measureFrame: number | undefined;
 		const cancelMeasureFrame = () => {
@@ -282,7 +276,7 @@
 	});
 </script>
 
-<div bind:this={gridEl} class={[css({ position: 'relative' }), className]}>
+<div bind:this={gridEl} class={css({ position: 'relative' })}>
 	<div
 		class={css({
 			position: 'relative',
@@ -305,11 +299,7 @@
 				style:content-visibility={skipHeight === undefined ? undefined : 'auto'}
 				style:contain-intrinsic-size={skipHeight === undefined ? undefined : `auto ${skipHeight}px`}
 			>
-				{#if children}
-					{@render children(item.note)}
-				{:else}
-					<NoteCard note={item.note} {onOpen} />
-				{/if}
+				<NoteCard note={item.note} {onOpen} />
 			</div>
 		{/each}
 	</div>

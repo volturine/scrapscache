@@ -34,7 +34,8 @@ export const GET: RequestHandler = async ({ request, url, getClientAddress }) =>
 		return envelope
 			? privateResponse(envelope)
 			: privateResponse({ error: 'Envelope not found' }, 404);
-	} catch {
+	} catch (error) {
+		console.error('[sync] history failed:', error);
 		return privateResponse({ error: 'Sync history is temporarily unavailable' }, 503);
 	}
 };

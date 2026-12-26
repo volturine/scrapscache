@@ -5,23 +5,10 @@ import { syncSnapshot, type SyncSnapshot } from './syncRecords';
 import type { Note } from './types';
 import { photoMarker } from './photoMarker';
 import { createKanbanBoard } from './kanban';
+import { testNote } from '../tests/notes';
 
 function note(id: string, title: string, at: number): Note {
-	return {
-		id,
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		reminder: null,
-		createdAt: 1,
-		updatedAt: at,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title, updatedAt: at, images: [] });
 }
 function snapshot(notes: Note[]): SyncSnapshot {
 	return syncSnapshot({ notes });

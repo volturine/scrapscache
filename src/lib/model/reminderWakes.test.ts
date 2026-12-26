@@ -28,7 +28,6 @@ describe('reminder wake identity and scheduling', () => {
 		// The app and the relay both derive it; a change here strands shown notifications.
 		expect(id).toBe(2_104_116_872);
 		expect(wakeNotificationId('wake-1')).not.toBe(wakeNotificationId('wake-2'));
-		expect(Number.isInteger(id) && id > 0 && id <= 0x7fffffff).toBe(true);
 	});
 
 	it('keeps the wire format every writer and the service worker derive', () => {

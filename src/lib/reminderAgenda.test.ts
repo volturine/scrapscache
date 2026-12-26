@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { localTimeZone } from '#lib/model/index.js';
 import { agendaGroups, agendaPreview, agendaTime, pickedDayGroup } from './reminderAgenda.js';
+import { testNote } from '../tests/notes';
 
 // Sunday 25 October 2026, 10:30 local time: the last day of its week.
 const NOW = new Date(2026, 9, 25, 10, 30).getTime();
@@ -11,21 +12,7 @@ function at(month: number, day: number, hour: number, minute = 0, year = 2026): 
 }
 
 function note(id: string, reminder: number, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		labels: [],
-		reminder,
-		...partial
-	};
+	return testNote({ id, reminder, ...partial });
 }
 
 const weekly = { unit: 'week', every: 1, zone: localTimeZone() } as const;

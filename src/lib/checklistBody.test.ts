@@ -8,27 +8,13 @@ import {
 	parseBulletLine,
 	parseCheckLine,
 	splitPastedHeading,
-	toggleLineAt
+	toggleCheckEntries
 } from './checklistBody';
 import type { Note } from './types';
+import { testNote } from '../tests/notes';
 
 function plainNote(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'n',
-		title: 'Trip',
-		body: 'packing list',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: [],
-		...partial
-	};
+	return testNote({ id: 'n', title: 'Trip', body: 'packing list', images: [], ...partial });
 }
 
 describe('noteToPlainText export', () => {
@@ -166,15 +152,11 @@ describe('plain-text segment indent', () => {
 		expect(adjustTextIndent(' Hello', -1)).toEqual({ text: 'Hello', offsetDelta: -1 });
 	});
 
-	it('stops at the maximum indent and at the left edge', () => {
+	it('stops at the left edge', () => {
 		expect(adjustTextIndent('Hello', -1)).toEqual({ text: 'Hello', offsetDelta: 0 });
-		expect(adjustTextIndent('        Hello', 1, 4)).toEqual({
-			text: '        Hello',
-			offsetDelta: 0
-		});
 	});
 
-	it('allows twenty indent levels by default', () => {
+	it('allows twenty indent levels', () => {
 		let text = 'Hello';
 		for (let level = 0; level < 20; level++) {
 			const next = adjustTextIndent(text, 1);
@@ -187,6 +169,17 @@ describe('plain-text segment indent', () => {
 });
 
 describe('checklist toggle propagation', () => {
+	function toggleLineAt(body: string, index: number): string {
+		const lines = body.split('\n');
+		const entries = lines.map(parseCheckLine);
+		toggleCheckEntries(entries, index);
+		return entries
+			.map((entry, i) =>
+				entry ? formatCheckLine(entry.indent, entry.checked, entry.text) : lines[i]
+			)
+			.join('\n');
+	}
+
 	const body = ['[ ] parent', '  [ ] a', '  [ ] b', '[ ] other'].join('\n');
 
 	it.each(['', '# Work', 'paragraph'])('stops propagation in both directions at %j', (gap) => {

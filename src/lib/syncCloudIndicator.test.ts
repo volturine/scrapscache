@@ -30,7 +30,6 @@ describe('sync cloud indicator', () => {
 		store.onSyncEnd?.();
 		store.onSyncEnd?.();
 		vi.runOnlyPendingTimers();
-		vi.useRealTimers();
 		document.body.replaceChildren();
 		document.documentElement.classList.remove(ROOT_CLASS);
 	});

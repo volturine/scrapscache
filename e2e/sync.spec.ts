@@ -1,12 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
+	closeEditor,
 	composer,
 	composerPrompt,
 	createNote,
+	createPng,
 	editor,
 	loadView,
 	noteCard,
-	noteCardOpen,
+	openCard,
 	openEmptyApp,
 	quickAction
 } from './app';
@@ -16,6 +18,31 @@ async function openSync(page: Page) {
 	return page.getByRole('dialog');
 }
 
+/** Turn the open workspace into a synced one; the sync dialog stays open. */
+async function startSync(page: Page): Promise<Locator> {
+	const dialog = await openSync(page);
+	await dialog.getByRole('button', { name: /^Expand / }).click();
+	await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
+	// By key: a click this soon, where the button before it stood, counts as a double click.
+	await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
+	await expect(dialog.getByRole('button', { name: / is active$/ })).toContainText('Synced');
+	return dialog;
+}
+
+/** Join `b` with the code the first device's dialog shows, and close both dialogs. */
+async function joinByCode(dialog: Locator, b: Page, code: string): Promise<void> {
+	await openEmptyApp(b);
+	const dialogB = await openSync(b);
+	await dialogB.getByRole('button', { name: '+ New workspace' }).click();
+	await dialogB.getByRole('button', { name: /^Join a synced workspace/ }).click();
+	await dialogB.getByPlaceholder('XXXX-XXXX-XXXX-XXXX').fill(code);
+	await dialogB.getByRole('button', { name: 'Start connection' }).click();
+	await expect(dialogB.getByText('Paired and synced.')).toBeVisible({ timeout: 30_000 });
+	await expect(dialog.getByText('Key sent. This device can go offline.')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await dialogB.getByRole('button', { name: 'Close' }).click();
+}
+
 // A deployed relay gates registration behind Turnstile, which no test can pass.
 test.skip(
 	Boolean(process.env.PLAYWRIGHT_BASE_URL && process.env.PLAYWRIGHT_LOCAL_RELAY !== '1'),
@@ -23,12 +50,8 @@ test.skip(
 );
 
 async function openNote(page: Page, title: string) {
-	const openButton = noteCardOpen(page, title);
-	await expect(openButton).toBeVisible();
-	await openButton.focus();
-	await page.keyboard.press('Enter');
+	await openCard(page, title);
 	const noteEditor = editor(page);
-	await expect(noteEditor).toBeVisible();
 	const showPreviews = noteEditor.getByRole('button', { name: 'Show previews' });
 	if (await showPreviews.count()) await showPreviews.click();
 	return noteEditor;
@@ -48,29 +71,6 @@ async function attachPhoto(page: Page, noteEditor: ReturnType<typeof editor>, bu
 	await expect(
 		noteEditor.getByLabel('Photos').getByRole('button', { name: /^Open sync-photo\./ })
 	).toBeVisible();
-}
-
-async function closeNote(noteEditor: ReturnType<typeof editor>) {
-	await noteEditor.getByRole('button', { name: 'Close note' }).click();
-	await expect(noteEditor).toBeHidden();
-}
-
-async function createSyntheticPhoto(page: Page): Promise<Buffer> {
-	const base64 = await page.evaluate(() => {
-		const canvas = document.createElement('canvas');
-		canvas.width = 512;
-		canvas.height = 256;
-		const context = canvas.getContext('2d');
-		if (!context) throw new Error('2D canvas is unavailable');
-		context.fillStyle = '#e11d48';
-		context.fillRect(0, 0, 256, 256);
-		context.fillStyle = '#2563eb';
-		context.fillRect(256, 0, 256, 256);
-		context.fillStyle = '#ffffff';
-		context.fillRect(200, 80, 112, 96);
-		return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
-	});
-	return Buffer.from(base64, 'base64');
 }
 
 async function syncNow(page: Page) {
@@ -131,12 +131,7 @@ test('two devices pair with a code and converge, deletes included', async ({ bro
 	await createNote(a, 'Shared plan', 'Written on the first device.');
 
 	// Device A turns its workspace into a synced one.
-	let dialog = await openSync(a);
-	await dialog.getByRole('button', { name: /^Expand / }).click();
-	await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
-	// By key: a click this soon, where the button before it stood, counts as a double click.
-	await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
-	await expect(dialog.getByRole('button', { name: / is active$/ })).toContainText('Synced');
+	let dialog = await startSync(a);
 
 	// Device A shows a one-time pairing code.
 	const connect = dialog.getByRole('button', { name: 'Connect another device' });
@@ -173,16 +168,7 @@ test('two devices pair with a code and converge, deletes included', async ({ bro
 	);
 
 	// Device B joins with the code and receives the key and the notes.
-	await openEmptyApp(b);
-	const dialogB = await openSync(b);
-	await dialogB.getByRole('button', { name: '+ New workspace' }).click();
-	await dialogB.getByRole('button', { name: /^Join a synced workspace/ }).click();
-	await dialogB.getByPlaceholder('XXXX-XXXX-XXXX-XXXX').fill(code);
-	await dialogB.getByRole('button', { name: 'Start connection' }).click();
-	await expect(dialogB.getByText('Paired and synced.')).toBeVisible({ timeout: 30_000 });
-	await expect(dialog.getByText('Key sent. This device can go offline.')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Close' }).click();
-	await dialogB.getByRole('button', { name: 'Close' }).click();
+	await joinByCode(dialog, b, code);
 	await expect(noteCard(b, 'Shared plan')).toBeVisible();
 
 	// An edit on B reaches A.
@@ -215,11 +201,11 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 	await b.setViewportSize({ width: 390, height: 844 });
 
 	await openEmptyApp(a);
-	const png = await createSyntheticPhoto(a);
+	const png = await createPng(a, '#e11d48', '#2563eb');
 	await createNote(a, 'Photo sync', 'An image travels with this note.');
 	let noteEditorA = await openNote(a, 'Photo sync');
 	await attachPhoto(a, noteEditorA, png);
-	let { viewer: viewerA, image: imageA } = await openFullPhoto(a, noteEditorA);
+	const { viewer: viewerA, image: imageA } = await openFullPhoto(a, noteEditorA);
 	await expect
 		.poll(async () => {
 			const image = await imageDetails(imageA);
@@ -230,14 +216,10 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 	const originalBytes = bytesFromDataUrl(original.source);
 	expect(originalBytes.length).toBeGreaterThan(0);
 	await viewerA.locator('header').getByRole('button', { name: 'Close photo' }).click();
-	await closeNote(noteEditorA);
+	await closeEditor(a);
 
 	// Device A creates a synced workspace, then pairs device B with a one-time code.
-	let dialog = await openSync(a);
-	await dialog.getByRole('button', { name: /^Expand / }).click();
-	await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
-	await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
-	await expect(dialog.getByRole('button', { name: / is active$/ })).toContainText('Synced');
+	const dialog = await startSync(a);
 	const connect = dialog.getByRole('button', { name: 'Connect another device' });
 	await connect.click();
 	const codeBox = dialog.locator('[data-pairing-code]');
@@ -245,21 +227,12 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 	const code = (await codeBox.innerText()).replace(/[^A-Za-z0-9]/g, '');
 	expect(code).toHaveLength(16);
 
-	await openEmptyApp(b);
-	const dialogB = await openSync(b);
-	await dialogB.getByRole('button', { name: '+ New workspace' }).click();
-	await dialogB.getByRole('button', { name: /^Join a synced workspace/ }).click();
-	await dialogB.getByPlaceholder('XXXX-XXXX-XXXX-XXXX').fill(code);
-	await dialogB.getByRole('button', { name: 'Start connection' }).click();
-	await expect(dialogB.getByText('Paired and synced.')).toBeVisible({ timeout: 30_000 });
-	await expect(dialog.getByText('Key sent. This device can go offline.')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Close' }).click();
-	await dialogB.getByRole('button', { name: 'Close' }).click();
+	await joinByCode(dialog, b, code);
 	await expect(noteCard(b, 'Photo sync')).toBeVisible();
 
 	// B receives the full attachment bytes, not just the card thumbnail.
 	let noteEditorB = await openNote(b, 'Photo sync');
-	let { viewer: viewerB, image: imageB } = await openFullPhoto(b, noteEditorB);
+	const { viewer: viewerB, image: imageB } = await openFullPhoto(b, noteEditorB);
 	await expect
 		.poll(async () => {
 			const image = await imageDetails(imageB);
@@ -287,32 +260,37 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 	expect(cropped.width).toBeLessThan(512);
 	const croppedBytes = bytesFromDataUrl(cropped.source);
 	await viewerB.locator('header').getByRole('button', { name: 'Close photo' }).click();
-	await closeNote(noteEditorB);
+	await closeEditor(b);
+
+	/** The crop, byte for byte, as A shows it. */
+	const expectCropOnA = async () => {
+		const noteEditor = await openNote(a, 'Photo sync');
+		const { viewer, image } = await openFullPhoto(a, noteEditor);
+		await expect
+			.poll(async () => {
+				const { width, height } = await imageDetails(image);
+				return width > 0 && width === height;
+			})
+			.toBe(true);
+		const shown = await imageDetails(image);
+		expect([shown.width, shown.height]).toEqual([cropped.width, cropped.height]);
+		expect(bytesFromDataUrl(shown.source)).toEqual(croppedBytes);
+		await viewer.locator('header').getByRole('button', { name: 'Close photo' }).click();
+		await closeEditor(a);
+	};
 
 	await syncNow(b);
 	await syncNow(a);
 	await loadView(a);
 	await expect(noteCard(a, 'Photo sync')).toBeVisible();
-	noteEditorA = await openNote(a, 'Photo sync');
-	({ viewer: viewerA, image: imageA } = await openFullPhoto(a, noteEditorA));
-	await expect
-		.poll(async () => {
-			const image = await imageDetails(imageA);
-			return image.width > 0 && image.width === image.height;
-		})
-		.toBe(true);
-	const cropOnA = await imageDetails(imageA);
-	expect([cropOnA.width, cropOnA.height]).toEqual([cropped.width, cropped.height]);
-	expect(bytesFromDataUrl(cropOnA.source)).toEqual(croppedBytes);
-	await viewerA.locator('header').getByRole('button', { name: 'Close photo' }).click();
-	await closeNote(noteEditorA);
+	await expectCropOnA();
 
 	// A photo deletion reaches A, and Undo on B restores it for the next sync.
 	noteEditorB = await openNote(b, 'Photo sync');
 	const photosB = noteEditorB.getByLabel('Photos');
 	await photosB.getByRole('button', { name: 'Remove photo' }).click();
 	await expect(photosB.getByRole('button', { name: /^Open sync-photo\./ })).toHaveCount(0);
-	await closeNote(noteEditorB);
+	await closeEditor(b);
 	await syncNow(b);
 	await syncNow(a);
 	await loadView(a);
@@ -321,7 +299,7 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 		0
 	);
 	await expect(noteEditorA.locator('[data-body-editor] .markdown-token-photo')).toHaveCount(0);
-	await closeNote(noteEditorA);
+	await closeEditor(a);
 
 	const undo = b.getByRole('button', { name: 'Undo' });
 	await expect(undo).toBeVisible();
@@ -330,19 +308,7 @@ test('photo bytes, crops, deletion, and undo sync between two devices', async ({
 	await syncNow(b);
 	await syncNow(a);
 	await loadView(a);
-	noteEditorA = await openNote(a, 'Photo sync');
-	({ viewer: viewerA, image: imageA } = await openFullPhoto(a, noteEditorA));
-	await expect
-		.poll(async () => {
-			const image = await imageDetails(imageA);
-			return image.width > 0 && image.width === image.height;
-		})
-		.toBe(true);
-	const restored = await imageDetails(imageA);
-	expect([restored.width, restored.height]).toEqual([cropped.width, cropped.height]);
-	expect(bytesFromDataUrl(restored.source)).toEqual(croppedBytes);
-	await viewerA.locator('header').getByRole('button', { name: 'Close photo' }).click();
-	await closeNote(noteEditorA);
+	await expectCropOnA();
 
 	await quickAction(noteCard(a, 'Photo sync'), 'Move to trash');
 	await expect(noteCard(a, 'Photo sync')).toBeHidden();
@@ -362,11 +328,7 @@ test('sync speaks up above the feed only when it needs attention', async ({ page
 	// A workspace that only lives on this device has nothing to say.
 	await expect(banner).toHaveCount(0);
 
-	let dialog = await openSync(page);
-	await dialog.getByRole('button', { name: /^Expand / }).click();
-	await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
-	await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
-	await expect(dialog.getByRole('button', { name: / is active$/ })).toContainText('Synced');
+	let dialog = await startSync(page);
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	// Synced and quiet: still nothing.
 	await expect(banner).toHaveCount(0);
@@ -417,12 +379,8 @@ test('sync speaks up above the feed only when it needs attention', async ({ page
 test('switching workspaces does not wait for a relay that never answers', async ({ page }) => {
 	await openEmptyApp(page);
 	await createNote(page, 'Synced note');
-	let dialog = await openSync(page);
-	await dialog.getByRole('button', { name: /^Expand / }).click();
-	await dialog.getByRole('button', { name: /^Sync this workspace/ }).click();
-	await dialog.getByRole('button', { name: 'Start sync' }).press('Enter');
+	let dialog = await startSync(page);
 	const synced = dialog.getByRole('button', { name: / is active$/ });
-	await expect(synced).toContainText('Synced');
 	const syncedName = ((await synced.getAttribute('aria-label')) ?? '').replace(/ is active$/, '');
 	await dialog.getByRole('button', { name: '+ New workspace' }).click();
 	await dialog.getByRole('button', { name: /^Create workspace/ }).click();

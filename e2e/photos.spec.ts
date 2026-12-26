@@ -1,5 +1,13 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createNote, editor, noteCardOpen, openEmptyApp, loadView } from './app';
+import { expect, test, type Page } from '@playwright/test';
+import {
+	closeEditor,
+	createNote,
+	createPng,
+	editor,
+	loadView,
+	openCard,
+	openEmptyApp
+} from './app';
 
 // A 1×1 PNG; the optimizer re-encodes it, so the name ends up .webp in Chromium.
 const PNG = Buffer.from(
@@ -37,68 +45,13 @@ async function pickIntoEditor(
 	await page.getByRole('button', { name: /^Compressed/ }).click();
 }
 
-async function openCard(page: Page, title: string) {
-	const openButton = noteCardOpen(page, title);
-	await expect(openButton).toBeVisible();
-	// Keyboard activation avoids the card's image/preview hit area while using
-	// its real accessible open control.
-	await openButton.focus();
-	await page.keyboard.press('Enter');
-	await expect(editor(page)).toBeVisible();
-}
-
-async function closeEditor(page: Page) {
-	await editor(page).getByRole('button', { name: 'Close note' }).click();
-	await expect(editor(page)).toBeHidden();
-}
-
-async function createPng(page: Page, leftColor: string, rightColor: string): Promise<Buffer> {
-	const base64 = await page.evaluate(
-		([left, right]) => {
-			const canvas = document.createElement('canvas');
-			canvas.width = 512;
-			canvas.height = 256;
-			const context = canvas.getContext('2d');
-			if (!context) throw new Error('2D canvas is unavailable');
-			context.fillStyle = left;
-			context.fillRect(0, 0, 256, 256);
-			context.fillStyle = right;
-			context.fillRect(256, 0, 256, 256);
-			context.fillStyle = '#ffffff';
-			context.fillRect(200, 80, 112, 96);
-			return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length);
-		},
-		[leftColor, rightColor]
-	);
-	return Buffer.from(base64, 'base64');
-}
-
-async function typeInTextRow(page: Page, text: string) {
+async function placeCaretInLastRow(page: Page) {
 	const body = page.locator('[data-body-editor]');
 	const row = body.locator('[data-editor-line] [data-line-text]').last();
 	const box = await row.boundingBox();
 	expect(box).not.toBeNull();
 	await row.click({ position: { x: Math.max(1, box!.width - 2), y: box!.height / 2 } });
 	await expect(body).toBeFocused();
-	if (text) await page.keyboard.type(text);
-}
-
-async function dispatchCopiedNotePaste(target: Locator) {
-	await target.evaluate((element) => {
-		const copied = (window as Window & { __capturedNoteClipboard?: Record<string, string> })
-			.__capturedNoteClipboard;
-		if (!copied?.['text/html']) throw new Error('No copied note HTML is available');
-		const clipboardData = new DataTransfer();
-		clipboardData.setData('text/html', copied['text/html']);
-		clipboardData.setData('text/plain', copied['text/plain'] ?? '');
-		const paste = new ClipboardEvent('paste', {
-			bubbles: true,
-			cancelable: true,
-			clipboardData
-		});
-		element.dispatchEvent(paste);
-		if (!paste.defaultPrevented) throw new Error('Copied note paste was not handled');
-	});
 }
 
 function photoQualityDialog(page: Page) {
@@ -129,49 +82,13 @@ async function typeInTrailingBlankRow(page: Page, value: string) {
 	await page.keyboard.type(value);
 }
 
-async function installClipboardCapture(page: Page) {
-	// The focused E2E server uses HTTP on a Tailscale address, which is not a
-	// secure context for the browser clipboard API. Keep the app's ClipboardItem
-	// construction and NoteClipboard helper in the path while capturing its data.
-	await page.addInitScript(() => {
-		type CapturedWindow = Window & { __capturedNoteClipboard?: Record<string, string> };
-		class CapturedClipboardItem {
-			constructor(private readonly representations: Record<string, Blob | Promise<Blob>>) {}
-			get types() {
-				return Object.keys(this.representations);
-			}
-			async getType(type: string): Promise<Blob> {
-				const blob = await this.representations[type];
-				if (!blob) throw new Error(`Clipboard representation missing: ${type}`);
-				return blob;
-			}
-		}
-		const capture = (representations: Record<string, string>) => {
-			(window as CapturedWindow).__capturedNoteClipboard = representations;
-		};
-		Object.defineProperty(window, 'ClipboardItem', {
-			configurable: true,
-			value: CapturedClipboardItem
-		});
-		Object.defineProperty(navigator, 'clipboard', {
-			configurable: true,
-			value: {
-				async write(items: CapturedClipboardItem[]) {
-					const item = items[0];
-					const representations: Record<string, string> = {};
-					for (const type of item.types) {
-						const blob = await item.getType(type);
-						representations[type] = type.startsWith('text/')
-							? await blob.text()
-							: `${blob.type}:${blob.size}`;
-					}
-					capture(representations);
-				},
-				async writeText(text: string) {
-					capture({ 'text/plain': text });
-				}
-			}
-		});
+/** What the clipboard holds, by type. */
+function readClipboard(page: Page): Promise<Record<string, string>> {
+	return page.evaluate(async () => {
+		const [item] = await navigator.clipboard.read();
+		const copied: Record<string, string> = {};
+		for (const type of item?.types ?? []) copied[type] = await (await item.getType(type)).text();
+		return copied;
 	});
 }
 
@@ -261,7 +178,6 @@ test('the viewer’s download saves the photo itself, as an image file', async (
 	expect(head.startsWith('RIFF') || head.startsWith('\x89PNG') || head.startsWith('\xff\xd8')).toBe(
 		true
 	);
-	expect(head.startsWith('data:')).toBe(false);
 });
 
 test('Export as Markdown downloads the note, as a zip once it has a photo', async ({ page }) => {
@@ -359,23 +275,19 @@ test('the multi-photo viewer navigates and crop cancel/apply preserve a usable i
 });
 
 test('multiple photos deduplicate by image content and copy back as mixed note content', async ({
-	page
+	page,
+	context
 }) => {
-	await installClipboardCapture(page);
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await openEmptyApp(page);
 	await createNote(page, 'Beach day', 'Before the photos');
 	await openCard(page, 'Beach day');
 
-	const chooser = page.waitForEvent('filechooser');
-	await editor(page).getByRole('button', { name: 'Attach', exact: true }).click();
-	const picker = await chooser;
-	await picker.setFiles([
+	await pickIntoEditor(page, [
 		{ name: 'lake.png', mimeType: 'image/png', buffer: PNG },
 		{ name: 'lake-copy.png', mimeType: 'image/png', buffer: PNG },
 		{ name: 'sunset.png', mimeType: 'image/png', buffer: SECOND_PNG }
 	]);
-	await expect(photoQualityDialog(page)).toBeVisible();
-	await page.getByRole('button', { name: /^Compressed/ }).click();
 
 	const photoStrip = editor(page).getByLabel('Photos');
 	await expect(photoStrip.getByRole('button', { name: /^Open lake\./ })).toBeVisible();
@@ -394,25 +306,17 @@ test('multiple photos deduplicate by image content and copy back as mixed note c
 
 	await editor(page).getByRole('button', { name: 'Share' }).click();
 	await page.getByRole('menuitem', { name: 'Copy note', exact: true }).click();
-	const copiedHtml = () =>
-		page.evaluate(
-			() =>
-				(window as Window & { __capturedNoteClipboard?: Record<string, string> })
-					.__capturedNoteClipboard?.['text/html'] ?? ''
-		);
-	await expect.poll(copiedHtml).toContain('<img');
-	const copied = await page.evaluate(
-		() =>
-			(window as Window & { __capturedNoteClipboard?: Record<string, string> })
-				.__capturedNoteClipboard ?? {}
-	);
-	const html = copied['text/html'] ?? '';
+	await expect
+		.poll(async () => (await readClipboard(page))['text/html'] ?? '')
+		.toContain('After the photos');
+	const copied = await readClipboard(page);
+	const html = copied['text/html'];
 	expect(copied['text/plain']).toContain('Before the photos');
 	expect(copied['text/plain']).toContain('After the photos');
 	// The photos travel inside the HTML; in plain text the count stands for them.
 	expect(copied['text/plain']).toContain('[2 image(s)]');
 	expect(copied['text/plain']).not.toContain('(photo:');
-	expect(Object.keys(copied)).toEqual(['text/html', 'text/plain']);
+	expect(Object.keys(copied).sort()).toEqual(['text/html', 'text/plain']);
 	expect(html.match(/<img\b/g) ?? []).toHaveLength(2);
 	const htmlOrder = await page.evaluate((clipboardHtml) => {
 		const parsed = new DOMParser().parseFromString(clipboardHtml, 'text/html');
@@ -433,8 +337,8 @@ test('multiple photos deduplicate by image content and copy back as mixed note c
 	const composerRegion = page.getByRole('region', { name: 'New note' });
 	await composerRegion.getByRole('button', { name: /^Take a note/ }).click();
 	const composerBody = composerRegion.getByRole('textbox', { name: 'Note body' });
-	await typeInTextRow(page, '');
-	await dispatchCopiedNotePaste(composerBody);
+	await placeCaretInLastRow(page);
+	await page.keyboard.press('ControlOrMeta+V');
 	await expect(composerRegion.getByPlaceholder('Title', { exact: true })).toHaveValue('Beach day');
 	await expect(composerBody).toContainText('Before the photos');
 	await expect(composerBody).toContainText('After the photos');
@@ -456,8 +360,8 @@ test('multiple photos deduplicate by image content and copy back as mixed note c
 	await createNote(page, 'Existing note', 'Keep this text');
 	await openCard(page, 'Existing note');
 	const existingBody = editor(page).locator('[data-body-editor]');
-	await typeInTextRow(page, '');
-	await dispatchCopiedNotePaste(existingBody);
+	await placeCaretInLastRow(page);
+	await page.keyboard.press('ControlOrMeta+V');
 	await expect(editor(page).getByPlaceholder('Title', { exact: true })).toHaveValue(
 		'Existing note'
 	);
@@ -493,13 +397,8 @@ test('Copy note keeps text and both photos through the browser clipboard', async
 	await editor(page).getByRole('button', { name: 'Share' }).click();
 	await page.getByRole('menuitem', { name: 'Copy note', exact: true }).click();
 	await expect
-		.poll(() =>
-			page.evaluate(async () => {
-				const copied = await navigator.clipboard.read();
-				return copied.some((item) => item.types.includes('text/html'));
-			})
-		)
-		.toBe(true);
+		.poll(async () => (await readClipboard(page))['text/html'] ?? '')
+		.toContain('Clipboard original');
 	// What another app is handed. A target that takes files (a chat box, an upload
 	// field) pastes a copied image and drops the rest, so the copy carries no image
 	// of its own: a rich target gets everything, a text field the title and text.
@@ -531,7 +430,7 @@ test('Copy note keeps text and both photos through the browser clipboard', async
 	await closeEditor(page);
 	await createNote(page, 'Clipboard target', 'Keep this text');
 	await openCard(page, 'Clipboard target');
-	await typeInTextRow(page, '');
+	await placeCaretInLastRow(page);
 	await page.keyboard.press('ControlOrMeta+V');
 	const body = editor(page).locator('[data-body-editor]');
 	await expect(body).toContainText('Keep this text');

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openSyncEvents, SOCKET_PING_MS } from './syncEventsTransport';
 
 class FakeSocket {
@@ -32,10 +32,6 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.stubGlobal('WebSocket', FakeSocket);
 });
-afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
-});
 
 function connection() {
 	const refused = vi.fn();
@@ -50,8 +46,7 @@ function connection() {
 	const account = {
 		syncKey: 'sync-key',
 		accountId: 'account-1',
-		authPublicKey: 'key',
-		pairingCode: ''
+		authPublicKey: 'key'
 	};
 	return { relay, account, refused, controller, onSeq, onOpen };
 }

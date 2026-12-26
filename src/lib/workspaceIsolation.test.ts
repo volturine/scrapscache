@@ -37,25 +37,13 @@ import {
 import { createKanbanBoard } from '#lib/kanban.js';
 import type { Label, Note } from '#lib/types.js';
 import { TEST_WORKSPACE } from '../tests/workspace';
+import { testNote } from '../tests/notes';
 
 const MINE = 'workspace-mine';
 const THEIRS = 'workspace-theirs';
 
 function note(id: string): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id });
 }
 
 function label(id: string): Label {
@@ -109,16 +97,14 @@ describe('labels stay in the workspace that saved them', () => {
 });
 
 describe('boards stay in the workspace that saved them', () => {
-	it('reads back its own boards, whatever the fallback is', async () => {
+	it('reads back its own boards', async () => {
 		await setSyncState(TEST_WORKSPACE, BOARDS_IDB, [
 			{ ...createKanbanBoard('Anonymous'), id: 'anon-board' }
 		]);
 		await setSyncState(MINE, BOARDS_IDB, [{ ...createKanbanBoard('Mine'), id: 'my-board' }]);
 
-		// An undefined fallback is how the store asks "have I saved any?", and
-		// must not read as "no workspace given".
-		const mine = await loadBoardsFromDevice<{ id: string }[] | undefined>(MINE, undefined);
-		const theirs = await loadBoardsFromDevice<{ id: string }[] | undefined>(THEIRS, undefined);
+		const mine = await loadBoardsFromDevice<{ id: string }[]>(MINE);
+		const theirs = await loadBoardsFromDevice<{ id: string }[]>(THEIRS);
 
 		expect(mine?.map((board) => board.id)).toEqual(['my-board']);
 		expect(theirs).toBeUndefined();
@@ -135,8 +121,8 @@ describe('boards stay in the workspace that saved them', () => {
 
 describe('delete manifests stay in the workspace that wrote them', () => {
 	it('keeps note tombstones apart', async () => {
-		await addTombstones(MINE, { 'note-x': 10 });
-		await addTombstones(THEIRS, { 'note-y': 20 });
+		await addTombstones(MINE, { 'note-x': 10 }, new Map());
+		await addTombstones(THEIRS, { 'note-y': 20 }, new Map());
 
 		expect((await readStoredTombstones(MINE)).notes).toEqual({ 'note-x': 10 });
 		expect((await readStoredTombstones(THEIRS)).notes).toEqual({ 'note-y': 20 });
@@ -177,21 +163,21 @@ describe('fast-boot mirrors stay in the workspace that wrote them', () => {
 	it('gives each workspace its own mirrored Kanban boards', async () => {
 		const { KanbanStore } = await import('#lib/stores/kanban.svelte.js');
 		const { syncStore } = await import('#lib/stores/sync.svelte.js');
-		const activePid = vi.spyOn(syncStore, 'activePid', 'get');
+		const activeId = vi.spyOn(syncStore, 'activeId', 'get');
 
-		activePid.mockReturnValue(MINE);
+		activeId.mockReturnValue(MINE);
 		const mine = new KanbanStore();
 		mine.renameBoard(mine.boards[0].id, 'Mine');
 
-		activePid.mockReturnValue(THEIRS);
+		activeId.mockReturnValue(THEIRS);
 		const theirs = new KanbanStore();
 		theirs.renameBoard(theirs.boards[0].id, 'Theirs');
 
-		activePid.mockReturnValue(MINE);
+		activeId.mockReturnValue(MINE);
 		expect(new KanbanStore().boards.map((board) => board.name)).toEqual(['Mine']);
-		activePid.mockReturnValue(THEIRS);
+		activeId.mockReturnValue(THEIRS);
 		expect(new KanbanStore().boards.map((board) => board.name)).toEqual(['Theirs']);
-		activePid.mockRestore();
+		activeId.mockRestore();
 	});
 });
 
@@ -199,7 +185,7 @@ describe('switching workspaces leaves each one as it was', () => {
 	it('does not carry the boards of the workspace being left', async () => {
 		const { KanbanStore } = await import('#lib/stores/kanban.svelte.js');
 		const { syncStore } = await import('#lib/stores/sync.svelte.js');
-		const activePid = vi.spyOn(syncStore, 'activePid', 'get');
+		const activeId = vi.spyOn(syncStore, 'activeId', 'get');
 
 		// The anonymous workspace has a board of its own on this device.
 		await setSyncState(TEST_WORKSPACE, BOARDS_IDB, [
@@ -207,29 +193,29 @@ describe('switching workspaces leaves each one as it was', () => {
 		]);
 
 		// A signed-in workspace is used, and its board edited more recently.
-		activePid.mockReturnValue(MINE);
+		activeId.mockReturnValue(MINE);
 		const store = new KanbanStore();
 		await store.hydrateFromDevice(MINE);
 		store.renameBoard(store.boards[0].id, 'Synced plans');
 
 		// Switching back must show the anonymous workspace's own board.
-		activePid.mockReturnValue(TEST_WORKSPACE);
+		activeId.mockReturnValue(TEST_WORKSPACE);
 		await store.hydrateFromDevice(TEST_WORKSPACE);
 
 		expect(store.boards.map((board) => board.name)).toEqual(['Anonymous plans']);
-		activePid.mockRestore();
+		activeId.mockRestore();
 	});
 
 	it('does not carry board deletions into the workspace being entered', async () => {
 		const { KanbanStore } = await import('#lib/stores/kanban.svelte.js');
 		const { syncStore } = await import('#lib/stores/sync.svelte.js');
-		const activePid = vi.spyOn(syncStore, 'activePid', 'get');
+		const activeId = vi.spyOn(syncStore, 'activeId', 'get');
 
 		await setSyncState(TEST_WORKSPACE, BOARDS_IDB, [
 			{ ...createKanbanBoard('Anonymous plans'), id: 'shared-board-id', updatedAt: 1 }
 		]);
 
-		activePid.mockReturnValue(MINE);
+		activeId.mockReturnValue(MINE);
 		const store = new KanbanStore();
 		await store.hydrateFromDevice(MINE);
 		// Delete the synced workspace's board, which shares an id with the
@@ -237,11 +223,11 @@ describe('switching workspaces leaves each one as it was', () => {
 		store.boards = [{ ...createKanbanBoard('Synced'), id: 'shared-board-id', updatedAt: 2 }];
 		store.deleteBoard('shared-board-id');
 
-		activePid.mockReturnValue(TEST_WORKSPACE);
+		activeId.mockReturnValue(TEST_WORKSPACE);
 		await store.hydrateFromDevice(TEST_WORKSPACE);
 
 		expect(store.boards.map((board) => board.name)).toEqual(['Anonymous plans']);
-		activePid.mockRestore();
+		activeId.mockRestore();
 	});
 });
 
@@ -250,16 +236,17 @@ describe('attachment bytes stay in the workspace that saved them', () => {
 	const bytes =
 		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-	function withPhoto(id: string): Note {
+	function withPhoto(id: string, dataUrl: string): Note {
 		return {
 			...note(id),
-			images: [{ id: `${id}-photo`, mime: 'image/png', dataUrl: bytes, createdAt: 1 }]
+			images: [{ id: `${id}-photo`, mime: 'image/png', dataUrl, createdAt: 1 }]
 		};
 	}
 
 	it('gives each workspace back only its own bytes', async () => {
-		await putNote(MINE, withPhoto('mine-1'));
-		await putNote(THEIRS, note('theirs-1'));
+		await putNote(MINE, withPhoto('shared', bytes));
+		// The same photo is listed here too, but its bytes never arrived.
+		await putNote(THEIRS, withPhoto('shared', ''));
 
 		const [mine] = await getAllNotesMetadata(MINE);
 		const [theirs] = await getAllNotesMetadata(THEIRS);
@@ -267,6 +254,6 @@ describe('attachment bytes stay in the workspace that saved them', () => {
 		const theirsFull = await hydrateNoteAttachments(THEIRS, theirs);
 
 		expect(mineFull.images?.[0]?.dataUrl).toBe(bytes);
-		expect(theirsFull.images ?? []).toEqual([]);
+		expect(theirsFull.images?.[0]?.dataUrl).toBe('');
 	});
 });

@@ -12,27 +12,19 @@ import {
 	IMAGE_VERSION_INDEX,
 	SYNC_OUTBOX_STORE,
 	enqueueDeviceWrite,
-	enqueueNote,
-	getDB,
-	outboxGenerations
+	getDB
 } from './connection.js';
-import { abortWrite, nextOutboxGeneration, uniqueOutboxKeys } from './outbox.js';
-
-/** Plain clone — never hand Svelte proxies to IndexedDB. */
-function plainNote(note: Note): Note {
-	return copyNote(note);
-}
+import { abortWrite, queueOutbox, uniqueOutboxKeys } from './outbox.js';
 
 /** Plain, validated data only: never hand Svelte proxies to IndexedDB.
  *  Image bytes live in IMAGES_STORE — note rows keep empty dataUrl placeholders + thumbs. */
 export function detachNote(note: Note): Note {
-	const plain = plainNote(note);
+	const plain = copyNote(note);
 	return {
 		...plain,
 		images: (plain.images ?? []).map((image) => ({
 			...image,
-			dataUrl: '',
-			...(image.thumbUrl ? { thumbUrl: image.thumbUrl } : {})
+			dataUrl: ''
 		}))
 	};
 }
@@ -82,7 +74,7 @@ async function imageFromStoredValue(
 	db: IDBPDatabase,
 	noteId: string,
 	meta: NoteImage
-): Promise<NoteImage | null> {
+): Promise<NoteImage> {
 	if (meta.dataUrl?.length > 20) return copyImage(meta);
 	const stored = await readStoredImage(db, `${noteId}::${meta.id}`);
 	if (!stored || (meta.contentHash && meta.contentHash !== stored.hash)) {
@@ -94,17 +86,6 @@ async function imageFromStoredValue(
 		dataUrl: stored.dataUrl,
 		contentHash: stored.hash
 	});
-}
-
-async function hydrateNoteImages(db: IDBPDatabase, note: Note): Promise<Note> {
-	const images: Array<NoteImage | null> = [];
-	for (const meta of note.images ?? []) {
-		images.push(await imageFromStoredValue(db, note.id, meta));
-	}
-	return {
-		...plainNote(note),
-		images: images.filter((image): image is NoteImage => image !== null)
-	};
 }
 
 export type ImageRow = { key: string; value: StoredImage };
@@ -163,8 +144,6 @@ async function writeNote(
 		if (image.dataUrl)
 			rows.set(image.id, { dataUrl: image.dataUrl, row: await imageRow(id, image) });
 	}
-	const dbName = resolveDbName(pid);
-	const previousGeneration = outboxGenerations.get(dbName) ?? null;
 	const tx = db.transaction(
 		syncOutboxKeys.length
 			? [NOTES_STORE, IMAGES_STORE, SYNC_STATE_STORE, SYNC_OUTBOX_STORE]
@@ -175,12 +154,12 @@ async function writeNote(
 		const notes = tx.objectStore(NOTES_STORE);
 		const images = tx.objectStore(IMAGES_STORE);
 		const stored = (await notes.get(id)) as Note | undefined;
-		const decided = decide(stored ? plainNote(stored) : undefined);
+		const decided = decide(stored ? copyNote(stored) : undefined);
 		if (!decided) {
 			await tx.done;
 			return null;
 		}
-		const note = plainNote(decided);
+		const note = copyNote(decided);
 		let wroteBytes = false;
 		for (const image of note.images ?? []) {
 			const held = rows.get(image.id);
@@ -195,22 +174,18 @@ async function writeNote(
 			}
 		}
 		await notes.put(detachNote(note));
-		if (syncOutboxKeys.length) {
-			const generation = await nextOutboxGeneration(tx, dbName);
-			const outbox = tx.objectStore(SYNC_OUTBOX_STORE);
-			for (const key of syncOutboxKeys) await outbox.put(generation, key);
-		}
+		await queueOutbox(tx, syncOutboxKeys);
 		await tx.done;
 		return note;
 	} catch (error) {
-		await abortWrite(tx, dbName, previousGeneration);
+		await abortWrite(tx);
 		throw error;
 	}
 }
 
 export async function getAllNotesMetadata(pid: string): Promise<Note[]> {
 	const db = await getDB(pid);
-	return ((await db.getAll(NOTES_STORE)) as Note[]).map(plainNote);
+	return ((await db.getAll(NOTES_STORE)) as Note[]).map(copyNote);
 }
 
 export async function pruneOrphanImageBlobs(pid: string): Promise<void> {
@@ -311,7 +286,11 @@ export async function readStoredAttachmentVersions(pid: string): Promise<Map<str
 
 export async function hydrateNoteAttachments(pid: string, note: Note): Promise<Note> {
 	const db = await getDB(pid);
-	return hydrateNoteImages(db, note);
+	const images: NoteImage[] = [];
+	for (const meta of note.images ?? []) {
+		images.push(await imageFromStoredValue(db, note.id, meta));
+	}
+	return { ...copyNote(note), images };
 }
 
 /**
@@ -319,18 +298,16 @@ export async function hydrateNoteAttachments(pid: string, note: Note): Promise<N
  * changes a note that may be stored is saved with `saveNote` or `mergeNote`.
  */
 export async function putNote(pid: string, note: Note, keys: Iterable<string> = []): Promise<void> {
-	const snapshot = plainNote(note);
+	const snapshot = copyNote(note);
 	const outboxKeys = uniqueOutboxKeys(keys);
-	await enqueueNote(pid, snapshot.id, () =>
-		enqueueDeviceWrite(() => writeNote(pid, snapshot, () => snapshot, outboxKeys))
-	);
+	await enqueueDeviceWrite(() => writeNote(pid, snapshot, () => snapshot, outboxKeys));
 }
 
 /**
  * Save a note as `merge` makes it from the copy stored at that moment, queued to
  * upload under `keys` in the same transaction; null saves nothing. `note` is the
  * copy being brought in, whose bytes are written where the result keeps them. It
- * takes its turn among this window's saves of that note, and reads and writes in
+ * takes its turn among this window's writes, and reads and writes in
  * one transaction, so a save from any window is either what `merge` is given or
  * lands after it.
  */
@@ -340,11 +317,9 @@ export function mergeNote(
 	merge: (stored: Note | undefined) => Note | null,
 	keys: Iterable<string> = []
 ): Promise<Note | null> {
-	const candidate = plainNote(note);
+	const candidate = copyNote(note);
 	const outboxKeys = uniqueOutboxKeys(keys);
-	return enqueueNote(pid, candidate.id, () =>
-		enqueueDeviceWrite(() => writeNote(pid, candidate, merge, outboxKeys))
-	);
+	return enqueueDeviceWrite(() => writeNote(pid, candidate, merge, outboxKeys));
 }
 
 /**
@@ -357,7 +332,7 @@ export async function saveNote(
 	note: Note,
 	keys: Iterable<string> = []
 ): Promise<void> {
-	const snapshot = plainNote(note);
+	const snapshot = copyNote(note);
 	await mergeNote(
 		pid,
 		snapshot,
@@ -371,19 +346,15 @@ export async function saveNote(
  * Both arguments are named: two strings are too easy to read the wrong way round.
  */
 export function deleteNote(pid: string, id: string): Promise<void> {
-	return enqueueNote(pid, id, async () => {
-		await enqueueDeviceWrite(async () => {
-			const db = await getDB(pid);
-			const tx = db.transaction([NOTES_STORE, IMAGES_STORE, SYNC_STATE_STORE], 'readwrite');
-			tx.objectStore(NOTES_STORE).delete(id);
-			tx.objectStore(IMAGES_STORE).delete(imageKeysOf(id));
-			tx.objectStore(SYNC_STATE_STORE).delete(unfinishedKeysOf(id));
-			await tx.done;
-		});
+	return enqueueDeviceWrite(async () => {
+		const db = await getDB(pid);
+		const tx = db.transaction([NOTES_STORE, IMAGES_STORE, SYNC_STATE_STORE], 'readwrite');
+		tx.objectStore(NOTES_STORE).delete(id);
+		tx.objectStore(IMAGES_STORE).delete(imageKeysOf(id));
+		tx.objectStore(SYNC_STATE_STORE).delete(unfinishedKeysOf(id));
+		await tx.done;
 	});
 }
-
-// --- Labels API -------------------------------------------------------------
 
 export async function bulkPutNotes(pid: string, notes: Note[]): Promise<void> {
 	for (const note of notes) {

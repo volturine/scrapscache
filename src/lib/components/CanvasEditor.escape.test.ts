@@ -39,7 +39,6 @@ beforeEach(() => {
 afterEach(() => {
 	window.removeEventListener('keydown', outer);
 	host.wantsEscape.mockReturnValue(false);
-	vi.restoreAllMocks();
 	onClose.mockClear();
 	outer.mockClear();
 });

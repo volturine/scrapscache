@@ -20,12 +20,7 @@ import { GET, PATCH } from './+server';
 
 function request(method: 'GET' | 'PATCH', body?: unknown): Promise<Response> {
 	const handler = method === 'GET' ? GET : PATCH;
-	return (
-		handler as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return handler({
 		request: new Request('https://example.test/api/admin/settings', {
 			method,
 			...(body === undefined
@@ -33,7 +28,7 @@ function request(method: 'GET' | 'PATCH', body?: unknown): Promise<Response> {
 				: { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 		}),
 		getClientAddress: () => '203.0.113.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 afterEach(() => {

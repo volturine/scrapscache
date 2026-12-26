@@ -1,12 +1,7 @@
 import { unzip } from 'fflate';
-import { blobToDataUrl } from './imageBlob';
-import {
-	extractHttpUrls,
-	localLinkCard,
-	normalizePreviewUrl,
-	type LinkPreview
-} from './linkPreview';
+import { extractHttpUrls, localLinkCard, normalizePreviewUrl } from './linkPreview';
 import { NOTE_FIELDS, uid } from './model';
+import type { LinkPreview } from './model/types';
 import type { Label, Note, NoteColor, NoteImage } from './types';
 
 export type KeepParsedNote = {
@@ -134,7 +129,7 @@ export function readKeepTakeout(files: Record<string, Uint8Array>): KeepTakeoutP
 
 export async function materializeKeepTakeout(
 	files: Record<string, Uint8Array>,
-	encodeAttachment: (file: File) => Promise<NoteImage> = encodeKeepAttachment
+	encodeAttachment: (file: File) => Promise<NoteImage>
 ): Promise<{ notes: Note[]; labels: Label[] }> {
 	const parsed = readKeepTakeout(files);
 	const indexed = indexKeepFiles(files);
@@ -184,17 +179,6 @@ export async function materializeKeepTakeout(
 		});
 	}
 	return { notes, labels };
-}
-
-function encodeKeepAttachment(file: File): Promise<NoteImage> {
-	return blobToDataUrl(file).then((dataUrl) => ({
-		id: uid(),
-		mime: file.type || 'application/octet-stream',
-		dataUrl,
-		name: file.name,
-		createdAt: Date.now(),
-		byteSize: file.size
-	}));
 }
 
 export function parseKeepNote(raw: unknown, fallbackTime?: number | null): KeepParsedNote | null {

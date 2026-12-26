@@ -33,15 +33,10 @@ vi.mock('#lib/server/rateLimit.js', () => ({
 import { DELETE } from './+server';
 
 async function remove(): Promise<Response> {
-	return (
-		DELETE as unknown as (event: {
-			request: Request;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return DELETE({
 		request: new Request('https://example.test/api/sync/account', { method: 'DELETE' }),
 		getClientAddress: () => '127.0.0.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('DELETE /api/sync/account', () => {

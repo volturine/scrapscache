@@ -3,7 +3,6 @@ import { clearRecentNotes, readRecentNotes, rememberRecentNote } from './recentN
 
 afterEach(() => {
 	localStorage.clear();
-	vi.restoreAllMocks();
 });
 
 describe('recent notes', () => {

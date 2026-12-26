@@ -2,22 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { composerStore } from './composer.svelte';
 import { notesStore } from './notes.svelte';
+import { testNote } from '../../tests/notes';
 
 function note(id: string): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id });
 }
 
 afterEach(() => {

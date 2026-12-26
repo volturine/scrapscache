@@ -6,7 +6,7 @@ import {
 	type ReminderRepeat
 } from '#lib/model/index.js';
 import { formatReminder } from './utils';
-import { plainLine } from './noteLine.js';
+import { firstLine } from './noteLine.js';
 
 export type ReminderNote = {
 	id: string;
@@ -33,11 +33,7 @@ export function reminderPreview(note: Pick<ReminderNote, 'title' | 'body' | 'sec
 	const title = note.title.trim();
 	if (title) return title;
 	if (note.secret) return 'Untitled note';
-	for (const raw of (note.body ?? '').split('\n')) {
-		const line = plainLine(raw);
-		if (line) return line.slice(0, 80);
-	}
-	return 'Untitled note';
+	return firstLine(note.body ?? '').slice(0, 80) || 'Untitled note';
 }
 
 /** A note whose reminder is due, at the time it was due. */
@@ -70,7 +66,7 @@ export function unfiredDueReminders(
 	fired: Iterable<string>,
 	now: number
 ): DueReminder[] {
-	const seen = fired instanceof Set ? fired : new Set(fired);
+	const seen = new Set(fired);
 	return dueReminders(notes, now).filter((due) => !seen.has(due.wakeId));
 }
 

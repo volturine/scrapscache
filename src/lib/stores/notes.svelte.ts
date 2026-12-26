@@ -23,7 +23,7 @@ import {
 import {
 	applyDraftEdit,
 	applyNoteEdit,
-	fieldTime,
+	copyNote,
 	isTombstoned,
 	mergeLabelLists,
 	mergeNoteLists,
@@ -44,7 +44,6 @@ import {
 } from '#lib/attachmentSettling.js';
 import { AttachmentHydrationQueue } from '#lib/attachmentHydrationQueue.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
-import { relay } from '#lib/relayClient.js';
 import { clearBoardsMirror, kanbanStore } from '#lib/stores/kanban.svelte.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
@@ -52,9 +51,9 @@ import { canvasLibraryStore } from '#lib/stores/canvasLibrary.js';
 import { reminderHistoryStore } from '#lib/stores/reminderHistory.js';
 import type { SyncSnapshot } from '#lib/syncRecords.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
-import { trashPurgeAt, cloneNote } from '#lib/utils.js';
+import { trashPurgeAt } from '#lib/utils.js';
 import { appClock } from '#lib/appClock.svelte.js';
-import { noteAttachments, toggleLineAt } from '#lib/checklistBody.js';
+import { noteAttachments } from '#lib/checklistBody.js';
 import { isImageAttachment } from '#lib/noteImages.js';
 import { plainLine } from '#lib/noteLine.js';
 import {
@@ -68,7 +67,6 @@ import {
 } from '#lib/photoMarker.js';
 import { joinWrappedHttpUrls } from '#lib/linkPreview.js';
 import {
-	noteNeedsDurableWrite,
 	readLabelsMirror,
 	pendingLabels,
 	pendingNoteDeletes,
@@ -94,7 +92,6 @@ import {
 	attachmentIdOf,
 	dropUnfinished,
 	finishAttachment,
-	hasUnfinished,
 	inOneWindow,
 	isAwaitingAttachment,
 	type UnfinishedAttachment
@@ -126,8 +123,6 @@ const BYTES_LANDING_MS = 250;
 /** Pasted text, with copies of the photos its marker lines stand for. */
 type PastedText = { text: string; images: NoteImage[] };
 
-export { noteContentTime, noteNeedsDurableWrite };
-
 function byContentTime(a: Note, b: Note): number {
 	return noteContentTime(b) - noteContentTime(a);
 }
@@ -153,7 +148,7 @@ export function noteIsBlank(
 export class NotesStore {
 	/** The namespace this window currently reads and writes. */
 	private get pid(): string {
-		return syncStore.activePid;
+		return syncStore.activeId;
 	}
 
 	notes = $state<Note[]>([]);
@@ -394,9 +389,11 @@ export class NotesStore {
 						else this.saving.writeLabel(loadedFor, id, change, true);
 					}
 					if (Object.keys(owedNoteDeletes).length) {
-						const stored = await addTombstones(loadedFor, owedNoteDeletes, {
-							expected: new Map(read.map((n) => [n.id, n]))
-						});
+						const stored = await addTombstones(
+							loadedFor,
+							owedNoteDeletes,
+							new Map(read.map((n) => [n.id, n]))
+						);
 						await this.finishDeletes(loadedFor, Object.keys(owedNoteDeletes), stored);
 					}
 					// What the journal held when this load read it is deleted now, or was
@@ -445,7 +442,7 @@ export class NotesStore {
 		const pending = this.attachmentLoads.get(noteId);
 		if (pending) return pending;
 
-		const source = cloneNote(existing);
+		const source = copyNote(existing);
 		const pid = this.pid;
 		const load = hydrateNoteAttachments(pid, source)
 			.then(async (hydrated) => {
@@ -517,7 +514,7 @@ export class NotesStore {
 			// A photo that cannot be read must not take the text with it.
 			const held =
 				holder &&
-				(await hydrateNoteAttachments(pid, cloneNote(holder)).catch((err) =>
+				(await hydrateNoteAttachments(pid, copyNote(holder)).catch((err) =>
 					this.recordPersistenceError('Could not read a pasted photo', err, pid)
 				));
 			const photo = held?.images?.find((image) => image.id === id);
@@ -609,11 +606,7 @@ export class NotesStore {
 		// Prefer thumbs on cards. Only hydrate full blobs when a photo has no thumb at all
 		// or a non-image file still lacks bytes.
 		const needs = (note.images ?? []).some((image) => {
-			const mime = (image.mime || '').toLowerCase();
-			if (
-				(mime.startsWith('image/') && !mime.includes('dng') && mime !== 'image/tiff') ||
-				isCanvasAttachment(image)
-			) {
+			if (isImageAttachment(image) || isCanvasAttachment(image)) {
 				return !image.thumbUrl && !image.dataUrl;
 			}
 			return !image.dataUrl;
@@ -665,7 +658,11 @@ export class NotesStore {
 		if (!id || !this.notes.some((n) => n.id === id)) return;
 		if (await composerStore.isDraftLive(id)) return;
 		// Another window may be putting its photo or drawing in.
-		if (await hasUnfinished(this.pid, id).catch(() => true)) return;
+		const awaited = await notesAwaitingAttachments(this.pid).then(
+			(ids) => ids.has(id),
+			() => true
+		);
+		if (awaited) return;
 		composerStore.forgetAbandonedDraft(id);
 		await this.discardIfEmpty(id);
 	}
@@ -755,16 +752,6 @@ export class NotesStore {
 		else this.archiveNotes([id]);
 	}
 
-	toggleSecret(id: string): void {
-		const n = this.notes.find((x) => x.id === id);
-		if (!n) return;
-		this.updateNote(id, { secret: !n.secret });
-	}
-
-	setColor(id: string, color: NoteColor): void {
-		this.updateNote(id, { color });
-	}
-
 	setReminder(id: string, reminder: number | null, repeat: ReminderRepeat | null = null): void {
 		this.updateNote(id, { reminder, repeat: repeat ?? undefined });
 		this.reminderChanged();
@@ -776,14 +763,6 @@ export class NotesStore {
 	 */
 	reminderChanged(): void {
 		void syncScheduler.request(this.pid);
-	}
-
-	/** Toggle `[ ]` / `[x]` line in unified body text. */
-	toggleBodyChecklistLine(noteId: string, lineIndex: number): void {
-		const n = this.notes.find((x) => x.id === noteId);
-		if (!n) return;
-		const body = toggleLineAt(n.body ?? '', lineIndex);
-		this.updateNote(noteId, { body });
 	}
 
 	toggleLabel(noteId: string, labelId: string): void {
@@ -1005,40 +984,21 @@ export class NotesStore {
 				archived: note.archived
 			}));
 		const deletedAt = Date.now();
-		const affected = this.notes.filter((note) => note.labels.includes(id));
-
-		if (options.deleteNotes) {
+		this.notes = this.notes.map((note) => {
+			if (!note.labels.includes(id)) return note;
+			const labels = note.labels.filter((labelId) => labelId !== id);
 			// Trash notes that carry this label (recoverable from Trash).
-			this.notes = this.notes.map((note) => {
-				if (!note.labels.includes(id)) return note;
-				const labels = note.labels.filter((labelId) => labelId !== id);
-				if (note.trashed) return applyNoteEdit(note, { labels }, editContext);
-				return applyNoteEdit(
-					note,
-					{ labels, trashed: true, trashedAt: deletedAt, pinned: false },
-					editContext
-				);
-			});
-			this.labels = this.labels.filter((item) => item.id !== id);
-			this.saving.mirrorLabels();
-			this.saving.persistNotes(affected.map((note) => note.id));
-			this.markLabelsDeleted([id], deletedAt);
-		} else {
-			this.labels = this.labels.filter((item) => item.id !== id);
-			const affectedNoteIds: string[] = [];
-			this.notes = this.notes.map((note) => {
-				if (!note.labels.includes(id)) return note;
-				affectedNoteIds.push(note.id);
-				return applyNoteEdit(
-					note,
-					{ labels: note.labels.filter((labelId) => labelId !== id) },
-					editContext
-				);
-			});
-			this.saving.mirrorLabels();
-			this.saving.persistNotes(affectedNoteIds);
-			this.markLabelsDeleted([id], deletedAt);
-		}
+			const patch: NotePatch =
+				options.deleteNotes && !note.trashed
+					? { labels, trashed: true, trashedAt: deletedAt, pinned: false }
+					: { labels };
+			return applyNoteEdit(note, patch, editContext);
+		});
+		this.labels = this.labels.filter((item) => item.id !== id);
+		this.saving.mirrorLabels();
+		this.saving.persistNotes(snapshots.map((note) => note.id));
+		this.deletedLabelIds = { ...this.deletedLabelIds, [id]: deletedAt };
+		this.persistLabel(id);
 		this.rememberRemovedLabel(label, snapshots, options);
 	}
 
@@ -1071,7 +1031,7 @@ export class NotesStore {
 		const account = syncStore.account;
 		// Everything but the attachment bytes is taken at once: loading those takes a
 		// while, and the window may be on another workspace before it is done.
-		const notes = this.notes.map(cloneNote);
+		const notes = this.notes.map(copyNote);
 		const rest = this.backupWithoutNotes();
 		let readFailed = this.deviceReadFailed;
 		// Read before anything else: what gets into its note from here on is not in these.
@@ -1115,13 +1075,11 @@ export class NotesStore {
 				sidebarOpen: uiStore.sidebarOpen,
 				dark: uiStore.dark,
 				layout: uiStore.layout,
-				rawMarkdown: uiStore.rawMarkdown
+				rawMarkdown: true
 			}
 		};
 	}
 
-	// Reload all three layers. Mirror is only a fast-boot cache; IDB always participates so
-	// image blobs are rehydrated even when a mirror exists.
 	/**
 	 * Point the in-memory state at another profile's namespace. Datasets live
 	 * in separate IDB namespaces, so this only drops pending writes belonging
@@ -1318,7 +1276,7 @@ export class NotesStore {
 		while (this.attachmentLoads.size > 0) {
 			await Promise.allSettled([...this.attachmentLoads.values()]);
 		}
-		await localWritesLanded(this.pid);
+		await localWritesLanded();
 	}
 
 	// Persistence helpers --------------------------------------------------
@@ -1443,7 +1401,6 @@ export class NotesStore {
 	}
 
 	private async persistDeletedNotes(ids: string[]): Promise<void> {
-		if (ids.length === 0) return;
 		const pid = this.pid;
 		const deletedAt = Date.now();
 		const stored = await this.saving.saveNoteDeletes(
@@ -1485,14 +1442,6 @@ export class NotesStore {
 		this.saving.forgetUnsavedLabels(pid);
 		if (pid === this.pid) this.saving.forgetNotes();
 		clearPendingJournals(pid);
-	}
-
-	private markLabelsDeleted(ids: string[], deletedAt = Date.now()): void {
-		if (ids.length === 0) return;
-		const next = { ...this.deletedLabelIds };
-		for (const id of ids) next[id] = deletedAt;
-		this.deletedLabelIds = next;
-		for (const id of ids) this.persistLabel(id);
 	}
 
 	/** Save a label as this window holds it now, or its delete. */

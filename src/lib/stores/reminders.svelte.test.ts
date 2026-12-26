@@ -14,13 +14,13 @@ vi.mock('#lib/reminderWake.js', () => ({
 	fetchReminderWakes: wakeMocks.fetch
 }));
 
-import { ReminderStore, type ReminderHost } from './reminders.svelte';
+import { ReminderStore, UPCOMING_LIMIT, type ReminderHost } from './reminders.svelte';
 import { ReminderHistoryStore } from './reminderHistory';
 import { reminderWakeId } from '#lib/model/index.js';
 import type { ReminderNote } from '#lib/reminderNotify.js';
 import { readReminderHistory } from '#lib/reminderHistory.js';
 import {
-	claimFiredReminderKey,
+	addFiredReminderKeys,
 	deleteSyncState,
 	getFiredReminderKeys,
 	getSyncOutboxKeys
@@ -28,6 +28,8 @@ import {
 import { TEST_WORKSPACE } from '../../tests/workspace';
 
 const OTHER = 'reminders-other';
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 function note(partial: Partial<ReminderNote> = {}): ReminderNote {
 	return {
@@ -87,11 +89,10 @@ beforeEach(() => {
 	wakeMocks.publish.mockReset().mockResolvedValue([]);
 	wakeMocks.register.mockReset().mockResolvedValue(false);
 	wakeMocks.registerAll.mockReset().mockResolvedValue(false);
+	wakeMocks.fetch.mockReset();
 });
 
 afterEach(() => {
-	vi.useRealTimers();
-	vi.unstubAllGlobals();
 	localStorage.clear();
 });
 
@@ -219,7 +220,7 @@ describe('ReminderStore', () => {
 		const { store } = newStore();
 		await store.activateProfile(TEST_WORKSPACE, []);
 		const due = note({ id: 'pushed', reminder: Date.now() - 1 });
-		await claimFiredReminderKey(TEST_WORKSPACE, reminderWakeId(due.id, due.reminder as number));
+		await addFiredReminderKeys(TEST_WORKSPACE, [reminderWakeId(due.id, due.reminder as number)]);
 		store.sync(TEST_WORKSPACE, [due]);
 		await settle();
 		expect(up).toEqual([]);
@@ -445,17 +446,17 @@ describe('ReminderStore', () => {
 	it('claims fired reminders independently for each workspace', async () => {
 		const { store } = newStore();
 		const internals = store as unknown as {
-			claimFired(alert: { workspaceId: string; wakeId: string; noteId: string }): Promise<boolean>;
+			claimFired(alert: { workspaceId: string; wakeId: string; noteId: string }): Promise<void>;
 		};
 		await store.activateProfile('reminders-a', []);
 		const claim = (workspaceId: string) =>
 			internals.claimFired({ workspaceId, wakeId: 'shared-wake', noteId: 'n1' });
-		await expect(claim('reminders-a')).resolves.toBe(true);
+		await claim('reminders-a');
 		expect(await getFiredReminderKeys('reminders-a')).toEqual(['shared-wake']);
 		expect(await getFiredReminderKeys('reminders-b')).toEqual([]);
 
 		await store.activateProfile('reminders-b', []);
-		await expect(claim('reminders-b')).resolves.toBe(true);
+		await claim('reminders-b');
 		expect(await getFiredReminderKeys('reminders-b')).toEqual(['shared-wake']);
 	});
 
@@ -669,7 +670,7 @@ describe('ReminderStore', () => {
 		const dueTime = () => Date.now() - 1000;
 
 		async function showRemoteWake(store: ReminderStore, wakeId: string, fireAt: number) {
-			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [{ id: wakeId, fireAt }] });
+			wakeMocks.fetch.mockResolvedValue([{ id: wakeId, fireAt }]);
 			await store.activateProfile(TEST_WORKSPACE, []);
 			await store.syncRemoteWakes(TEST_WORKSPACE);
 			await vi.waitFor(() => expect(store.alerts).toHaveLength(1));
@@ -738,10 +739,7 @@ describe('ReminderStore', () => {
 				const stop = store.attach(host);
 				const fireAt = dueTime();
 				const held = note({ id: 'held-note', reminder: fireAt, ...state });
-				wakeMocks.fetch.mockResolvedValue({
-					revision: 1,
-					wakes: [{ id: reminderWakeId(held.id, fireAt), fireAt }]
-				});
+				wakeMocks.fetch.mockResolvedValue([{ id: reminderWakeId(held.id, fireAt), fireAt }]);
 
 				await store.activateProfile(TEST_WORKSPACE, [held]);
 				await store.syncRemoteWakes(TEST_WORKSPACE);
@@ -763,7 +761,7 @@ describe('ReminderStore', () => {
 			const fireAt = Date.now() + 100;
 			const held = note({ id: 'held-note', reminder: fireAt });
 			const wake = { id: reminderWakeId(held.id, fireAt), fireAt };
-			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [wake] });
+			wakeMocks.fetch.mockResolvedValue([wake]);
 			await store.activateProfile(TEST_WORKSPACE, [held]);
 			await store.syncRemoteWakes(TEST_WORKSPACE);
 			store.sync(TEST_WORKSPACE, now);
@@ -781,7 +779,7 @@ describe('ReminderStore', () => {
 			const { store } = newStore();
 			const fireAt = Date.now() - 1_000;
 			const wake = { id: reminderWakeId('unsynced-note', fireAt), fireAt };
-			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [wake] });
+			wakeMocks.fetch.mockResolvedValue([wake]);
 			wakeMocks.publish.mockResolvedValue([wake]);
 			wakeMocks.register.mockResolvedValue(true);
 			await store.activateProfile(TEST_WORKSPACE, []);
@@ -802,7 +800,7 @@ describe('ReminderStore', () => {
 			const { store } = newStore();
 			const stop = store.attach(testHost({ linked: [TEST_WORKSPACE] }));
 			wakeMocks.fetch.mockClear();
-			wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [] });
+			wakeMocks.fetch.mockResolvedValue([]);
 			await store.activateProfile(TEST_WORKSPACE, []);
 			await Promise.all([
 				store.syncRemoteWakes(TEST_WORKSPACE),
@@ -815,7 +813,7 @@ describe('ReminderStore', () => {
 
 	it('re-reads what another window saved, and asks the relay only after a sync', async () => {
 		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-		wakeMocks.fetch.mockResolvedValue({ revision: 1, wakes: [] });
+		wakeMocks.fetch.mockResolvedValue([]);
 		const others: Record<string, ReminderNote[]> = { [OTHER]: [] };
 		const { store } = newStore();
 		const stop = store.attach(testHost({ others, linked: [OTHER] }));
@@ -842,7 +840,6 @@ describe('ReminderStore', () => {
 		function hide(): void {
 			vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
 		}
-		afterEach(() => vi.restoreAllMocks());
 
 		it('does not notify a reminder that another window has since removed', async () => {
 			hide();
@@ -875,23 +872,13 @@ describe('ReminderStore', () => {
 			loadNotes: ReminderHost['loadNotes']
 		): Promise<string[]> {
 			hide();
-			const titles: string[] = [];
-			vi.stubGlobal('Notification', { permission: 'granted' });
-			const showNotification = async (title: string) => void titles.push(title);
-			vi.stubGlobal('navigator', {
-				serviceWorker: {
-					getRegistration: async () => ({ active: {}, showNotification }),
-					getRegistrations: async () => [],
-					addEventListener: () => undefined,
-					removeEventListener: () => undefined
-				}
-			});
+			const up = notificationsUp();
 			const { store } = newStore();
 			const stop = store.attach({ ...testHost(), loadNotes });
 			await store.activateProfile(TEST_WORKSPACE, [held]);
-			await vi.waitFor(() => expect(titles).toHaveLength(1));
+			await vi.waitFor(() => expect(up).toHaveLength(1));
 			stop();
-			return titles;
+			return up.map((item) => item.title);
 		}
 
 		it('says nothing of a note whose preview another window has since hidden', async () => {
@@ -949,5 +936,184 @@ describe('ReminderStore', () => {
 		it("re-reads another window's sync at once while visible", async () => {
 			expect(await readsAfterOtherWindowSynced()).toBe(1);
 		});
+	});
+});
+
+describe('ReminderStore.upcoming', () => {
+	it('lists what is still to come, soonest first, with a repeat at each of its times', async () => {
+		const store = newStore().store;
+		const now = Date.now();
+		const later = note({ id: 'later', title: 'Dentist', reminder: now + 2 * DAY });
+		const daily = note({
+			id: 'daily',
+			title: 'Stretch',
+			reminder: now + HOUR,
+			repeat: { every: 1, unit: 'day', zone: 'UTC' }
+		});
+		const gone = note({ id: 'gone', reminder: now - HOUR });
+		const shelved = note({ id: 'shelved', reminder: now + HOUR, archived: true });
+		await store.activateProfile(TEST_WORKSPACE, [later, daily, gone, shelved]);
+
+		const upcoming = store.upcoming(now, now + 3 * DAY);
+		expect(upcoming.map((item) => [item.noteId, item.at])).toEqual([
+			['daily', now + HOUR],
+			['daily', now + HOUR + DAY],
+			['later', now + 2 * DAY],
+			['daily', now + HOUR + 2 * DAY]
+		]);
+		expect(upcoming[0]).toMatchObject({
+			workspaceId: TEST_WORKSPACE,
+			title: 'Stretch',
+			wakeId: reminderWakeId('daily', now + HOUR)
+		});
+	});
+
+	it('hands the system only so many', async () => {
+		const store = newStore().store;
+		const now = Date.now();
+		const notes = Array.from({ length: UPCOMING_LIMIT + 5 }, (_, n) =>
+			note({ id: `n${n}`, reminder: now + (n + 1) * HOUR })
+		);
+		await store.activateProfile(TEST_WORKSPACE, notes);
+		expect(store.upcoming(now)).toHaveLength(UPCOMING_LIMIT);
+	});
+
+	it('tells its watcher at once and again when the notes change', async () => {
+		const store = newStore().store;
+		const now = Date.now();
+		await store.activateProfile(TEST_WORKSPACE, [note({ reminder: now + HOUR })]);
+		const heard: number[][] = [];
+		const stop = store.watchUpcoming((list) => heard.push(list.map((item) => item.at)));
+		expect(heard).toEqual([[now + HOUR]]);
+
+		store.sync(TEST_WORKSPACE, [note({ reminder: now + 2 * HOUR })]);
+		expect(heard.at(-1)).toEqual([now + 2 * HOUR]);
+
+		stop();
+		store.sync(TEST_WORKSPACE, [note({ reminder: now + 3 * HOUR })]);
+		expect(heard.at(-1)).toEqual([now + 2 * HOUR]);
+	});
+
+	it('opens the note a tapped system notification was about, or its workspace', async () => {
+		const store = newStore().store;
+		const shell = testHost();
+		const stop = store.attach(shell);
+		const at = Date.now() + HOUR;
+		await store.activateProfile(TEST_WORKSPACE, [note({ reminder: at })]);
+
+		store.openFromSystem({
+			workspaceId: TEST_WORKSPACE,
+			noteId: 'n1',
+			wakeId: reminderWakeId('n1', at),
+			reminder: at
+		});
+		expect(shell.opened).toEqual([[TEST_WORKSPACE, 'n1']]);
+
+		store.openFromSystem({ workspaceId: TEST_WORKSPACE, noteId: '', wakeId: 'w', reminder: at });
+		expect(shell.openedWorkspaces).toEqual([TEST_WORKSPACE]);
+		stop();
+	});
+});
+
+describe('ReminderStore.outdated', () => {
+	const at = Date.now() + HOUR;
+	const held = (partial: Partial<{ workspaceId: string; noteId: string; at: number }> = {}) => {
+		const { workspaceId = TEST_WORKSPACE, noteId = 'n1' } = partial;
+		const reminder = partial.at ?? at;
+		return { workspaceId, noteId, reminder, wakeId: reminderWakeId(noteId || 'n1', reminder) };
+	};
+	let stop = () => {};
+	afterEach(() => stop());
+
+	async function open(notes: ReminderNote[], shell: Partial<ReminderHost> = {}) {
+		const store = newStore().store;
+		stop = store.attach({ ...testHost(), ...shell });
+		await store.activateProfile(TEST_WORKSPACE, notes);
+		return store;
+	}
+
+	it('is one moved, taken off, or whose note is put away or gone', async () => {
+		const store = await open([note({ reminder: at })]);
+		expect(store.outdated(held(), 'Groceries')).toBe(false);
+		for (const notes of [
+			[note({ reminder: at + HOUR })],
+			[note({ reminder: null })],
+			[note({ reminder: at, archived: true })],
+			[note({ reminder: at, trashed: true })],
+			[]
+		]) {
+			store.sync(TEST_WORKSPACE, notes);
+			expect(store.outdated(held(), 'Groceries')).toBe(true);
+		}
+	});
+
+	it('is one that names a hidden note by its text, and none that is merely renamed', async () => {
+		const store = await open([note({ title: '', body: 'PIN 1234', reminder: at })]);
+		expect(store.outdated(held(), 'An older line')).toBe(false);
+		store.sync(TEST_WORKSPACE, [note({ title: '', body: 'PIN 1234', reminder: at, secret: true })]);
+		expect(store.outdated(held(), 'PIN 1234')).toBe(true);
+		expect(store.outdated(held(), 'Untitled note')).toBe(false);
+	});
+
+	it('is none that is right but further ahead than the system is handed', async () => {
+		const far = Date.now() + 90 * DAY;
+		const store = await open([note({ reminder: far })]);
+		expect(store.upcoming()).toEqual([]);
+		expect(store.outdated(held({ at: far }), 'Groceries')).toBe(false);
+	});
+
+	it('is none while the notes, the workspaces or the other workspace are not read', async () => {
+		const other = 'outdated-other';
+		let known = [TEST_WORKSPACE, other];
+		let read = false;
+		const store = await open([], {
+			workspaces: () => known.map((id) => ({ id, name: id, syncKey: null })),
+			loadNotes: async () => Promise.reject(new Error('closed')),
+			notesRead: () => read
+		});
+		expect(store.outdated(held(), 'Groceries')).toBe(false);
+		read = true;
+		store.sync(TEST_WORKSPACE, []);
+		expect(store.outdated(held(), 'Groceries')).toBe(true);
+		expect(store.outdated(held({ workspaceId: other }), 'Groceries')).toBe(false);
+		known = [];
+		expect(store.outdated(held({ workspaceId: other }), 'Groceries')).toBe(false);
+		known = [TEST_WORKSPACE];
+		expect(store.outdated(held({ workspaceId: other }), 'Groceries')).toBe(true);
+	});
+
+	it('is none of a workspace left before its notes were all read', async () => {
+		const other = 'outdated-next';
+		let read = false;
+		const store = await open([], {
+			workspaces: () => [TEST_WORKSPACE, other].map((id) => ({ id, name: id, syncKey: null })),
+			loadNotes: async () => Promise.reject(new Error('closed')),
+			notesRead: () => read
+		});
+		read = true;
+		await store.activateProfile(other, []);
+		expect(store.outdated(held(), 'Groceries')).toBe(false);
+	});
+
+	it('for a note not synced yet, is one the relay no longer names', async () => {
+		const store = await open([], {
+			workspaces: () => [{ id: TEST_WORKSPACE, name: 'Personal', syncKey: 'dummy-key' }]
+		});
+		wakeMocks.fetch.mockResolvedValue(null);
+		await store.syncRemoteWakes(TEST_WORKSPACE);
+		const wake = held({ noteId: '' });
+		expect(store.outdated(wake, 'Reminder (Personal)')).toBe(false);
+
+		wakeMocks.fetch.mockResolvedValue([{ id: wake.wakeId, fireAt: at }]);
+		await store.syncRemoteWakes(TEST_WORKSPACE);
+		expect(store.outdated(wake, 'Reminder (Personal)')).toBe(false);
+
+		wakeMocks.fetch.mockResolvedValue([]);
+		await store.syncRemoteWakes(TEST_WORKSPACE);
+		expect(store.outdated(wake, 'Reminder (Personal)')).toBe(true);
+
+		// Here now, and hidden: what the system holds never had its text.
+		store.sync(TEST_WORKSPACE, [note({ reminder: at, secret: true })]);
+		expect(store.outdated(wake, 'Reminder (Personal)')).toBe(false);
 	});
 });

@@ -53,24 +53,22 @@ const SENSITIVE_LOG_IDENTIFIERS = new Set([
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const TRANSITION_ALL_RE = /(?:^|,)\s*all(?:\s|$)/i;
 const CONSOLE_METHODS = new Set(['log', 'info', 'warn', 'error', 'debug']);
-const SKIP_DIRS = new Set(['node_modules', '.git', '.svelte-kit', 'build', 'styled-system', 'ios']);
 
 function isTestFile(relPath: string): boolean {
 	return /\.(?:test|spec)\.[cm]?[jt]s$/.test(relPath) || relPath.startsWith('src/tests/');
 }
 
 export function classifyFile(relPath: string): FileRole {
-	const normalized = relPath.replaceAll('\\', '/');
-	if (normalized === 'panda/styles.ts' || normalized === 'panda/recipes.ts') return 'panda-style';
+	if (relPath === 'panda/styles.ts' || relPath === 'panda/recipes.ts') return 'panda-style';
 	if (
-		normalized.startsWith('src/lib/server/') ||
-		normalized.startsWith('cf/') ||
-		normalized === 'src/hooks.server.ts' ||
-		/(?:^|\/)\+(?:server|page\.server|layout\.server)\.ts$/.test(normalized)
+		relPath.startsWith('src/lib/server/') ||
+		relPath.startsWith('cf/') ||
+		relPath === 'src/hooks.server.ts' ||
+		/(?:^|\/)\+(?:server|page\.server|layout\.server)\.ts$/.test(relPath)
 	) {
 		return 'server';
 	}
-	if (normalized.startsWith('src/') || normalized === 'static/boot.js') {
+	if (relPath.startsWith('src/') || relPath === 'static/boot.js') {
 		return 'client';
 	}
 	return 'other';
@@ -156,7 +154,7 @@ function checkScriptAst(
 	code: string,
 	relPath: string,
 	role: FileRole,
-	options: { isSvelte: boolean; lineOffset?: number; checkPrivacy?: boolean }
+	options: { isSvelte: boolean; lineOffset?: number }
 ): GuardViolation[] {
 	const violations: GuardViolation[] = [];
 	const lineOffset = options.lineOffset ?? 0;
@@ -280,7 +278,6 @@ function checkScriptAst(
 		// Privacy: forbid console.* arguments that name a denylisted secret identifier.
 		// Note content, error text, and other loggers are not covered; they stay a review concern.
 		if (
-			options.checkPrivacy &&
 			ts.isCallExpression(node) &&
 			ts.isPropertyAccessExpression(node.expression) &&
 			ts.isIdentifier(node.expression.expression) &&
@@ -332,8 +329,7 @@ function checkSvelteFile(source: string, relPath: string): GuardViolation[] {
 		violations.push(
 			...checkScriptAst(code, relPath, 'client', {
 				isSvelte: true,
-				lineOffset: lineOfOffset(source, start) - 1,
-				checkPrivacy: true
+				lineOffset: lineOfOffset(source, start) - 1
 			})
 		);
 	};
@@ -395,15 +391,11 @@ function checkSvelteFile(source: string, relPath: string): GuardViolation[] {
 }
 
 export function checkSource(relPath: string, source: string): GuardViolation[] {
-	const normalized = relPath.replaceAll('\\', '/');
-	if (isTestFile(normalized)) return [];
-	if (normalized.endsWith('.svelte')) return checkSvelteFile(source, normalized);
-	const role = classifyFile(normalized);
+	if (isTestFile(relPath)) return [];
+	if (relPath.endsWith('.svelte')) return checkSvelteFile(source, relPath);
+	const role = classifyFile(relPath);
 	if (role === 'other') return [];
-	return checkScriptAst(source, normalized, role, {
-		isSvelte: false,
-		checkPrivacy: role === 'client' || role === 'server'
-	});
+	return checkScriptAst(source, relPath, role, { isSvelte: false });
 }
 
 const NODE_IMAGE_RE = /\bnode:[\w.-]+@sha256:[0-9a-f]{64}\b/g;
@@ -430,14 +422,7 @@ export function checkDockerfile(relPath: string, source: string): GuardViolation
 function collectFiles(rootDir: string, subdirs: string[]): string[] {
 	const files: string[] = [];
 	const walk = (dir: string) => {
-		let entries: string[];
-		try {
-			entries = readdirSync(dir);
-		} catch {
-			return;
-		}
-		for (const name of entries) {
-			if (SKIP_DIRS.has(name)) continue;
+		for (const name of readdirSync(dir)) {
 			const full = join(dir, name);
 			const st = statSync(full);
 			if (st.isDirectory()) {
@@ -452,13 +437,8 @@ function collectFiles(rootDir: string, subdirs: string[]): string[] {
 	};
 	for (const sub of subdirs) {
 		const target = join(rootDir, sub);
-		try {
-			const st = statSync(target);
-			if (st.isDirectory()) walk(target);
-			else files.push(target);
-		} catch {
-			// Skip absent optional paths
-		}
+		if (statSync(target).isDirectory()) walk(target);
+		else files.push(target);
 	}
 	return files.sort();
 }

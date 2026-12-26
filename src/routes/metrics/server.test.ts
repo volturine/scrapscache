@@ -34,14 +34,12 @@ vi.mock('#lib/server/metrics.js', () => ({
 import { GET } from './+server';
 
 function get(token?: string): Promise<Response> {
-	return (
-		GET as unknown as (event: { request: Request; getClientAddress(): string }) => Promise<Response>
-	)({
+	return GET({
 		request: new Request('https://example.test/metrics', {
 			...(token ? { headers: { authorization: `Bearer ${token}` } } : {})
 		}),
 		getClientAddress: () => '203.0.113.4'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('metrics endpoint', () => {

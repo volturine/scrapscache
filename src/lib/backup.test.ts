@@ -5,23 +5,18 @@ import { normalizeBackup } from './backupNormalize';
 import { reminderWakeId } from '#lib/model/index.js';
 import { createEditContext } from './model';
 import { noteActivity } from './utils';
+import { emptyBackup } from '../tests/emptyBackup';
+import { testNote } from '../tests/notes';
 
-const sourceNote: Note = {
+const sourceNote: Note = testNote({
 	id: 'note',
 	title: 'Imported',
 	body: 'Body',
-	color: 'default',
-	pinned: false,
-	archived: false,
-	trashed: false,
-	trashedAt: null,
-	createdAt: 1,
 	updatedAt: 2,
-	reminder: null,
 	labels: ['label'],
 	fieldTimes: { title: 2, body: 1 },
 	images: [{ id: 'image', mime: 'image/jpeg', dataUrl: 'data:', createdAt: 1 }]
-};
+});
 
 describe('backup normalization', () => {
 	it('accepts only complete version 5 backups', () => {
@@ -29,34 +24,15 @@ describe('backup normalization', () => {
 		expect(normalizeBackup({ notes: [] })).toBeNull();
 
 		const backup = normalizeBackup({
-			version: 5,
+			...emptyBackup([sourceNote]),
 			exportedAt: 123,
-			notes: [sourceNote],
-			labels: [],
-			boards: [],
-			activeBoardId: '',
-			tombstones: {},
-			labelTombstones: {},
-			boardTombstones: {},
-			canvasLibrary: [],
-			reminderHistory: [],
 			ui: { sidebarOpen: true, dark: null, layout: 'grid' }
 		});
 		expect(backup).toMatchObject({ version: 5, exportedAt: 123, notes: [sourceNote] });
 		expect(backup?.ui.rawMarkdown).toBe(false);
 
 		const backupWithRawMarkdown = normalizeBackup({
-			version: 5,
-			exportedAt: 123,
-			notes: [],
-			labels: [],
-			boards: [],
-			activeBoardId: '',
-			tombstones: {},
-			labelTombstones: {},
-			boardTombstones: {},
-			canvasLibrary: [],
-			reminderHistory: [],
+			...emptyBackup(),
 			ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: true }
 		});
 		expect(backupWithRawMarkdown?.ui.rawMarkdown).toBe(true);
@@ -64,18 +40,7 @@ describe('backup normalization', () => {
 
 	it('never retains sync identity from the backup file', () => {
 		const backup = normalizeBackup({
-			version: 5,
-			exportedAt: 1,
-			notes: [sourceNote],
-			labels: [],
-			boards: [],
-			activeBoardId: '',
-			tombstones: {},
-			labelTombstones: {},
-			boardTombstones: {},
-			canvasLibrary: [],
-			reminderHistory: [],
-			ui: { sidebarOpen: true, dark: null, layout: 'grid' },
+			...emptyBackup([sourceNote]),
 			sync: { syncKey: 'root-secret', lastSync: 42 }
 		});
 		expect(backup).not.toHaveProperty('sync');
@@ -110,17 +75,16 @@ describe('backup normalization', () => {
 	});
 
 	it('points the body’s photo markers at the attachment ids an additive import makes', () => {
-		const [source] = [sourceNote];
-		const photoId = source.images![0].id;
+		const photoId = sourceNote.images![0].id;
 		const [note] = prepareImportedNotes(
-			[{ ...source, body: `Keep\n![shot.webp](photo:${photoId})`, bodyDoc: 'stale-doc' }],
+			[{ ...sourceNote, body: `Keep\n![shot.webp](photo:${photoId})`, bodyDoc: 'stale-doc' }],
 			'keep',
 			createEditContext(() => 100)
 		);
 		expect(note.body).toBe(`Keep\n![shot.webp](photo:${note.images![0].id})`);
 		expect(note.bodyDoc).toBeUndefined();
 		const [replaced] = prepareImportedNotes(
-			[{ ...source, body: `Keep\n![shot.webp](photo:${photoId})`, bodyDoc: 'doc' }],
+			[{ ...sourceNote, body: `Keep\n![shot.webp](photo:${photoId})`, bodyDoc: 'doc' }],
 			'replace',
 			createEditContext(() => 100)
 		);
@@ -171,20 +135,7 @@ describe('backup normalization', () => {
 });
 
 describe('backup library and reminder history', () => {
-	const complete = {
-		version: 5,
-		exportedAt: 1,
-		notes: [],
-		labels: [],
-		boards: [],
-		activeBoardId: '',
-		tombstones: {},
-		labelTombstones: {},
-		boardTombstones: {},
-		canvasLibrary: [],
-		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid' }
-	};
+	const complete = emptyBackup();
 
 	it('rejects a backup without them, and drops malformed entries', () => {
 		const { canvasLibrary: _library, ...withoutLibrary } = complete;

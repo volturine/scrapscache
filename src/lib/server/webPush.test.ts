@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 import { envModule, privateEnv } from '../../tests/env';
 
 const storeMock = vi.hoisted(() => ({
@@ -22,26 +23,9 @@ vi.mock('#lib/server/db.js', () => ({
 		storeMock.setMetaIfAbsent(key, value)
 }));
 
-function setEnv(name: string, value: string | undefined): void {
-	if (value === undefined) delete privateEnv[name];
-	else privateEnv[name] = value;
-}
-
 async function importFreshWebPush() {
 	vi.resetModules();
-	vi.doMock('#lib/server/db.js', () => ({
-		getDb: () => ({ ready: Promise.resolve() }),
-		getMeta: (_db: unknown, key: string) => storeMock.getMeta(key),
-		setMetaIfAbsent: (_db: unknown, key: string, value: string) =>
-			storeMock.setMetaIfAbsent(key, value)
-	}));
-	vi.doMock('#lib/server/syncStore.js', () => ({
-		getSyncStore: () => ({ countPushDevices: storeMock.countPushDevices })
-	}));
 	vi.doMock('$app/env/private', () => envModule(false));
-	vi.doMock('#lib/server/runtimeSettings.js', () => ({
-		getRuntimeSettings: async () => ({ vapidSubject: storeMock.vapidSubject })
-	}));
 	return await import('./webPush');
 }
 
@@ -53,26 +37,18 @@ describe('getVapidKeys', () => {
 		storeMock.setMetaIfAbsent.mockImplementation((_key, value) => value);
 		storeMock.countPushDevices.mockReset();
 		storeMock.countPushDevices.mockReturnValue(0);
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', undefined);
-		setEnv('SCRAPSCACHE_VAPID_PRIVATE_KEY', undefined);
-	});
-
-	afterEach(() => {
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', undefined);
-		setEnv('SCRAPSCACHE_VAPID_PRIVATE_KEY', undefined);
-		vi.restoreAllMocks();
 	});
 
 	it('returns env keys when both are configured', async () => {
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', 'env-public');
-		setEnv('SCRAPSCACHE_VAPID_PRIVATE_KEY', 'env-private');
+		privateEnv.SCRAPSCACHE_VAPID_PUBLIC_KEY = 'env-public';
+		privateEnv.SCRAPSCACHE_VAPID_PRIVATE_KEY = 'env-private';
 		const { getVapidKeys } = await importFreshWebPush();
 		expect(await getVapidKeys()).toEqual({ publicKey: 'env-public', privateKey: 'env-private' });
 		expect(storeMock.setMetaIfAbsent).not.toHaveBeenCalled();
 	});
 
 	it('throws when only one VAPID env key is configured', async () => {
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', 'env-public');
+		privateEnv.SCRAPSCACHE_VAPID_PUBLIC_KEY = 'env-public';
 		const { getVapidKeys } = await importFreshWebPush();
 		await expect(getVapidKeys()).rejects.toThrow('Both SCRAPSCACHE_VAPID_PUBLIC_KEY');
 	});
@@ -134,40 +110,27 @@ describe('getVapidKeys', () => {
 	it('generates uncompressed P-256 keys in web-push url-safe form', async () => {
 		const { getVapidKeys } = await importFreshWebPush();
 		const keys = await getVapidKeys();
-		const publicKey = base64UrlToBytes(keys.publicKey);
-		const privateKey = base64UrlToBytes(keys.privateKey);
+		const publicKey = base64urlToBytes(keys.publicKey);
+		const privateKey = base64urlToBytes(keys.privateKey);
 		expect(publicKey).toHaveLength(65);
 		expect(publicKey[0]).toBe(0x04);
 		expect(privateKey).toHaveLength(32);
 	});
 });
 
-function base64UrlToBytes(value: string): Uint8Array {
-	const compact = value.replace(/\s+/g, '');
-	const padded =
-		compact.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (compact.length % 4)) % 4);
-	return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
 describe('encryptWebPushPayload', () => {
 	it('matches the RFC 8291 example ciphertext', async () => {
 		const { encryptWebPushPayload } = await importFreshWebPush();
 		const body = encryptWebPushPayload({
 			plaintext: new TextEncoder().encode('When I grow up, I want to be a watermelon'),
-			userPublicKey: base64UrlToBytes(
+			userPublicKey: base64urlToBytes(
 				'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4'
 			),
-			authSecret: base64UrlToBytes('BTBZMqHH6r4Tts7J_aSIgg'),
-			serverPrivateKey: base64UrlToBytes('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'),
-			salt: base64UrlToBytes('DGv6ra1nlYgDCS1FRnbzlw')
+			authSecret: base64urlToBytes('BTBZMqHH6r4Tts7J_aSIgg'),
+			serverPrivateKey: base64urlToBytes('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'),
+			salt: base64urlToBytes('DGv6ra1nlYgDCS1FRnbzlw')
 		});
-		expect(bytesToBase64Url(body)).toBe(
+		expect(bytesToBase64url(body)).toBe(
 			'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN'
 		);
 	});
@@ -181,18 +144,7 @@ describe('sendReminderTick', () => {
 		storeMock.setMetaIfAbsent.mockImplementation((_key, value) => value);
 		storeMock.countPushDevices.mockReset();
 		storeMock.countPushDevices.mockReturnValue(0);
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', undefined);
-		setEnv('SCRAPSCACHE_VAPID_PRIVATE_KEY', undefined);
-		setEnv('SCRAPSCACHE_ORIGIN', 'https://scrapscache.com');
 		storeMock.vapidSubject = 'https://scrapscache.com';
-	});
-
-	afterEach(() => {
-		setEnv('SCRAPSCACHE_VAPID_PUBLIC_KEY', undefined);
-		setEnv('SCRAPSCACHE_VAPID_PRIVATE_KEY', undefined);
-		setEnv('SCRAPSCACHE_ORIGIN', undefined);
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
 	});
 
 	async function validDevice() {
@@ -206,8 +158,8 @@ describe('sendReminderTick', () => {
 			wakeId: 'A'.repeat(43),
 			fireAt: 1_700_000_000_000,
 			endpoint: 'https://fcm.googleapis.com/fcm/send/fake-token',
-			p256dh: bytesToBase64Url(p256.getPublicKey(userPrivate, false)),
-			auth: bytesToBase64Url(auth)
+			p256dh: bytesToBase64url(p256.getPublicKey(userPrivate, false)),
+			auth: bytesToBase64url(auth)
 		};
 	}
 
@@ -231,7 +183,7 @@ describe('sendReminderTick', () => {
 			/^vapid t=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+, k=[A-Za-z0-9_-]+$/
 		);
 		const jwtPayload = JSON.parse(
-			new TextDecoder().decode(base64UrlToBytes(headers.Authorization.split('.')[1]))
+			new TextDecoder().decode(base64urlToBytes(headers.Authorization.split('.')[1]))
 		) as { aud: string; sub: string };
 		expect(jwtPayload.aud).toBe('https://fcm.googleapis.com');
 		expect(jwtPayload.sub).toBe('https://scrapscache.com');
@@ -263,7 +215,7 @@ describe('sendReminderTick', () => {
 		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		const headers = init.headers as Record<string, string>;
 		const payload = JSON.parse(
-			new TextDecoder().decode(base64UrlToBytes(headers.Authorization.split('.')[1]))
+			new TextDecoder().decode(base64urlToBytes(headers.Authorization.split('.')[1]))
 		) as { sub: string };
 		expect(payload.sub).toBe('mailto:ops@example.com');
 	});

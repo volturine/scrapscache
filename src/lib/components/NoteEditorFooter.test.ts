@@ -43,18 +43,22 @@ function image(id: string, contentHash: string, byteSize = 3): NoteImage {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 async function chooseCompressed() {
 	await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
+}
+
+/** Open the only photo of a new note in the cropper, up to the choice of the crop. */
+async function openCropper(photo: NoteImage) {
+	layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
+	const note = notesStore.createNote({ title: 'Trip', images: [photo] });
+	const hashes = () =>
+		notesStore.notes.find(({ id }) => id === note.id)?.images?.map((item) => item.contentHash);
+	const { component, rerender } = render(NoteEditorFooter, {
+		props: { noteId: note.id, images: [photo] }
+	});
+	await component.openPhoto('photo-1');
+	await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+	return { note, hashes, rerender };
 }
 
 describe('NoteEditorFooter attachment work', () => {
@@ -155,8 +159,8 @@ describe('NoteEditorFooter attachment work', () => {
 	});
 
 	it('serializes accepted picks so repeated identical photos deduplicate', async () => {
-		const first = deferred<NoteImage>();
-		const second = deferred<NoteImage>();
+		const first = Promise.withResolvers<NoteImage>();
+		const second = Promise.withResolvers<NoteImage>();
 		const onImagesChange = vi.fn();
 		conversion.fileToNoteImage
 			.mockReturnValueOnce(first.promise)
@@ -197,7 +201,7 @@ describe('NoteEditorFooter attachment work', () => {
 	});
 
 	it('suppresses late callbacks after the footer is destroyed', async () => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		const onImagesChange = vi.fn();
 		conversion.fileToNoteImage.mockReturnValue(pending.promise);
 		const { component, unmount } = render(NoteEditorFooter, { props: { onImagesChange } });
@@ -214,7 +218,7 @@ describe('NoteEditorFooter attachment work', () => {
 	});
 
 	it('keeps the file of a closed note that went to the trash while it was converted', async () => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		conversion.fileToNoteImage.mockReturnValue(pending.promise);
 		const note = notesStore.createNote({ title: 'Trip' });
 		const { component, unmount } = render(NoteEditorFooter, { props: { noteId: note.id } });
@@ -226,8 +230,7 @@ describe('NoteEditorFooter attachment work', () => {
 		pending.resolve(image('late-photo', 'late-hash'));
 		await notesStore.waitForPendingProfileWrites();
 
-		const kept = () =>
-			getSyncStateEntries(syncStore.activePid, `unfinished-attachment:${note.id}:`);
+		const kept = () => getSyncStateEntries(syncStore.activeId, `unfinished-attachment:${note.id}:`);
 		expect(await kept()).toHaveLength(1);
 		await notesStore.deleteNoteForever(note.id);
 		await notesStore.waitForPendingProfileWrites();
@@ -235,7 +238,7 @@ describe('NoteEditorFooter attachment work', () => {
 	});
 
 	it('suppresses a late result after the active profile changes', async () => {
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		const onImagesChange = vi.fn();
 		const originalProfileId = syncStore.activeId;
 		conversion.fileToNoteImage.mockReturnValue(pending.promise);
@@ -306,32 +309,24 @@ describe('NoteEditorFooter attachment work', () => {
 
 	it('leaves a crop made elsewhere alone when its own is undone or done again', async () => {
 		const before = { ...image('photo-1', 'before'), width: 800, height: 600 };
-		layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
 		conversion.cropNoteImage.mockResolvedValue({ ...before, contentHash: 'mine' });
-		const note = notesStore.createNote({ title: 'Trip', images: [before] });
-		const hash = () =>
-			notesStore.notes.find(({ id }) => id === note.id)?.images?.map((item) => item.contentHash);
-		const { component } = render(NoteEditorFooter, {
-			props: { noteId: note.id, images: [before] }
-		});
-		await component.openPhoto('photo-1');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+		const { note, hashes } = await openCropper(before);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Apply crop' }));
-		await waitFor(() => expect(hash()).toEqual(['mine']));
+		await waitFor(() => expect(hashes()).toEqual(['mine']));
 		await notesStore.waitForPendingProfileWrites();
 
 		actionUndo.undo();
-		expect(hash()).toEqual(['before']);
+		expect(hashes()).toEqual(['before']);
 		actionUndo.redo();
-		expect(hash()).toEqual(['mine']);
+		expect(hashes()).toEqual(['mine']);
 
 		// Another window crops the photo again.
 		const theirs = { ...before, contentHash: 'theirs' };
 		notesStore.updateNote(note.id, { images: [theirs] });
 		actionUndo.undo();
-		expect(hash()).toEqual(['theirs']);
+		expect(hashes()).toEqual(['theirs']);
 		actionUndo.redo();
-		expect(hash()).toEqual(['theirs']);
+		expect(hashes()).toEqual(['theirs']);
 		await waitFor(() => expect(screen.getByText(/changed elsewhere/)).toBeTruthy());
 		actionUndo.clear();
 	});
@@ -342,16 +337,9 @@ describe('NoteEditorFooter attachment work', () => {
 	])('leaves a crop made elsewhere %s in place, and says so', async (_name, when) => {
 		const before = { ...image('photo-1', 'before'), width: 800, height: 600 };
 		const theirs = { ...before, contentHash: 'theirs' };
-		layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
-		const cut = deferred<NoteImage>();
+		const cut = Promise.withResolvers<NoteImage>();
 		conversion.cropNoteImage.mockReset().mockReturnValue(cut.promise);
-		const note = notesStore.createNote({ title: 'Trip', images: [before] });
-		const stored = () => notesStore.notes.find(({ id }) => id === note.id)?.images;
-		const { component, rerender } = render(NoteEditorFooter, {
-			props: { noteId: note.id, images: [before] }
-		});
-		await component.openPhoto('photo-1');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+		const { note, hashes, rerender } = await openCropper(before);
 		const cropElsewhere = async () => {
 			notesStore.updateNote(note.id, { images: [theirs] });
 			await rerender({ images: [theirs] });
@@ -362,53 +350,36 @@ describe('NoteEditorFooter attachment work', () => {
 		cut.resolve({ ...before, contentHash: 'mine' });
 
 		await waitFor(() => expect(screen.getByText(/changed elsewhere/)).toBeTruthy());
-		expect(stored()?.map(({ contentHash }) => contentHash)).toEqual(['theirs']);
+		expect(hashes()).toEqual(['theirs']);
 		expect(actionUndo.bar).toBeNull();
 		// Nor does trying again put a cut of the old photo over the new one.
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
 		await waitFor(() => expect(screen.getByText(/changed elsewhere/)).toBeTruthy());
-		expect(stored()?.map(({ contentHash }) => contentHash)).toEqual(['theirs']);
+		expect(hashes()).toEqual(['theirs']);
 	});
 
 	it('saves a crop of a photo that only got its preview and hash meanwhile', async () => {
 		const before = { ...image('photo-1', ''), contentHash: undefined, width: 800, height: 600 };
-		layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
-		const cut = deferred<NoteImage>();
+		const cut = Promise.withResolvers<NoteImage>();
 		conversion.cropNoteImage.mockReset().mockReturnValue(cut.promise);
-		const note = notesStore.createNote({ title: 'Trip', images: [before] });
-		const { component } = render(NoteEditorFooter, {
-			props: { noteId: note.id, images: [before] }
-		});
-		await component.openPhoto('photo-1');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+		const { note, hashes } = await openCropper(before);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Apply crop' }));
 		const filled = { ...before, contentHash: await sha256(DATA_URL), thumbUrl: 'data:,' };
 		notesStore.notes = notesStore.notes.map((held) =>
 			held.id === note.id ? { ...held, images: [filled] } : held
 		);
 		cut.resolve({ ...before, contentHash: 'mine' });
-		await waitFor(() =>
-			expect(
-				notesStore.notes.find(({ id }) => id === note.id)?.images?.map((item) => item.contentHash)
-			).toEqual(['mine'])
-		);
+		await waitFor(() => expect(hashes()).toEqual(['mine']));
 		actionUndo.clear();
 	});
 
 	it('does a crop again after the photo it was undone to only got its hash', async () => {
 		const before = { ...image('photo-1', ''), contentHash: undefined, width: 800, height: 600 };
-		layCropper({ width: 400, height: 300 }, { x: 0, y: 0, width: 200, height: 300 });
 		const cropped = { ...before, dataUrl: 'data:image/webp;base64,Yw==', contentHash: 'mine' };
 		conversion.cropNoteImage.mockReset().mockResolvedValue(cropped);
-		const note = notesStore.createNote({ title: 'Trip', images: [before] });
-		const stored = () => notesStore.notes.find(({ id }) => id === note.id)?.images?.[0];
-		const { component } = render(NoteEditorFooter, {
-			props: { noteId: note.id, images: [before] }
-		});
-		await component.openPhoto('photo-1');
-		await fireEvent.click(await screen.findByRole('button', { name: 'Crop photo' }));
+		const { note, hashes } = await openCropper(before);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Apply crop' }));
-		await waitFor(() => expect(stored()?.contentHash).toBe('mine'));
+		await waitFor(() => expect(hashes()).toEqual(['mine']));
 		await notesStore.waitForPendingProfileWrites();
 
 		actionUndo.undo();
@@ -420,7 +391,7 @@ describe('NoteEditorFooter attachment work', () => {
 				: held
 		);
 		actionUndo.redo();
-		expect(stored()?.contentHash).toBe('mine');
+		expect(hashes()).toEqual(['mine']);
 		expect(screen.queryByText(/changed elsewhere/)).toBeNull();
 		actionUndo.clear();
 	});
@@ -434,7 +405,7 @@ describe('NoteEditorFooter attachment work', () => {
 			props: { noteId: note.id, onImagesChange }
 		});
 		const kept = () =>
-			getSyncStateEntries<object>(syncStore.activePid, `unfinished-attachment:${note.id}:`);
+			getSyncStateEntries<object>(syncStore.activeId, `unfinished-attachment:${note.id}:`);
 		const listed = () => notesStore.notes.find(({ id }) => id === note.id)?.images ?? [];
 		const failed = vi
 			.spyOn(notesStore, 'flushNote')
@@ -451,7 +422,7 @@ describe('NoteEditorFooter attachment work', () => {
 		await notesStore.flushNote(note.id, { images: [added] });
 		await notesStore.removeAttachment(note.id, added);
 		expect(listed()).toEqual([]);
-		await setSyncState(syncStore.activePid, key, { ...item, owner: 'gone' });
+		await setSyncState(syncStore.activeId, key, { ...item, owner: 'gone' });
 		await notesStore.reloadForProfile();
 		await notesStore.waitForPendingProfileWrites();
 
@@ -506,7 +477,7 @@ describe('NoteEditorFooter attachment work', () => {
 		const overlay = document.createElement('div');
 		overlay.setAttribute('data-app-overlay', '');
 		document.body.append(overlay);
-		const pending = deferred<NoteImage>();
+		const pending = Promise.withResolvers<NoteImage>();
 		conversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		try {
 			const { component } = render(NoteEditorFooter);
@@ -545,7 +516,7 @@ describe('NoteEditorFooter attachment work', () => {
 		const slow = text('slow', 'slow text');
 		const ready = text('ready', 'ready text');
 		const note = notesStore.createNote({ title: 'Files', images: [slow, ready] });
-		const bytes = deferred<void>();
+		const bytes = Promise.withResolvers<void>();
 		const hydrate = vi
 			.spyOn(notesStore, 'ensureNoteAttachments')
 			.mockReturnValueOnce(bytes.promise);

@@ -9,7 +9,7 @@ export const DEVICE_LINK_POLL_MS = 1_500;
  * Wait for a device link to finish: the other device answered, or the link ran
  * out or failed. The relay is asked again a moment after each answer, never while
  * one is awaited. `asked` hears every ask. Aborting `signal` stops the waiting and
- * answers null; a request that fails outright rejects.
+ * answers null.
  */
 export async function waitForDeviceLink(
 	link: StartedDeviceLink,

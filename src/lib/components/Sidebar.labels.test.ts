@@ -10,6 +10,8 @@ import Sidebar from './Sidebar.svelte';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import type { Label } from '#lib/types.js';
+import { testNote } from '../../tests/notes';
+import { matchMediaWhen } from '../../tests/matchMedia';
 
 function label(name: string, id = name.toLowerCase()): Label {
 	return { id, name, createdAt: 1, updatedAt: 1 };
@@ -31,7 +33,6 @@ function setup(labels: Label[]) {
 
 afterEach(() => {
 	uiStore.labelDraft = null;
-	vi.restoreAllMocks();
 	navigationMocks.goto.mockClear();
 	pageState.url = new URL('https://notes.example/notes');
 });
@@ -290,28 +291,23 @@ describe('Sidebar labels section', () => {
 		const { section } = setup([label('Work')]);
 		const workBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
 
-		// Open haze overlay
 		await fireEvent.contextMenu(workBtn);
 		await tick();
 
-		// Click Rename icon button
 		const renameBtn = section.querySelector(
 			'button[aria-label="Rename Work"]'
 		) as HTMLButtonElement;
 		await fireEvent.click(renameBtn);
 		await tick();
 
-		// Inline rename input is now visible
 		const input = section.querySelector('input[aria-label="Rename Work"]') as HTMLInputElement;
 		expect(input).toBeTruthy();
 
-		// Edit and press Enter
 		await fireEvent.input(input, { target: { value: 'Errands' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await tick();
 		expect(renameLabel).toHaveBeenCalledWith('work', 'Errands');
 
-		// Rename again and cancel with Escape
 		renameLabel.mockClear();
 		const errandsBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
 		await fireEvent.contextMenu(errandsBtn);
@@ -367,21 +363,9 @@ describe('Sidebar labels section', () => {
 		[[{}, { trashed: true }], 'This label is on 1 note.', true]
 	])('counts every note a delete would trash: %j', async (notes, says, offersNotes) => {
 		const { section } = setup([label('Work')]);
-		notesStore.notes = notes.map((partial, index) => ({
-			id: `n${index}`,
-			title: '',
-			body: 'Tagged',
-			color: 'default',
-			pinned: false,
-			archived: false,
-			trashed: false,
-			trashedAt: null,
-			createdAt: 1,
-			updatedAt: 1,
-			reminder: null,
-			labels: ['work'],
-			...partial
-		}));
+		notesStore.notes = notes.map((partial, index) =>
+			testNote({ id: `n${index}`, title: '', body: 'Tagged', labels: ['work'], ...partial })
+		);
 		await tick();
 		await fireEvent.contextMenu(section.querySelector('button[aria-label="Work"]')!);
 		await fireEvent.click(section.querySelector('button[aria-label="Delete Work"]')!);
@@ -396,23 +380,19 @@ describe('Sidebar labels section', () => {
 		const { section } = setup([label('Work')]);
 		const workBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
 
-		// Open haze overlay
 		await fireEvent.contextMenu(workBtn);
 		await tick();
 
-		// Click Delete icon button
 		const deleteBtn = section.querySelector(
 			'button[aria-label="Delete Work"]'
 		) as HTMLButtonElement;
 		await fireEvent.click(deleteBtn);
 		await tick();
 
-		// Dialog should be open
 		const dialogContent = document.querySelector('[role="dialog"]');
 		expect(dialogContent).toBeTruthy();
 		expect(dialogContent?.textContent).toContain('Delete label');
 
-		// Click 'Delete label only'
 		const confirmBtn = Array.from(document.querySelectorAll('button')).find((el) =>
 			el.textContent?.includes('Delete label only')
 		) as HTMLButtonElement;
@@ -425,22 +405,7 @@ describe('Sidebar labels section', () => {
 
 	it('stacks the delete actions, Cancel last, when a third one is offered', async () => {
 		const { section } = setup([label('Work')]);
-		notesStore.notes = [
-			{
-				id: 'n1',
-				title: '',
-				body: 'Tagged',
-				color: 'default',
-				pinned: false,
-				archived: false,
-				trashed: false,
-				trashedAt: null,
-				createdAt: 1,
-				updatedAt: 1,
-				reminder: null,
-				labels: ['work']
-			}
-		];
+		notesStore.notes = [testNote({ id: 'n1', title: '', body: 'Tagged', labels: ['work'] })];
 		await fireEvent.contextMenu(section.querySelector('button[aria-label="Work"]') as Element);
 		await tick();
 		await fireEvent.click(section.querySelector('button[aria-label="Delete Work"]') as Element);
@@ -463,17 +428,14 @@ describe('Sidebar labels section', () => {
 		const { section } = setup([label('Work')]);
 		const workBtn = section.querySelector('button[aria-label="Work"]') as HTMLButtonElement;
 
-		// Open haze overlay
 		await fireEvent.contextMenu(workBtn);
 		await tick();
 		expect(section.querySelector('[data-label-haze]')).toBeTruthy();
 
-		// Press Escape
 		await fireEvent.keyDown(window, { key: 'Escape' });
 		await tick();
 		expect(section.querySelector('[data-label-haze]')).toBeNull();
 
-		// Open again and click outside
 		await fireEvent.contextMenu(workBtn);
 		await tick();
 		expect(section.querySelector('[data-label-haze]')).toBeTruthy();
@@ -561,13 +523,7 @@ describe('labels by keyboard', () => {
 	});
 
 	it('stays on the Labels screen when the label under it is deleted', async () => {
-		const wide = window.matchMedia;
-		window.matchMedia = ((query: string) => ({
-			...wide.call(window, query),
-			matches: query.includes('max-width'),
-			addEventListener() {},
-			removeEventListener() {}
-		})) as typeof window.matchMedia;
+		matchMediaWhen((query) => query.includes('max-width'));
 		try {
 			pageState.url = new URL('https://notes.example/label/work');
 			notesStore.notes = [];
@@ -589,7 +545,6 @@ describe('labels by keyboard', () => {
 			expect(uiStore.labelDraft).toBe('Half ty');
 		} finally {
 			uiStore.labelsOpen = false;
-			window.matchMedia = wide;
 		}
 	});
 });

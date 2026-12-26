@@ -1,14 +1,10 @@
 import { render } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SearchAnnouncer from './SearchAnnouncer.svelte';
 
 describe('SearchAnnouncer', () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
 	});
 
 	it('speaks once the search settles, not on every key', async () => {

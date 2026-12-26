@@ -8,63 +8,24 @@ import * as idb from '#lib/db/idb.js';
 import * as canvasFile from '#lib/excalidrawFile.js';
 import * as historyClient from '#lib/historyClient.js';
 import { photoMarker } from '#lib/photoMarker.js';
-import { sha256 } from '#lib/syncHash.js';
 import { keepDrawing, keepFiles } from '#lib/unfinishedAttachments.js';
 import type { Note, NoteImage } from '#lib/types.js';
 import { workspaceRewrites } from '#lib/stores/workspaceRewrites.svelte.js';
 import { notesStore } from './notes.svelte';
 import { syncStore } from './sync.svelte';
+import { emptyBackup } from '../../tests/emptyBackup';
 import { linkTestWorkspace, unlinkTestWorkspace } from '../../tests/syncing';
+import { testNote, testPhoto } from '../../tests/notes';
 import { emptyWorkspace, TEST_WORKSPACE } from '../../tests/workspace';
 
 const KEPT = 'unfinished-attachment:';
 
-async function photo(id: string, content: string): Promise<NoteImage> {
-	const dataUrl = `data:image/png;base64,${btoa(content)}`;
-	return {
-		id,
-		name: `${id}.png`,
-		mime: 'image/png',
-		dataUrl,
-		createdAt: 1,
-		contentHash: await sha256(dataUrl)
-	};
-}
+const photo = (id: string, content: string) =>
+	testPhoto(id, `data:image/png;base64,${btoa(content)}`, { name: `${id}.png` });
 
-function note(id: string, images: NoteImage[], body = ''): Note {
-	return {
-		id,
-		title: id,
-		body,
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images
-	};
-}
+const note = (id: string, images: NoteImage[], body = '') => testNote({ id, images, body });
 
-function backupOf(...notes: Note[]): ScrapsCacheBackup {
-	return {
-		version: 5,
-		exportedAt: 1,
-		notes,
-		labels: [],
-		boards: [],
-		activeBoardId: '',
-		tombstones: {},
-		labelTombstones: {},
-		boardTombstones: {},
-		canvasLibrary: [],
-		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: false }
-	};
-}
+const backupOf = (...notes: Note[]) => emptyBackup(notes);
 
 const lacking = (image: NoteImage): NoteImage => ({ ...image, dataUrl: '' });
 

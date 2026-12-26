@@ -23,7 +23,6 @@ async function seedRegistry(workspaces: { id: string; tag: string }[]): Promise<
 	const opened = indexedDB.open(DEVICE_DB_NAME, 1);
 	opened.onupgradeneeded = () => {
 		opened.result.createObjectStore('workspaces', { keyPath: 'id' });
-		opened.result.createObjectStore('link-previews', { keyPath: 'url' });
 	};
 	const db = await request(opened);
 	const tx = db.transaction('workspaces', 'readwrite');
@@ -61,9 +60,8 @@ function reminderNote(id: string, title: string, reminder: number) {
 
 function loadServiceWorker(
 	showNotification: ReturnType<typeof vi.fn>,
-	clients: Record<string, unknown> = {},
+	clients: Record<string, unknown>,
 	scope = 'https://scrapscache.example/',
-	caches: Record<string, unknown> = { open: vi.fn(), keys: vi.fn() },
 	up: { title: string }[] = []
 ) {
 	const listeners = new Map<string, (event: unknown) => void>();
@@ -73,7 +71,6 @@ function loadServiceWorker(
 		clients,
 		indexedDB,
 		crypto,
-		caches,
 		fetch: vi.fn(),
 		addEventListener(type: string, listener: (event: unknown) => void) {
 			listeners.set(type, listener);
@@ -88,7 +85,9 @@ function loadServiceWorker(
 }
 
 function loadPushHandler(showNotification: ReturnType<typeof vi.fn>, scope?: string) {
-	const handler = loadServiceWorker(showNotification, {}, scope).get('push');
+	const handler = loadServiceWorker(showNotification, { matchAll: async () => [] }, scope).get(
+		'push'
+	);
 	if (!handler) throw new Error('Service worker did not register a push handler');
 	return async (payload: unknown) => {
 		let completion: Promise<unknown> | null = null;
@@ -308,9 +307,8 @@ describe('reminder service worker', () => {
 		}
 	});
 
-	it('focuses a matching window and posts the note to open on notificationclick', async () => {
+	it('focuses an open window and posts the note to open on notificationclick', async () => {
 		const client = {
-			url: 'https://scrapscache.example/',
 			postMessage: vi.fn(),
 			focus: vi.fn(async () => client)
 		};
@@ -333,9 +331,8 @@ describe('reminder service worker', () => {
 		expect(clients.openWindow).not.toHaveBeenCalled();
 	});
 
-	it('opens a fallback page when no window matches or no note is attached', async () => {
-		const foreign = { url: 'https://other.example/', postMessage: vi.fn(), focus: vi.fn() };
-		const clients = { matchAll: vi.fn(async () => [foreign]), openWindow: vi.fn() };
+	it('opens a fallback page when no window is open or no note is attached', async () => {
+		const clients = { matchAll: vi.fn(async () => []), openWindow: vi.fn() };
 		const click = loadClickHandler(clients);
 		await click({ close: vi.fn(), data: { type: 'reminder', wakeId: 'w' } });
 		expect(clients.openWindow).toHaveBeenCalledWith('/reminders');
@@ -358,7 +355,6 @@ describe('service worker receipt queue', () => {
 		const listeners = loadServiceWorker(
 			vi.fn(),
 			{ matchAll: async () => [{ postMessage }] },
-			undefined,
 			undefined,
 			up
 		);

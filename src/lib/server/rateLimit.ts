@@ -271,10 +271,9 @@ export function rateLimitResponse(result: Exclude<RateLimitResult, { allowed: tr
 }
 
 /** In-process slots: `enter` takes one or returns null when all are taken. */
-function slots(): { enter(maxConcurrent: number): (() => void) | null; active(): number } {
+function slots(): { enter(maxConcurrent: number): (() => void) | null } {
 	let active = 0;
 	return {
-		active: () => active,
 		enter(maxConcurrent) {
 			if (active >= maxConcurrent) return null;
 			active += 1;
@@ -282,7 +281,7 @@ function slots(): { enter(maxConcurrent: number): (() => void) | null; active():
 			return () => {
 				if (released) return;
 				released = true;
-				active = Math.max(0, active - 1);
+				active -= 1;
 			};
 		}
 	};
@@ -300,13 +299,11 @@ const syncBodies = slots();
 export const SYNC_BODY_SLOTS_PER_SYNC_SLOT = 2;
 
 /** One of the sync slots, which bound the relay rounds in flight. */
-export function enterSyncRequest(maxConcurrent = 8): (() => void) | null {
+export function enterSyncRequest(maxConcurrent: number): (() => void) | null {
 	return syncRequests.enter(maxConcurrent);
 }
 
 /** One of the body slots, which bound the request bodies buffered in memory. */
-export function enterSyncBody(
-	maxConcurrent = 8 * SYNC_BODY_SLOTS_PER_SYNC_SLOT
-): (() => void) | null {
+export function enterSyncBody(maxConcurrent: number): (() => void) | null {
 	return syncBodies.enter(maxConcurrent);
 }

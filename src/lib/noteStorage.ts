@@ -28,14 +28,8 @@ function labelsMirrorKey(pid: string): string {
 type MirroredImage = Omit<NoteImage, 'dataUrl' | 'thumbUrl'>;
 type MirroredNote = Omit<Note, 'images'> & { images?: MirroredImage[] };
 
-function imageRef(image: NoteImage): MirroredImage {
-	const { dataUrl: _bytes, thumbUrl: _thumb, ...meta } = image;
-	return {
-		...meta,
-		id: image.id,
-		mime: image.mime,
-		createdAt: image.createdAt
-	};
+function imageRef({ dataUrl: _bytes, thumbUrl: _thumb, ...meta }: NoteImage): MirroredImage {
+	return meta;
 }
 
 /** Notes crash mirror: text and attachment ids only. Attachment bytes stay in IndexedDB. */
@@ -199,9 +193,6 @@ export function clearNotesMirror(pid: string): void {
 	try {
 		localStorage.removeItem(notesMirrorKey(pid));
 		localStorage.removeItem(labelsMirrorKey(pid));
-		pendingNotes.clear(pid);
-		pendingNoteDeletes.clear(pid);
-		pendingLabels.clear(pid);
 	} catch {}
 }
 

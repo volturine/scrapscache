@@ -15,25 +15,12 @@ import { syncStore } from './sync.svelte';
 import type { Note } from '#lib/types.js';
 import { syncSnapshot, type SyncSnapshot } from '#lib/syncRecords.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 const OTHER = 'workspace-other';
 
 function note(id: string, title = id): Note {
-	return {
-		id,
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id, title, images: [] });
 }
 
 /** Tell the window what a sync saved, the way the scheduler does. */
@@ -61,7 +48,7 @@ beforeEach(() => {
 
 describe('what a sync saved reaches only a window showing its workspace', () => {
 	it('is not shown by a window on another workspace', async () => {
-		vi.spyOn(syncStore, 'activePid', 'get').mockReturnValue(TEST_WORKSPACE);
+		vi.spyOn(syncStore, 'activeId', 'get').mockReturnValue(TEST_WORKSPACE);
 
 		await showSynced(snapshotOf([note('secret-1', 'from the other workspace')]), OTHER);
 
@@ -72,7 +59,7 @@ describe('what a sync saved reaches only a window showing its workspace', () => 
 	});
 
 	it('is shown by a window on that workspace, which saves nothing for it', async () => {
-		vi.spyOn(syncStore, 'activePid', 'get').mockReturnValue(TEST_WORKSPACE);
+		vi.spyOn(syncStore, 'activeId', 'get').mockReturnValue(TEST_WORKSPACE);
 
 		await showSynced(snapshotOf([note('mine-1', 'my own note')]), TEST_WORKSPACE);
 

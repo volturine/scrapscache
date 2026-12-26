@@ -11,7 +11,6 @@ export type SyncEnvelope = {
 	slot: string;
 	ciphertext: string;
 	expectedId?: string | null;
-	seq?: number;
 };
 
 export type SyncResult = {
@@ -33,15 +32,11 @@ export class ScrapscacheSyncClient {
 	private token: { accessToken: string; expiresAt: number } | null = null;
 	private authPromise: Promise<string> | null = null;
 
-	constructor(baseUrl: string, syncKey: string, clientId?: string) {
+	constructor(baseUrl: string, syncKey: string) {
 		this.baseUrl = baseUrl.replace(/\/+$/, '');
 		this.syncKey = syncKey;
 		this.accountId = identityFromSyncKey(syncKey).accountId;
-		this.clientId = clientId ?? `mcp-${randomOpaqueId().slice(0, 8)}`;
-	}
-
-	getAccountId(): string {
-		return this.accountId;
+		this.clientId = `mcp-${randomOpaqueId().slice(0, 8)}`;
 	}
 
 	getSyncKey(): string {
@@ -132,17 +127,12 @@ export class ScrapscacheSyncClient {
 		return send(await this.getAccessToken());
 	}
 
-	async syncDelta(
-		cursor: number,
-		uploads: SyncEnvelope[] = [],
-		deleteSlots: string[] = [],
-		limit = 100
-	): Promise<SyncResult> {
+	async syncDelta(cursor: number, uploads: SyncEnvelope[] = []): Promise<SyncResult> {
 		const res = await this.authorizedRequest(SYNC_DELTA_PATH, 'POST', {
 			cursor,
-			limit,
+			limit: 100,
 			envelopes: uploads,
-			deleteSlots
+			deleteSlots: []
 		});
 		if (!res.ok) {
 			if (res.status === 404) {
@@ -167,7 +157,7 @@ export class ScrapscacheSyncClient {
 			conflicts: data.conflicts ?? [],
 			hasMore: data.hasMore ?? false,
 			reset: data.reset ?? false,
-			writesAccepted: data.writesAccepted ?? true,
+			writesAccepted: data.writesAccepted === true,
 			...(typeof data.serverTime === 'number' ? { serverTime: data.serverTime } : {})
 		};
 	}

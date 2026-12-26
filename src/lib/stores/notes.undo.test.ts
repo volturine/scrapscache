@@ -83,8 +83,8 @@ describe('note undo', () => {
 		actionUndo.clear();
 
 		notesStore.togglePin(created.id);
-		notesStore.setColor(created.id, 'red');
-		notesStore.toggleSecret(created.id);
+		notesStore.updateNote(created.id, { color: 'red' });
+		notesStore.updateNote(created.id, { secret: true });
 		notesStore.setReminder(created.id, 5_000);
 
 		expect(note(created.id)).toMatchObject({ pinned: true, color: 'red' });

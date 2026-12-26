@@ -1,8 +1,9 @@
 <script lang="ts">
 	import PageMeta from '#lib/components/PageMeta.svelte';
+	import PublicPageHeader from '#lib/components/PublicPageHeader.svelte';
 	import { resolve } from '$app/paths';
 	import { publicPageStyles as styles } from '$panda/styles';
-	import { ArrowLeft, ShieldCheck, Lock, HardDrive, EyeOff, Server, Mail } from '@lucide/svelte';
+	import { ShieldCheck, Lock, HardDrive, EyeOff, Server, Mail } from '@lucide/svelte';
 </script>
 
 <PageMeta
@@ -11,15 +12,7 @@
 />
 
 <div class={styles.root}>
-	<header class={styles.header}>
-		<div class={styles.headerInner}>
-			<a href={resolve('')} class={styles.backLink}>
-				<ArrowLeft class={styles.iconSm} aria-hidden="true" />
-				Back to Notes
-			</a>
-			<span class={styles.brand}> Scraps Cache </span>
-		</div>
-	</header>
+	<PublicPageHeader />
 
 	<main class={styles.wideMain}>
 		<div class={styles.intro}>

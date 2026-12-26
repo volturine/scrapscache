@@ -10,7 +10,6 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { Info, Trash2 } from '@lucide/svelte';
 	import { tick } from 'svelte';
-	import { css } from 'styled-system/css';
 	import { button, text } from 'styled-system/recipes';
 	import { iconSizeSm, notesShell, trashViewStyles, viewHeading, viewPage } from '$panda/styles';
 

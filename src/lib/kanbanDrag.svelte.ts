@@ -49,7 +49,7 @@ export type KanbanCardPress = {
 	 * The card is hidden by then — it shows as the ghost — so the handler must
 	 * belong to the board, not to the card's own list item.
 	 */
-	onDrop: (noteId: string, columnId: string, target: KanbanDropTarget | null) => void;
+	onDrop: (noteId: string, columnId: string, target: KanbanDropTarget) => void;
 };
 
 /**
@@ -111,10 +111,8 @@ function tabAt(x: number, y: number): HTMLElement | null {
 
 /** The lowest edge of what a carried card must never cover, or -Infinity. */
 function keepClearBottom(): number {
-	let bottom = -Infinity;
-	for (const el of document.querySelectorAll<HTMLElement>('[data-kanban-keep-clear]'))
-		bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
-	return bottom;
+	const el = document.querySelector('[data-kanban-keep-clear]');
+	return el?.getBoundingClientRect().bottom ?? -Infinity;
 }
 
 function tabScroller(): HTMLElement | null {
@@ -603,10 +601,9 @@ class KanbanDragController {
 		const press = this.#press;
 		if (!press || event.pointerId !== press.pointerId) return;
 		const target = press.dragging ? this.target : null;
-		const dropped = press.dragging;
 		// A pan ends on the card it started on, and must not open that note.
-		this.#finish(dropped || press.panning);
-		if (dropped) press.onDrop(press.noteId, press.columnId, target);
+		this.#finish(target !== null || press.panning);
+		if (target) press.onDrop(press.noteId, press.columnId, target);
 	};
 
 	/** Escape puts the carried card back where it was. */

@@ -3,8 +3,8 @@
 import type { Note } from '#lib/types.js';
 import { isTombstoned } from '#lib/model/index.js';
 import { boardOutlives } from '#lib/kanban.js';
-import type { SyncNote, SyncRecord, SyncSnapshot } from '#lib/syncRecords.js';
-import { recordId, recordKey } from '#lib/syncRecords.js';
+import type { RecordKind, SyncNote, SyncRecord, SyncSnapshot } from '#lib/syncRecords.js';
+import { parseRecordKey, recordId, recordKey } from '#lib/syncRecords.js';
 import { sha256 } from '#lib/syncHash.js';
 
 /**
@@ -97,8 +97,7 @@ export function currentRecordKeys(snapshot: SyncSnapshot): Set<string> {
 /**
  * Slot deletes are incremental GC, not catch-up. Attachments are only removed
  * after this device has finished downloading (`catchUpComplete`) and no live
- * applied note still lists them. A deleted note takes its reminder history
- * with it. Tombstone slots stay on the relay.
+ * applied note still lists them. Tombstone slots stay on the relay.
  */
 export function planDeletableKeys(input: {
 	recordIds: Record<string, string>;
@@ -109,30 +108,20 @@ export function planDeletableKeys(input: {
 	if (input.pullOnly) return [];
 	const { snapshot } = input;
 	const current = currentRecordKeys(snapshot);
+	const tombstones: Partial<Record<RecordKind, Record<string, number>>> = {
+		note: snapshot.tombstones,
+		label: snapshot.labelTombstones,
+		board: snapshot.boardTombstones,
+		'library-item': snapshot.libraryTombstones
+	};
 	const deletable: string[] = [];
 	for (const key of Object.keys(input.recordIds)) {
-		if (current.has(key)) continue;
-		const noteId = recordId(key, 'note');
-		if (noteId !== null) {
-			if (isTombstoned(noteId, snapshot.tombstones)) deletable.push(key);
-			continue;
-		}
-		const labelId = recordId(key, 'label');
-		if (labelId !== null) {
-			if (isTombstoned(labelId, snapshot.labelTombstones)) deletable.push(key);
-			continue;
-		}
-		const boardId = recordId(key, 'board');
-		if (boardId !== null) {
-			if (isTombstoned(boardId, snapshot.boardTombstones)) deletable.push(key);
-			continue;
-		}
-		const libraryItemId = recordId(key, 'library-item');
-		if (libraryItemId !== null) {
-			if (isTombstoned(libraryItemId, snapshot.libraryTombstones)) deletable.push(key);
-			continue;
-		}
-		if (recordId(key, 'attachment') !== null) {
+		const record = parseRecordKey(key);
+		if (!record || current.has(key)) continue;
+		const deleted = tombstones[record.kind];
+		if (deleted) {
+			if (isTombstoned(record.id, deleted)) deletable.push(key);
+		} else if (record.kind === 'attachment') {
 			if (!input.catchUpComplete) continue;
 			// A replacement note can land before its new photo. Keep the old slot
 			// until every photo this device still lists is on the relay.
@@ -146,22 +135,12 @@ export function planDeletableKeys(input: {
 	return deletable.slice(0, 500);
 }
 
-/** A drained pull may reveal orphaned slots, which require one more relay round to delete. */
-export function syncRoundHasMore(options: {
-	remoteHasMore: boolean;
-	remainingUploads: boolean;
-	pendingDeletes: boolean;
-}): boolean {
-	return options.remoteHasMore || options.remainingUploads || options.pendingDeletes;
-}
-
 export function reconcileBaseline(input: {
 	previous: Record<string, string>;
 	uploaded: Record<string, string>;
 	remote: Record<string, string>;
 	merged: Record<string, string>;
 	currentKeys: Set<string>;
-	referencedAttachments: Set<string>;
 	/** Every remote change has been downloaded, so an attachment no note shows is an orphan. */
 	catchUpComplete: boolean;
 }): { baseline: Record<string, string>; dirtyKeys: string[]; ackKeys: string[] } {
@@ -196,40 +175,17 @@ export function reconcileBaseline(input: {
 	}
 
 	for (const [key, fingerprint] of Object.entries(input.previous)) {
-		const attachmentId = recordId(key, 'attachment');
-		if (attachmentId === null) continue;
-		if (input.referencedAttachments.has(attachmentId) && !(key in baseline)) {
-			baseline[key] = fingerprint;
-		}
+		if (recordId(key, 'attachment') === null) continue;
+		if (input.currentKeys.has(key) && !(key in baseline)) baseline[key] = fingerprint;
 	}
 
 	for (const key of Object.keys(baseline)) {
-		const attachmentId = recordId(key, 'attachment');
-		if (attachmentId !== null) {
-			if (input.catchUpComplete && !input.referencedAttachments.has(attachmentId))
-				delete baseline[key];
-			continue;
-		}
-		if (!input.currentKeys.has(key) && !(key in input.uploaded)) delete baseline[key];
+		if (input.currentKeys.has(key)) continue;
+		if (recordId(key, 'attachment') !== null ? input.catchUpComplete : !(key in input.uploaded))
+			delete baseline[key];
 	}
 
 	return { baseline, dirtyKeys: [...new Set(dirtyKeys)], ackKeys: [...new Set(ackKeys)] };
-}
-
-export function referencedAttachmentIds(
-	notes: Note[],
-	tombstones: Record<string, number>
-): Set<string> {
-	const ids = new Set<string>();
-	for (const note of notes) {
-		if (isTombstoned(note.id, tombstones)) continue;
-		for (const image of note.images ?? []) ids.add(image.id);
-	}
-	return ids;
-}
-
-export function fingerprintMapFrom(records: SyncRecord[]): Record<string, string> {
-	return Object.fromEntries(records.map((record) => [record.key, record.fingerprint]));
 }
 
 export function syncControlKeys(accountId: string): {

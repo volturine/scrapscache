@@ -1,7 +1,7 @@
 // Core domain types for Scraps Cache notes live in the shared model.
 import type { NoteColor } from './model/types';
 
-export type { Label, Note, NoteColor, NoteFieldTimes, NoteImage } from './model/types';
+export type { Label, Note, NoteColor, NoteImage } from './model/types';
 
 /** Ordered list for the palette popover. */
 export const NOTE_COLOR_ORDER: NoteColor[] = [

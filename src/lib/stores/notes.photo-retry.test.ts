@@ -22,14 +22,6 @@ function photo(id: string): NoteImage {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
-
 describe('photo bytes across a failed save', () => {
 	beforeEach(() => {
 		notesStore.notes = [];
@@ -46,7 +38,7 @@ describe('photo bytes across a failed save', () => {
 
 	it('keeps a photo in memory until its own save has landed', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const earlierSave = deferred<void>();
+		const earlierSave = Promise.withResolvers<void>();
 		const putNote = vi
 			.spyOn(idb, 'saveNote')
 			// The text-only save, still queued when the photo is added.
@@ -89,7 +81,7 @@ describe('photo bytes across a failed save', () => {
 	it('lets go of its hold on the photo saves when the note left the list before its save landed', async () => {
 		const letGo = vi.fn();
 		vi.spyOn(idb, 'holdAttachmentWrites').mockReturnValue(letGo);
-		const save = deferred<void>();
+		const save = Promise.withResolvers<void>();
 		vi.spyOn(idb, 'saveNote').mockImplementation(() => save.promise as never);
 		notesStore.createNote({ title: 'Photo', images: [photo('shot')] });
 		expect(idb.holdAttachmentWrites).toHaveBeenCalledOnce();
@@ -104,7 +96,7 @@ describe('photo bytes across a failed save', () => {
 	});
 
 	it('writes over no other note when the list changed while the saved photo was shrunk', async () => {
-		const shrunk = deferred<string | null>();
+		const shrunk = Promise.withResolvers<string | null>();
 		vi.mocked(makeImageThumbDataUrl).mockImplementationOnce(() => shrunk.promise);
 		const withPhoto = notesStore.createNote({ title: 'Photo', images: [photo('shot')] });
 		await vi.waitFor(() => expect(makeImageThumbDataUrl).toHaveBeenCalled());

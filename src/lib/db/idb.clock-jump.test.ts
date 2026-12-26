@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	clearSyncOutbox,
 	commitSyncControl,
@@ -8,22 +8,10 @@ import {
 } from '#lib/db/idb.js';
 import type { Note } from '#lib/types.js';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 function note(title: string): Note {
-	return {
-		id: 'clock-note',
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id: 'clock-note', title });
 }
 
 /**
@@ -33,10 +21,6 @@ function note(title: string): Note {
  * the snapshot — even when the system clock jumps backward between the two.
  */
 describe('outbox generations under a backward clock jump', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-	});
-
 	it('keeps a marker stamped after the sync snapshot when the clock jumps backward', async () => {
 		await clearSyncOutbox(TEST_WORKSPACE, await getSyncOutboxKeys(TEST_WORKSPACE));
 

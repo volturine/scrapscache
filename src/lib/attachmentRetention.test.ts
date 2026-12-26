@@ -1,23 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { withoutAttachmentsHistoryNeeds } from './attachmentRetention';
+import { testNote } from '../tests/notes';
 
 function note(id: string, imageTombstones?: Record<string, number>): Note {
-	return {
-		id,
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...(imageTombstones ? { imageTombstones } : {})
-	};
+	return testNote({ id, title: '', ...(imageTombstones ? { imageTombstones } : {}) });
 }
 
 describe('withoutAttachmentsHistoryNeeds', () => {

@@ -80,16 +80,6 @@ class DeleteWorkerTests(unittest.TestCase):
 
     @patch("scripts.reset_cloudflare_dev.echo")
     @patch("scripts.reset_cloudflare_dev.wrangler")
-    def test_ignores_worker_not_existing(self, wrangler, _echo):
-        wrangler.return_value = SimpleNamespace(
-            returncode=1,
-            stdout="",
-            stderr="This Worker does not exist on this account. [code: 10090]\n",
-        )
-        delete_worker(["--config", "cf/wrangler.cron.jsonc", "--env", "dev", "--force"])
-
-    @patch("scripts.reset_cloudflare_dev.echo")
-    @patch("scripts.reset_cloudflare_dev.wrangler")
     def test_propagates_other_failures(self, wrangler, _echo):
         wrangler.return_value = SimpleNamespace(returncode=1, stdout="", stderr="Unauthorized\n")
         with self.assertRaises(SystemExit) as raised:
@@ -104,7 +94,7 @@ class DetachQueueConsumerTests(unittest.TestCase):
         wrangler.return_value = SimpleNamespace(returncode=0, stdout="Removed", stderr="")
         detach_queue_consumer()
         wrangler.assert_called_once_with(
-            ["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER], None
+            ["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER]
         )
 
     @patch("scripts.reset_cloudflare_dev.echo")
@@ -129,7 +119,7 @@ class DetachQueueConsumerTests(unittest.TestCase):
                     main()
                 self.assertEqual(raised.exception.code, 1)
                 wrangler.assert_called_once_with(
-                    ["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER], None
+                    ["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER]
                 )
 
     @patch("scripts.reset_cloudflare_dev.echo")
@@ -138,7 +128,7 @@ class DetachQueueConsumerTests(unittest.TestCase):
         attached = True
         commands = []
 
-        def run(args, env=None):
+        def run(args):
             nonlocal attached
             commands.append(args)
             if args == ["queues", "consumer", "remove", WAKE_QUEUE, DEV_WORKER]:
@@ -164,7 +154,7 @@ class EnsureQueueTests(unittest.TestCase):
     def test_leaves_an_existing_queue(self, wrangler, _echo):
         wrangler.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
         ensure_queue("wakes")
-        wrangler.assert_called_once_with(["queues", "info", "wakes"], None)
+        wrangler.assert_called_once_with(["queues", "info", "wakes"])
 
     @patch("scripts.reset_cloudflare_dev.echo")
     @patch("scripts.reset_cloudflare_dev.wrangler")

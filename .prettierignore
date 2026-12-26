@@ -1,12 +1,4 @@
 package-lock.json
-node_modules
-.svelte-kit
-build
 static
 docker
-sync-data
-test-results
-
-# Playwright
-playwright-report/
 ios

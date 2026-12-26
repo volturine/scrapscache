@@ -36,8 +36,6 @@
 	open={pwaInstallStore.showIOSHelp}
 	onClose={() => pwaInstallStore.closeIOSHelp()}
 	classes={{ positioner: styles.iosPortal, panel: styles.iosPanel }}
-	lazyMount
-	unmountOnExit
 >
 	<div class={styles.iosHeader}>
 		<div class={styles.iosTitle}>

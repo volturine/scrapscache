@@ -264,7 +264,6 @@
 				pendingImportData = decrypted;
 				pendingEncryptedBackup = null;
 				backupDialogMode = null;
-				settingsOpen = false;
 				await tick();
 				choosingImportMode = true;
 			}
@@ -272,7 +271,6 @@
 			backupImportError = error instanceof Error ? error.message : 'Backup operation failed.';
 		} finally {
 			backupBusy = false;
-			importingBackup = false;
 		}
 	}
 
@@ -496,6 +494,20 @@
 	</Tooltip>
 {/snippet}
 
+{#snippet settingsMenu(placement?: 'left-start')}
+	<SettingsMenu
+		phone={layout.narrow}
+		{placement}
+		bind:open={settingsOpen}
+		onExport={startBackupExport}
+		onImport={startBackupImport}
+		onTextSettings={openTextSettings}
+		onAppIcon={openAppIcon}
+		importing={importingBackup || workspaceRewrites.importing}
+		importError={backupImportError}
+	/>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
 	class={hstack({
@@ -591,16 +603,7 @@
 
 		{#if plan.actions !== 'column'}
 			{@render syncButton()}
-			<SettingsMenu
-				phone={layout.narrow}
-				bind:open={settingsOpen}
-				onExport={startBackupExport}
-				onImport={startBackupImport}
-				onTextSettings={openTextSettings}
-				onAppIcon={openAppIcon}
-				importing={importingBackup || workspaceRewrites.importing}
-				importError={backupImportError}
-			/>
+			{@render settingsMenu()}
 		{/if}
 	{/if}
 
@@ -609,17 +612,7 @@
 		     (portalToColumnActions), and stay there while notes are selected. -->
 		<div {@attach portalToColumnActions} class={styles.columnActions} data-column-controls>
 			{@render syncButton()}
-			<SettingsMenu
-				phone={layout.narrow}
-				placement="left-start"
-				bind:open={settingsOpen}
-				onExport={startBackupExport}
-				onImport={startBackupImport}
-				onTextSettings={openTextSettings}
-				onAppIcon={openAppIcon}
-				importing={importingBackup || workspaceRewrites.importing}
-				importError={backupImportError}
-			/>
+			{@render settingsMenu('left-start')}
 		</div>
 	{/if}
 </header>
@@ -680,7 +673,6 @@
 	onSelectMode={selectImportMode}
 	finalFocusEl={() => (backupDialogMode === null ? settingsTrigger() : null)}
 	onClose={() => {
-		if (importingBackup) return;
 		showingImportGuide = false;
 		keepImportReady = false;
 		pendingKeepFiles = null;
@@ -690,14 +682,12 @@
 
 <BackupImportModeDialog
 	open={choosingImportMode}
-	busy={importingBackup}
 	error={backupImportError}
 	keepImport={pendingKeepFiles !== null}
 	missing={pendingKeepFiles ? 0 : pendingImportMissing}
 	onSelect={selectImportMode}
 	finalFocusEl={settingsTrigger}
 	onClose={() => {
-		if (importingBackup) return;
 		choosingImportMode = false;
 		pendingImportData = null;
 		pendingKeepFiles = null;
@@ -713,7 +703,6 @@
 	notice={backupNotice}
 	onSubmit={submitBackupPassphrase}
 	onClose={() => {
-		if (backupBusy) return;
 		backupDialogMode = null;
 		pendingEncryptedBackup = null;
 		backupImportError = '';

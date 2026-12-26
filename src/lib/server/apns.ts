@@ -11,6 +11,7 @@ import {
 	SCRAPSCACHE_APNS_TOPICS
 } from '$app/env/private';
 import { p256 } from '@noble/curves/nist.js';
+import { base64urlToBytes, bytesToBase64url } from '#lib/model/base64url.js';
 import { wakeNotificationId } from '#lib/model/reminderWakes.js';
 import { postToApple } from '#lib/server/apnsTransport.js';
 import type { DueWake } from '#lib/server/syncStore.js';
@@ -87,25 +88,12 @@ export function parseApnsAddress(endpoint: string): ApnsDevice | null {
 	return match ? { topic: match[1], token: match[2] } : null;
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = '';
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
-	const raw = atob(value.replaceAll('-', '+').replaceAll('_', '/'));
-	const bytes = new Uint8Array(new ArrayBuffer(raw.length));
-	for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
-	return bytes;
-}
-
 let signingKey: { pem: string; secret: Uint8Array } | null = null;
 
 /** The private scalar inside Apple's `.p8` file, which is a PKCS#8 PEM. */
 async function signingSecret(pem: string): Promise<Uint8Array> {
 	if (signingKey?.pem === pem) return signingKey.secret;
-	const der = base64ToBytes(
+	const der = base64urlToBytes(
 		pem
 			.replaceAll('\\n', '\n')
 			.replace(/-----[A-Z ]+-----/g, '')
@@ -120,7 +108,7 @@ async function signingSecret(pem: string): Promise<Uint8Array> {
 	);
 	const jwk = await crypto.subtle.exportKey('jwk', key);
 	if (!jwk.d) throw new Error('The Apple push key holds no private key');
-	const secret = base64ToBytes(jwk.d);
+	const secret = base64urlToBytes(jwk.d);
 	signingKey = { pem, secret };
 	return secret;
 }
@@ -128,10 +116,10 @@ async function signingSecret(pem: string): Promise<Uint8Array> {
 /** The token that tells Apple who is sending, the same for the whole half hour. */
 export async function providerToken(config: ApnsConfig, now: number): Promise<string> {
 	const issuedAt = Math.floor(now / 1000 / TOKEN_WINDOW_SECONDS) * TOKEN_WINDOW_SECONDS;
-	const header = bytesToBase64Url(
+	const header = bytesToBase64url(
 		encoder.encode(JSON.stringify({ alg: 'ES256', kid: config.keyId }))
 	);
-	const claims = bytesToBase64Url(
+	const claims = bytesToBase64url(
 		encoder.encode(JSON.stringify({ iss: config.teamId, iat: issuedAt }))
 	);
 	const signingInput = `${header}.${claims}`;
@@ -139,7 +127,7 @@ export async function providerToken(config: ApnsConfig, now: number): Promise<st
 		prehash: true,
 		format: 'compact'
 	});
-	return `${signingInput}.${bytesToBase64Url(signature)}`;
+	return `${signingInput}.${bytesToBase64url(signature)}`;
 }
 
 /** What a browser shows for a reminder whose note it does not hold. */

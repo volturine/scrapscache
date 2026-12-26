@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const saveFile = vi.hoisted(() => vi.fn(async (_file: Blob, _name: string) => undefined));
 vi.mock('./saveFile', () => ({ saveFile }));
@@ -242,11 +242,6 @@ describe('excalidraw file transformation', () => {
 });
 
 describe('photos on a browser without a WebP encoder', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-	});
-
 	it.each([
 		['HEIC', 'image/heic'],
 		['HEIF', ''],
@@ -299,11 +294,6 @@ describe('photos on a browser without a WebP encoder', () => {
 });
 
 describe('cropping a photo', () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-	});
-
 	const source = {
 		id: 'img-1',
 		mime: 'image/webp',
@@ -376,10 +366,6 @@ describe('cropping a photo', () => {
 describe('saveAttachment', () => {
 	const PNG =
 		'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.unstubAllGlobals();
-	});
 
 	it('saves the photo bytes, named after the photo', async () => {
 		await saveAttachment({

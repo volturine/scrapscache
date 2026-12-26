@@ -2,16 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MAX_HTTP_BODY_BYTES, McpApp } from '../src/app.js';
 import { TokenStore, type ResolvedAccount } from '../src/tokenStore.js';
 import { OAuthManager } from '../src/oauth.js';
-import {
-	bytesToBase64Url,
-	identityFromSyncKey,
-	randomBytes,
-	sha256,
-	sha256Base64Url
-} from '../src/crypto.js';
+import { identityFromSyncKey, randomBytes, sha256 } from '../src/crypto.js';
+import { bytesToBase64url } from '../../../src/lib/model/base64url.js';
 
 describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
-	const syncKey = bytesToBase64Url(randomBytes(32));
+	const syncKey = bytesToBase64url(randomBytes(32));
 	const bearerToken = 'test-static-bearer-token';
 
 	const oauthManager = new OAuthManager('test-mcp-secret-012345678901234567890123456789');
@@ -82,17 +77,17 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 	});
 
 	it('stores only 32-byte SHA-256 digests for static tokens and compares in constant time', async () => {
-		const friendSyncKeyA = bytesToBase64Url(randomBytes(32));
-		const friendSyncKeyB = bytesToBase64Url(randomBytes(32));
-		const overrideSyncKey = bytesToBase64Url(randomBytes(32));
+		const friendSyncKeyA = bytesToBase64url(randomBytes(32));
+		const friendSyncKeyB = bytesToBase64url(randomBytes(32));
+		const overrideSyncKey = bytesToBase64url(randomBytes(32));
 		const store = new TokenStore(oauthManager, {
 			syncKey,
 			bearerToken: 'single-user-secret-token',
 			friendsTokensJson: JSON.stringify({
 				'friend-token-a': friendSyncKeyA,
-				'duplicate-token': friendSyncKeyA
-			}),
-			friendsTokensPairs: `friend-token-b:${friendSyncKeyB},duplicate-token:${overrideSyncKey}`
+				'friend-token-b': friendSyncKeyB,
+				'single-user-secret-token': overrideSyncKey
+			})
 		});
 
 		const internalEntries = (
@@ -100,15 +95,14 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 				staticTokens: Array<{ tokenDigest: Uint8Array; account: ResolvedAccount }>;
 			}
 		).staticTokens;
-		expect(internalEntries).toHaveLength(4);
+		expect(internalEntries).toHaveLength(3);
 		expect(internalEntries.map((entry) => entry.tokenDigest)).toEqual([
 			sha256('single-user-secret-token'),
 			sha256('friend-token-a'),
-			sha256('duplicate-token'),
 			sha256('friend-token-b')
 		]);
 
-		expect(await store.resolveToken('single-user-secret-token')).toEqual({
+		expect(await tokenStore.resolveToken(bearerToken)).toEqual({
 			accountId: identityFromSyncKey(syncKey).accountId,
 			syncKey
 		});
@@ -120,8 +114,8 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 			accountId: identityFromSyncKey(friendSyncKeyB).accountId,
 			syncKey: friendSyncKeyB
 		});
-		// Duplicate token across friendsTokensJson and friendsTokensPairs updates in place.
-		expect(await store.resolveToken('duplicate-token')).toEqual({
+		// A token given both as bearerToken and in friendsTokensJson updates in place.
+		expect(await store.resolveToken('single-user-secret-token')).toEqual({
 			accountId: identityFromSyncKey(overrideSyncKey).accountId,
 			syncKey: overrideSyncKey
 		});
@@ -245,18 +239,6 @@ describe('MCP App HTTP endpoints and JSON-RPC dispatch', () => {
 		expect(JSON.parse(callData.result.content[0].text)).toEqual(callData.result.structuredContent);
 		expect(JSON.stringify(callData)).not.toContain(syncKey);
 	});
-
-	it('redirects OAuth authorization to the authenticated Scraps Cache handshake', async () => {
-		const verifier = 'my-verifier-12345678901234567890123456789012345';
-		const challenge = sha256Base64Url(verifier);
-
-		const req = new Request(
-			`http://localhost:3001/oauth/authorize?client_id=claude&redirect_uri=https://claude.ai/api/mcp/auth_callback&response_type=code&state=xyz&code_challenge=${challenge}&code_challenge_method=S256`
-		);
-		const res = await app.handleRequest(req);
-		expect(res.status).toBe(302);
-		expect(res.headers.get('Location')).toContain('https://scrapscache.com/mcp/authorize');
-	});
 });
 
 describe('OAuth authorize across isolated workers', () => {
@@ -271,19 +253,21 @@ describe('OAuth authorize across isolated workers', () => {
 		});
 	}
 
-	it('accepts Grok’s cached dynamic client_id on an isolate that never registered it', async () => {
+	function authorizeRequest(clientId: string, redirectUri: string) {
 		const url = new URL('http://localhost:3001/oauth/authorize');
 		url.searchParams.set('response_type', 'code');
-		url.searchParams.set('client_id', 'client_E11z-0dUQT9u');
-		url.searchParams.set('redirect_uri', grokRedirect);
-		url.searchParams.set(
-			'state',
-			'264db41a296be048f39b0bc6405abf4c95714ca3846a567494fd3293e825b37b'
-		);
+		url.searchParams.set('client_id', clientId);
+		url.searchParams.set('redirect_uri', redirectUri);
+		url.searchParams.set('state', 'abc');
 		url.searchParams.set('code_challenge', challenge);
 		url.searchParams.set('code_challenge_method', 'S256');
+		return new Request(url);
+	}
 
-		const res = await isolatedApp(secret).handleRequest(new Request(url));
+	it('accepts Grok’s cached dynamic client_id on an isolate that never registered it', async () => {
+		const res = await isolatedApp(secret).handleRequest(
+			authorizeRequest('client_E11z-0dUQT9u', grokRedirect)
+		);
 		expect(res.status).toBe(302);
 		expect(res.headers.get('Location') || '').toContain(
 			'https://dev.scrapscache.com/mcp/authorize'
@@ -306,15 +290,9 @@ describe('OAuth authorize across isolated workers', () => {
 		expect(reg.status).toBe(201);
 		const body = (await reg.json()) as { client_id: string };
 
-		const url = new URL('http://localhost:3001/oauth/authorize');
-		url.searchParams.set('response_type', 'code');
-		url.searchParams.set('client_id', body.client_id);
-		url.searchParams.set('redirect_uri', 'https://cursor.com/oauth/callback');
-		url.searchParams.set('state', 'abc');
-		url.searchParams.set('code_challenge', challenge);
-		url.searchParams.set('code_challenge_method', 'S256');
-
-		const res = await authorizer.handleRequest(new Request(url));
+		const res = await authorizer.handleRequest(
+			authorizeRequest(body.client_id, 'https://cursor.com/oauth/callback')
+		);
 		expect(res.status).toBe(302);
 		expect(res.headers.get('Location') || '').toContain(
 			'https://dev.scrapscache.com/mcp/authorize'
@@ -338,15 +316,9 @@ describe('OAuth authorize across isolated workers', () => {
 		const registered = await register(callbacks);
 		expect(registered.status).toBe(201);
 
-		const url = new URL('http://localhost:3001/oauth/authorize');
-		url.searchParams.set(
-			'client_id',
-			((await registered.json()) as { client_id: string }).client_id
-		);
-		url.searchParams.set('redirect_uri', callbacks[15]);
-		url.searchParams.set('code_challenge', challenge);
-		url.searchParams.set('code_challenge_method', 'S256');
-		expect((await instance.handleRequest(new Request(url))).status).toBe(302);
+		const { client_id } = (await registered.json()) as { client_id: string };
+		const authorized = await instance.handleRequest(authorizeRequest(client_id, callbacks[15]));
+		expect(authorized.status).toBe(302);
 
 		const tooLong = await register(callbacks.map((uri) => uri + 'p'.repeat(1000)));
 		expect(tooLong.status).toBe(400);
@@ -367,14 +339,7 @@ describe('OAuth authorize across isolated workers', () => {
 		const { client_id } = (await reg.json()) as { client_id: string };
 
 		const authorize = async (clientId: string, redirectUri: string) => {
-			const url = new URL('http://localhost:3001/oauth/authorize');
-			url.searchParams.set('response_type', 'code');
-			url.searchParams.set('client_id', clientId);
-			url.searchParams.set('redirect_uri', redirectUri);
-			url.searchParams.set('state', 'abc');
-			url.searchParams.set('code_challenge', challenge);
-			url.searchParams.set('code_challenge_method', 'S256');
-			const res = await instance.handleRequest(new Request(url));
+			const res = await instance.handleRequest(authorizeRequest(clientId, redirectUri));
 			expect(res.status).toBe(302);
 			return new URL(res.headers.get('Location') || '').searchParams;
 		};

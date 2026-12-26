@@ -5,6 +5,7 @@ import { NO_FILTERS } from '#lib/search.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import SearchResults from './SearchResults.svelte';
+import { testNote } from '../../tests/notes';
 
 const startNewNote = vi.fn();
 const openNote = vi.fn();
@@ -14,21 +15,7 @@ vi.mock('#lib/editorContext.js', () => ({
 }));
 
 function note(id: string, partial: Partial<Note> = {}): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id, ...partial });
 }
 
 beforeEach(() => {

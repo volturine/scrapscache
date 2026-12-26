@@ -20,26 +20,14 @@ import {
 } from './idb';
 import { getDeviceDB } from './connection';
 import type { Note } from '#lib/types.js';
+import { testNote } from '../../tests/notes';
 
 const PROFILE = 'workspace-open';
 const PROFILE_DB = resolveDbName(PROFILE);
 const CURRENT_VERSION = 8;
 
 function note(id: string): Note {
-	return {
-		id,
-		title: id,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: []
-	};
+	return testNote({ id });
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

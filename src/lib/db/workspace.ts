@@ -3,23 +3,16 @@
 
 import { copyLabel, mergeTwoLabels } from '#lib/model/index.js';
 import type { Label, Note } from '#lib/types.js';
-import { NOTES_STORE, resolveDbName, SYNC_STATE_STORE } from './names.js';
+import { NOTES_STORE, SYNC_STATE_STORE } from './names.js';
 
 import {
 	IMAGES_STORE,
 	LABELS_STORE,
 	SYNC_OUTBOX_STORE,
 	enqueueDeviceWrite,
-	getDB,
-	outboxGenerations
+	getDB
 } from './connection.js';
-import {
-	OUTBOX_GENERATION_KEY,
-	abortWrite,
-	nextOutboxGeneration,
-	uniqueOutboxKeys,
-	uploadGeneration
-} from './outbox.js';
+import { OUTBOX_GENERATION_KEY, abortWrite, queueOutbox, uniqueOutboxKeys } from './outbox.js';
 import {
 	detachNote,
 	imageKeysOf,
@@ -29,13 +22,9 @@ import {
 	type ImageRow
 } from './notes.js';
 
-function plainLabel(label: Label): Label {
-	return copyLabel(label);
-}
-
 export async function getAllLabels(pid: string): Promise<Label[]> {
 	const db = await getDB(pid);
-	return ((await db.getAll(LABELS_STORE)) as Label[]).map(plainLabel);
+	return ((await db.getAll(LABELS_STORE)) as Label[]).map(copyLabel);
 }
 
 /**
@@ -48,10 +37,8 @@ export async function saveLabel(
 	syncOutboxKeys: Iterable<string> = []
 ): Promise<void> {
 	const outboxKeys = uniqueOutboxKeys(syncOutboxKeys);
-	const lean = plainLabel(label);
-	const dbName = resolveDbName(pid);
+	const lean = copyLabel(label);
 	await enqueueDeviceWrite(async () => {
-		const previousGeneration = outboxGenerations.get(dbName) ?? null;
 		const db = await getDB(pid);
 		const tx = db.transaction(
 			outboxKeys.length ? [LABELS_STORE, SYNC_STATE_STORE, SYNC_OUTBOX_STORE] : [LABELS_STORE],
@@ -60,15 +47,11 @@ export async function saveLabel(
 		try {
 			const labels = tx.objectStore(LABELS_STORE);
 			const stored = (await labels.get(lean.id)) as Label | undefined;
-			await labels.put(stored ? plainLabel(mergeTwoLabels(plainLabel(stored), lean)) : lean);
-			if (outboxKeys.length) {
-				const generation = await nextOutboxGeneration(tx, dbName);
-				const outbox = tx.objectStore(SYNC_OUTBOX_STORE);
-				for (const key of outboxKeys) await outbox.put(generation, key);
-			}
+			await labels.put(stored ? copyLabel(mergeTwoLabels(copyLabel(stored), lean)) : lean);
+			await queueOutbox(tx, outboxKeys);
 			await tx.done;
 		} catch (error) {
-			await abortWrite(tx, dbName, previousGeneration);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
@@ -86,9 +69,7 @@ export async function deleteLabelRecordingIt(
 	syncOutboxKeys: Iterable<string> = []
 ): Promise<Record<string, unknown>> {
 	const outboxKeys = uniqueOutboxKeys(syncOutboxKeys);
-	const dbName = resolveDbName(pid);
 	return enqueueDeviceWrite(async () => {
-		const previousGeneration = outboxGenerations.get(dbName) ?? null;
 		const db = await getDB(pid);
 		const tx = db.transaction(
 			outboxKeys.length
@@ -106,15 +87,11 @@ export async function deleteLabelRecordingIt(
 					: {};
 			deletes[id] = Math.max(Number(deletes[id]) || 0, deletedAt);
 			await syncState.put(deletes, deletesKey);
-			if (outboxKeys.length) {
-				const generation = await nextOutboxGeneration(tx, dbName);
-				const outbox = tx.objectStore(SYNC_OUTBOX_STORE);
-				for (const key of outboxKeys) await outbox.put(generation, key);
-			}
+			await queueOutbox(tx, outboxKeys);
 			await tx.done;
 			return deletes;
 		} catch (error) {
-			await abortWrite(tx, dbName, previousGeneration);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
@@ -129,10 +106,8 @@ export async function mergeWorkspaceState<T extends Record<string, unknown>>(
 	) => { value: T; outboxKeys?: Iterable<string> },
 	noteIds: readonly string[] = []
 ): Promise<T> {
-	const dbName = resolveDbName(pid);
 	return enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);
-		const previousGeneration = outboxGenerations.get(dbName) ?? null;
 		const stores = [SYNC_STATE_STORE, SYNC_OUTBOX_STORE];
 		if (noteIds.length) stores.push(NOTES_STORE);
 		const tx = db.transaction(stores, 'readwrite');
@@ -152,16 +127,11 @@ export async function mergeWorkspaceState<T extends Record<string, unknown>>(
 			);
 			const { value, outboxKeys = [] } = merge(current, notes);
 			for (const [key, item] of Object.entries(value)) await state.put(item, key);
-			const dirtyKeys = uniqueOutboxKeys(outboxKeys);
-			if (dirtyKeys.length) {
-				const next = await nextOutboxGeneration(tx, dbName);
-				for (const outboxKey of dirtyKeys)
-					await tx.objectStore(SYNC_OUTBOX_STORE).put(next, outboxKey);
-			}
+			await queueOutbox(tx, uniqueOutboxKeys(outboxKeys));
 			await tx.done;
 			return value;
 		} catch (error) {
-			await abortWrite(tx, dbName, previousGeneration);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
@@ -183,9 +153,9 @@ export async function mergeStoredLabels(
 		const tx = db.transaction([LABELS_STORE, SYNC_STATE_STORE], 'readwrite');
 		try {
 			const labels = tx.objectStore(LABELS_STORE);
-			const stored = ((await labels.getAll()) as Label[]).map(plainLabel);
+			const stored = ((await labels.getAll()) as Label[]).map(copyLabel);
 			const merged = merge(stored, await tx.objectStore(SYNC_STATE_STORE).get(tombstonesKey)).map(
-				plainLabel
+				copyLabel
 			);
 			const before = new Map(stored.map((label) => [label.id, JSON.stringify(label)]));
 			for (const label of merged) {
@@ -196,12 +166,7 @@ export async function mergeStoredLabels(
 			await tx.done;
 			return merged;
 		} catch (error) {
-			try {
-				tx.abort();
-			} catch {
-				// The transaction may already have aborted after a failed request.
-			}
-			await tx.done.catch(() => undefined);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
@@ -281,10 +246,8 @@ export async function rewriteWorkspace(
 		}
 		blobs.set(note.id, rows);
 	}
-	const dbName = resolveDbName(pid);
 	await enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);
-		const previousGeneration = outboxGenerations.get(dbName) ?? null;
 		const tx = db.transaction(
 			[NOTES_STORE, IMAGES_STORE, LABELS_STORE, SYNC_STATE_STORE, SYNC_OUTBOX_STORE],
 			'readwrite'
@@ -304,7 +267,7 @@ export async function rewriteWorkspace(
 			]);
 			const rewrite = plan({
 				noteIds: noteIds.map(String),
-				labels: (labels as Label[]).map(plainLabel),
+				labels: (labels as Label[]).map(copyLabel),
 				state: Object.fromEntries(stateKeys.map((key, index) => [key, values[index]])),
 				uploadGeneration: Number(generation ?? 0),
 				unfinished: unfinishedKeys.map((key, index) => [String(key), unfinished[index]])
@@ -339,25 +302,18 @@ export async function rewriteWorkspace(
 				await noteStore.put(detachNote(note));
 			}
 			for (const row of held) await imageStore.put(row.value, row.key);
-			for (const label of rewrite.labels) await labelStore.put(plainLabel(label));
+			for (const label of rewrite.labels) await labelStore.put(copyLabel(label));
 			for (const [key, value] of Object.entries(rewrite.state ?? {}))
 				await stateStore.put(value, key);
 			for (const key of rewrite.dropState ?? []) await stateStore.delete(key);
-			const outboxKeys = uniqueOutboxKeys(rewrite.outboxKeys ?? []);
-			if (outboxKeys.length) {
-				const generation = await nextOutboxGeneration(tx, dbName);
-				const outbox = tx.objectStore(SYNC_OUTBOX_STORE);
-				for (const key of outboxKeys) await outbox.put(generation, key);
-			}
+			await queueOutbox(tx, uniqueOutboxKeys(rewrite.outboxKeys ?? []));
 			await tx.done;
 		} catch (error) {
-			await abortWrite(tx, dbName, previousGeneration);
+			await abortWrite(tx);
 			throw error;
 		}
 	});
 }
-
-// --- Link previews (device cache, shared by every workspace) ----------------
 
 export async function getSyncState<T>(pid: string, key: string): Promise<T | undefined> {
 	const db = await getDB(pid);
@@ -404,24 +360,17 @@ export async function addFiredReminderKeys(pid: string, keys: Iterable<string>):
 	const wanted = [...new Set(keys)];
 	return enqueueDeviceWrite(async () => {
 		const db = await getDB(pid);
-		const storeKey = FIRED_REMINDERS_KEY;
 		const tx = db.transaction(SYNC_STATE_STORE, 'readwrite');
-		const stored = await tx.store.get(storeKey);
+		const stored = await tx.store.get(FIRED_REMINDERS_KEY);
 		const fired = new Set(
 			Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : []
 		);
 		const added = wanted.filter((key) => !fired.has(key));
-		if (added.length) await tx.store.put([...fired, ...added], storeKey);
+		if (added.length) await tx.store.put([...fired, ...added], FIRED_REMINDERS_KEY);
 		await tx.done;
 		return added;
 	});
 }
-
-export async function claimFiredReminderKey(pid: string, key: string): Promise<boolean> {
-	return (await addFiredReminderKeys(pid, [key])).length > 0;
-}
-
-// --- Outbox -----------------------------------------------------------------
 
 /**
  * Approximate size of a workspace's synced content. Attachment sizes come from

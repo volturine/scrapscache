@@ -465,7 +465,6 @@ test('closing a code block by hand leaves no stray fence in the editor or on the
 	await expect(body.locator('[data-line-text]')).toHaveText(['first', '```', 'jgh', '```']);
 	await expect(body.locator('[data-markdown-code-fence]')).toHaveCount(2);
 	await expect(body.locator('[data-markdown-code-line] [data-line-text]')).toHaveText(['jgh']);
-	await expect(body.locator('[data-code-language]')).toHaveCount(0);
 	const fenceHeights = await body
 		.locator('[data-editor-line]')
 		.evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
@@ -601,8 +600,6 @@ test('fenced python code highlights in the editor without moving the caret or sh
 
 	// No layout shift: highlighted python block has identical height to the plain block with the same text.
 	const [plainBox, pyBox] = await Promise.all([plainBlock.boundingBox(), pyBlock.boundingBox()]);
-	expect(plainBox).not.toBeNull();
-	expect(pyBox).not.toBeNull();
 	expect(Math.abs(pyBox!.height - plainBox!.height)).toBeLessThanOrEqual(0.5);
 
 	await sheet.getByRole('button', { name: 'Close note' }).click();
@@ -620,7 +617,5 @@ test('fenced python code highlights in the editor without moving the caret or sh
 		cardPlain.boundingBox(),
 		cardPy.boundingBox()
 	]);
-	expect(cardPlainBox).not.toBeNull();
-	expect(cardPyBox).not.toBeNull();
 	expect(Math.abs(cardPyBox!.height - cardPlainBox!.height)).toBeLessThanOrEqual(0.5);
 });

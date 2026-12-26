@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { privateEnv } from '../../tests/env';
 import { adminRouting, isAdminRoute } from './adminOrigin';
 
@@ -8,8 +8,6 @@ const ADMIN = 'https://admin.notes.example';
 const at = (origin: string, path: string) => adminRouting(new URL(path, origin));
 
 describe('admin origin', () => {
-	afterEach(() => vi.restoreAllMocks());
-
 	it('names the dashboard, its API and the scrape as admin routes', () => {
 		for (const path of ['/admin', '/admin/', '/api/admin/status', '/metrics'])
 			expect(isAdminRoute(path), path).toBe(true);

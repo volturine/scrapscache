@@ -1,10 +1,12 @@
-import { fireEvent, render } from '@testing-library/svelte';
+import { fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
-import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { lineTexts, pasteEvent } from '../../tests/editorInput';
+import { openEditor } from '../../tests/noteEditor';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -13,26 +15,16 @@ function photo(id: string): NoteImage {
 }
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Beach day',
 		body: '![shot.png](photo:shot)\nSunscreen',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [photo('shot')],
 		...partial
-	};
+	});
 }
 
 beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 	vi.spyOn(notesStore, 'flushNote').mockImplementation(async (id, patch) => {
 		if (patch) notesStore.updateNote(id, patch);
 	});
@@ -40,7 +32,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	notesStore.notes = [];
 	notesStore.labels = [];
 });
@@ -48,9 +39,7 @@ afterEach(() => {
 describe('NoteEditor photo removal and undo', () => {
 	it('shows a photo it listed without bytes once the store has them', async () => {
 		notesStore.notes = [note({ images: [{ ...photo('shot'), dataUrl: '', thumbUrl: undefined }] })];
-		const { getByRole, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { getByRole, queryByRole } = openEditor();
 		const toggle = queryByRole('button', { name: 'Show previews' });
 		if (toggle) await fireEvent.click(toggle);
 		expect(getByRole('img', { name: 'Loading shot.png' })).toBeTruthy();
@@ -63,13 +52,8 @@ describe('NoteEditor photo removal and undo', () => {
 
 	it('takes the photo’s marker line out with it, and puts one back on Undo', async () => {
 		notesStore.notes = [note()];
-		const { getByRole, queryByRole, container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
-		const lines = () =>
-			[...container.querySelectorAll('[data-body-editor] [data-line-text]')].map((line) =>
-				(line.textContent ?? '').replaceAll('​', '')
-			);
+		const { getByRole, queryByRole, container } = openEditor();
+		const lines = () => lineTexts(container);
 		const toggle = queryByRole('button', { name: 'Show previews' });
 		if (toggle) await fireEvent.click(toggle);
 		expect(lines()).toEqual(['![shot.png](photo:shot)', 'Sunscreen']);
@@ -94,24 +78,10 @@ describe('NoteEditor photo removal and undo', () => {
 
 	it('refuses a file too large to sync, with a message, and keeps the rest', async () => {
 		notesStore.notes = [note({ body: 'Sunscreen', images: [] })];
-		const { container, queryByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: () => {} }
-		});
+		const { container, queryByRole } = openEditor();
 		const big = new File([new Uint8Array(9 * 1024 * 1024)], 'clip.mp4', { type: 'video/mp4' });
 		const small = new File([new Uint8Array(16)], 'notes.txt', { type: 'text/plain' });
-		const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-		Object.defineProperty(event, 'clipboardData', {
-			value: {
-				files: [big, small],
-				items: [big, small].map((file) => ({
-					kind: 'file',
-					type: file.type,
-					getAsFile: () => file
-				})),
-				types: ['Files'],
-				getData: () => ''
-			}
-		});
+		const event = pasteEvent([big, small]);
 		container.querySelector('[data-body-editor]')!.dispatchEvent(event);
 		// Waited for, not slept on: the small file's read takes longer on a busy machine.
 		await vi.waitFor(() => {

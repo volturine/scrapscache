@@ -1,24 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Note } from '#lib/types.js';
-import { noteNeedsDurableWrite } from './notes.svelte';
+import { noteNeedsDurableWrite } from '#lib/noteStorage.js';
+import { testNote } from '../../tests/notes';
 
 function note(body: string, bodyTime: number): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'A newer local title keeps the overall timestamp high',
 		body,
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
 		updatedAt: 100,
-		reminder: null,
-		labels: [],
 		images: [],
 		fieldTimes: { title: 100, body: bodyTime }
-	};
+	});
 }
 
 describe('downloaded note persistence', () => {

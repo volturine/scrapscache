@@ -1,13 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	SYNC_DELTA_PATH,
 	SYNC_PROTOCOL_HEADER,
 	SYNC_PROTOCOL_VERSION
 } from '#lib/model/protocol.js';
 import { DEFAULT_SERVER_ORIGIN } from '#lib/serverOrigin.svelte.js';
+import { syncClock } from '#lib/editContext.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { SyncStore, serverChanged, syncEventsClient, syncStore } from './sync.svelte';
-import { SYNC_VERSION_MISMATCH_MESSAGE, relay } from '#lib/relayClient.js';
+import { SYNC_VERSION_MISMATCH_MESSAGE, relay, type RelayClient } from '#lib/relayClient.js';
 import { syncParts } from '../../tests/openSync';
 
 type Reply =
@@ -40,11 +41,9 @@ let lastXhr: FakeXhr | null = null;
 class FakeXhr {
 	status = 0;
 	responseText = '';
-	timeout = 0;
 	upload: { onprogress: (() => void) | null } = { onprogress: null };
 	onload: (() => void) | null = null;
 	onerror: (() => void) | null = null;
-	ontimeout: (() => void) | null = null;
 	onabort: (() => void) | null = null;
 	onprogress: ((event: { lengthComputable: boolean }) => void) | null = null;
 	onloadend: (() => void) | null = null;
@@ -79,30 +78,22 @@ class FakeXhr {
 	}
 }
 
-/** The request is for a workspace this window does not show. */
-const hidden = () => false;
+const noProgress = () => undefined;
 
-type Transport = {
-	sendSyncRequest(
-		path: string,
-		payload: string,
-		uploadBytes: number,
-		shown: () => boolean,
-		account?: unknown,
-		signal?: AbortSignal,
-		cancelled?: () => boolean
-	): Promise<{ success: boolean; status?: number; error?: string; retryAfterSeconds?: number }>;
-	accessToken(): Promise<string>;
-};
-
-function transport(store: SyncStore): Transport {
-	const relay = syncParts(store).relay as unknown as Transport;
+function transport(store: SyncStore): RelayClient {
+	const { relay } = syncParts(store);
 	vi.spyOn(relay, 'accessToken').mockResolvedValue('token');
 	return relay;
 }
 
 async function send(store: SyncStore) {
-	const pending = transport(store).sendSyncRequest(SYNC_DELTA_PATH, '{}', 2, hidden, store.account);
+	const pending = transport(store).sendSyncRequest(
+		SYNC_DELTA_PATH,
+		'{}',
+		2,
+		noProgress,
+		store.account!
+	);
 	await vi.runAllTimersAsync();
 	return pending;
 }
@@ -122,10 +113,6 @@ describe('sync transport', () => {
 		lastXhr = null;
 		store = new SyncStore();
 		store.account = createSyncIdentity();
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
 	});
 
 	it('sends a round to the page origin on the web, and to the named server in the app', async () => {
@@ -231,8 +218,8 @@ describe('sync transport', () => {
 				SYNC_DELTA_PATH,
 				'{}',
 				2,
-				hidden,
-				store.account,
+				noProgress,
+				store.account!,
 				round.signal
 			);
 			await vi.advanceTimersByTimeAsync(0);
@@ -247,15 +234,15 @@ describe('sync transport', () => {
 		});
 
 		it('stops waiting for a sign-in the relay has not answered', async () => {
-			const internals = syncParts(store).relay as unknown as Transport;
-			vi.spyOn(internals, 'accessToken').mockReturnValue(new Promise(() => undefined));
+			const { relay } = syncParts(store);
+			vi.spyOn(relay, 'accessToken').mockReturnValue(new Promise(() => undefined));
 			const round = new AbortController();
-			const pending = internals.sendSyncRequest(
+			const pending = relay.sendSyncRequest(
 				SYNC_DELTA_PATH,
 				'{}',
 				2,
-				hidden,
-				store.account,
+				noProgress,
+				store.account!,
 				round.signal
 			);
 			await vi.advanceTimersByTimeAsync(0);
@@ -274,8 +261,8 @@ describe('sync transport', () => {
 				SYNC_DELTA_PATH,
 				'{}',
 				2,
-				hidden,
-				store.account,
+				noProgress,
+				store.account!,
 				round.signal
 			);
 			await vi.advanceTimersByTimeAsync(0);
@@ -298,8 +285,8 @@ describe('sync transport', () => {
 				SYNC_DELTA_PATH,
 				'{}',
 				2,
-				hidden,
-				store.account
+				noProgress,
+				store.account!
 			);
 			await vi.advanceTimersByTimeAsync(0);
 			expect(sends).toBe(1);
@@ -366,12 +353,12 @@ describe('sync transport', () => {
 						)
 				)
 			);
-			const pending = (syncParts(store).relay as unknown as Transport).sendSyncRequest(
+			const pending = syncParts(store).relay.sendSyncRequest(
 				SYNC_DELTA_PATH,
 				'{}',
 				2,
-				hidden,
-				store.account
+				noProgress,
+				store.account!
 			);
 			await vi.advanceTimersByTimeAsync(60_000);
 
@@ -495,8 +482,8 @@ describe('sync transport', () => {
 			SYNC_DELTA_PATH,
 			'{}',
 			2,
-			hidden,
-			account,
+			noProgress,
+			account!,
 			undefined,
 			() => store.account !== account
 		);
@@ -505,5 +492,36 @@ describe('sync transport', () => {
 		await vi.runAllTimersAsync();
 		expect(await pending).toMatchObject({ success: false, error: 'Sync was cancelled' });
 		expect(sends).toBe(1);
+	});
+
+	describe('relay clock from sync replies', () => {
+		beforeEach(() => {
+			vi.setSystemTime(1_000_000);
+			syncClock.offset = 0;
+		});
+
+		it('takes the relay time from a successful reply', async () => {
+			replies = [{ status: 200, body: { ...nothingNew, serverTime: 1_060_000 } }];
+			await expect(send(store)).resolves.toMatchObject({ success: true });
+			expect(syncClock.offset).toBe(60_000);
+		});
+
+		it('leaves the clock alone when the reply is an error', async () => {
+			replies = [{ status: 500, body: { error: 'relay error', serverTime: 1_060_000 } }];
+			await expect(send(store)).resolves.toMatchObject({ success: false, status: 500 });
+			expect(syncClock.offset).toBe(0);
+		});
+
+		it('leaves the clock alone when the reply is not the relay\u2019s', async () => {
+			replies = [{ status: 200, body: { serverTime: 1_060_000 } }];
+			await expect(send(store)).resolves.toMatchObject({ success: false });
+			expect(syncClock.offset).toBe(0);
+		});
+
+		it('leaves the clock alone when the reply names no time', async () => {
+			replies = [{ status: 200, body: nothingNew }];
+			await expect(send(store)).resolves.toMatchObject({ success: true });
+			expect(syncClock.offset).toBe(0);
+		});
 	});
 });

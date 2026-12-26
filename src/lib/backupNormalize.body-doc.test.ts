@@ -1,21 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { BodyAuthor, replaceBodySnapshot } from './model';
 import { normalizeBackup } from './backupNormalize';
+import { emptyBackup } from '../tests/emptyBackup';
 
 function normalizedNote(body: string, bodyDoc?: string) {
 	const backup = normalizeBackup({
-		version: 5,
-		exportedAt: 1,
-		notes: [{ id: 'note', body, ...(bodyDoc !== undefined ? { bodyDoc } : {}) }],
-		labels: [],
-		boards: [],
-		activeBoardId: '',
-		tombstones: {},
-		labelTombstones: {},
-		boardTombstones: {},
-		canvasLibrary: [],
-		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid' }
+		...emptyBackup(),
+		notes: [{ id: 'note', body, ...(bodyDoc !== undefined ? { bodyDoc } : {}) }]
 	});
 	return backup?.notes[0];
 }

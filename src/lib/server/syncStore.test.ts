@@ -16,6 +16,13 @@ import { syncEventEmitter } from './syncEvents';
 
 const slot = (character: string) => character.repeat(64);
 const wake = (character: string, fireAt: number) => ({ id: character.repeat(43), fireAt });
+const browser = (accountId: string, deviceId: string, name: string) => ({
+	accountId,
+	deviceId,
+	endpoint: `https://push.example/${name}`,
+	p256dh: 'p'.repeat(20),
+	auth: 'a'.repeat(16)
+});
 
 afterEach(() => cleanupTestDbs());
 
@@ -332,10 +339,6 @@ describe('SQLite sync store', () => {
 		await store.createAccount('account', 'credential');
 		const runtimeMax = ENVELOPE_STORAGE_OVERHEAD_BYTES + 5;
 
-		expect(await store.getAccountByteQuota('account', runtimeMax)).toEqual({
-			maxBytes: runtimeMax,
-			overridden: false
-		});
 		expect(
 			(await store.listAccounts({ defaultMaxAccountBytes: runtimeMax, defaultSyncPerMinute: 12 }))
 				.accounts[0]
@@ -364,10 +367,6 @@ describe('SQLite sync store', () => {
 		expect(await store.setAccountByteQuota('limited-account', limitedQuota)).toBe(true);
 		const reopened = new SyncStore(db, { maxAccountBytes: defaultQuota });
 
-		expect(await reopened.getAccountByteQuota('limited-account')).toEqual({
-			maxBytes: limitedQuota,
-			overridden: true
-		});
 		expect((await reopened.sync('limited-account', 0, [], [], 1)).usage.maxBytes).toBe(
 			limitedQuota
 		);
@@ -385,10 +384,9 @@ describe('SQLite sync store', () => {
 		);
 
 		expect(await reopened.clearAccountByteQuota('limited-account')).toBe(true);
-		expect(await reopened.getAccountByteQuota('limited-account')).toEqual({
-			maxBytes: defaultQuota,
-			overridden: false
-		});
+		expect((await reopened.sync('limited-account', 0, [], [], 1)).usage.maxBytes).toBe(
+			defaultQuota
+		);
 	});
 
 	it('rejects invalid or nonexistent account quota overrides', async () => {
@@ -400,7 +398,6 @@ describe('SQLite sync store', () => {
 		);
 		expect(await store.setAccountByteQuota('missing', 10)).toBe(false);
 		expect(await store.clearAccountByteQuota('missing')).toBe(false);
-		expect(await store.getAccountByteQuota('missing')).toBeNull();
 	});
 
 	it('pages more than 480 envelopes without dropping the tail', async () => {
@@ -408,13 +405,9 @@ describe('SQLite sync store', () => {
 		await store.createAccount('account', 'credential');
 		const uploads = Array.from({ length: 600 }, (_, index) => ({
 			id: `id-${index}`,
-			slot: slot(index.toString(16).padStart(1, 'a').repeat(1)).slice(0, 64).padEnd(64, 'a'),
+			slot: index.toString(16).padStart(64, '0'),
 			ciphertext: `c${index}`
 		}));
-		// Unique slots: hash-like 64 hex from index
-		for (const [index, upload] of uploads.entries()) {
-			upload.slot = index.toString(16).padStart(64, '0');
-		}
 		await store.sync('account', 0, uploads, [], 600);
 		let cursor = 0;
 		let seen = 0;
@@ -975,18 +968,12 @@ describe('SQLite sync store', () => {
 	it('stores and claims opaque reminder wakes independently by id', async () => {
 		const { store } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.savePushDevice({
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/sub-a',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
-		await store.replaceReminderWakes('account', [
-			wake('b', 5_000),
-			wake('a', 1_000),
-			wake('c', 9_000)
-		]);
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'sub-a'));
+		await store.replaceReminderWakes(
+			'account',
+			[wake('b', 5_000), wake('a', 1_000), wake('c', 9_000)],
+			1
+		);
 		const claimed = await store.claimDueWakes(1_000);
 		expect(claimed).toEqual([
 			expect.objectContaining({
@@ -1021,11 +1008,11 @@ describe('SQLite sync store', () => {
 		it('is not sent a wake it holds, nor one already due when it registers', async () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
-			await store.replaceReminderWakes('account', [
-				wake('a', 1_000),
-				wake('b', 5_000),
-				wake('c', 9_000)
-			]);
+			await store.replaceReminderWakes(
+				'account',
+				[wake('a', 1_000), wake('b', 5_000), wake('c', 9_000)],
+				1
+			);
 			// At 2 000 the app is open: it shows what came due itself and holds `b`.
 			await store.savePushDevice(phone('account'), { held: ids('b'), now: 2_000 });
 			expect(await store.nextWakeAt(2_000)).toBe(9_000);
@@ -1035,7 +1022,7 @@ describe('SQLite sync store', () => {
 		it('is sent a wake it held once it no longer holds it', async () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
-			await store.replaceReminderWakes('account', [wake('b', 5_000), wake('c', 9_000)]);
+			await store.replaceReminderWakes('account', [wake('b', 5_000), wake('c', 9_000)], 1);
 			await store.savePushDevice(phone('account'), { held: ids('b', 'c'), now: 100 });
 			await store.savePushDevice(phone('account'), { held: ids('c'), now: 200 });
 			expect(await due(store, 9_000)).toEqual(ids('b'));
@@ -1046,7 +1033,7 @@ describe('SQLite sync store', () => {
 			await store.createAccount('account', 'credential');
 			await store.savePushDevice(phone('account'), { held: ids('b'), now: 100 });
 			await store.savePushDevice(phone('account'), { held: [], now: 200 });
-			await store.replaceReminderWakes('account', [wake('b', 5_000)]);
+			await store.replaceReminderWakes('account', [wake('b', 5_000)], 1);
 			expect(await due(store, 5_000)).toEqual(ids('b'));
 		});
 
@@ -1054,14 +1041,14 @@ describe('SQLite sync store', () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
 			await store.savePushDevice(phone('account'), { held: ids('b'), now: 100 });
-			await store.replaceReminderWakes('account', [wake('b', 5_000)]);
+			await store.replaceReminderWakes('account', [wake('b', 5_000)], 1);
 			expect(await due(store, 5_000)).toEqual([]);
 		});
 
 		it('still holds a reminder days away after the delivery history is pruned', async () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
-			await store.replaceReminderWakes('account', [wake('b', 2 * DAY)]);
+			await store.replaceReminderWakes('account', [wake('b', 2 * DAY)], 1);
 			await store.savePushDevice(phone('account'), { held: ids('b'), now: 0 });
 			await store.pruneStaleWakes(DAY + 60_000);
 			expect(await due(store, 2 * DAY)).toEqual([]);
@@ -1071,7 +1058,7 @@ describe('SQLite sync store', () => {
 		it('is not sent again what was already pushed to it', async () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
-			await store.replaceReminderWakes('account', [wake('a', 1_000), wake('c', 9_000)]);
+			await store.replaceReminderWakes('account', [wake('a', 1_000), wake('c', 9_000)], 1);
 			await store.savePushDevice(phone('account'), { held: [], now: 0 });
 			const [sent] = await store.claimDueWakes(1_000);
 			await store.markWakeDelivered(sent, 1_000);
@@ -1105,16 +1092,10 @@ describe('SQLite sync store', () => {
 			const { store, db } = createStore();
 			for (const accountId of ['account', 'other']) {
 				await store.createAccount(accountId, 'credential');
-				await store.replaceReminderWakes(accountId, [wake('a', 1_000), wake('b', 5_000)]);
+				await store.replaceReminderWakes(accountId, [wake('a', 1_000), wake('b', 5_000)], 1);
 				await store.savePushDevice(phone(accountId), { held: ids('b'), now: 0 });
 			}
-			await store.savePushDevice({
-				accountId: 'account',
-				deviceId: 'device-browser0000',
-				endpoint: 'https://push.example/browser',
-				p256dh: 'p'.repeat(20),
-				auth: 'a'.repeat(16)
-			});
+			await store.savePushDevice(browser('account', 'device-browser0000', 'browser'));
 			// A token that is not this account's phone removes nothing.
 			await store.deletePushEndpoint(
 				'account',
@@ -1166,7 +1147,7 @@ describe('SQLite sync store', () => {
 		it("keeps a first phone's holds when a second one registers after it", async () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
-			await store.replaceReminderWakes('account', [wake('b', 5_000), wake('c', 5_000)]);
+			await store.replaceReminderWakes('account', [wake('b', 5_000), wake('c', 5_000)], 1);
 			const second = {
 				...phone('account', 'device-second00000'),
 				endpoint: `apns://com.scrapscache.app/${'cd'.repeat(32)}/account`
@@ -1185,17 +1166,11 @@ describe('SQLite sync store', () => {
 			const { store } = createStore();
 			await store.createAccount('account', 'credential');
 			await store.createAccount('other', 'credential');
-			await store.replaceReminderWakes('account', [wake('b', 5_000)]);
-			await store.replaceReminderWakes('other', [wake('b', 5_000)]);
+			await store.replaceReminderWakes('account', [wake('b', 5_000)], 1);
+			await store.replaceReminderWakes('other', [wake('b', 5_000)], 1);
 			await store.savePushDevice(phone('account'), { held: ids('b'), now: 100 });
 			await store.savePushDevice(phone('other', 'device-other000000'), { held: [], now: 100 });
-			await store.savePushDevice({
-				accountId: 'account',
-				deviceId: 'device-browser0000',
-				endpoint: 'https://push.example/browser',
-				p256dh: 'p'.repeat(20),
-				auth: 'a'.repeat(16)
-			});
+			await store.savePushDevice(browser('account', 'device-browser0000', 'browser'));
 			// One push token under two accounts is two devices: neither replaced the other.
 			expect((await store.claimDueWakes(5_000)).map((claimed) => claimed.deviceId).sort()).toEqual([
 				'device-browser0000',
@@ -1221,16 +1196,10 @@ describe('SQLite sync store', () => {
 	it('reports the next wake a registered device still waits for', async () => {
 		const { store } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.replaceReminderWakes('account', [wake('a', 1_000), wake('b', 5_000)]);
+		await store.replaceReminderWakes('account', [wake('a', 1_000), wake('b', 5_000)], 1);
 		// Nothing is waiting without a device to wake.
 		expect(await store.nextWakeAt(0)).toBeNull();
-		await store.savePushDevice({
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/sub-a',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'sub-a'));
 		expect(await store.nextWakeAt(0)).toBe(1_000);
 		expect(await store.nextWakeAt(1_000)).toBe(1_000);
 		expect(await store.nextWakeAt(5_000)).toBe(5_000);
@@ -1242,14 +1211,8 @@ describe('SQLite sync store', () => {
 		const { store } = createStore();
 		for (const account of ['first', 'second']) {
 			await store.createAccount(account, 'credential');
-			await store.savePushDevice({
-				deviceId: `device-${account}`.padEnd(16, 'x'),
-				endpoint: `https://push.example/${account}`,
-				p256dh: 'p'.repeat(20),
-				auth: 'a'.repeat(16),
-				accountId: account
-			});
-			await store.replaceReminderWakes(account, [wake(account === 'first' ? 'f' : 's', 1_000)]);
+			await store.savePushDevice(browser(account, `device-${account}`.padEnd(16, 'x'), account));
+			await store.replaceReminderWakes(account, [wake(account === 'first' ? 'f' : 's', 1_000)], 1);
 		}
 		expect((await store.claimDueWakes(1_000, 100, 'first')).map((w) => w.accountId)).toEqual([
 			'first'
@@ -1261,22 +1224,17 @@ describe('SQLite sync store', () => {
 		const { store } = createStore();
 		for (const account of ['flood', 'other']) {
 			await store.createAccount(account, 'credential');
-			await store.savePushDevice({
-				deviceId: `device-${account}`.padEnd(16, 'x'),
-				endpoint: `https://push.example/${account}`,
-				p256dh: 'p'.repeat(20),
-				auth: 'a'.repeat(16),
-				accountId: account
-			});
+			await store.savePushDevice(browser(account, `device-${account}`.padEnd(16, 'x'), account));
 		}
 		await store.replaceReminderWakes(
 			'flood',
 			Array.from({ length: WAKE_CLAIM_ACCOUNT_LIMIT + 8 }, (_, index) => ({
 				id: String(index).padStart(43, 'w'),
 				fireAt: 1_000 + index
-			}))
+			})),
+			1
 		);
-		await store.replaceReminderWakes('other', [wake('o', 2_000)]);
+		await store.replaceReminderWakes('other', [wake('o', 2_000)], 1);
 
 		const claimed = await store.claimDueWakes(5_000, 100);
 
@@ -1291,14 +1249,8 @@ describe('SQLite sync store', () => {
 	it('re-claims an undelivered wake after the claim lease expires', async () => {
 		const { store } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.savePushDevice({
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/sub-a',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
-		await store.replaceReminderWakes('account', [wake('a', 1_000)]);
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'sub-a'));
+		await store.replaceReminderWakes('account', [wake('a', 1_000)], 1);
 		const [claimed] = await store.claimDueWakes(1_000);
 		expect(await store.claimDueWakes(1_000 + WAKE_CLAIM_LEASE_MS - 1)).toEqual([]);
 		const reclaimed = await store.claimDueWakes(1_000 + WAKE_CLAIM_LEASE_MS);
@@ -1312,36 +1264,15 @@ describe('SQLite sync store', () => {
 		const { store } = createStore();
 		await store.createAccount('old-owner', 'credential-old');
 		await store.createAccount('new-owner', 'credential-new');
-		const keys = { p256dh: 'p'.repeat(20), auth: 'a'.repeat(16) };
-		await store.savePushDevice({
-			accountId: 'old-owner',
-			deviceId: 'device-old00000000',
-			endpoint: 'https://push.example/endpoint-a',
-			...keys
-		});
-		await store.savePushDevice({
-			accountId: 'new-owner',
-			deviceId: 'device-new00000000',
-			endpoint: 'https://push.example/endpoint-b',
-			...keys
-		});
+		await store.savePushDevice(browser('old-owner', 'device-old00000000', 'endpoint-a'));
+		await store.savePushDevice(browser('new-owner', 'device-new00000000', 'endpoint-b'));
 		// A re-registered endpoint under a different account steals it from the old row.
-		await store.savePushDevice({
-			accountId: 'new-owner',
-			deviceId: 'device-replaced000',
-			endpoint: 'https://push.example/endpoint-a',
-			...keys
-		});
+		await store.savePushDevice(browser('new-owner', 'device-replaced000', 'endpoint-a'));
 		expect(await store.countPushDevices('old-owner')).toBe(0);
 		expect(await store.countPushDevices('new-owner')).toBe(2);
 
 		// A matching device id under a different account is scoped by account_id and does not evict the other account's device.
-		await store.savePushDevice({
-			accountId: 'old-owner',
-			deviceId: 'device-new00000000',
-			endpoint: 'https://push.example/endpoint-c',
-			...keys
-		});
+		await store.savePushDevice(browser('old-owner', 'device-new00000000', 'endpoint-c'));
 		expect(await store.countPushDevices('old-owner')).toBe(1);
 		expect(await store.countPushDevices('new-owner')).toBe(2);
 
@@ -1350,7 +1281,7 @@ describe('SQLite sync store', () => {
 		expect(await store.countPushDevices('old-owner')).toBe(0);
 		expect(await store.countPushDevices('new-owner')).toBe(2);
 
-		await store.replaceReminderWakes('new-owner', [wake('w', 1_000)]);
+		await store.replaceReminderWakes('new-owner', [wake('w', 1_000)], 1);
 		const due = await store.claimDueWakes(1_000, 100, 'new-owner');
 		expect(due.map((w) => ({ deviceId: w.deviceId, endpoint: w.endpoint }))).toEqual([
 			{ deviceId: 'device-new00000000', endpoint: 'https://push.example/endpoint-b' },
@@ -1361,21 +1292,9 @@ describe('SQLite sync store', () => {
 	it('fans each account wake out once to every registered device', async () => {
 		const { store } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.savePushDevice({
-			deviceId: 'device-phone000000',
-			endpoint: 'https://push.example/phone',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
-		await store.savePushDevice({
-			deviceId: 'device-tablet00000',
-			endpoint: 'https://push.example/tablet',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
-		await store.replaceReminderWakes('account', [wake('a', 1_000)]);
+		await store.savePushDevice(browser('account', 'device-phone000000', 'phone'));
+		await store.savePushDevice(browser('account', 'device-tablet00000', 'tablet'));
+		await store.replaceReminderWakes('account', [wake('a', 1_000)], 1);
 		const claimed = await store.claimDueWakes(1_000);
 		expect(claimed.map((device) => device.deviceId).sort()).toEqual([
 			'device-phone000000',
@@ -1388,13 +1307,7 @@ describe('SQLite sync store', () => {
 	it('rejects stale reminder snapshots and retains delivery receipts across omission', async () => {
 		const { store } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.savePushDevice({
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/sub-a',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16),
-			accountId: 'account'
-		});
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'sub-a'));
 		const reminder = wake('a', 1_000);
 		const accepted = async (wakes: (typeof reminder)[], revision: number) =>
 			(await store.replaceReminderWakes('account', wakes, revision)).accepted;
@@ -1453,21 +1366,11 @@ describe('SQLite sync store', () => {
 		await store.createAccount('account-a', 'credential-a');
 		await store.createAccount('account-b', 'credential-b');
 		for (let index = 0; index < 33; index++) {
-			await store.savePushDevice({
-				accountId: 'account-a',
-				deviceId: `device-${String(index).padStart(12, '0')}`,
-				endpoint: `https://push.example/sub-${index}`,
-				p256dh: 'p'.repeat(20),
-				auth: 'a'.repeat(16)
-			});
+			await store.savePushDevice(
+				browser('account-a', `device-${String(index).padStart(12, '0')}`, `sub-${index}`)
+			);
 		}
-		await store.savePushDevice({
-			accountId: 'account-b',
-			deviceId: 'device-other000000',
-			endpoint: 'https://push.example/other',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16)
-		});
+		await store.savePushDevice(browser('account-b', 'device-other000000', 'other'));
 		expect(await store.countPushDevices('account-a')).toBe(32);
 		expect(await store.countPushDevices('account-b')).toBe(1);
 		expect(await store.countPushDevices()).toBe(33);
@@ -1571,14 +1474,8 @@ describe('SQLite sync store', () => {
 			[],
 			10
 		);
-		await store.savePushDevice({
-			accountId: 'account',
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/account',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16)
-		});
-		await store.replaceReminderWakes('account', [wake('a', 1_000)]);
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'account'));
+		await store.replaceReminderWakes('account', [wake('a', 1_000)], 1);
 		expect(await store.deleteAccount('account')).toBe(true);
 		expect(await store.getAuthCredential('account')).toBeNull();
 		expect(await store.countPushDevices()).toBe(0);
@@ -1586,39 +1483,19 @@ describe('SQLite sync store', () => {
 
 	it('deletes the account through an ops outage, leaving the ops cleanup for the daily sweep', async () => {
 		const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const db = testDb();
-		let failOpsCleanup = true;
-		const ops = new Proxy(db.ops, {
-			get(target, property) {
-				if (property === 'batch') {
-					return (...args: Parameters<Client['batch']>) => {
-						if (failOpsCleanup) throw new Error('ops unavailable');
-						return target.batch(...args);
-					};
-				}
-				const value = Reflect.get(target, property, target) as unknown;
-				return typeof value === 'function' ? value.bind(target) : value;
-			}
-		}) as Client;
-		const store = new SyncStore({ relay: db.relay, ops, ready: db.ready });
+		const { store, db } = createStore();
 		await store.createAccount('account', 'credential');
-		await store.savePushDevice({
-			accountId: 'account',
-			deviceId: 'device-aaaaaaaaaaaa',
-			endpoint: 'https://push.example/account',
-			p256dh: 'p'.repeat(20),
-			auth: 'a'.repeat(16)
-		});
+		await store.savePushDevice(browser('account', 'device-aaaaaaaaaaaa', 'account'));
 		await new SyncAuth(db).createSyncSession('account');
 
+		vi.spyOn(db.ops, 'batch').mockRejectedValueOnce(new Error('ops unavailable'));
 		expect(await store.deleteAccount('account')).toBe(true);
-		errors.mockRestore();
+		expect(errors).toHaveBeenCalledOnce();
 		expect(await store.getAuthCredential('account')).toBeNull();
 		expect(
 			(await db.relay.execute('SELECT account_id FROM pending_ops_deletions')).rows
 		).toHaveLength(1);
 
-		failOpsCleanup = false;
 		await store.reclaimStorage();
 		await new SyncAuth(db).createSyncSession('account');
 		expect(await store.deleteAccount('account')).toBe(false);
@@ -1648,7 +1525,6 @@ describe('Node change streams', () => {
 	}
 
 	afterEach(() => {
-		vi.useRealTimers();
 		syncEventEmitter.clear();
 	});
 

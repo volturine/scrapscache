@@ -15,7 +15,7 @@ describe('board note filter persistence', () => {
 		const reloaded = new KanbanStore();
 		expect(reloaded.activeBoard.noteFilter).toEqual({ action: 'remove', labelIds: ['work-label'] });
 
-		const stored = await loadBoardsFromDevice<unknown[]>(syncStore.activePid, []);
+		const stored = (await loadBoardsFromDevice<unknown[]>(syncStore.activeId)) ?? [];
 		const fromDevice = stored.map(normalizeBoard).find((board) => board?.id === boardId);
 		expect(fromDevice?.noteFilter).toEqual({ action: 'remove', labelIds: ['work-label'] });
 	});
@@ -26,8 +26,8 @@ describe('board note filter persistence', () => {
 		const mine = store.activeBoard.id;
 		store.setNoteFilter(mine, { action: 'remove', labelIds: ['first'] });
 		await store.waitForPendingWrites();
-		const stored = await loadBoardsFromDevice<Array<{ id: string }>>(syncStore.activePid, []);
-		await setSyncState(syncStore.activePid, BOARDS_IDB, [
+		const stored = (await loadBoardsFromDevice<Array<{ id: string }>>(syncStore.activeId)) ?? [];
+		await setSyncState(syncStore.activeId, BOARDS_IDB, [
 			...stored,
 			{ ...createKanbanBoard('Pulled by a sync'), id: 'pulled-meanwhile' }
 		]);
@@ -35,7 +35,7 @@ describe('board note filter persistence', () => {
 		store.setNoteFilter(mine, { action: 'remove', labelIds: ['second'] });
 		await store.waitForPendingWrites();
 
-		const after = (await loadBoardsFromDevice<unknown[]>(syncStore.activePid, [])).map(
+		const after = ((await loadBoardsFromDevice<unknown[]>(syncStore.activeId)) ?? []).map(
 			normalizeBoard
 		);
 		expect(after.map((board) => board?.id).sort()).toEqual([mine, 'pulled-meanwhile'].sort());
@@ -53,7 +53,7 @@ describe('board note filter persistence', () => {
 		await seeded.waitForPendingWrites();
 
 		const store = new KanbanStore();
-		const loading = store.hydrateFromDevice(syncStore.activePid);
+		const loading = store.hydrateFromDevice(syncStore.activeId);
 		store.addTagColumn(edited, 'to-do');
 		store.deleteBoard(deleted);
 		const made = store.createBoard('Made').id;
@@ -66,12 +66,12 @@ describe('board note filter persistence', () => {
 		).toEqual([null, 'to-do']);
 		await store.waitForPendingWrites();
 		const restarted = new KanbanStore();
-		await restarted.hydrateFromDevice(syncStore.activePid);
+		await restarted.hydrateFromDevice(syncStore.activeId);
 		expect(restarted.boards.map((board) => board.id).sort()).toEqual([edited, made].sort());
 	});
 
 	it('opens a workspace on the board that was selected in it', async () => {
-		const [home, entered] = [syncStore.activePid, 'boards-entered'];
+		const [home, entered] = [syncStore.activeId, 'boards-entered'];
 		const boards = ['First', 'Second'].map((name) => createKanbanBoard(name));
 		await setSyncState(entered, BOARDS_IDB, boards);
 		const store = new KanbanStore();
@@ -88,7 +88,7 @@ describe('board note filter persistence', () => {
 	});
 
 	it('keeps what is done to the boards on show during a switch in their own workspace', async () => {
-		const [home, entered] = [syncStore.activePid, 'boards-switched-to'];
+		const [home, entered] = [syncStore.activeId, 'boards-switched-to'];
 		const boards = ['First', 'Second'].map((name) => createKanbanBoard(name));
 		await setSyncState(entered, BOARDS_IDB, boards);
 		const store = new KanbanStore();
@@ -108,7 +108,7 @@ describe('board note filter persistence', () => {
 		await store.waitForPendingWrites();
 
 		const ids = async (pid: string) =>
-			(await loadBoardsFromDevice<Array<{ id: string }>>(pid, [])).map((board) => board.id);
+			((await loadBoardsFromDevice<Array<{ id: string }>>(pid)) ?? []).map((board) => board.id);
 		expect(store.boards.map((board) => board.id).sort()).toEqual(boards.map((b) => b.id).sort());
 		expect(store.activeBoardId).toBe(boards[1].id);
 		expect((await ids(entered)).sort()).toEqual(boards.map((b) => b.id).sort());
@@ -119,7 +119,7 @@ describe('board note filter persistence', () => {
 	});
 
 	it('writes no mirror for a workspace that is gone while its boards are still on show', () => {
-		const [home, gone] = [syncStore.activePid, 'boards-gone'];
+		const [home, gone] = [syncStore.activeId, 'boards-gone'];
 		syncStore.activeId = gone;
 		const store = new KanbanStore();
 		syncStore.activeId = home;
@@ -132,7 +132,7 @@ describe('board note filter persistence', () => {
 
 	it('goes on with the board a new device made up, and what was done to it meanwhile', async () => {
 		localStorage.clear();
-		const pid = syncStore.activePid;
+		const pid = syncStore.activeId;
 		await setSyncState(pid, BOARDS_IDB, []);
 		// The store is there before the first workspace has an id.
 		syncStore.activeId = '';
@@ -148,10 +148,10 @@ describe('board note filter persistence', () => {
 
 	it('keeps the untouched board on show too', async () => {
 		localStorage.clear();
-		await setSyncState(syncStore.activePid, BOARDS_IDB, []);
+		await setSyncState(syncStore.activeId, BOARDS_IDB, []);
 		const store = new KanbanStore();
 		const shown = store.activeBoard.id;
-		await store.hydrateFromDevice(syncStore.activePid);
+		await store.hydrateFromDevice(syncStore.activeId);
 		expect(store.boards.map((board) => board.id)).toEqual([shown]);
 	});
 });

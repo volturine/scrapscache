@@ -6,8 +6,6 @@
  * wheel (trackpad) keeps its own deltaX.
  */
 
-const installedTargets = new WeakSet<EventTarget>();
-
 /** Horizontal pan distance for this wheel event, or null when it is not horizontal. */
 export function horizontalWheelDelta(event: WheelEvent): number | null {
 	const absX = Math.abs(event.deltaX);
@@ -75,15 +73,6 @@ export function panHorizontalWheel(event: WheelEvent): boolean {
 }
 
 /** One window-level listener so every horizontal strip answers Shift+wheel. */
-export function installHorizontalWheel(target: EventTarget = window): () => void {
-	if (installedTargets.has(target)) return () => {};
-	installedTargets.add(target);
-	const onWheel = (event: Event) => {
-		panHorizontalWheel(event as WheelEvent);
-	};
-	target.addEventListener('wheel', onWheel, { passive: false });
-	return () => {
-		installedTargets.delete(target);
-		target.removeEventListener('wheel', onWheel);
-	};
+export function installHorizontalWheel(): void {
+	window.addEventListener('wheel', panHorizontalWheel, { passive: false });
 }

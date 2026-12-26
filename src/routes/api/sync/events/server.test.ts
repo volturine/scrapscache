@@ -46,17 +46,11 @@ import { GET } from './+server';
 async function get(clientId?: string): Promise<Response> {
 	const url = new URL('http://localhost/api/sync/events');
 	if (clientId) url.searchParams.set('clientId', clientId);
-	return (
-		GET as unknown as (event: {
-			request: Request;
-			url: URL;
-			getClientAddress(): string;
-		}) => Promise<Response>
-	)({
+	return GET({
 		request: new Request(url, { headers: { authorization: 'Bearer valid-session' } }),
 		url,
 		getClientAddress: () => '127.0.0.1'
-	});
+	} as never) as Promise<Response>;
 }
 
 describe('GET /api/sync/events', () => {
@@ -111,19 +105,13 @@ describe('GET /api/sync/events', () => {
 describe('GET /api/sync/events as a WebSocket', () => {
 	function upgrade(headers: Record<string, string>, clientId = 'device-abc'): Promise<Response> {
 		const url = new URL(`https://relay.example/api/sync/events?clientId=${clientId}`);
-		return (
-			GET as unknown as (event: {
-				request: Request;
-				url: URL;
-				getClientAddress(): string;
-			}) => Promise<Response>
-		)({
+		return GET({
 			request: new Request(url, {
 				headers: { upgrade: 'websocket', origin: 'https://relay.example', ...headers }
 			}),
 			url,
 			getClientAddress: () => '127.0.0.1'
-		});
+		} as never) as Promise<Response>;
 	}
 
 	it('authenticates the token offered as a subprotocol and hands the socket to the store', async () => {

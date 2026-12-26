@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import WheelPicker from './WheelPicker.svelte';
 import WheelPickerHost from '../../tests/WheelPickerHost.svelte';
 
@@ -90,9 +90,6 @@ describe('WheelPicker turned by hand', () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-	});
-	afterEach(() => {
-		vi.useRealTimers();
 	});
 
 	it('goes on following the value after it was dragged', async () => {

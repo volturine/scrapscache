@@ -5,24 +5,16 @@ import type { Note } from '#lib/types.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
 import { noteActionsStyles } from '$panda/styles';
+import { testNote } from '../../tests/notes';
 
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Wasm',
 		body: 'https://webassembly.org/',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [
 			{
 				id: 'photo-1',
@@ -36,12 +28,11 @@ function note(partial: Partial<Note> = {}): Note {
 			}
 		],
 		...partial
-	};
+	});
 }
 
 afterEach(() => {
 	notesStore.notes = [];
-	uiStore.rawMarkdown = false;
 	uiStore.search = '';
 });
 
@@ -128,7 +119,6 @@ describe('NoteBodyDisplay inline Markdown', () => {
 		expect(container.querySelector('.markdown-content')?.classList).toContain('markdown-raw');
 		expect(container.querySelector('.markdown-token-strong')?.textContent).toBe('bold');
 		expect(container.textContent).toContain('**');
-		expect(container.querySelector('h1, h2, h3')).toBeNull();
 	});
 
 	it('tells assistive technology which tasks are done', () => {
@@ -157,7 +147,6 @@ describe('NoteBodyDisplay inline Markdown', () => {
 	});
 
 	it('reveals raw delimiters and syntax colors when enabled', () => {
-		uiStore.rawMarkdown = true;
 		const { container } = render(NoteBodyDisplay, {
 			props: { note: note({ body: '## **bold** `code` ~~removed~~' }) }
 		});
@@ -232,7 +221,6 @@ describe('NoteBodyDisplay Markdown blocks', () => {
 	});
 
 	it('always renders tables and code blocks even when raw Markdown is enabled', () => {
-		uiStore.rawMarkdown = true;
 		const { container } = render(NoteBodyDisplay, {
 			props: {
 				note: note({

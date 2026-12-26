@@ -3,10 +3,6 @@ import Capacitor
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        return true
-    }
-
     // iOS hands the push token (or its refusal) to the app delegate; Capacitor's
     // push plugin hears of it through these two notifications.
     func application(_ application: UIApplication,

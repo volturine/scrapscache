@@ -2,29 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Note } from '#lib/types.js';
 import { composerStore } from './composer.svelte';
 import { noteIsBlank } from './notes.svelte';
+import { testNote } from '../../tests/notes';
 
 function blankNote(partial: Partial<Note> = {}): Note {
-	return {
-		id: 'n1',
-		title: '',
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		...partial
-	};
+	return testNote({ id: 'n1', title: '', ...partial });
 }
 
 afterEach(() => {
 	composerStore.draftId = null;
 	composerStore.clearSeededReminder('n1');
-	vi.restoreAllMocks();
 });
 
 describe('composerStore L5 and C15 contracts', () => {

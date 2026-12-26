@@ -63,11 +63,6 @@ beforeEach(async () => {
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-	vi.restoreAllMocks();
-});
-
 describe('a label', () => {
 	it('comes back and is saved when the app stopped before its save landed', async () => {
 		vi.spyOn(idb, 'saveLabel').mockImplementationOnce(neverLands);
@@ -109,7 +104,7 @@ describe('a note deleted for good', () => {
 	const trashed = async (title: string) => {
 		const note = notesStore.createNote({ title });
 		notesStore.trashNote(note.id);
-		await idb.waitForDeviceWrites(TEST_WORKSPACE);
+		await idb.waitForDeviceWrites();
 		return note;
 	};
 
@@ -143,7 +138,7 @@ describe('a note deleted for good', () => {
 		await syncTombstones.addTombstones(
 			TEST_WORKSPACE,
 			{ [note.id]: Date.now() },
-			{ expected: new Map([[note.id, stored]]) }
+			new Map([[note.id, stored]])
 		);
 		expect((await idb.getAllNotesMetadata(TEST_WORKSPACE)).map(({ id }) => id)).toContain(note.id);
 
@@ -162,7 +157,11 @@ describe('a note deleted for good', () => {
 		await emptyWorkspace(other);
 		const note = await trashed('In both');
 		await idb.putNote(other, { ...note, trashed: false, trashedAt: null });
-		await syncTombstones.addTombstones(TEST_WORKSPACE, { [note.id]: Date.now() });
+		await syncTombstones.addTombstones(
+			TEST_WORKSPACE,
+			{ [note.id]: Date.now() },
+			new Map(notesStore.notes.map((held) => [held.id, held]))
+		);
 		const home = syncStore.activeId;
 		vi.spyOn(idb, 'getStoredAttachmentVersions').mockImplementationOnce(async () => {
 			syncStore.activeId = other;
@@ -185,7 +184,7 @@ describe('a note deleted for good', () => {
 		pendingNoteDeletes.add(TEST_WORKSPACE, { [note.id]: Date.now() });
 		await new Promise((resolve) => setTimeout(resolve, 2));
 		notesStore.restoreNote(note.id);
-		await idb.waitForDeviceWrites(TEST_WORKSPACE);
+		await idb.waitForDeviceWrites();
 
 		await notesStore.reloadForProfile();
 
@@ -265,9 +264,9 @@ describe('a label change left in the journal', () => {
 });
 
 describe('a board', () => {
-	const pid = () => syncStore.activePid;
+	const pid = () => syncStore.activeId;
 	const storedBoards = async () =>
-		(await loadBoardsFromDevice<Array<{ id: string }>>(pid(), [])).map(({ id }) => id);
+		((await loadBoardsFromDevice<Array<{ id: string }>>(pid())) ?? []).map(({ id }) => id);
 
 	it('comes back and is saved when the app stopped before its save landed', async () => {
 		const store = new KanbanStore();
@@ -345,7 +344,7 @@ describe('a board', () => {
 		vi.mocked(syncTombstones.writeKanbanState).mockRestore();
 		// Afterwards a sync saves what another device changed in a different part of it.
 		const later = Date.now() + 60_000;
-		const stored = await loadBoardsFromDevice<KanbanBoard[]>(pid(), []);
+		const stored = (await loadBoardsFromDevice<KanbanBoard[]>(pid())) ?? [];
 		await setSyncState(
 			pid(),
 			BOARDS_IDB,
@@ -375,7 +374,7 @@ describe('a board', () => {
 		await restarted.hydrateFromDevice(pid());
 		await restarted.waitForPendingWrites();
 
-		const saved = (await loadBoardsFromDevice<unknown[]>(pid(), []))
+		const saved = ((await loadBoardsFromDevice<unknown[]>(pid())) ?? [])
 			.map(normalizeBoard)
 			.find((candidate) => candidate?.id === board.id);
 		expect(saved?.name).toBe('Renamed before a stop');
@@ -389,7 +388,9 @@ describe('a board', () => {
 		const here = pid();
 		const other = 'hard-stop-other-workspace';
 		const names = async (workspace: string) =>
-			(await loadBoardsFromDevice<Array<{ name: string }>>(workspace, [])).map(({ name }) => name);
+			((await loadBoardsFromDevice<Array<{ name: string }>>(workspace)) ?? []).map(
+				({ name }) => name
+			);
 		const store = new KanbanStore();
 		await store.hydrateFromDevice(here);
 		vi.spyOn(syncTombstones, 'writeKanbanState').mockRejectedValueOnce(new Error('Storage full'));
@@ -513,9 +514,7 @@ describe('an attachment on its way into a note', () => {
 
 	/** The window that was at work is gone: what it held has an owner nobody hears from. */
 	async function stopTheApp() {
-		await vi.waitFor(async () =>
-			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).not.toEqual([])
-		);
+		await vi.waitFor(async () => expect(await kept()).not.toEqual([]));
 		for (const [key, item] of await idb.getSyncStateEntries<object>(TEST_WORKSPACE, KEPT))
 			await setSyncState(TEST_WORKSPACE, key, { ...item, owner: 'gone' });
 	}
@@ -531,9 +530,7 @@ describe('an attachment on its way into a note', () => {
 			[new File(['one'], 'one.txt'), new File(['two'], 'two.txt')],
 			'hd'
 		);
-		await vi.waitFor(async () =>
-			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toHaveLength(2)
-		);
+		await vi.waitFor(async () => expect(await kept()).toHaveLength(2));
 		await stopTheApp();
 
 		await notesStore.reloadForProfile();
@@ -541,9 +538,7 @@ describe('an attachment on its way into a note', () => {
 		await vi.waitFor(async () =>
 			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt', 'two.txt'])
 		);
-		await vi.waitFor(async () =>
-			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toEqual([])
-		);
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
 	});
 
 	it('is a drawing beside the canvas it was made on, in a note that was empty but for it', async () => {
@@ -568,14 +563,12 @@ describe('an attachment on its way into a note', () => {
 	it('is left alone while the window at work on it lives', async () => {
 		const note = notesStore.createNote({ title: 'Trip' });
 		const { release } = keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd');
-		await vi.waitFor(async () =>
-			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toHaveLength(1)
-		);
+		await vi.waitFor(async () => expect(await kept()).toHaveLength(1));
 		await notesStore.reloadForProfile();
 		await notesStore.waitForPendingProfileWrites();
 		expect(await stored(note.id)).toEqual([]);
 		await release();
-		expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toEqual([]);
+		expect(await kept()).toEqual([]);
 	});
 
 	it('is tried again at the next start when it failed while the page was going away', async () => {
@@ -601,9 +594,7 @@ describe('an attachment on its way into a note', () => {
 		await notesStore.waitForPendingProfileWrites();
 		vi.unstubAllGlobals();
 
-		expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toMatchObject([
-			[expect.any(String), { owner: 'gone' }]
-		]);
+		expect(await kept()).toMatchObject([[expect.any(String), { owner: 'gone' }]]);
 		expect(await stored(note.id)).toEqual([]);
 		expect(notesStore.notes.some(({ id }) => id === note.id)).toBe(true);
 	});
@@ -826,7 +817,6 @@ describe('an attachment on its way into a note', () => {
 			vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
 		});
 		afterEach(() => {
-			vi.unstubAllGlobals();
 			unlinkTestWorkspace();
 		});
 
@@ -842,9 +832,9 @@ describe('an attachment on its way into a note', () => {
 		/** A photo picked into a note, kept on the device and converted, and not in the note yet. */
 		async function pick(note: Note) {
 			vi.spyOn(noteImages, 'fileToNoteImage').mockImplementation(async () => converted());
-			const kept = keepFiles(TEST_WORKSPACE, note.id, [new File(['p'], 'beach.png')], 'hd');
-			await kept.saved;
-			const [[key]] = await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT);
+			const picked = keepFiles(TEST_WORKSPACE, note.id, [new File(['p'], 'beach.png')], 'hd');
+			await picked.saved;
+			const [[key]] = await kept();
 			return converted(attachmentIdOf(key));
 		}
 		const place = (note: Note, photo: NoteImage) =>

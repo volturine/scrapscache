@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { liveStatus } from '$panda/styles';
+	import { visuallyHidden } from '$panda/styles';
 
 	/** What to say once the search settles; empty says nothing and clears what was said. */
 	let { message }: { message: string } = $props();
@@ -21,4 +21,4 @@
 
 <!-- Always mounted: screen readers announce changes inside a live region that already
      exists. Polite and not a status role, so it stays apart from the undo bar. -->
-<p class={liveStatus} aria-live="polite" aria-atomic="true">{spoken}</p>
+<p class={visuallyHidden} aria-live="polite" aria-atomic="true">{spoken}</p>

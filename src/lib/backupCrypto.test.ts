@@ -22,17 +22,20 @@ describe('encrypted Scraps Cache backups', () => {
 		await expect(decryptBackup(encrypted, 'a strong backup passphrase')).resolves.toEqual(source);
 	});
 
-	it('rejects an incorrect passphrase and modified ciphertext', async () => {
+	it('rejects an incorrect passphrase, modified ciphertext and a modified nonce', async () => {
 		const encrypted = await encryptBackup({ notes: [], labels: [] }, 'correct passphrase', fast);
 		await expect(decryptBackup(encrypted, 'wrong passphrase')).rejects.toThrow(
 			'incorrect or the file is damaged'
 		);
 
-		const ciphertext = encrypted.chunks[0].ciphertext;
-		encrypted.chunks[0].ciphertext = `${ciphertext[0] === 'A' ? 'B' : 'A'}${ciphertext.slice(1)}`;
-		await expect(decryptBackup(encrypted, 'correct passphrase')).rejects.toThrow(
-			'incorrect or the file is damaged'
-		);
+		for (const field of ['ciphertext', 'nonce'] as const) {
+			const value = encrypted.chunks[0][field];
+			const changed = `${value[0] === 'A' ? 'B' : 'A'}${value.slice(1)}`;
+			const tampered = { ...encrypted, chunks: [{ ...encrypted.chunks[0], [field]: changed }] };
+			await expect(decryptBackup(tampered, 'correct passphrase')).rejects.toThrow(
+				'incorrect or the file is damaged'
+			);
+		}
 	});
 
 	it('rejects missing or reordered chunks', async () => {

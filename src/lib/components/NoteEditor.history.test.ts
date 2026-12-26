@@ -7,8 +7,9 @@ import { relaySync, syncStore } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import type { SyncNote } from '#lib/syncRecords.js';
 import type { Note } from '#lib/types.js';
-import { noteEditorStyles as styles } from '$panda/styles';
 import NoteEditor from './NoteEditor.svelte';
+import { testNote } from '../../tests/notes';
+import { openEditor } from '../../tests/noteEditor';
 
 const history = vi.hoisted(() => ({
 	loadNoteHistory: vi.fn(),
@@ -17,21 +18,14 @@ const history = vi.hoisted(() => ({
 vi.mock('#lib/historyClient.js', () => history);
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Reading list',
 		body: 'Antifragile\nSapiens',
 		color: 'blue',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
 		updatedAt: 20,
-		reminder: null,
-		labels: [],
 		...partial
-	};
+	});
 }
 
 function syncNote(partial: Partial<Note> = {}): SyncNote {
@@ -45,15 +39,24 @@ const earlier: NoteHistoryEntry = {
 	note: syncNote({ title: 'Books', body: 'Antifragile', updatedAt: 10 })
 };
 
+async function openEarlierVersion(container: HTMLElement) {
+	const trigger = await waitFor(() => {
+		const button = container.querySelector<HTMLButtonElement>('nav button');
+		if (!button) throw new Error('rail not rendered');
+		return button;
+	});
+	await fireEvent.click(trigger);
+	await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
+	await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+}
+
 beforeEach(() => {
-	vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 	Element.prototype.scrollIntoView = vi.fn();
 	vi.spyOn(syncScheduler, 'flush').mockResolvedValue(true);
 	syncStore.account = {
 		syncKey: 'test-key',
 		accountId: 'test-account',
-		authPublicKey: 'test-public',
-		pairingCode: 'test-code'
+		authPublicKey: 'test-public'
 	};
 	notesStore.notes = [note()];
 	history.loadNoteHistory.mockResolvedValue([earlier]);
@@ -64,7 +67,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.restoreAllMocks();
 	syncStore.account = null;
 	notesStore.notes = [];
 });
@@ -72,18 +74,9 @@ afterEach(() => {
 describe('NoteEditor time travel', () => {
 	it('restores a version in place and keeps editing the restored note', async () => {
 		const onClose = vi.fn();
-		const { container } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose }
-		});
+		const { container } = openEditor(onClose);
 
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		await openEarlierVersion(container);
 
 		// Both bar states stay mounted (one inert), so pick each step's button explicitly.
 		await fireEvent.click(container.querySelector('[data-history-restore-action="start"]')!);
@@ -103,7 +96,7 @@ describe('NoteEditor time travel', () => {
 	it('keeps room for the rail from the start, whatever the relay answers', async () => {
 		let answer: (entries: NoteHistoryEntry[]) => void = () => undefined;
 		history.loadNoteHistory.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: vi.fn() } });
+		const { container } = openEditor();
 		const scroller = container.querySelector<HTMLElement>('.scrollable')!;
 		const before = scroller.className;
 		expect(container.querySelector('nav')).toBeNull();
@@ -111,9 +104,6 @@ describe('NoteEditor time travel', () => {
 		answer([earlier]);
 		await waitFor(() => expect(container.querySelector('nav')).not.toBeNull());
 		expect(scroller.className).toBe(before);
-		for (const room of styles.scrollerWithHistory.split(' ')) expect(before).toContain(room);
-		// The room may not wait for the rail in the stylesheet either.
-		expect(styles.scrollerWithHistory).not.toContain(':has');
 	});
 
 	it('cancels the restore question on Escape and on Back, and stays on the version', async () => {
@@ -126,14 +116,7 @@ describe('NoteEditor time travel', () => {
 					(dismissLayer = dismiss)
 			}
 		});
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		await openEarlierVersion(container);
 
 		const action = (name: string) =>
 			container.querySelector<HTMLButtonElement>(`[data-history-restore-action="${name}"]`);
@@ -154,17 +137,8 @@ describe('NoteEditor time travel', () => {
 	});
 
 	it('shows body changes that sync in while a version is being previewed', async () => {
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: vi.fn() }
-		});
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		const { container, getByRole } = openEditor();
+		await openEarlierVersion(container);
 
 		// Another device edits the body while the live editor is not mounted.
 		notesStore.notes = [note({ body: 'Antifragile\nSapiens\nDeep Work', updatedAt: 30 })];
@@ -191,15 +165,8 @@ describe('NoteEditor time travel', () => {
 		update.mockImplementation(() => void order.push('restore'));
 		ends[0].mockImplementation(() => order.push('end session'));
 
-		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: vi.fn() } });
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		const { container } = openEditor();
+		await openEarlierVersion(container);
 		await fireEvent.click(container.querySelector('[data-history-restore-action="start"]')!);
 		await fireEvent.click(container.querySelector('[data-history-restore-action="confirm"]')!);
 
@@ -225,15 +192,8 @@ describe('NoteEditor time travel', () => {
 				})
 			}
 		]);
-		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: vi.fn() } });
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		const { container } = openEditor();
+		await openEarlierVersion(container);
 		await fireEvent.click(container.querySelector('[data-history-restore-action="start"]')!);
 		await fireEvent.click(container.querySelector('[data-history-restore-action="confirm"]')!);
 
@@ -246,14 +206,8 @@ describe('NoteEditor time travel', () => {
 			note: { ...entry.note, images: [] },
 			missingAttachments: 2
 		}));
-		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: vi.fn() } });
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
+		const { container } = openEditor();
+		await openEarlierVersion(container);
 
 		await waitFor(() =>
 			expect(container.querySelector('[data-history-missing]')?.textContent?.trim()).toBe(
@@ -263,17 +217,8 @@ describe('NoteEditor time travel', () => {
 	});
 
 	it('returns to the current note without putting a caret in the title', async () => {
-		const { container, getByRole } = render(NoteEditor, {
-			props: { noteId: 'note-1', onClose: vi.fn() }
-		});
-		const trigger = await waitFor(() => {
-			const button = container.querySelector<HTMLButtonElement>('nav button');
-			if (!button) throw new Error('rail not rendered');
-			return button;
-		});
-		await fireEvent.click(trigger);
-		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
-		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+		const { container, getByRole } = openEditor();
+		await openEarlierVersion(container);
 		const close = getByRole('button', { name: 'Close time travel' });
 		close.focus();
 

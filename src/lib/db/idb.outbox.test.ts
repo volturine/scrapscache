@@ -18,23 +18,10 @@ import {
 	uploadGeneration
 } from './idb';
 import { TEST_WORKSPACE } from '../../tests/workspace';
+import { testNote } from '../../tests/notes';
 
 function note(title: string): Note {
-	return {
-		id: 'atomic-note',
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
-		images: []
-	};
+	return testNote({ id: 'atomic-note', title, images: [] });
 }
 
 describe('durable sync outbox', () => {

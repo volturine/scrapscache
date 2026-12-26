@@ -20,8 +20,6 @@ import {
 	type ReminderRepeat
 } from '../../../src/lib/model/index.js';
 
-export type { Label, Note };
-
 export type SyncRecordPayload =
 	| { kind: 'note'; value: Note }
 	| { kind: 'attachment'; value: unknown }
@@ -486,7 +484,6 @@ export class McpSession {
 	private readonly labels = new Map<string, Label>();
 	private readonly syncedSlots = new Map<string, SyncEnvelope>();
 	private cursor = 0;
-	private hydrated = false;
 	/** The wake list the relay last accepted from this session. */
 	private publishedWakes: string | null = null;
 	private operationQueue: Promise<void> = Promise.resolve();
@@ -499,10 +496,6 @@ export class McpSession {
 		this.client = client;
 		this.syncKey = client.getSyncKey();
 		this.workspaceName = workspaceName.trim() || 'Workspace';
-	}
-
-	getAccountId(): string {
-		return this.client.getAccountId();
 	}
 
 	touch(): void {
@@ -546,7 +539,6 @@ export class McpSession {
 		this.syncedSlots.clear();
 		this.cursor = 0;
 		this.publishedWakes = null;
-		this.hydrated = false;
 	}
 
 	async runExclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -597,30 +589,28 @@ export class McpSession {
 		}
 	}
 
-	/** One relay round trip; its answer also sets the clock edits are stamped with. */
+	/** One relay round trip, applied here; its answer also sets the clock edits are stamped with. */
 	private async delta(uploads: SyncEnvelope[] = []): Promise<SyncResult> {
 		const sentAt = Date.now();
-		const result = await this.client.syncDelta(this.cursor, uploads, [], 100);
+		const result = await this.client.syncDelta(this.cursor, uploads);
 		this.clock.observe(result.serverTime, sentAt, Date.now());
+		if (result.reset) {
+			this.notes.clear();
+			this.labels.clear();
+			this.syncedSlots.clear();
+			this.cursor = 0;
+			this.publishedWakes = null;
+		}
+		this.applyEnvelopes([...result.envelopes, ...result.conflicts]);
+		this.cursor = result.cursor;
 		return result;
 	}
 
 	private async downloadChanges(): Promise<void> {
 		let hasMore = true;
 		while (hasMore) {
-			const result = await this.delta();
-			if (result.reset) {
-				this.notes.clear();
-				this.labels.clear();
-				this.syncedSlots.clear();
-				this.cursor = 0;
-				this.publishedWakes = null;
-			}
-			this.applyEnvelopes([...result.envelopes, ...result.conflicts]);
-			this.cursor = result.cursor;
-			hasMore = result.hasMore;
+			({ hasMore } = await this.delta());
 		}
-		this.hydrated = true;
 	}
 
 	async ensureHydrated(): Promise<void> {
@@ -646,15 +636,6 @@ export class McpSession {
 				};
 			});
 			const result = await this.delta(envelopes);
-			if (result.reset) {
-				this.notes.clear();
-				this.labels.clear();
-				this.syncedSlots.clear();
-				this.cursor = 0;
-				this.publishedWakes = null;
-			}
-			this.applyEnvelopes([...result.envelopes, ...result.conflicts]);
-			this.cursor = result.cursor;
 			if (result.hasMore) {
 				await this.downloadChanges();
 			}
@@ -691,7 +672,7 @@ export class McpSession {
 				reminder: note.reminder ?? null,
 				repeat: note.repeat,
 				archived: !!note.archived,
-				trashed: this.isTrashed(note)
+				trashed: !!note.trashed
 			})),
 			Date.now()
 		);
@@ -708,10 +689,6 @@ export class McpSession {
 		return labelIds
 			.map((id) => this.labels.get(id)?.name)
 			.filter((name): name is string => typeof name === 'string');
-	}
-
-	private isTrashed(note: Note): boolean {
-		return note.trashed ?? false;
 	}
 
 	/** Label ids for names; labels that do not exist yet are returned to be written with the note. */
@@ -777,7 +754,7 @@ export class McpSession {
 		}> = [];
 
 		const allNotes = [...this.notes.values()]
-			.filter((n) => !this.isTrashed(n) && !n.archived)
+			.filter((n) => !n.trashed && !n.archived)
 			.sort((a, b) => b.updatedAt - a.updatedAt);
 		let total = 0;
 
@@ -825,13 +802,13 @@ export class McpSession {
 	async hasNote(id: string): Promise<boolean> {
 		await this.ensureHydrated();
 		const note = this.notes.get(id);
-		return note !== undefined && !this.isTrashed(note);
+		return note !== undefined && !note.trashed;
 	}
 
 	private async findNote(id: string): Promise<Note> {
 		await this.ensureHydrated();
 		const note = this.notes.get(id);
-		if (!note || this.isTrashed(note)) {
+		if (!note || note.trashed) {
 			throw new Error(`Note not found with id: ${id}`);
 		}
 		return note;
@@ -956,11 +933,7 @@ export class McpSession {
 				throw new Error(`${key} must be text.`);
 			}
 		}
-		await this.ensureHydrated();
-		const existing = this.notes.get(args.id);
-		if (!existing || this.isTrashed(existing)) {
-			throw new Error(`Note not found with id: ${args.id}`);
-		}
+		const existing = await this.findNote(args.id);
 		const secret = isSecret(existing);
 		// A hidden note keeps its title: open_secret_note shows it at approval, so the assistant must
 		// not choose it. Only the title as listed may be sent back, and nothing is written for it.
@@ -1110,7 +1083,7 @@ export class McpSession {
 	async listResources() {
 		await this.ensureHydrated();
 		const resources = [...this.notes.values()]
-			.filter((n) => !this.isTrashed(n) && !isSecret(n))
+			.filter((n) => !n.trashed && !isSecret(n))
 			.map((note) => ({
 				uri: `scrapscache://notes/${note.id}`,
 				name: note.title || 'Untitled note',

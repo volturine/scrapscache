@@ -5,28 +5,20 @@ import { notesStore } from '#lib/stores/notes.svelte.js';
 import { selectionStore } from '#lib/stores/selection.svelte.js';
 import NoteCard from './NoteCard.svelte';
 import { slotRecipes } from '../../../panda/recipes';
+import { testNote } from '../../tests/notes';
 
 const PNG =
 	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 function note(partial: Partial<Note> = {}): Note {
-	return {
+	return testNote({
 		id: 'note-1',
 		title: 'Trip',
 		// The body carries a link, so the card renders a link preview over it.
 		body: 'https://webassembly.org/',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: 1,
-		reminder: null,
-		labels: [],
 		images: [{ id: 'photo-1', mime: 'image/png', dataUrl: PNG, name: 'map.png', createdAt: 1 }],
 		...partial
-	};
+	});
 }
 
 /** The element a finger lands on anywhere over a card's content. */
@@ -51,10 +43,8 @@ describe('NoteCard content shield', () => {
 
 	afterEach(() => {
 		vi.runOnlyPendingTimers();
-		vi.useRealTimers();
 		selectionStore.clear();
 		notesStore.notes = [];
-		vi.restoreAllMocks();
 	});
 
 	it('covers links and photos so a press over them still swipes the card', async () => {

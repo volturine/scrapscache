@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { bytesToBase64url } from '#lib/model/base64url.js';
+import { encryptHandshakePayload } from '#lib/mcpHandshake.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import AuthorizePage from './+page.svelte';
 
@@ -13,6 +14,8 @@ const pageState = vi.hoisted(() => ({ url: new URL('https://scrapscache.com/mcp/
 vi.mock('$app/state', () => ({ page: pageState }));
 
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+
+vi.mock('#lib/mcpHandshake.js', { spy: true });
 
 function mockRelay(unavailableAccountId?: string) {
 	const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,7 +49,6 @@ describe('MCP workspace authorization', () => {
 		syncStore.activeId = 'first';
 		pageState.url = new URL(AUTHORIZE_URL);
 	});
-	afterEach(() => vi.unstubAllGlobals());
 
 	function confirmOrigin() {
 		return fireEvent.click(
@@ -127,7 +129,6 @@ describe('MCP workspace authorization', () => {
 		const mcpPublicKey = bytesToBase64url(
 			x25519.getPublicKey(crypto.getRandomValues(new Uint8Array(32)))
 		);
-		pageState.url = new URL(AUTHORIZE_URL);
 		pageState.url.searchParams.set('mcp_public_key', mcpPublicKey);
 		mockRelay();
 		const replace = vi.fn();
@@ -149,6 +150,15 @@ describe('MCP workspace authorization', () => {
 		await confirmOrigin();
 		expect(allow.disabled).toBe(false);
 		await fireEvent.click(allow);
+		expect(encryptHandshakePayload).toHaveBeenCalledWith({
+			mcpPublicKey,
+			workspaces: [
+				{
+					name: 'Personal',
+					syncKey: syncStore.profiles.find((profile) => profile.id === 'first')!.syncKey
+				}
+			]
+		});
 		expect(replace).toHaveBeenCalledTimes(1);
 		const target = new URL(replace.mock.calls[0][0] as string);
 		expect(target.host).toBe('scrapscache-mcp.kripso.workers.dev');

@@ -1,4 +1,4 @@
-import type { LinkPreview } from './model/types';
+import { isClosingCodeFence, matchOpeningCodeFence } from './codeFence';
 
 const HTTP_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 /** Characters that can continue a URL a paste wrapped onto the next line. */
@@ -23,24 +23,6 @@ function continuesWrappedUrl(line: string, next: string): boolean {
 	);
 }
 
-type Fence = { char: string; length: number };
-
-/** An opening fence, including an info string. A line of only backticks inside the info is not one. */
-function openingFence(line: string): Fence | null {
-	const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-	if (!match) return null;
-	const marker = match[2] ?? '';
-	if (marker.startsWith('`') && (match[3] ?? '').includes('`')) return null;
-	return { char: marker[0] ?? '', length: marker.length };
-}
-
-function closesFence(line: string, fence: Fence): boolean {
-	const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-	if (!match) return false;
-	const marker = match[1] ?? '';
-	return marker[0] === fence.char && marker.length >= fence.length;
-}
-
 /**
  * Join a URL a paste wrapped across lines. The break is not a new paragraph:
  * `https://shop.example/item?` then `_id=…` is one address.
@@ -50,18 +32,18 @@ export function joinWrappedHttpUrls(text: string): string {
 	const normalized = text.replace(/\r\n?/g, '\n');
 	const lines = normalized.split('\n');
 	const joined: string[] = [];
-	let fence: Fence | null = null;
+	let fence: string | null = null;
 	for (let index = 0; index < lines.length; index++) {
 		let line = lines[index] ?? '';
 		// A fenced snippet may wrap a command on purpose. Joining it would rewrite code.
 		if (fence) {
 			joined.push(line);
-			if (closesFence(line, fence)) fence = null;
+			if (isClosingCodeFence(line, fence)) fence = null;
 			continue;
 		}
-		const opened = openingFence(line);
+		const opened = matchOpeningCodeFence(line);
 		if (opened) {
-			fence = opened;
+			fence = opened.marker;
 			joined.push(line);
 			continue;
 		}
@@ -74,8 +56,6 @@ export function joinWrappedHttpUrls(text: string): string {
 	// A note that only used CRLF, and had nothing to join, keeps its own breaks.
 	return result === normalized ? text : result;
 }
-
-export type { LinkPreview };
 
 export type LocalLinkCard = {
 	url: string;

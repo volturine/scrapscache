@@ -35,13 +35,10 @@ import type {
 import {
 	currentRecordKeys,
 	emptyRelayAttachments,
-	fingerprintMapFrom,
 	noteRecordForRelay,
 	planDeletableKeys,
 	reconcileBaseline,
-	referencedAttachmentIds,
 	relayHeldVersions,
-	syncRoundHasMore,
 	syncControlKeys,
 	type RelayAttachments
 } from '#lib/syncEngine.js';
@@ -62,11 +59,13 @@ import {
 	attachmentToImage,
 	attachmentRefKey,
 	buildSyncRecords,
+	fingerprintMap,
 	hydrateNoteImages,
 	isSyncRecordPayload,
 	recordId,
 	recordKey,
 	syncRecordKey,
+	type SyncNote,
 	type SyncRecord,
 	type SyncRecordPayload,
 	type SyncSnapshot
@@ -277,7 +276,7 @@ export class SyncRun {
 		const { keys, pid, read } = this;
 		// A read starts from nothing: what this device has synced before is not its business.
 		const stored = <T>(key: string): Promise<T | undefined> =>
-			read ? Promise.resolve(undefined) : getSyncState<T>(pid, key).catch(() => undefined);
+			read ? Promise.resolve(undefined) : getSyncState<T>(pid, key);
 		const durable = await stored<unknown>(keys.baseline);
 		if (durable && typeof durable === 'object' && !Array.isArray(durable))
 			this.baseline = Object.fromEntries(
@@ -299,7 +298,7 @@ export class SyncRun {
 		// yet is sent by the sync after; otherwise only later edits would be.
 		if (this.firstFullUpload && !read) await markSyncOutbox(pid, currentRecordKeys(this.local));
 		this.outboxSnapshotAt = await getOutboxGeneration(pid);
-		this.outboxKeys = new Set(read ? [] : await getSyncOutboxKeys(pid).catch(() => []));
+		this.outboxKeys = new Set(read ? [] : await getSyncOutboxKeys(pid));
 		this.cursor = Number((await stored<number>(keys.cursor)) || 0);
 		if (this.firstFullUpload && this.cursor > 0) this.cursor = 0;
 		await this.holdBytesOf(this.local.notes);
@@ -387,8 +386,7 @@ export class SyncRun {
 			!this.read &&
 			this.downloadsDrained &&
 			this.outboxKeys.has(PROFILE_META_KEY) &&
-			!this.blockedKeys.has(PROFILE_META_KEY) &&
-			(uploadKeys === undefined || uploadKeys.has(PROFILE_META_KEY));
+			!this.blockedKeys.has(PROFILE_META_KEY);
 		if (metaUploadDue) {
 			const metaPayload = this.namePayload();
 			currentRecords.push({
@@ -397,9 +395,7 @@ export class SyncRun {
 				payload: metaPayload
 			});
 		}
-		const { outgoing, uploadsLeft } = await this.chooseUploads(
-			this.read || !this.downloadsDrained ? [] : currentRecords
-		);
+		const { outgoing, uploadsLeft } = await this.chooseUploads(currentRecords);
 		const sentRecordKeys = new Set(outgoing.map((record) => record.key));
 		const sentIds = new Set<string>();
 		const sentRecordIds = new Map<string, string>();
@@ -679,7 +675,7 @@ export class SyncRun {
 	}
 
 	/** Take one record the relay holds into the workspace as the sync has it. */
-	private applyPayload(record: SyncRecordPayload, pendingNotes: Note[]): void {
+	private applyPayload(record: SyncRecordPayload, pendingNotes: SyncNote[]): void {
 		const { merged, attachments } = this;
 		this.sawOnRelay(record);
 		switch (record.kind) {
@@ -690,7 +686,7 @@ export class SyncRun {
 				break;
 			}
 			case 'note':
-				pendingNotes.push(hydrateNoteImages(record.value, attachments));
+				pendingNotes.push(record.value);
 				break;
 			case 'label':
 				merged.labels = mergeLabelLists(merged.labels, [record.value]);
@@ -723,11 +719,7 @@ export class SyncRun {
 				break;
 			case 'profile-meta':
 				// A read changes nothing on this device, the workspace's name included.
-				if (
-					!this.read &&
-					typeof (record as { value?: { name?: unknown } }).value?.name === 'string'
-				)
-					this.deps.host.named(this.pid, (record as { value: { name: string } }).value.name);
+				if (!this.read) this.deps.host.named(this.pid, record.value.name);
 				break;
 		}
 	}
@@ -739,7 +731,7 @@ export class SyncRun {
 		data: Record<string, unknown>
 	): Promise<Taken> {
 		const { merged } = this;
-		const pendingNotes: Note[] = [];
+		const pendingNotes: SyncNote[] = [];
 		const remoteFingerprints: Record<string, string> = {};
 		let decodedAny = false;
 		let adoptedConflictId = false;
@@ -763,18 +755,18 @@ export class SyncRun {
 				this.poisonCount += 1;
 				continue;
 			}
-			let decodedRecords: SyncRecordPayload[] | null = null;
+			let record: SyncRecordPayload | null = null;
 			try {
 				const payload = decryptSyncPayload(
 					this.account.syncKey,
 					(envelope as { ciphertext: string }).ciphertext,
 					slot
 				);
-				decodedRecords = isSyncRecordPayload(payload) ? [payload] : null;
+				if (isSyncRecordPayload(payload)) record = payload;
 			} catch {
-				decodedRecords = null;
+				// Counted below, like a payload of no known kind.
 			}
-			if (!decodedRecords) {
+			if (!record) {
 				this.poisonCount += 1;
 				const key = slot ? await round.knownSlotKey(slot) : undefined;
 				if (key && id && (round.sentSlots.has(slot) || !this.recordIds[key])) {
@@ -784,17 +776,11 @@ export class SyncRun {
 				continue;
 			}
 			decodedAny = true;
-			const ordered = [
-				...decodedRecords.filter((record) => record.kind === 'attachment'),
-				...decodedRecords.filter((record) => record.kind !== 'attachment')
-			];
-			for (const record of ordered) {
-				this.applyPayload(record, pendingNotes);
-				const key = syncRecordKey(record);
-				this.recordIds[key] = id;
-				remoteFingerprints[key] = await sha256(record);
-				round.currentKeys.add(key);
-			}
+			this.applyPayload(record, pendingNotes);
+			const key = syncRecordKey(record);
+			this.recordIds[key] = id;
+			remoteFingerprints[key] = await sha256(record);
+			round.currentKeys.add(key);
 		}
 		if (!accepted.writesAccepted && (round.outgoing.length > 0 || round.deleteSlots.length > 0)) {
 			if (decodedAny || adoptedConflictId || downloaded.length > 0) {
@@ -867,7 +853,7 @@ export class SyncRun {
 		const uploadedFingerprints = accepted.writesAccepted
 			? Object.fromEntries(round.outgoing.map((record) => [record.key, record.fingerprint]))
 			: {};
-		const mergedFingerprints = fingerprintMapFrom(mergedRecords);
+		const mergedFingerprints = fingerprintMap(mergedRecords);
 		// The workspace's name is a record too, though not one of the snapshot's:
 		// left out here, what the relay holds of it was forgotten every round, and
 		// the name was sent again by every sync that had it queued.
@@ -882,7 +868,6 @@ export class SyncRun {
 			remote: taken.remoteFingerprints,
 			merged: mergedFingerprints,
 			currentKeys: reconciledKeys,
-			referencedAttachments: referencedAttachmentIds(this.merged.notes, this.merged.tombstones),
 			catchUpComplete: this.downloadsDrained
 		});
 		this.baseline = reconciled.baseline;
@@ -975,12 +960,9 @@ export class SyncRun {
 			((!round.startedDrained && (this.firstFullUpload || pendingOutboxUpload)) ||
 				(!accepted.writesAccepted && (round.outgoing.length > 0 || round.deleteSlots.length > 0)) ||
 				round.uploadsLeft > 0);
+		// A drained pull may reveal orphaned slots, which require one more relay round to delete.
 		const pendingDeletes = this.downloadsDrained && (await this.plannedDeletes()).length > 0;
-		return syncRoundHasMore({
-			remoteHasMore: data.hasMore === true,
-			remainingUploads,
-			pendingDeletes
-		});
+		return data.hasMore === true || remainingUploads || pendingDeletes;
 	}
 
 	/** Every round is done: what the sync answers, and what it records of how it went. */

@@ -1,13 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testDb, cleanupTestDbs } from '#lib/server/testDb.js';
 import { SyncStore as RelayStore } from '#lib/server/syncStore.js';
-import {
-	createSyncIdentity,
-	decryptSyncPayload,
-	encryptSyncPayload,
-	randomOpaqueId,
-	type SyncIdentity
-} from '#lib/syncPairing.js';
+import { createSyncIdentity, randomOpaqueId, type SyncIdentity } from '#lib/syncPairing.js';
 import {
 	getAllLabels,
 	getAllNotesMetadata,
@@ -20,48 +14,25 @@ import type { StoredProfile } from '#lib/profiles.js';
 import { readStoredTombstones } from '#lib/syncTombstones.js';
 import type { SyncNote, SyncRecordPayload } from '#lib/syncRecords.js';
 import { sha256 } from '#lib/syncHash.js';
-import type { Note } from '#lib/types.js';
 import { notesStore } from './notes.svelte';
 import { syncScheduler } from './syncScheduler';
 import { profileCoordinator } from './profiles.svelte';
 import { syncStore } from './sync.svelte';
 import { PROFILE_META_KEY } from '#lib/syncRecords.js';
-import { relay as appRelay, type SyncAccount } from '#lib/relayClient.js';
+import { relay as appRelay } from '#lib/relayClient.js';
 import { kanbanStore } from './kanban.svelte';
 import { createKanbanBoard } from '#lib/kanban.js';
 import { publishReminderWakes } from '#lib/reminderWake.js';
 import { reminderWakeId } from '#lib/model/index.js';
+import { testNote } from '../../tests/notes';
+import { readRelayRecords, writeRelayRecord } from '../../tests/relayRecords';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 
 // A workspace left with changes still to send is not open any more, and may never
 // be opened again on this device. What it owes the relay is sent all the same, from
 // its database, while another workspace is on screen.
 
-type Send = (
-	path: string,
-	payload: string,
-	uploadBytes: number,
-	indicate: boolean,
-	account: SyncAccount,
-	signal?: AbortSignal
-) => Promise<{ success: boolean; data?: unknown; error?: string }>;
-
-function note(id: string, title = id, at = 1): Note {
-	return {
-		id,
-		title,
-		body: '',
-		color: 'default',
-		pinned: false,
-		archived: false,
-		trashed: false,
-		trashedAt: null,
-		createdAt: 1,
-		updatedAt: at,
-		reminder: null,
-		labels: []
-	};
-}
+const note = (id: string, title = id, at = 1) => testNote({ id, title, updatedAt: at });
 
 describe('a workspace that is not open', () => {
 	let relay: RelayStore;
@@ -76,23 +47,7 @@ describe('a workspace that is not open', () => {
 	/** Requests the relay took and has not answered. */
 	let unanswered: number;
 
-	async function relayRecords(account: SyncIdentity = identity): Promise<SyncRecordPayload[]> {
-		const records: SyncRecordPayload[] = [];
-		let cursor = 0;
-		for (;;) {
-			const page = await relay.sync(account.accountId, cursor, [], [], 50);
-			for (const envelope of page.envelopes)
-				records.push(
-					decryptSyncPayload(
-						account.syncKey,
-						envelope.ciphertext,
-						envelope.slot
-					) as SyncRecordPayload
-				);
-			cursor = page.cursor;
-			if (!page.hasMore) return records;
-		}
-	}
+	const relayRecords = (account = identity) => readRelayRecords(relay, account);
 
 	async function relayNoteTitles(account: SyncIdentity = identity): Promise<string[]> {
 		return (await relayRecords(account))
@@ -101,29 +56,8 @@ describe('a workspace that is not open', () => {
 	}
 
 	/** Another device of an account writes a record to the relay. */
-	async function otherDeviceWrites(
-		payload: SyncRecordPayload,
-		key: string,
-		account: SyncIdentity = identity
-	): Promise<void> {
-		const slot = await sha256(`${account.syncKey}\u0000${key}`);
-		const caughtUp = (await relay.sync(account.accountId, 0, [], [], 50)).cursor;
-		const written = await relay.sync(
-			account.accountId,
-			caughtUp,
-			[
-				{
-					id: randomOpaqueId(),
-					slot,
-					expectedId: null,
-					ciphertext: encryptSyncPayload(account.syncKey, payload, slot)
-				}
-			],
-			[],
-			50
-		);
-		expect(written.writesAccepted).toBe(true);
-	}
+	const otherDeviceWrites = (payload: SyncRecordPayload, key: string, account = identity) =>
+		writeRelayRecord(relay, account, payload, key);
 
 	/** The relay answers again, and the browser reports the connection back. */
 	function reconnect(): void {
@@ -152,7 +86,6 @@ describe('a workspace that is not open', () => {
 		seedTestKeyring();
 		// Past its first start: a new workspace here gets no starter notes.
 		localStorage.setItem('scrapscache-seeded', '1');
-		vi.restoreAllMocks();
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		relay = new RelayStore(testDb());
 		identity = createSyncIdentity();
@@ -168,39 +101,38 @@ describe('a workspace that is not open', () => {
 		requests = [];
 		stopAnsweringAfterUpload = false;
 		unanswered = 0;
-		vi.spyOn(
-			appRelay as unknown as { sendSyncRequest: Send },
-			'sendSyncRequest'
-		).mockImplementation(async (_path, payload, _bytes, _indicate, account, signal) => {
-			requests.push(account.accountId);
-			if (silent.has(account.accountId)) {
-				unanswered += 1;
-				return new Promise((resolve) =>
-					signal?.addEventListener('abort', () => {
-						unanswered -= 1;
-						resolve({ success: false, error: 'Sync was cancelled' });
-					})
+		vi.spyOn(appRelay, 'sendSyncRequest').mockImplementation(
+			async (_path, payload, _bytes, _indicate, account, signal) => {
+				requests.push(account.accountId);
+				if (silent.has(account.accountId)) {
+					unanswered += 1;
+					return new Promise((resolve) =>
+						signal?.addEventListener('abort', () => {
+							unanswered -= 1;
+							resolve({ success: false, error: 'Sync was cancelled' });
+						})
+					);
+				}
+				const body = JSON.parse(payload) as {
+					cursor: number;
+					envelopes: unknown[];
+					deleteSlots: Array<{ id: string; slot: string }>;
+					limit?: number;
+				};
+				const data = await relay.sync(
+					account.accountId,
+					body.cursor,
+					body.envelopes as never,
+					body.deleteSlots,
+					body.limit ?? 12
 				);
+				if (stopAnsweringAfterUpload && data.writesAccepted && body.envelopes.length > 0) {
+					stopAnsweringAfterUpload = false;
+					silent.add(account.accountId);
+				}
+				return { success: true, data };
 			}
-			const body = JSON.parse(payload) as {
-				cursor: number;
-				envelopes: unknown[];
-				deleteSlots: Array<{ id: string; slot: string }>;
-				limit?: number;
-			};
-			const data = await relay.sync(
-				account.accountId,
-				body.cursor,
-				body.envelopes as never,
-				body.deleteSlots,
-				body.limit ?? 12
-			);
-			if (stopAnsweringAfterUpload && data.writesAccepted && body.envelopes.length > 0) {
-				stopAnsweringAfterUpload = false;
-				silent.add(account.accountId);
-			}
-			return { success: true, data };
-		});
+		);
 		vi.spyOn(appRelay, 'authorizedFetch').mockImplementation(async () =>
 			Response.json({ error: 'Not found' }, { status: 404 })
 		);
@@ -266,11 +198,11 @@ describe('a workspace that is not open', () => {
 		});
 
 		it('include one set while another note no longer fits the account', async () => {
-			const send = vi.mocked((appRelay as unknown as { sendSyncRequest: Send }).sendSyncRequest);
+			const send = vi.mocked(appRelay.sendSyncRequest);
 			const answer = send.getMockImplementation()!;
 			send.mockImplementation(async (...request) =>
 				request[1].length > 20_000
-					? ({ success: false, status: 507, error: 'Full' } as never)
+					? { success: false, status: 507, error: 'Full' }
 					: answer(...request)
 			);
 			await putNote(left.id, { ...note('big'), body: randomOpaqueId().repeat(2_000) }, [
@@ -285,7 +217,7 @@ describe('a workspace that is not open', () => {
 
 	it('sends what it still owes the relay without being opened', async () => {
 		await putNote(left.id, note('unsent', 'Written before leaving'), ['note:unsent']);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		// The cloud turns while it is sent, as for any sync, and stops with it.
 		const cloud: string[] = [];
 		const asked = requests.length;
@@ -319,7 +251,7 @@ describe('a workspace that is not open', () => {
 		// Listing a photo this device has no bytes for makes the sync ask the relay for it.
 		const photo = { id: 'photo', mime: 'image/png', dataUrl: '', createdAt: 1, contentHash: 'h' };
 		await putNote(left.id, { ...note('with-photo'), images: [photo] }, ['note:with-photo']);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		await otherDeviceWrites(
 			{ kind: 'label', value: { id: 'theirs', name: 'Theirs', createdAt: 1, updatedAt: 1 } },
 			'label:theirs'
@@ -336,7 +268,7 @@ describe('a workspace that is not open', () => {
 		const synced = syncScheduler.request(left.id);
 		await vi.waitFor(() => expect(relayAsked).toBe(true));
 		await saveLabel(left.id, { id: 'renamed', name: 'After', createdAt: 1, updatedAt: 50 });
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		answer();
 
 		expect(await synced).toBe(true);
@@ -360,7 +292,7 @@ describe('a workspace that is not open', () => {
 			'note:with-photo',
 			'attachment:photo'
 		]);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 
 		await syncScheduler.request(left.id);
 
@@ -376,7 +308,7 @@ describe('a workspace that is not open', () => {
 	it('saves what other devices changed into its database', async () => {
 		await putNote(left.id, note('mine', 'Mine'), ['note:mine']);
 		await putNote(left.id, note('gone', 'Deleted elsewhere'));
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		await otherDeviceWrites(
 			{ kind: 'note', value: note('theirs', 'Theirs') as SyncNote },
 			'note:theirs'
@@ -441,11 +373,11 @@ describe('a workspace that is not open', () => {
 	// the open workspace's, so another one's trouble is there once it is opened.
 	it('records how its sync ended, and shows that once it is opened', async () => {
 		await putNote(left.id, note('unsent', 'Refused by the relay'), ['note:unsent']);
-		await waitForDeviceWrites(left.id);
-		vi.spyOn(
-			appRelay as unknown as { sendSyncRequest: Send },
-			'sendSyncRequest'
-		).mockResolvedValueOnce({ success: false, error: 'Account storage is full' });
+		await waitForDeviceWrites();
+		vi.spyOn(appRelay, 'sendSyncRequest').mockResolvedValueOnce({
+			success: false,
+			error: 'Account storage is full'
+		});
 
 		expect(await syncScheduler.request(left.id)).toBe(false);
 
@@ -480,9 +412,7 @@ describe('a workspace that is not open', () => {
 			paired
 		);
 
-		expect(await profileCoordinator.receiveLinkedKey(paired.syncKey)).toEqual({
-			outcome: 'linked'
-		});
+		expect(await profileCoordinator.receiveLinkedKey(paired.syncKey)).toEqual({});
 
 		expect(syncStore.activeProfile).toMatchObject({
 			syncKey: paired.syncKey,
@@ -511,7 +441,7 @@ describe('a workspace that is not open', () => {
 		};
 		syncStore.profiles = [left, here, spare];
 		await putNote(left.id, note('unsent', 'Still to send'), ['note:unsent']);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		silent.add(identity.accountId);
 
 		const sent = syncScheduler.request(left.id);
@@ -541,7 +471,7 @@ describe('a workspace that is not open', () => {
 		// Never queued one by one, as the notes of such a workspace.
 		for (const title of titles) await putNote(left.id, note(title, title));
 		await putNote(left.id, note('queued', 'Queued'), ['note:queued']);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		stopAnsweringAfterUpload = true;
 
 		const sent = syncScheduler.request(left.id);
@@ -574,13 +504,13 @@ describe('a workspace that is not open', () => {
 		await open(synced);
 		await caughtUp();
 		await putNote(left.id, note('unsent', 'Still to send'), ['note:unsent']);
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		silent.add(identity.accountId);
 
 		void syncScheduler.request(left.id);
 		await vi.waitFor(() => expect(requests).toContain(identity.accountId));
 		notesStore.createNote({ title: 'In the open workspace' });
-		await waitForDeviceWrites(synced.id);
+		await waitForDeviceWrites();
 
 		// The open workspace syncs start to end while the other one's request is still out.
 		expect(await syncScheduler.request(syncStore.activeId)).toBe(true);
@@ -594,7 +524,7 @@ describe('a workspace that is not open', () => {
 		await open(left);
 		silent.add(identity.accountId);
 		notesStore.createNote({ title: 'Written on a bad connection' });
-		await waitForDeviceWrites(left.id);
+		await waitForDeviceWrites();
 		const flight = syncScheduler.request(syncStore.activeId);
 		await vi.waitFor(() => expect(requests).toHaveLength(1));
 

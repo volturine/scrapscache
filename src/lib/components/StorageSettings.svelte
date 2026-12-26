@@ -25,43 +25,30 @@
 
 <!-- The iPhone app's notes are in its own sandbox, which no browser clears. -->
 {#if !isNativeApp() && (storagePersistenceStore.state === 'best-effort' || storagePersistenceStore.state === 'persisted')}
-	{#if askable}
-		<Menu.Item
-			value="storage-persist"
-			closeOnSelect={false}
-			onSelect={() => void storagePersistenceStore.request()}
-			class={cx(menuItem({ density: 'compact' }), styles.deviceRow)}
-			aria-labelledby={labelId}
-			aria-describedby={statusId}
-		>
-			<HardDrive class={styles.deviceIcon} aria-hidden="true" />
-			<span class={styles.deviceText}>
-				<span id={labelId} class={styles.deviceLabel}>Keep notes on this device</span>
-				<span id={statusId} class={styles.statusWarning}>{status}</span>
+	<!-- With nothing to ask it is passive, so moving through the menu still reaches the state and its sentence. -->
+	<Menu.Item
+		value="storage"
+		closeOnSelect={false}
+		onSelect={askable ? () => void storagePersistenceStore.request() : undefined}
+		class={cx(
+			menuItem({ density: 'compact', feedback: askable ? undefined : 'none' }),
+			styles.deviceRow
+		)}
+		aria-labelledby={labelId}
+		aria-describedby={statusId}
+	>
+		<HardDrive class={styles.deviceIcon} aria-hidden="true" />
+		<span class={styles.deviceText}>
+			<span id={labelId} class={styles.deviceLabel}>Keep notes on this device</span>
+			<span
+				id={statusId}
+				class={storagePersistenceStore.state === 'persisted' ? styles.status : styles.statusWarning}
+			>
+				{status}
 			</span>
+		</span>
+		{#if askable}
 			<ChevronRight class={styles.deviceChevron} aria-hidden="true" />
-		</Menu.Item>
-	{:else}
-		<!-- A passive item, so moving through the menu still reaches the state and its sentence. -->
-		<Menu.Item
-			value="storage-status"
-			closeOnSelect={false}
-			class={cx(menuItem({ density: 'compact', feedback: 'none' }), styles.deviceRow)}
-			aria-labelledby={labelId}
-			aria-describedby={statusId}
-		>
-			<HardDrive class={styles.deviceIcon} aria-hidden="true" />
-			<span class={styles.deviceText}>
-				<span id={labelId} class={styles.deviceLabel}>Keep notes on this device</span>
-				<span
-					id={statusId}
-					class={storagePersistenceStore.state === 'persisted'
-						? styles.status
-						: styles.statusWarning}
-				>
-					{status}
-				</span>
-			</span>
-		</Menu.Item>
-	{/if}
+		{/if}
+	</Menu.Item>
 {/if}

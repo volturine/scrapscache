@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { dayKey, formatReminderCountdown, isReminderOverdue, reminderTimeForDay } from './utils';
+import {
+	dayKey,
+	formatReminder,
+	formatReminderCountdown,
+	isReminderOverdue,
+	reminderTimeForDay
+} from './utils';
 
 describe('dayKey', () => {
 	it('formats an epoch timestamp as a zero-padded local date', () => {
@@ -70,6 +76,14 @@ describe('isReminderOverdue', () => {
 
 	it('is true when the reminder is in the past', () => {
 		expect(isReminderOverdue(now - 1, now)).toBe(true);
+	});
+});
+
+describe('formatReminder', () => {
+	it('gives the year of a day in another one', () => {
+		const now = new Date(2026, 11, 23, 12, 0).getTime();
+		expect(formatReminder(new Date(2027, 11, 23, 18, 0).getTime(), now)).toContain('Dec 23, 2027,');
+		expect(formatReminder(new Date(2026, 11, 28, 18, 0).getTime(), now)).toMatch(/^Dec 28, \d+:/);
 	});
 });
 

@@ -18,7 +18,13 @@ export function formatReminder(ts: number | null, nowMs = Date.now()): string {
 	const tomorrow = new Date(now);
 	tomorrow.setDate(now.getDate() + 1);
 	if (d.toDateString() === tomorrow.toDateString()) return `Tomorrow, ${time}`;
-	return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+	const day = d.toLocaleDateString([], {
+		month: 'short',
+		day: 'numeric',
+		// Without its year, a day next year reads as one in this.
+		...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' })
+	});
+	return `${day}, ${time}`;
 }
 
 function countLabel(n: number, unit: string): string {

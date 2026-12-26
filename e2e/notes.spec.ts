@@ -5,6 +5,7 @@ import {
 	composerPrompt,
 	createNote,
 	editor,
+	loadView,
 	noteCard,
 	openEmptyApp,
 	openTopbarSearch,
@@ -16,7 +17,7 @@ test('a note survives a reload and an offline reload', async ({ page, context })
 	await openEmptyApp(page);
 	await createNote(page, 'Offline note', 'Written before the network went away.');
 
-	await page.reload();
+	await loadView(page);
 	await expect(noteCard(page, 'Offline note')).toBeVisible();
 
 	// The service worker needs one controlled load before it can serve the shell offline.
@@ -417,7 +418,7 @@ test('pin, archive, trash and restore move a note between views', async ({ page 
 	await expect(page.getByRole('status')).toContainText('Note archived');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
-	await page.goto('/archive');
+	await loadView(page, '/archive');
 	await expect(noteCard(page, 'Travelling note')).toBeVisible();
 	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
 	await expect(page.getByRole('status')).toContainText('Note restored');
@@ -429,18 +430,18 @@ test('pin, archive, trash and restore move a note between views', async ({ page 
 	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
-	await page.goto('/');
+	await loadView(page, '/');
 	await quickAction(noteCard(page, 'Travelling note'), 'Move to trash');
 	await expect(page.getByRole('status')).toContainText('Moved to trash');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
-	await page.goto('/trash');
+	await loadView(page, '/trash');
 	await expect(noteCard(page, 'Travelling note')).toBeVisible();
 	await quickAction(noteCard(page, 'Travelling note'), 'Restore');
 	await expect(page.getByRole('status')).toContainText('Note restored');
 	await expect(noteCard(page, 'Travelling note')).toBeHidden();
 
-	await page.goto('/');
+	await loadView(page, '/');
 	await expect(noteCard(page, 'Travelling note')).toBeVisible();
 });
 
@@ -478,6 +479,37 @@ test('picking cards turns the top bar into an action bar that works on all of th
 	await page.getByRole('button', { name: 'Undo' }).click();
 	await expect(noteCard(page, 'First')).toBeVisible();
 	await expect(noteCard(page, 'Second')).toBeVisible();
+});
+
+test('every action on picked cards is on screen, however narrow it is or large its text', async ({
+	page
+}) => {
+	await openEmptyApp(page);
+	await createNote(page, 'First');
+	const bar = page.getByRole('toolbar', { name: 'Selected notes' });
+	const expectOnScreen = async () => {
+		for (const [width, text] of [
+			[320, ''],
+			[320, '22.857px'],
+			[768, '22.857px']
+		] as const) {
+			await page.setViewportSize({ width, height: 640 });
+			await page.evaluate((size) => (document.documentElement.style.fontSize = size), text);
+			for (const button of await bar.getByRole('button').all())
+				await expect(button, `${width} px`).toBeInViewport({ ratio: 1 });
+		}
+		await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	};
+
+	await quickAction(noteCard(page, 'First'), 'Select');
+	await expectOnScreen();
+	await bar.getByRole('button', { name: 'Move to trash' }).click();
+
+	await loadView(page, '/trash');
+	await quickAction(noteCard(page, 'First'), 'Select');
+	await bar.getByRole('button', { name: 'Delete forever' }).click();
+	await expect(bar.getByRole('button', { name: 'Keep' })).toBeVisible();
+	await expectOnScreen();
 });
 
 test('search narrows the feed to matching notes', async ({ page }) => {
@@ -908,7 +940,8 @@ test('a search starts at its top, and the notes come back where they were scroll
 		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(0);
 		await feed.evaluate((el) => el.scrollTo(0, 120));
 		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(120);
-		await page.getByRole('button', { name: 'Close search' }).click();
+		// By key: the next click on Search, in the same place, would count as a double click.
+		await page.getByRole('button', { name: 'Close search' }).press('Enter');
 		await expect(page.locator('[data-search-results]')).toHaveCount(0);
 		await expect.poll(() => feed.evaluate((el) => el.scrollTop)).toBe(200);
 	}

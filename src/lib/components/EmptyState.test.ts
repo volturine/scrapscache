@@ -15,6 +15,17 @@ afterEach(() => {
 });
 
 describe('EmptyState', () => {
+	it('does not take notes that could not be read for none', async () => {
+		notesStore.notes = [];
+		notesStore.deviceReadFailed = true;
+		render(EmptyState, { props: { icon: StickyNote, description: 'Start with a note.' } });
+		expect(screen.queryByText('Start with a note.')).toBeNull();
+
+		notesStore.deviceReadFailed = false;
+		await tick();
+		expect(screen.getByText('Start with a note.')).toBeTruthy();
+	});
+
 	it('offers a button action when one is available', async () => {
 		const onAction = vi.fn();
 		render(EmptyState, {

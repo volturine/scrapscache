@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { createNote, editor, noteCardOpen, openEmptyApp } from './app';
+import { createNote, editor, noteCardOpen, openEmptyApp, loadView } from './app';
 
 // A 1×1 PNG; the optimizer re-encodes it, so the name ends up .webp in Chromium.
 const PNG = Buffer.from(
@@ -235,7 +235,7 @@ test('removing a photo takes its chip out of the body; Undo brings both back', a
 	await expect(chips).not.toHaveClass(/markdown-token-photo-missing/);
 
 	await closeEditor(page);
-	await page.reload();
+	await loadView(page);
 	const card = page.getByRole('article').filter({ hasText: 'Sunscreen' });
 	await expect(card.locator('img')).toHaveCount(1);
 	await expect(card.locator('.markdown-token-photo')).toHaveCount(1);

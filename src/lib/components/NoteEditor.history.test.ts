@@ -7,6 +7,7 @@ import { relaySync, syncStore } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import type { SyncNote } from '#lib/syncRecords.js';
 import type { Note } from '#lib/types.js';
+import { noteEditorStyles as styles } from '$panda/styles';
 import NoteEditor from './NoteEditor.svelte';
 
 const history = vi.hoisted(() => ({
@@ -97,6 +98,59 @@ describe('NoteEditor time travel', () => {
 		expect(container.querySelector('[data-body-editor]')?.textContent).toContain('Antifragile');
 		expect(container.querySelector('[data-body-editor]')?.textContent).not.toContain('Sapiens');
 		expect(container.querySelector('[aria-label="Time travel"]')).toBeNull();
+	});
+
+	it('keeps room for the rail from the start, whatever the relay answers', async () => {
+		let answer: (entries: NoteHistoryEntry[]) => void = () => undefined;
+		history.loadNoteHistory.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		const { container } = render(NoteEditor, { props: { noteId: 'note-1', onClose: vi.fn() } });
+		const scroller = container.querySelector<HTMLElement>('.scrollable')!;
+		const before = scroller.className;
+		expect(container.querySelector('nav')).toBeNull();
+
+		answer([earlier]);
+		await waitFor(() => expect(container.querySelector('nav')).not.toBeNull());
+		expect(scroller.className).toBe(before);
+		for (const room of styles.scrollerWithHistory.split(' ')) expect(before).toContain(room);
+		// The room may not wait for the rail in the stylesheet either.
+		expect(styles.scrollerWithHistory).not.toContain(':has');
+	});
+
+	it('cancels the restore question on Escape and on Back, and stays on the version', async () => {
+		let dismissLayer: () => boolean = () => false;
+		const { container } = render(NoteEditor, {
+			props: {
+				noteId: 'note-1',
+				onClose: vi.fn(),
+				registerClose: (_close: () => Promise<void>, dismiss: () => boolean) =>
+					(dismissLayer = dismiss)
+			}
+		});
+		const trigger = await waitFor(() => {
+			const button = container.querySelector<HTMLButtonElement>('nav button');
+			if (!button) throw new Error('rail not rendered');
+			return button;
+		});
+		await fireEvent.click(trigger);
+		await fireEvent.click(container.querySelectorAll('[data-history-row]')[1]);
+		await waitFor(() => expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books'));
+
+		const action = (name: string) =>
+			container.querySelector<HTMLButtonElement>(`[data-history-restore-action="${name}"]`);
+		for (const cancel of [
+			() => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }),
+			() => dismissLayer()
+		]) {
+			await fireEvent.click(action('start')!);
+			expect(action('confirm')).not.toBeNull();
+			await cancel();
+			await tick();
+			expect(action('start')).not.toBeNull();
+			expect(container.querySelector('h1')?.textContent?.trim()).toBe('Books');
+		}
+		dismissLayer();
+		await tick();
+		expect(container.querySelector('h1')).toBeNull();
 	});
 
 	it('shows body changes that sync in while a version is being previewed', async () => {

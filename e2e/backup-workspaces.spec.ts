@@ -66,3 +66,29 @@ test('a second workspace keeps its notes apart', async ({ page }) => {
 	await expect(noteCard(page, 'First workspace note')).toBeVisible();
 	await expect(noteCard(page, 'Second workspace note')).toBeHidden();
 });
+
+test('in a short window the backup dialogs scroll to their buttons, and dim the whole screen', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 844, height: 390 });
+	await openEmptyApp(page);
+	for (const [row, action] of [
+		['Restore from a backup…', 'Choose file'],
+		['Back up notes…', 'Export backup']
+	]) {
+		await page.getByRole('button', { name: 'Settings', exact: true }).click();
+		await page.getByRole('menuitem', { name: row }).click();
+		const dialog = page.getByRole('dialog');
+		const button = dialog.getByRole('button', { name: action });
+		await expect(button).not.toBeInViewport();
+		await dialog.hover({ position: { x: 40, y: 40 } });
+		await page.mouse.wheel(0, 900);
+		await expect(button).toBeInViewport({ ratio: 1 });
+		await expect(dialog.getByRole('heading', { level: 2 })).not.toBeInViewport();
+		expect(await page.locator('[data-scope="dialog"][data-part="backdrop"]').boundingBox()).toEqual(
+			{ x: 0, y: 0, width: 844, height: 390 }
+		);
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await expect(dialog).toHaveCount(0);
+	}
+});

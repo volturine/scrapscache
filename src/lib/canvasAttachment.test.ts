@@ -135,6 +135,28 @@ describe('canvas attachments', () => {
 		expect(decoded.files).toEqual({});
 	});
 
+	it('keeps frames, and opens a canvas holding a kind this version does not know', async () => {
+		const box = { x: 0, y: 0, width: 100, height: 100 };
+		const framed: CanvasScene = {
+			elements: [...scene().elements, { id: 'frame-1', type: 'frame', ...box }],
+			appState: {}
+		};
+		const attachment = await createCanvasAttachment(framed, PREVIEW);
+		expect((await decodeCanvasAttachment(attachment)).elements).toEqual(framed.elements);
+
+		const stored = {
+			version: 1,
+			engine: 'excalidraw',
+			elements: [...framed.elements, { id: 'later-1', type: 'hologram', ...box }],
+			appState: {},
+			previewDataUrl: PREVIEW
+		};
+		const dataUrl = await blobToDataUrl(new Blob([JSON.stringify(stored)], { type: CANVAS_MIME }));
+		expect((await decodeCanvasAttachment({ mime: CANVAS_MIME, dataUrl })).elements).toEqual(
+			framed.elements
+		);
+	});
+
 	it('rejects stored canvases whose images have no file bytes', async () => {
 		const dataUrl = await blobToDataUrl(
 			new Blob(

@@ -11,9 +11,9 @@
 	} from '#lib/reminderNotify.js';
 	import { isNativeApp } from '#lib/native.js';
 	import { registerAllReminderDevices } from '#lib/reminderWake.js';
-	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { pwaInstallStore } from '#lib/stores/pwaInstall.svelte.js';
-	import { reminderStore } from '#lib/stores/reminders.svelte.js';
+	import { syncStore } from '#lib/stores/sync.svelte.js';
+	import { syncScheduler } from '#lib/stores/syncScheduler.js';
 	import { cx } from 'styled-system/css';
 	import { menuItem } from 'styled-system/recipes';
 
@@ -26,7 +26,7 @@
 		permission === 'granted'
 			? 'On. This device shows them.'
 			: permission === 'default'
-				? 'Off. Tap to turn them on.'
+				? 'Off. Select to turn them on.'
 				: permission === 'denied'
 					? isNativeApp()
 						? 'Off. Allow notifications for Scraps Cache in the Settings app.'
@@ -51,7 +51,8 @@
 	async function enable() {
 		permission = await requestReminderPermission();
 		if (permission !== 'granted') return;
-		if (await registerAllReminderDevices()) reminderStore.publish(notesStore.notes);
+		// The sync publishes the reminders, now that their push reaches this device.
+		if (await registerAllReminderDevices()) void syncScheduler.request(syncStore.activePid);
 	}
 </script>
 

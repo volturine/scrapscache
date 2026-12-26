@@ -1,6 +1,7 @@
 <script lang="ts">
 	import {
 		iconSizeSm as iconSm,
+		labelsScreenStyles,
 		noteCardHazeGroup,
 		sidebarIcon,
 		sidebarRow,
@@ -11,7 +12,10 @@
 	import { hstack, vstack } from 'styled-system/patterns';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { tick } from 'svelte';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
+	import { foldText } from '#lib/search.js';
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore, type View } from '#lib/stores/ui.svelte.js';
 	import type { Label } from '#lib/types.js';
@@ -31,6 +35,8 @@
 	} from '@lucide/svelte';
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import AppDialog from './AppDialog.svelte';
+	import { backLayers } from '#lib/backLayers.svelte.js';
+	import { keyboardFocused } from '#lib/cardFocus.js';
 	import { composing } from '#lib/imeEnter.js';
 	import {
 		createLabelSwipe,
@@ -57,16 +63,22 @@
 
 	// Creating a label is its own row, apart from filtering: Enter in the filter
 	// field never creates, so a half-typed name cannot become a label by accident.
-	let creating = $state(false);
-	let newLabelName = $state('');
+	const creating = $derived(uiStore.labelDraft !== null);
 	let createInput = $state<HTMLInputElement | null>(null);
+	let addButton = $state<HTMLButtonElement | null>(null);
+	let labelList = $state<HTMLElement | null>(null);
 	const createHintId = $props.id();
 
 	let renamingId = $state<string | null>(null);
 	let renamingName = $state('');
+	/** The typed name is another label's, so the row stays open and says so. */
+	let renameTaken = $state(false);
+	const renameErrorId = `${createHintId}-rename`;
 	let renameInput: HTMLInputElement | null = $state(null);
 
 	let pendingDelete: Label | null = $state(null);
+	/** The label whose row takes focus back when the delete question is answered. */
+	let focusAfterDelete: string | null = null;
 	let hazeLabelId = $state<string | null>(null);
 
 	let swipeLabelId = $state<string | null>(null);
@@ -132,11 +144,11 @@
 	const trimmed = $derived(filterShown ? query.trim() : '');
 	const filteredLabels = $derived.by(() => {
 		if (!trimmed) return notesStore.labels;
-		const q = trimmed.toLowerCase();
-		return notesStore.labels.filter((l) => l.name.toLowerCase().includes(q));
+		const q = foldText(trimmed);
+		return notesStore.labels.filter((l) => foldText(l.name).includes(q));
 	});
 
-	function navigate(view: View, labelId: string | null = null) {
+	async function navigate(view: View, labelId: string | null = null) {
 		const target = pathForView(view, labelId);
 		if (!target) return;
 		closeNote();
@@ -144,18 +156,39 @@
 		onNavigate?.();
 		if (target === page.url.pathname) return;
 
-		// Navigate immediately; pendingPath only covers the highlight until
-		// the route's own URL state catches up.
+		// pendingPath only covers the highlight until the route's own URL state catches up.
 		uiStore.pendingPath = target;
-		void goto(target).finally(() => {
-			if (uiStore.pendingPath === target) uiStore.pendingPath = null;
-		});
+		await backLayers
+			.toPage(async () => {
+				// Another place may have been picked while a closed layer's entry was going.
+				if (uiStore.pendingPath === target) await goto(target);
+			})
+			.finally(() => {
+				if (uiStore.pendingPath === target) uiStore.pendingPath = null;
+			});
 	}
 
 	function isActive(view: View, labelId: string | null = null): boolean {
 		const target = pathForView(view, labelId);
 		if (!target) return false;
 		return uiStore.pendingPath ? uiStore.pendingPath === target : page.url.pathname === target;
+	}
+
+	/** A label's row, or the + where there is none. */
+	function rowOf(labelId: string | null): HTMLElement | null {
+		const rows = labelList?.querySelectorAll<HTMLElement>('[data-label-row]') ?? [];
+		return [...rows].find((row) => row.dataset.labelRow === labelId) ?? addButton;
+	}
+
+	/**
+	 * The keyboard goes on from this row when what it was in has gone: a name field, or
+	 * the row's actions. On-screen keys have no focus to follow; they are only put away.
+	 */
+	async function focusRow(labelId: string | null) {
+		if (document.documentElement.classList.contains('keyboard-open')) return;
+		await tick();
+		if (document.activeElement && document.activeElement !== document.body) return;
+		rowOf(labelId)?.focus({ preventScroll: true });
 	}
 
 	/** The + is a toggle: it opens the row, and puts an open one away again. */
@@ -168,38 +201,39 @@
 		swipe.close();
 		closeHaze();
 		renamingId = null;
-		creating = true;
-		newLabelName = '';
+		uiStore.labelDraft = '';
 		queueMicrotask(() => createInput?.focus({ preventScroll: true }));
 	}
 
 	function stopCreating() {
-		creating = false;
-		newLabelName = '';
+		uiStore.labelDraft = null;
 	}
 
 	/** Create the typed label and open it; a name already in the list opens that label. */
-	function createLabel() {
+	function createLabel(event: Event) {
 		// The field's own value: a fast tap on the tick can land before the binding settles.
-		const name = (createInput?.value ?? newLabelName).trim();
+		const name = (createInput?.value ?? uiStore.labelDraft ?? '').trim();
 		if (!name) return;
 		const existing = notesStore.labels.find((l) => l.name.toLowerCase() === name.toLowerCase());
 		const label = existing ?? notesStore.createLabel(name);
 		stopCreating();
-		if (label) navigate('label', label.id);
+		if (!label) return;
+		// A navigation takes focus to the page when it lands, so the row gets it after that.
+		void navigate('label', label.id).then(() => {
+			if (event instanceof KeyboardEvent) void focusRow(label.id);
+		});
 	}
 
 	function onCreateKeydown(event: KeyboardEvent) {
 		if (event.key === 'Enter') {
 			if (composing(event)) return;
 			event.preventDefault();
-			createLabel();
+			createLabel(event);
 		}
 	}
 
 	/**
-	 * Esc in the create row only cancels the row. The phone drawer listens for Esc on
-	 * the document in the capture phase, so the row has to claim it a step earlier.
+	 * Esc in the create row only cancels the row, whatever else is listening for it.
 	 */
 	function onWindowKeydownCapture(event: KeyboardEvent) {
 		if (event.key !== 'Escape' || !creating) return;
@@ -207,6 +241,7 @@
 		event.preventDefault();
 		event.stopPropagation();
 		stopCreating();
+		void focusRow(null);
 	}
 
 	/** A tap on a button beside the field must not blur it: the keyboard would start closing. */
@@ -241,8 +276,27 @@
 	function handleContextMenu(e: MouseEvent, label: Label) {
 		e.preventDefault();
 		e.stopPropagation();
+		showActions(label);
+	}
+
+	/** Rename and Delete over the row; the keyboard, which cannot aim at them, starts on the first. */
+	async function showActions(label: Label) {
+		const refocus = keyboardFocused();
 		swipe.close();
 		hazeLabelId = label.id;
+		await tick();
+		if (refocus) labelList?.querySelector<HTMLElement>('[data-label-haze] button')?.focus();
+	}
+
+	/** What the right click and the swipe offer, for a label with keyboard focus. */
+	function onRowKeydown(event: KeyboardEvent, label: Label) {
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (event.key === 'F2') startRename(label);
+		// A Mac's Delete key is Backspace. Either only asks.
+		else if (event.key === 'Delete' || event.key === 'Backspace') requestDelete(label);
+		else if (event.key === 'F10' && event.shiftKey) void showActions(label);
+		else return;
+		event.preventDefault();
 	}
 
 	function startRename(label: Label) {
@@ -250,6 +304,7 @@
 		swipe.close();
 		closeHaze();
 		renamingId = label.id;
+		renameTaken = false;
 		renamingName = label.name;
 		queueMicrotask(() => {
 			renameInput?.focus({ preventScroll: true });
@@ -257,40 +312,69 @@
 		});
 	}
 
-	function saveRename(label: Label) {
-		if (renamingId !== label.id) return;
+	/** False when the name is another label's: nothing is renamed. */
+	function saveRename(label: Label): boolean {
+		if (renamingId !== label.id) return true;
 		const name = renamingName.trim();
-		if (name && name !== label.name) notesStore.renameLabel(label.id, name);
+		if (name && name !== label.name && !notesStore.renameLabel(label.id, name)) return false;
 		renamingId = null;
+		return true;
 	}
 
-	function cancelRename() {
-		renamingId = null;
+	/** Leaving the field keeps the new name, or drops one that is taken: it must not trap focus. */
+	function leaveRename(label: Label) {
+		if (!saveRename(label)) renamingId = null;
+	}
+
+	function onRenameKeydown(event: KeyboardEvent, label: Label) {
+		if (event.key === 'Escape') renamingId = null;
+		else if (event.key === 'Enter' && !composing(event)) renameTaken = !saveRename(label);
+		else return;
+		event.preventDefault();
+		if (renamingId === null) void focusRow(label.id);
 	}
 
 	function requestDelete(label: Label) {
 		renamingId = null;
 		swipe.close();
 		closeHaze();
+		focusAfterDelete = label.id;
 		pendingDelete = label;
 	}
 
-	function confirmDeleteLabelOnly() {
-		const label = pendingDelete;
-		if (!label) return;
-		const id = label.id;
-		pendingDelete = null;
-		notesStore.removeLabel(id, { deleteNotes: false });
-		if (isActive('label', id)) navigate('notes');
+	/** Every note the delete would touch, archived ones too; those in Trash are on their way out. */
+	const pendingNotes = $derived.by(() => {
+		const id = pendingDelete?.id;
+		return id ? notesStore.notes.filter((note) => !note.trashed && note.labels.includes(id)) : [];
+	});
+
+	function taggedNotesText(): string {
+		const count = pendingNotes.length;
+		if (count === 0) return 'No notes currently use this label.';
+		const archived = pendingNotes.filter((note) => note.archived).length;
+		const notes = count === 1 ? 'note' : 'notes';
+		if (archived === count) return `This label is on ${count} archived ${notes}.`;
+		const share = archived > 0 ? `, ${archived} of them archived` : '';
+		return `This label is on ${count} ${notes}${share}.`;
 	}
 
-	function confirmDeleteLabelAndNotes() {
+	function confirmDelete(deleteNotes: boolean) {
 		const label = pendingDelete;
 		if (!label) return;
 		const id = label.id;
+		const at = filteredLabels.findIndex((other) => other.id === id);
+		focusAfterDelete = (filteredLabels[at + 1] ?? filteredLabels[at - 1])?.id ?? null;
 		pendingDelete = null;
-		notesStore.removeLabel(id, { deleteNotes: true });
-		if (isActive('label', id)) navigate('notes');
+		notesStore.removeLabel(id, { deleteNotes });
+		if (!isActive('label', id)) return;
+		const draft = uiStore.labelDraft;
+		void navigate('notes').then(() => focusRow(focusAfterDelete));
+		// On the phone the deleted label's notes only lay under this screen, which stays,
+		// with the name half typed on it.
+		if (labelsOnly) {
+			uiStore.labelsOpen = true;
+			uiStore.labelDraft = draft;
+		}
 	}
 
 	function cancelDelete() {
@@ -302,21 +386,27 @@
 	const d = dialog({ size: 'sm' });
 </script>
 
+<!-- Only a way in: played on the way out, it kept the sidebar's room until it was over,
+     and the feed jumped into it afterwards. -->
 <aside
-	class={css({
-		h: 'full',
-		overflow: 'hidden',
-		display: 'flex',
-		flexDirection: 'column',
-		px: 'sm',
-		pt: 'sm',
-		pb: 'md'
-	})}
-	transition:fly={{ x: -20, duration: 120 }}
+	class={cx(
+		css({
+			h: 'full',
+			overflow: 'hidden',
+			display: 'flex',
+			flexDirection: 'column',
+			px: 'sm',
+			pt: 'sm',
+			pb: 'md'
+		}),
+		labelsOnly && labelsScreenStyles.panel
+	)}
+	in:fly={{ x: -20, duration: labelsOnly || prefersReducedMotion.current ? 0 : 120 }}
 >
 	{#snippet placeRow(item: (typeof navItems)[number])}
 		<button
 			type="button"
+			aria-current={isActive(item.view) ? 'page' : undefined}
 			onclick={() => navigate(item.view)}
 			class={[menuRow, sidebarRow({ navigation: true, active: isActive(item.view), wide: true })]}
 		>
@@ -350,6 +440,7 @@
 		{#if labelsOnly}
 			<!-- The Labels screen names itself in its own bar; making a label leads its list. -->
 			<button
+				bind:this={addButton}
 				type="button"
 				class={[menuRow, sidebarRow({ wide: true }), css({ flexShrink: 0, mb: '3xs' })]}
 				aria-label="New label"
@@ -366,6 +457,7 @@
 			<div class={hstack({ mb: '2xs', h: '2rem', gap: 'sm', pl: 'lg', pr: 'sm', flexShrink: 0 })}>
 				<span class={css({ minW: 0, flex: '1', textStyle: 'overline' })}>Labels</span>
 				<button
+					bind:this={addButton}
 					type="button"
 					class={iconButton({ size: 'compact', variant: 'ghost' })}
 					title="New label"
@@ -401,7 +493,7 @@
 					</span>
 					<input
 						bind:this={createInput}
-						bind:value={newLabelName}
+						bind:value={() => uiStore.labelDraft ?? '', (name) => (uiStore.labelDraft = name)}
 						type="text"
 						placeholder="Label name"
 						aria-label="New label name"
@@ -436,7 +528,13 @@
 		{/if}
 
 		<div
-			class={['scrollable', sidebarStyles.labelList, vstack({ gap: '3xs', alignItems: 'stretch' })]}
+			bind:this={labelList}
+			class={[
+				'scrollable',
+				sidebarStyles.labelList,
+				vstack({ gap: '3xs', alignItems: 'stretch' }),
+				labelsOnly && labelsScreenStyles.list
+			]}
 		>
 			{#each filteredLabels as label (label.id)}
 				{#if renamingId === label.id}
@@ -451,18 +549,27 @@
 							enterkeyhint="done"
 							aria-label={`Rename ${label.name}`}
 							class={labelInputClass}
-							onblur={() => saveRename(label)}
-							onkeydown={(event) => {
-								if (event.key === 'Enter' && !composing(event)) saveRename(label);
-								if (event.key === 'Escape') cancelRename();
-							}}
+							aria-invalid={renameTaken || undefined}
+							aria-describedby={renameTaken ? renameErrorId : undefined}
+							oninput={() => (renameTaken = false)}
+							onblur={() => leaveRename(label)}
+							onkeydown={(event) => onRenameKeydown(event, label)}
 						/>
 					</div>
+					{#if renameTaken}
+						<p id={renameErrorId} class={sidebarStyles.renameError} role="alert">
+							You already have a label with this name.
+						</p>
+					{/if}
 				{:else}
 					<div class={sidebarStyles.labelRowContainer}>
 						<button
 							type="button"
+							data-label-row={label.id}
+							aria-current={isActive('label', label.id) ? 'page' : undefined}
+							aria-keyshortcuts="F2 Delete Shift+F10"
 							onclick={() => openLabel(label)}
+							onkeydown={(e) => onRowKeydown(e, label)}
 							oncontextmenu={(e) => handleContextMenu(e, label)}
 							onpointerdown={(e) => swipe.onPointerDown(e, label.id)}
 							onpointermove={swipe.onPointerMove}
@@ -591,9 +698,11 @@
 		if (trayLabelId && !target?.closest?.('[data-labels-edit]')) swipe.close();
 	}}
 	onkeydown={(e) => {
-		if (e.key !== 'Escape') return;
-		if (hazeLabelId) closeHaze();
-		if (trayLabelId) swipe.close();
+		if (e.key !== 'Escape' || (!hazeLabelId && !trayLabelId)) return;
+		e.preventDefault();
+		if (hazeLabelId) void focusRow(hazeLabelId);
+		closeHaze();
+		swipe.close();
 	}}
 />
 
@@ -609,17 +718,14 @@
 			panel: d.panel
 		}}
 		panel={{ 'aria-describedby': undefined }}
+		finalFocusEl={() => rowOf(focusAfterDelete)}
 	>
-		{@const taggedCount = labelCounts.get(pendingDelete.id) ?? 0}
+		{@const taggedCount = pendingNotes.length}
 		<Dialog.Title class={d.title}>
 			Delete “{pendingDelete.name}”?
 		</Dialog.Title>
 		<Dialog.Description class={d.description}>
-			{#if taggedCount > 0}
-				This label is on {taggedCount} note{taggedCount === 1 ? '' : 's'}.
-			{:else}
-				No notes currently use this label.
-			{/if}
+			{taggedNotesText()}
 		</Dialog.Description>
 		<div class={cx(d.footer, taggedCount > 0 && sidebarStyles.stackedDialogActions)}>
 			<button type="button" class={button({ variant: 'ghost', size: 'sm' })} onclick={cancelDelete}>
@@ -628,7 +734,7 @@
 			<button
 				type="button"
 				class={button({ variant: 'danger', size: 'sm' })}
-				onclick={confirmDeleteLabelOnly}
+				onclick={() => confirmDelete(false)}
 			>
 				Delete label only
 			</button>
@@ -636,7 +742,7 @@
 				<button
 					type="button"
 					class={button({ variant: 'danger', size: 'sm' })}
-					onclick={confirmDeleteLabelAndNotes}
+					onclick={() => confirmDelete(true)}
 				>
 					Delete label and notes
 				</button>

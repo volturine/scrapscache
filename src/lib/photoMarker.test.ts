@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	bodyHasPhotoMarker,
 	bodyIsOnlyPhotoMarkers,
+	foreignPhotoIds,
 	isPhotoMarkerLine,
 	parsePhotoMarker,
 	photoMarker,
@@ -41,6 +42,11 @@ describe('photoMarker', () => {
 		expect(stripPhotoMarkers(body, [])).toBe(body);
 		expect(bodyHasPhotoMarker(body, 'b')).toBe(true);
 		expect(bodyHasPhotoMarker(body, 'c')).toBe(false);
+	});
+
+	it('names the photos a text stands for that a note does not have, once each', () => {
+		const text = 'Trip\n![a](photo:a)\n![b](photo:b)\n![b](photo:b)\nsee ![c](photo:c)';
+		expect(foreignPhotoIds(text, [{ id: 'a' }])).toEqual(['b']);
 	});
 
 	it('points markers at the ids a restore gives the photos', () => {

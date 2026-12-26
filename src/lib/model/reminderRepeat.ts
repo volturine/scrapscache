@@ -17,6 +17,11 @@ export type ReminderRepeat = {
 	 * Absent: the day of the first time.
 	 */
 	weekdays?: number[];
+	/**
+	 * Monthly and yearly only: the day of the month it keeps when its first time falls in a
+	 * month too short for it, 29 to 31. Absent: the day of the first time.
+	 */
+	day?: number;
 	/** The IANA time zone its wall-clock time is kept in. */
 	zone: string;
 };
@@ -105,6 +110,13 @@ function weekdaysOf(repeat: ReminderRepeat, firstDay: number): number[] {
 	return days.toSorted((left, right) => ((left + 6) % 7) - ((right + 6) % 7));
 }
 
+/** The day of the month a repeat keeps: its own, where the first time could not have it. */
+function dayOfMonth(first: Date, repeat: ReminderRepeat): number {
+	const day = first.getUTCDate();
+	const last = daysInMonth(first.getUTCFullYear(), first.getUTCMonth());
+	return day < last ? day : Math.max(day, repeat.day ?? 0);
+}
+
 /** The calendar days (days since 1970-01-01) a repeat comes on, from about `fromDay` on. */
 function* repeatDays(repeat: ReminderRepeat, firstDay: number, fromDay: number) {
 	const every = repeat.every;
@@ -136,11 +148,12 @@ function* repeatDays(repeat: ReminderRepeat, firstDay: number, fromDay: number) 
 			const step = repeat.unit === 'month' ? every : every * 12;
 			const firstMonth = first.getUTCFullYear() * 12 + first.getUTCMonth();
 			const fromMonth = from.getUTCFullYear() * 12 + from.getUTCMonth();
+			const own = dayOfMonth(first, repeat);
 			// The 31st comes on the last day of a shorter month, and 29 February on the 28th.
 			for (let k = Math.max(0, Math.floor((fromMonth - firstMonth) / step)); ; k++) {
 				const month = firstMonth + k * step;
 				const year = Math.floor(month / 12);
-				const day = Math.min(first.getUTCDate(), daysInMonth(year, month % 12));
+				const day = Math.min(own, daysInMonth(year, month % 12));
 				yield Date.UTC(year, month % 12, day) / DAY;
 			}
 		}
@@ -246,6 +259,26 @@ export function firstRepeatTime(picked: number, repeat: ReminderRepeat, now: num
 	return firstOf(repeatTimes(picked, repeat, now + 1)) ?? picked;
 }
 
+/**
+ * A repeat as it is saved: when it first comes, and the day of the month it keeps if that
+ * first time falls in a month too short for it. Without the day, a repeat on the 31st
+ * that starts in February would come on the 28th ever after.
+ */
+export function startRepeat(
+	picked: number,
+	repeat: ReminderRepeat,
+	now: number
+): { first: number; repeat: ReminderRepeat } {
+	const { day: _day, ...rest } = repeat;
+	const day = repeatDay(picked, repeat);
+	const monthly = repeat.unit === 'month' || repeat.unit === 'year';
+	const first = firstRepeatTime(picked, monthly ? { ...rest, day } : rest, now);
+	return {
+		first,
+		repeat: monthly && day > firstDate(first, repeat).getUTCDate() ? { ...rest, day } : rest
+	};
+}
+
 /** A stored or received repeat, or undefined when it is not a valid one. */
 export function normalizeRepeat(value: unknown): ReminderRepeat | undefined {
 	if (!value || typeof value !== 'object') return undefined;
@@ -262,6 +295,10 @@ export function normalizeRepeat(value: unknown): ReminderRepeat | undefined {
 			.sort((left, right) => left - right);
 		if (days.length) repeat.weekdays = days;
 	}
+	const day = Number(raw.day);
+	if ((unit === 'month' || unit === 'year') && Number.isInteger(day) && day >= 29 && day <= 31) {
+		repeat.day = day;
+	}
 	return repeat;
 }
 
@@ -274,7 +311,8 @@ export function sameRepeat(
 		left.unit === right.unit &&
 		left.every === right.every &&
 		left.zone === right.zone &&
-		(left.weekdays ?? []).join() === (right.weekdays ?? []).join()
+		(left.weekdays ?? []).join() === (right.weekdays ?? []).join() &&
+		left.day === right.day
 	);
 }
 
@@ -306,6 +344,11 @@ function firstDate(first: number, repeat: ReminderRepeat): Date {
 	return new Date(Math.floor(wallClock(first, repeat.zone) / DAY) * DAY);
 }
 
+/** The day of the month a monthly or yearly repeat comes on, where the month has it. */
+export function repeatDay(first: number, repeat: ReminderRepeat): number {
+	return dayOfMonth(firstDate(first, repeat), repeat);
+}
+
 function repeatWeekdays(first: number, repeat: ReminderRepeat): number[] {
 	return weekdaysOf(repeat, Math.floor(wallClock(first, repeat.zone) / DAY));
 }
@@ -326,9 +369,9 @@ export function describeRepeat(first: number, repeat: ReminderRepeat): string {
 		case 'week':
 			return `every ${count} on ${listOf(repeatWeekdays(first, repeat).map((day) => WEEKDAY_NAMES[day]))}`;
 		case 'month':
-			return `every ${count} on the ${ordinal(date.getUTCDate())}`;
+			return `every ${count} on the ${ordinal(repeatDay(first, repeat))}`;
 		case 'year':
-			return `every ${count} on ${date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}`;
+			return `every ${count} on ${date.toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })} ${repeatDay(first, repeat)}`;
 	}
 }
 
@@ -347,9 +390,20 @@ export function repeatShortLabel(first: number, repeat: ReminderRepeat): string 
 
 export type RepeatChoice = { id: string; label: string; repeat: ReminderRepeat | null };
 
-/** The picker's ready-made repeats, named for the picked day. */
-export function repeatChoices(first: number, zone: string): RepeatChoice[] {
-	const make = (repeat: Omit<ReminderRepeat, 'zone'>): ReminderRepeat => ({ ...repeat, zone });
+/**
+ * The picker's ready-made repeats, named for the picked day. `current` keeps the day of
+ * the month it was set for: the 31st, on a date in a shorter month.
+ */
+export function repeatChoices(
+	first: number,
+	zone: string,
+	current: ReminderRepeat | null = null
+): RepeatChoice[] {
+	const make = (repeat: Omit<ReminderRepeat, 'zone'>): ReminderRepeat => ({
+		...repeat,
+		...(current?.day && current.unit === repeat.unit ? { day: current.day } : {}),
+		zone
+	});
 	const choices: RepeatChoice[] = [
 		{ id: 'day', label: '', repeat: make({ unit: 'day', every: 1 }) },
 		{

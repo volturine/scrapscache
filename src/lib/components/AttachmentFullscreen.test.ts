@@ -1,5 +1,5 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentFullscreen from './AttachmentFullscreen.svelte';
 import type { NoteImage } from '#lib/types.js';
 
@@ -14,7 +14,40 @@ function pdfAttachment(partial: Partial<NoteImage> = {}): NoteImage {
 	};
 }
 
+describe('AttachmentFullscreen text viewer', () => {
+	it('shows the text exactly as it is in the file', async () => {
+		render(AttachmentFullscreen, {
+			props: {
+				attachment: pdfAttachment({
+					mime: 'text/csv',
+					name: 'list.csv',
+					dataUrl: `data:text/csv;base64,${btoa('name,count\n  tea,2\n')}`
+				}),
+				onClose: () => {}
+			}
+		});
+		await waitFor(() =>
+			expect(document.body.querySelector('pre')?.textContent).toBe('name,count\n  tea,2\n')
+		);
+	});
+});
+
 describe('AttachmentFullscreen PDF viewer', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('offers to open the PDF where a frame would stay blank', async () => {
+		vi.stubGlobal('GestureEvent', class {});
+		render(AttachmentFullscreen, {
+			props: { attachment: pdfAttachment(), onClose: () => {} }
+		});
+		await waitFor(() =>
+			expect(document.body.querySelector('button:not([aria-label])')?.textContent).toContain(
+				'Open PDF'
+			)
+		);
+		expect(document.body.querySelector('iframe')).toBeNull();
+	});
+
 	it('renders a PDF blob in an unsandboxed iframe', async () => {
 		render(AttachmentFullscreen, {
 			props: {
@@ -47,4 +80,16 @@ describe('AttachmentFullscreen PDF viewer', () => {
 		});
 		expect(document.body.querySelector('iframe')).toBeNull();
 	});
+});
+
+it('opens in the layer that stays clear of the notch and the home indicator', () => {
+	const overlay = document.createElement('div');
+	overlay.setAttribute('data-app-overlay', '');
+	document.body.append(overlay);
+	try {
+		render(AttachmentFullscreen, { props: { attachment: pdfAttachment(), onClose: () => {} } });
+		expect(overlay.querySelector('[role="dialog"]')).toBeTruthy();
+	} finally {
+		overlay.remove();
+	}
 });

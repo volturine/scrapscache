@@ -161,6 +161,7 @@ describe('multiCursorShortcut', () => {
 	function keys(init: Partial<KeyboardEvent>): KeyboardEvent {
 		return {
 			code: '',
+			key: '',
 			metaKey: false,
 			ctrlKey: false,
 			altKey: false,
@@ -170,14 +171,18 @@ describe('multiCursorShortcut', () => {
 	}
 
 	it('uses Cmd on Apple platforms and Ctrl elsewhere', () => {
-		expect(multiCursorShortcut(keys({ code: 'KeyD', metaKey: true }), true)).toBe('addNext');
-		expect(multiCursorShortcut(keys({ code: 'KeyD', ctrlKey: true }), true)).toBeNull();
-		expect(multiCursorShortcut(keys({ code: 'KeyD', ctrlKey: true }), false)).toBe('addNext');
-		expect(multiCursorShortcut(keys({ code: 'KeyL', ctrlKey: true, shiftKey: true }), false)).toBe(
-			'selectAll'
+		expect(multiCursorShortcut(keys({ code: 'KeyD', key: 'd', metaKey: true }), true)).toBe(
+			'addNext'
+		);
+		expect(multiCursorShortcut(keys({ code: 'KeyD', key: 'd', ctrlKey: true }), true)).toBeNull();
+		expect(multiCursorShortcut(keys({ code: 'KeyD', key: 'd', ctrlKey: true }), false)).toBe(
+			'addNext'
 		);
 		expect(
-			multiCursorShortcut(keys({ code: 'KeyD', ctrlKey: true, shiftKey: true }), false)
+			multiCursorShortcut(keys({ code: 'KeyL', key: 'L', ctrlKey: true, shiftKey: true }), false)
+		).toBe('selectAll');
+		expect(
+			multiCursorShortcut(keys({ code: 'KeyD', key: 'd', ctrlKey: true, shiftKey: true }), false)
 		).toBeNull();
 	});
 });

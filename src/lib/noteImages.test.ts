@@ -10,13 +10,14 @@ import {
 	isCanvasAttachment,
 	type CanvasScene
 } from './canvasAttachment';
+import * as imageThumb from './imageThumb';
 import {
+	cropNoteImage,
 	fileToNoteImage,
 	saveAttachment,
 	getClipboardFiles,
 	isInlinePreviewable,
 	looksLikePhoto,
-	noteImageFromCroppedDataUrl,
 	prepareAttachmentForMemory,
 	stripFullPreviewBytes
 } from './noteImages';
@@ -81,7 +82,8 @@ describe('getClipboardFiles', () => {
 	it('extracts files from clipboardData.files', () => {
 		const photo = new File(['data'], 'shot.png', { type: 'image/png' });
 		const dataTransfer = {
-			files: [photo]
+			files: [photo],
+			getData: () => ''
 		} as unknown as DataTransfer;
 		expect(getClipboardFiles(dataTransfer)).toEqual([photo]);
 	});
@@ -101,7 +103,8 @@ describe('getClipboardFiles', () => {
 					type: 'text/plain',
 					getAsFile: () => null
 				}
-			]
+			],
+			getData: () => ''
 		} as unknown as DataTransfer;
 		expect(getClipboardFiles(dataTransfer)).toEqual([photo]);
 	});
@@ -119,6 +122,58 @@ describe('getClipboardFiles', () => {
 			]
 		} as unknown as DataTransfer;
 		expect(getClipboardFiles(dataTransfer)).toEqual([]);
+	});
+});
+
+describe('a paste of text and a picture together', () => {
+	const paste = (text: string, html = '', name = 'image.png', type = 'image/png') =>
+		getClipboardFiles({
+			files: [new File(['data'], name, { type })],
+			getData: (kind: string) => (kind === 'text/html' ? html : text)
+		} as unknown as DataTransfer).length;
+
+	it('is the text when the picture only shows what was copied', () => {
+		expect(paste('a\tb\n1\t2', '<table><tr><td>a</td><td>b</td></tr></table>')).toBe(0);
+		expect(paste('Two words', '<p>Two <b>words</b></p>')).toBe(0);
+		expect(paste('One sentence without any HTML')).toBe(0);
+	});
+
+	it('is the picture when the text only names it', () => {
+		expect(paste('')).toBe(1);
+		expect(paste('My holiday photo.png', '', 'My holiday photo.png')).toBe(1);
+		// A Mac that hides extensions copies the name without one.
+		const shot = 'Screenshot 2026-12-25 at 10.11.12 AM';
+		expect(paste(shot, '', `${shot}.png`)).toBe(1);
+		expect(paste('https://example.com/a.png', '<img src="https://example.com/a.png">')).toBe(1);
+		expect(paste('A cat on a mat', '<meta charset="utf-8"><img src="x" alt="A cat">')).toBe(1);
+	});
+
+	it('is always the file when it is not a picture', () => {
+		expect(paste('Some words', '<p>Some words</p>', 'a.pdf', 'application/pdf')).toBe(1);
+	});
+});
+
+describe('a GIF that moves', () => {
+	const ascii = (text: string) => [...text].map((c) => c.charCodeAt(0));
+	const frame = [0x2c, 0, 0, 0, 0, 2, 0, 3, 0, 0, 2, 2, 0x44, 0x01, 0];
+
+	it('keeps its bytes, with its size', async () => {
+		// jsdom never decodes a picture, so there is no thumb to wait for.
+		vi.spyOn(imageThumb, 'makeImageThumbDataUrl').mockResolvedValue(null);
+		const bytes = new Uint8Array([
+			...[...ascii('GIF89a'), 2, 0, 3, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255],
+			...[...frame, ...frame, 0x3b]
+		]);
+		const file = new File([bytes], 'wave.gif', { type: 'image/gif' });
+		const image = await fileToNoteImage(file, 'compressed');
+		expect(image).toMatchObject({
+			mime: 'image/gif',
+			name: 'wave.gif',
+			width: 2,
+			height: 3,
+			byteSize: bytes.length,
+			dataUrl: `data:image/gif;base64,${btoa(String.fromCharCode(...bytes))}`
+		});
 	});
 });
 
@@ -216,7 +271,9 @@ describe('photos on a browser without a WebP encoder', () => {
 				}
 			);
 			vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-				drawImage: () => {}
+				drawImage: () => {},
+				setTransform: () => {},
+				fillRect: () => {}
 			} as unknown as CanvasRenderingContext2D);
 			vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
 				'data:image/jpeg;base64,AA=='
@@ -247,8 +304,23 @@ describe('cropping a photo', () => {
 		vi.unstubAllGlobals();
 	});
 
-	it('names the result after the type the browser produced', async () => {
-		vi.stubGlobal('URL', { createObjectURL: () => 'blob:crop', revokeObjectURL: vi.fn() });
+	const source = {
+		id: 'img-1',
+		mime: 'image/webp',
+		name: 'IMG_0001.webp',
+		dataUrl: 'data:image/webp;base64,AA==',
+		width: 16,
+		height: 8,
+		createdAt: 1
+	};
+	const half = { turns: 0, region: { x: 0, y: 0, width: 0.5, height: 1 } };
+
+	/** Safari has no WebP encoder: it hands back a PNG of whatever size that comes to. */
+	function installSafariCanvas(jpegBytes: number) {
+		vi.stubGlobal(
+			'createImageBitmap',
+			vi.fn(async () => ({ width: 16, height: 8, close: () => {} }))
+		);
 		// Thumbnails decode through an <img>, which jsdom never loads.
 		vi.stubGlobal(
 			'Image',
@@ -262,25 +334,42 @@ describe('cropping a photo', () => {
 			}
 		);
 		vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-			drawImage: () => {}
+			drawImage: () => {},
+			setTransform: () => {},
+			fillRect: () => {}
 		} as unknown as CanvasRenderingContext2D);
 		vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
 			'data:image/jpeg;base64,AA=='
 		);
-		const source = {
+		vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (
+			callback: BlobCallback,
+			type?: string
+		) {
+			callback(
+				type === 'image/jpeg'
+					? new Blob([new Uint8Array(jpegBytes)], { type })
+					: new Blob([new Uint8Array(11 * 1024 * 1024)], { type: 'image/png' })
+			);
+		});
+	}
+
+	it('stores a crop as a photo is stored, never as the PNG Safari falls back to', async () => {
+		installSafariCanvas(2048);
+		const cropped = await cropNoteImage(source, half);
+		expect(cropped).toMatchObject({
 			id: 'img-1',
-			mime: 'image/webp',
-			name: 'IMG_0001.webp',
-			dataUrl: 'data:image/webp;base64,AA==',
-			width: 16,
-			height: 8,
-			createdAt: 1
-		};
-		// Safari has no WebP encoder, so the cropper hands back a PNG data URL.
-		const cropped = await noteImageFromCroppedDataUrl(source, 'data:image/png;base64,AA==');
-		expect(cropped.mime).toBe('image/png');
-		expect(cropped.name).toBe('IMG_0001.png');
-		expect([cropped.width, cropped.height]).toEqual([8, 8]);
+			mime: 'image/jpeg',
+			name: 'IMG_0001.jpg',
+			byteSize: 2048,
+			width: 8,
+			height: 8
+		});
+		expect(cropped.dataUrl.startsWith('data:image/jpeg;')).toBe(true);
+	});
+
+	it('refuses a crop too large to sync', async () => {
+		installSafariCanvas(9 * 1024 * 1024);
+		await expect(cropNoteImage(source, half)).rejects.toThrow(/cannot sync/);
 	});
 });
 

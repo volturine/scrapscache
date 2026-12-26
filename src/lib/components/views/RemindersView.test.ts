@@ -93,6 +93,15 @@ describe('RemindersView', () => {
 		).toBeTruthy();
 	});
 
+	it('keeps the text of a note whose preview is hidden out of its row', () => {
+		notesStore.notes = [
+			note('hidden', at(10, 25, 16), { title: '', body: 'door code 9921', secret: true })
+		];
+		const { container } = render(RemindersView);
+		expect(screen.getByRole('button', { name: /^Open Untitled note, reminder/ })).toBeTruthy();
+		expect(container.innerHTML).not.toContain('9921');
+	});
+
 	it('opens the note from its row', async () => {
 		render(RemindersView);
 		await fireEvent.click(screen.getByRole('button', { name: /^Open Send invoice,/ }));

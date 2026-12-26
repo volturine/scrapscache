@@ -4,7 +4,7 @@ import {
 	defaultBacklogFilter,
 	defaultBoardNoteFilter,
 	normalizeBoard,
-	insertIntoOrder,
+	orderWithCard,
 	slotPosition,
 	mergeKanbanBoards,
 	moveNoteLabels,
@@ -168,17 +168,39 @@ describe('column card order', () => {
 	});
 });
 
-describe('insertIntoOrder', () => {
+describe('orderWithCard', () => {
+	const todo = { id: 'todo', labelId: 'todo-label', order: ['a', 'b', 'c', 'd'] };
+	const notes = [
+		note('a', ['todo-label', 'work']),
+		note('b', ['todo-label']),
+		note('c', ['todo-label', 'work']),
+		note('d', ['todo-label']),
+		note('x', ['work'])
+	];
+	const onWork = { ...board, noteFilter: { action: 'keep' as const, labelIds: ['work'] } };
+
 	it('places a card above the one it was dropped on', () => {
-		expect(insertIntoOrder(['a', 'b', 'c'], 'x', 1)).toEqual(['a', 'x', 'b', 'c']);
+		expect(orderWithCard(board, todo, notes, 'x', 1)).toEqual(['a', 'x', 'b', 'c', 'd']);
 	});
 
 	it('appends when the drop lands past the last card', () => {
-		expect(insertIntoOrder(['a', 'b'], 'x', 2)).toEqual(['a', 'b', 'x']);
+		expect(orderWithCard(board, todo, notes, 'x', 4)).toEqual(['a', 'b', 'c', 'd', 'x']);
 	});
 
 	it('moves a card already in the column instead of duplicating it', () => {
-		expect(insertIntoOrder(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
+		expect(orderWithCard(board, todo, notes, 'c', 0)).toEqual(['c', 'a', 'b', 'd']);
+	});
+
+	it('leaves the cards the board filter hides in their places', () => {
+		// On show: a, c. Dropped above a, then below it.
+		expect(orderWithCard(onWork, todo, notes, 'c', 0)).toEqual(['c', 'a', 'b', 'd']);
+		expect(orderWithCard(onWork, todo, notes, 'a', 1)).toEqual(['b', 'c', 'a', 'd']);
+		expect(orderWithCard(onWork, todo, notes, 'x', 1)).toEqual(['a', 'b', 'x', 'c', 'd']);
+	});
+
+	it('starts a column whose cards are all hidden with the dropped card', () => {
+		const hidden = [note('b', ['todo-label']), note('d', ['todo-label'])];
+		expect(orderWithCard(onWork, todo, hidden, 'x', 0)).toEqual(['x', 'b', 'd']);
 	});
 });
 

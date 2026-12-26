@@ -515,7 +515,7 @@ describe('BodyEditor native editing', () => {
 
 			window.getSelection()?.setBaseAndExtent(textNode(texts[0]), 2, rows[2], 0);
 
-			expect(copied(container)).toBe('ro\n[ ] one');
+			expect(copied(container)).toBe('ro\n[ ] one\n');
 		});
 	});
 
@@ -1176,6 +1176,57 @@ describe('BodyEditor native editing', () => {
 		expect(container.querySelector('[data-focus-group]')).not.toBeNull();
 	});
 
+	it.each([
+		['the only word of a row', 'Above\none\nBelow', 0, 3, 'One', 'Above\nOne\nBelow'],
+		['the only word of a task', '[ ] Above\n[ ] one', 0, 3, 'One', '[ ] Above\n[ ] One'],
+		['a word inside a row', 'Above\nsee teh cat', 4, 7, 'the', 'Above\nsee the cat'],
+		['a letter it takes back', 'Above\nxyAbc', 1, 2, '', 'Above\nxAbc'],
+		['the word before a dash', 'Above\nteh - foo', 0, 3, 'the', 'Above\nthe - foo']
+	])(
+		'lets an Android keyboard replace %s once',
+		async (_, body, start, end, replacement, expected) => {
+			const { container, component } = render(BodyEditor, { props: { body } });
+			const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+			editor.focus();
+			caretAt(container, 1, end);
+			const edit = (inputType: string, data?: string) =>
+				editor.dispatchEvent(
+					new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, data })
+				);
+
+			// The text is selected and deleted, and the other one typed, each behind its own key.
+			await fireEvent.keyDown(editor, { key: 'Unidentified', keyCode: 229 });
+			const row = container.querySelectorAll('[data-line-text]')[1] as HTMLElement;
+			select(row, start, row, end);
+			edit('deleteContentBackward');
+			// Chrome deletes the range it was told to, whether or not the event was canceled.
+			await tick();
+			const text = document.createTreeWalker(
+				container.querySelectorAll('[data-line-text]')[1],
+				NodeFilter.SHOW_TEXT
+			);
+			(text.nextNode() as Text | null)?.deleteData(start, end - start);
+			editor.dispatchEvent(
+				new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })
+			);
+			await tick();
+			await fireEvent.keyUp(editor, { key: 'Unidentified', keyCode: 229 });
+			if (replacement) {
+				caretAt(container, 1, start);
+				await fireEvent.keyDown(editor, { key: 'Unidentified', keyCode: 229 });
+				edit('insertText', replacement);
+				await tick();
+			}
+
+			expect(component.syncBodyNow()).toBe(expected);
+			expect(lineTexts(container).join('\n')).toBe(expected.replaceAll('[ ] ', ''));
+			component.undo();
+			if (replacement) component.undo();
+			await tick();
+			expect(component.syncBodyNow()).toBe(body);
+		}
+	);
+
 	it('pastes multiple clipboard lines as structured task rows', async () => {
 		const { container } = render(BodyEditor, { props: { body: '[ ] ' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -1643,6 +1694,20 @@ describe('BodyEditor native editing', () => {
 		expect(focusedRoot(container)).toBe('one');
 	});
 
+	it('puts a tapped caret before the character that holds an empty row open', () => {
+		const { container } = render(BodyEditor, { props: { body: 'one\n' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const holder = container.querySelectorAll('[data-line-text]')[1].firstChild!;
+		editor.focus();
+		touchPointer(editor, 'pointerdown', 5);
+		touchPointer(editor, 'pointerup', 5);
+		// iOS leaves it behind the character, and its keyboard then offers no capital.
+		window.getSelection()!.collapse(holder, 1);
+		holder.parentElement!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(window.getSelection()!.anchorNode).toBe(holder);
+		expect(window.getSelection()!.anchorOffset).toBe(0);
+	});
+
 	it('restores a single copied checklist line as a task', async () => {
 		const { container } = render(BodyEditor, { props: { body: '' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -1980,12 +2045,12 @@ describe('BodyEditor markdown bullets', () => {
 		expect(table?.contains(editor?.querySelector('[data-editor-line="4"]') ?? null)).toBe(false);
 	});
 
-	it('writes nothing for a wrapped URL until the note is edited', async () => {
-		const stored = 'https://shop.example/item?\n_id=1234567890&ref=mail';
+	it('shows the rows of a note as they are stored, also after a link', async () => {
+		const stored = 'https://shop.example/item?\n_id=1234567890\nhttps://youtu.be/dQw4w9WgXc_\n500g';
 		const oninput = vi.fn();
 		const { container, component } = render(BodyEditor, { props: { body: stored, oninput } });
 		await tick();
-		expect(lineTexts(container)).toEqual(['https://shop.example/item?_id=1234567890&ref=mail']);
+		expect(lineTexts(container)).toEqual(stored.split('\n'));
 
 		component.syncBodyNow();
 		expect(oninput).not.toHaveBeenCalled();
@@ -2274,6 +2339,106 @@ describe('BodyEditor composition', () => {
 	});
 });
 
+describe('BodyEditor composition over a selection', () => {
+	function mount(body: string) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		/** Compose as a browser does: delete the selection in the DOM, then write at the caret. */
+		async function compose(text: string) {
+			await fireEvent.compositionStart(editor);
+			const selection = window.getSelection()!;
+			const range = selection.getRangeAt(0);
+			range.deleteContents();
+			let node = range.startContainer;
+			let offset = range.startOffset;
+			if (node.nodeType !== Node.TEXT_NODE) {
+				node = node.insertBefore(document.createTextNode(''), node.childNodes[offset] ?? null);
+				offset = 0;
+			}
+			(node as Text).insertData(offset, text);
+			selection.collapse(node, offset + text.length);
+			await fireEvent.input(editor, { inputType: 'insertCompositionText', isComposing: true });
+			await fireEvent.compositionEnd(editor);
+			await tick();
+		}
+		return { container, component, editor, compose };
+	}
+
+	it.each([
+		['every row', 'Milk\nBread\nEggs', [0, 0], [2, 4], 'nové', 'nové slovo', '0:10'],
+		['the only row', 'Milk', [0, 0], [0, 4], 'nové', 'nové slovo', '0:10'],
+		['parts of rows', 'alpha\nbeta\ngamma', [0, 2], [2, 3], 'X', 'alX slovoma', '0:9'],
+		['a word', 'say hello world', [0, 4], [0, 9], 'dear', 'say dear slovo world', '0:14'],
+		['a task', '[x] one\n[ ] two', [0, 0], [0, 3], 'X', '[x] X slovo\n[ ] two', '0:7'],
+		['a line break', 'one\ntwo', [0, 3], [1, 0], 'X', 'oneX slovotwo', '0:10']
+	] as const)('replaces %s', async (_label, body, from, to, text, saved, caret) => {
+		const { container, component, editor, compose } = mount(body);
+		selectBetween(container, [...from], [...to]);
+
+		await compose(text);
+		for (const key of ' slovo') await typeText(editor, key);
+
+		expect(component.syncBodyNow()).toBe(saved);
+		expect(caretPoint(container)).toBe(caret);
+	});
+
+	it('undoes a composition over rows in one step, also a cancelled one', async () => {
+		const { container, component, compose, editor } = mount('Milk\nBread');
+		selectBetween(container, [0, 0], [1, 5]);
+		await compose('nové');
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(['Milk', 'Bread']));
+
+		selectBetween(container, [0, 0], [1, 5]);
+		await fireEvent.compositionStart(editor);
+		await fireEvent.compositionEnd(editor);
+		expect(component.syncBodyNow()).toBe('');
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(['Milk', 'Bread']));
+	});
+
+	it('keeps the spaces typed between words composed in a table cell', async () => {
+		const { container, component, editor, compose } = mount('| a | b |\n| - | - |\n| x |   |');
+		caretAt(container, 2, 6);
+		await compose('call');
+		await typeText(editor, ' ');
+		await compose('Anna');
+		await typeText(editor, ' ');
+		await compose('today');
+		expect(component.syncBodyNow()).toContain('call Anna today');
+		await typeText(editor, '!');
+		expect(component.syncBodyNow()).toContain('call Anna today!');
+	});
+
+	it('leaves the non-breaking spaces of every row alone', async () => {
+		const { container, component, compose } = mount('10\u00a0km\nother');
+		caretAt(container, 1, 5);
+		await compose('\u00a0x');
+		expect(component.syncBodyNow()).toBe('10\u00a0km\nother x');
+	});
+
+	it('writes a composed letter at every cursor', async () => {
+		const { container, component, editor, compose } = mount('vona vona\nvona');
+		caretAt(container, 0, 1);
+		await fireEvent.keyDown(editor, { code: 'KeyL', key: 'l', ctrlKey: true, shiftKey: true });
+		await typeText(editor, 'v');
+		await compose('ô');
+		await typeText(editor, 'na');
+		expect(component.syncBodyNow()).toBe('vôna vôna\nvôna');
+		expect(component.undo()).toBe(true);
+		await vi.waitFor(() => expect(lineTexts(container)).toEqual(['vona vona', 'vona']));
+	});
+
+	it('replaces the selection of every cursor with a composed letter', async () => {
+		const { container, component, editor, compose } = mount('a b a');
+		caretAt(container, 0, 0);
+		await fireEvent.keyDown(editor, { code: 'KeyL', key: 'l', ctrlKey: true, shiftKey: true });
+		await compose('ô');
+		expect(component.syncBodyNow()).toBe('ô b ô');
+	});
+});
+
 describe('BodyEditor Markdown table editing', () => {
 	it('does not create a table when Enter ends a pipe row inside fenced code', async () => {
 		const source = '```text\n| a | b |\n```';
@@ -2465,6 +2630,38 @@ describe('BodyEditor controlled input', () => {
 		expect(lineTexts(container)).toEqual(['Synced', 'body!']);
 	});
 
+	it.each([
+		[
+			'a row added below',
+			'[ ] milk\nend',
+			'[ ] milk\nend\nremote',
+			1,
+			'[ ] milk\n[ ] eggs\nend\nremote'
+		],
+		['a row added above', '[ ] milk\nend', 'new\n[ ] milk\nend', 2, 'new\n[ ] milk\n[ ] eggs\nend'],
+		['a changed row', '[ ] milk\nend', '[ ] milk 2l\nend', 1, '[ ] milk 2l\n[ ] eggs\nend'],
+		['a row right below, at the end', '[ ] milk', '[ ] milk\nend', 1, '[ ] milk\n[ ] eggs\nend']
+	])('keeps the empty new task under the caret through %s', async (_, body, synced, line, left) => {
+		const oninput = vi.fn();
+		const { container, component } = render(BodyEditor, { props: { body, oninput } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 0, 4);
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		component.syncBodyNow();
+		await tick();
+		oninput.mockClear();
+
+		expect(component.adoptBody(synced)).toBe(true);
+		await tick();
+		expect(caretPoint(container)).toBe(`${line}:0`);
+		// The task is still no part of the note, so nothing is saved or sent for it.
+		expect(component.syncBodyNow()).toBe(synced);
+		expect(oninput).not.toHaveBeenCalled();
+		await typeText(editor, 'eggs');
+		expect(component.syncBodyNow()).toBe(left);
+	});
+
 	it('reports input from syncBodyNow only when the body changed', async () => {
 		// The note editor's save timer calls syncBodyNow; reporting input for an
 		// unchanged body re-armed that timer and rewrote the note every 800ms.
@@ -2510,6 +2707,22 @@ describe('BodyEditor controlled input', () => {
 		await typeText(editor, '!');
 		component.syncBodyNow();
 		expect(oninput).toHaveBeenCalled();
+	});
+
+	it('leaves the Markdown of rows nobody touched as the note spells it', async () => {
+		// Two devices that both rewrote `* bullet` on their first edit elsewhere merged into `-- bullet`.
+		const { container, component } = render(BodyEditor, {
+			props: { body: 'text\n- [ ] one\n* bullet\n\t- [x] two' }
+		});
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+
+		caretAt(container, 0, 4);
+		await typeText(editor, '!');
+		expect(component.syncBodyNow()).toBe('text!\n- [ ] one\n* bullet\n\t- [x] two');
+
+		caretAt(container, 2, 'bullet'.length);
+		await typeText(editor, 's');
+		expect(component.syncBodyNow()).toBe('text!\n- [ ] one\n- bullets\n\t- [x] two');
 	});
 
 	it('shows a synced body as written until it is edited', async () => {
@@ -5126,6 +5339,573 @@ describe('BodyEditor markdown block boundaries', () => {
 	});
 });
 
+describe('BodyEditor text edits', () => {
+	function mount(body: string) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		const saved = () => component.syncBodyNow();
+		const press = async (key: string, init: KeyboardEventInit = {}) => {
+			await fireEvent.keyDown(editor, { key, ...init });
+			await tick();
+		};
+		const undo = async () => {
+			component.undo();
+			await tick();
+			await tick();
+		};
+		const redo = async () => {
+			component.redo();
+			await tick();
+			await tick();
+		};
+		return { container, component, editor, saved, press, undo, redo };
+	}
+
+	/** An input whose range the browser names itself, as Ctrl+T and Ctrl+K do. */
+	function rangedInput(
+		{ container, editor }: { container: HTMLElement; editor: HTMLElement },
+		inputType: string,
+		[start, end]: [number, number],
+		data?: string
+	) {
+		const node = textNode(container.querySelector('[data-line-text]')!);
+		const event = new InputEvent('beforeinput', {
+			bubbles: true,
+			cancelable: true,
+			inputType,
+			data
+		});
+		const range = document.createRange();
+		range.setStart(node, start);
+		range.setEnd(node, end);
+		event.getTargetRanges = () => [range];
+		editor.dispatchEvent(event);
+	}
+
+	it('goes to the note’s first and last position, and extends to them with Shift', async () => {
+		const list = mount('one\ntwo\nthree');
+		caretAt(list.container, 1, 1);
+		await list.press('End', { ctrlKey: true });
+		expect(caretPoint(list.container)).toBe('2:5');
+		await list.press('Home', { ctrlKey: true });
+		expect(caretPoint(list.container)).toBe('0:0');
+		await list.press('End', { ctrlKey: true, shiftKey: true });
+		input(list.editor, 'deleteContentBackward');
+		expect(list.saved()).toBe('');
+	});
+
+	it('keeps the caret between emoji when End or an arrow lands among them', async () => {
+		layout.wrapAt = 6;
+		const list = mount('ab😀😀😀😀');
+		const modify = vi.fn(() => window.getSelection()!.collapse(textNode(lineNode(list)), 6));
+		Selection.prototype.modify = modify;
+		try {
+			caretAt(list.container, 0, 0);
+			await list.press('End');
+			expect(modify).toHaveBeenCalledWith('move', 'forward', 'lineboundary');
+			expect(caretPoint(list.container)).toBe('0:6');
+			// The caret is still on the first line: Home goes to its start, and a second End to the row's end.
+			await list.press('End');
+			expect(caretPoint(list.container)).toBe('0:10');
+			await list.press('Home');
+			expect(caretPoint(list.container)).toBe('0:6');
+			await list.press('ArrowUp');
+			expect(caretPoint(list.container)).toBe('0:0');
+		} finally {
+			delete (Selection.prototype as Partial<Selection>).modify;
+		}
+	});
+
+	it('does not stop an arrow inside a cluster of code points', async () => {
+		const list = mount('aaaaaaaa\n👨‍👩‍👧🇸🇰e\u0301z');
+		for (let column = 0; column <= 8; column++) {
+			caretAt(list.container, 0, column);
+			await list.press('ArrowDown');
+			const offset = Number(caretPoint(list.container).split(':')[1]);
+			expect([0, 8, 12, 14, 15]).toContain(offset);
+		}
+	});
+
+	function lineNode({ container }: { container: HTMLElement }, line = 0): Element {
+		return container.querySelector(`[data-editor-line="${line}"] [data-line-text]`)!;
+	}
+
+	it.each([
+		['the last row', 'shopping\nmilk', [1, 0], [1, 4], 'shopping', '0:8'],
+		['the last rows', 'shopping\nmilk\neggs', [1, 0], [2, 4], 'shopping', '0:8'],
+		['a row with one below', 'a\nmilk\nb', [1, 0], [1, 4], 'a\nb', '1:0']
+	] as const)(
+		'leaves the caret by the gap after deleting %s',
+		(_label, body, from, to, left, at) => {
+			const list = mount(body);
+			selectBetween(list.container, [...from], [...to]);
+			input(list.editor, 'deleteContentBackward');
+			expect(list.saved()).toBe(left);
+			expect(caretPoint(list.container)).toBe(at);
+		}
+	);
+
+	it('undoes an empty new task on its own, and redoes text with the caret behind it', async () => {
+		const list = mount('[ ] bread\n[ ] ');
+		showTask(list.container, 1);
+		await typeText(list.editor, 'milk');
+		await list.press('Enter');
+		expect(lineTexts(list.container)).toEqual(['bread', 'milk', '']);
+
+		await list.undo();
+		expect(lineTexts(list.container)).toEqual(['bread', 'milk']);
+		expect(caretPoint(list.container)).toBe('1:4');
+		await list.undo();
+		expect(lineTexts(list.container)).toEqual(['bread', '']);
+		await list.redo();
+		expect(lineTexts(list.container)).toEqual(['bread', 'milk']);
+		expect(caretPoint(list.container)).toBe('1:4');
+	});
+
+	it.each([
+		['from a line end', 'hello\nnext one', [0, 5], [1, 2], 'helloxt one', '\nne'],
+		['to a line start', 'hello\nnext', [0, 3], [1, 0], 'helnext', 'lo\n'],
+		['over an empty row', 'abc\n\ndef', [0, 3], [2, 0], 'abcdef', '\n\n'],
+		['of empty rows', 'a\n\n\nb', [1, 0], [3, 0], 'a\nb', '\n\n'],
+		['of tasks', '[ ] one\n[x] two', [0, 3], [1, 1], '[ ] onewo', '\nt'],
+		['of a whole row, as a triple click makes it', 'one\n[x] two', [0, 0], [1, 0], '[x] two', 'one']
+	] as const)('takes the line break with a selection %s', (_label, body, from, to, left, copy) => {
+		const list = mount(body);
+		selectBetween(list.container, [...from], [...to]);
+		const setData = vi.fn();
+		const event = new Event('copy', { bubbles: true, cancelable: true });
+		Object.defineProperty(event, 'clipboardData', { value: { setData } });
+		list.editor.dispatchEvent(event);
+		expect(setData).toHaveBeenCalledWith('text/plain', copy);
+		input(list.editor, 'deleteContentBackward');
+		expect(list.saved()).toBe(left);
+	});
+
+	it.each([
+		['cafe\u0301', 'one cafe\u0301', 'one '],
+		['a contraction', 'we don’t', 'we '],
+		['a Hindi word', 'नमस्ते दुनिया', 'नमस्ते '],
+		['a run of punctuation', 'wait...', 'wait'],
+		['an emoji with a selector', 'love ❤️', 'love ']
+	])('deletes %s with one word delete', (_label, body, left) => {
+		const list = mount(body);
+		caretAt(list.container, 0, body.length);
+		input(list.editor, 'deleteWordBackward');
+		expect(list.saved()).toBe(left);
+	});
+
+	it('deletes a word with its marks forward', () => {
+		const list = mount('e\u0301te\u0301s one');
+		caretAt(list.container, 0, 0);
+		input(list.editor, 'deleteWordForward');
+		expect(list.saved()).toBe(' one');
+	});
+
+	it('swaps two letters where the browser says they are', () => {
+		const list = mount('abcd');
+		caretAt(list.container, 0, 2);
+		rangedInput(list, 'insertTranspose', [1, 3], 'cb');
+		expect(list.saved()).toBe('acbd');
+	});
+
+	it('deletes to the row’s end when a forward delete covers more than one character', () => {
+		const list = mount('one two');
+		caretAt(list.container, 0, 3);
+		rangedInput(list, 'deleteContentForward', [3, 7]);
+		expect(list.saved()).toBe('one');
+		caretAt(list.container, 0, 2);
+		rangedInput(list, 'deleteContentForward', [2, 3]);
+		expect(list.saved()).toBe('on');
+	});
+
+	it('crosses an empty row with one arrow press', async () => {
+		vi.useFakeTimers();
+		const list = mount('ab\n\ncd');
+		const holder = textNode(lineNode(list, 1));
+		const modify = vi.fn(() => window.getSelection()!.collapse(textNode(lineNode(list, 2)), 0));
+		Selection.prototype.modify = modify;
+		try {
+			caretAt(list.container, 0, 2);
+			await fireEvent.keyDown(list.editor, { key: 'ArrowRight' });
+			window.getSelection()!.collapse(holder, 0);
+			vi.runAllTimers();
+			expect(modify).not.toHaveBeenCalled();
+
+			await fireEvent.keyDown(list.editor, { key: 'ArrowRight' });
+			window.getSelection()!.collapse(holder, 1);
+			vi.runAllTimers();
+			expect(modify).toHaveBeenCalledExactlyOnceWith('move', 'right', 'character');
+			expect(caretPoint(list.container)).toBe('2:0');
+		} finally {
+			vi.useRealTimers();
+			delete (Selection.prototype as Partial<Selection>).modify;
+		}
+	});
+
+	it('completes a parent although an empty new sub-task is open', async () => {
+		const list = mount('[ ] p\n  [ ] a');
+		showTask(list.container, 1, 1);
+		await list.press('Enter');
+		const boxes = list.container.querySelectorAll<HTMLElement>('[data-checklist-toggle]');
+		await fireEvent.click(boxes[1]);
+		expect(list.saved()).toBe('[x] p\n  [x] a');
+	});
+
+	it('makes a bullet of a row that a split or a join leaves as one', async () => {
+		const split = mount('buy - milk');
+		caretAt(split.container, 0, 4);
+		await split.press('Enter');
+		expect(split.container.querySelectorAll('[data-bullet-row]')).toHaveLength(1);
+		expect(lineTexts(split.container)).toEqual(['buy ', 'milk']);
+		expect(caretPoint(split.container)).toBe('1:0');
+
+		const joined = mount('-\n foo');
+		caretAt(joined.container, 1, 0);
+		await pressBackspace(joined.editor);
+		expect(lineTexts(joined.container)).toEqual(['foo']);
+	});
+
+	it.each([
+		['Milk - 2 liters', 'Eggs - 2 liters'],
+		['5 * 3', 'Eggs * 3'],
+		['see [x] mark', 'Eggs [x] mark']
+	])('keeps the rest of a row as text while its first word is replaced: %s', async (body, left) => {
+		const word = body.indexOf(' ');
+		const back = mount(body);
+		caretAt(back.container, 0, word);
+		for (let count = 0; count < word; count++) await pressBackspace(back.editor);
+		await typeText(back.editor, 'Eggs');
+		expect(back.saved()).toBe(left);
+
+		const forward = mount(body);
+		caretAt(forward.container, 0, 0);
+		for (let count = 0; count < word; count++) input(forward.editor, 'deleteContentForward');
+		await typeText(forward.editor, 'Eggs');
+		expect(forward.saved()).toBe(left);
+
+		const selected = mount(body);
+		selectBetween(selected.container, [0, 0], [0, word]);
+		input(selected.editor, 'deleteContentBackward');
+		await typeText(selected.editor, 'Eggs');
+		expect(selected.saved()).toBe(left);
+		expect(lineTexts(selected.container)).toEqual([left]);
+
+		// Undo stops where the word is gone, and another word goes in its place.
+		await selected.undo();
+		expect(lineTexts(selected.container)).toEqual([body.slice(word)]);
+		await typeText(selected.editor, 'Tea');
+		expect(selected.saved()).toBe(left.replace('Eggs', 'Tea'));
+	});
+
+	it('keeps an undone emoticon as text in its own row only', async () => {
+		const list = mount('');
+		caretAt(list.container, 0, 0);
+		await typeText(list.editor, ':) ');
+		expect(list.saved()).toBe('🙂 ');
+		await list.undo();
+		await typeText(list.editor, ' ');
+		expect(list.saved()).toBe(':) ');
+		await list.press('Enter');
+		await typeText(list.editor, ':) ');
+		expect(list.saved()).toBe(':) \n🙂 ');
+	});
+
+	it('types a capital letter and a colon as text, and keeps an undone emoji undone', async () => {
+		const list = mount('');
+		caretAt(list.container, 0, 0);
+		await typeText(list.editor, 'Vitamin D: 2000 IU');
+		expect(list.saved()).toBe('Vitamin D: 2000 IU');
+
+		const code = mount('`c :)');
+		caretAt(code.container, 0, 5);
+		await typeText(code.editor, ' ');
+		expect(code.saved()).toBe('`c :) ');
+
+		const smile = mount('hi :)');
+		caretAt(smile.container, 0, 5);
+		await typeText(smile.editor, ' ');
+		expect(smile.saved()).toBe('hi 🙂 ');
+		await smile.undo();
+		await typeText(smile.editor, ' x');
+		expect(smile.saved()).toBe('hi :) x');
+	});
+});
+
+describe('BodyEditor typing around a photo', () => {
+	const chip = '![a.webp](photo:1)';
+
+	function mount(body: string) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		return { container, component, editor, saved: () => component.syncBodyNow() };
+	}
+
+	it('removes the chip whole with Backspace behind it and Delete before it', async () => {
+		// Behind the name is where a tap or an arrow leaves the caret; the syntax after it is hidden.
+		for (const offset of [2 + 'a.webp'.length, chip.length]) {
+			const { container, editor, saved } = mount(`one\n${chip}\ntwo`);
+			caretAt(container, 1, offset);
+			await pressBackspace(editor);
+			expect(saved()).toBe('one\n\ntwo');
+			expect(caretPoint(container)).toBe('1:0');
+		}
+		const { container, editor, saved } = mount(`one\n${chip}\ntwo`);
+		caretAt(container, 1, 2);
+		input(editor, 'deleteContentForward');
+		expect(saved()).toBe('one\n\ntwo');
+	});
+
+	it('gives the chip no checkbox, bullet or indent', async () => {
+		const pasted = mount('[ ] milk');
+		caretAt(pasted.container, 0, 4);
+		pasted.component.insertTextAtCaret(` and\n${chip}\nmore`);
+		expect(pasted.saved()).toBe(`[ ] milk and\n${chip}\n[ ] more`);
+
+		const alone = mount('- milk\n- ');
+		caretAt(alone.container, 1, 0);
+		alone.component.insertTextAtCaret(chip);
+		expect(alone.saved()).toBe(`- milk\n${chip}`);
+
+		const before = mount('[x] milk');
+		caretAt(before.container, 0, 0);
+		before.component.insertTextAtCaret(chip);
+		expect(before.saved()).toBe(`${chip}\n[x] milk`);
+
+		const amid = mount('- milk');
+		caretAt(amid.container, 0, 2);
+		amid.component.insertTextAtCaret(`x\n${chip}`);
+		expect(amid.saved()).toBe(`- mix\n${chip}\n- lk`);
+
+		const entered = mount(`[ ] abc\n${chip}\nend`);
+		selectBetween(entered.container, [0, 2], [1, 0]);
+		await fireEvent.keyDown(entered.editor, { key: 'Enter' });
+		expect(entered.saved()).toBe(`[ ] ab\n${chip}\nend`);
+
+		const indented = mount(`one\n${chip}\nend`);
+		selectBetween(indented.container, [0, 0], [2, 3]);
+		await fireEvent.keyDown(indented.editor, { key: 'Tab' });
+		expect(indented.saved()).toBe(`  one\n${chip}\n  end`);
+		for (const { container } of [pasted, alone, before, amid, entered, indented])
+			expect(container.querySelectorAll('[data-photo]')).toHaveLength(1);
+	});
+
+	it.each([
+		['- x\n- y', '[data-bullet-row]'],
+		['[ ] a\n[ ] b', '[data-task-row]']
+	])('draws every row of a list pasted behind the chip as one: %j', async (list, rows) => {
+		const { container, component, saved } = mount(`one\n${chip}\nend`);
+		caretAt(container, 1, chip.length);
+		component.insertTextAtCaret(list);
+		await tick();
+		expect(saved()).toBe(`one\n${chip}\n${list}\nend`);
+		expect(container.querySelectorAll(rows)).toHaveLength(2);
+		expect(caretPoint(container)).toBe('3:1');
+	});
+
+	it('puts the caret behind a single item pasted behind the chip', async () => {
+		const { container, component, saved } = mount(`one\n${chip}`);
+		caretAt(container, 1, chip.length);
+		component.insertTextAtCaret('- milk');
+		await tick();
+		expect(saved()).toBe(`one\n${chip}\n- milk`);
+		expect(caretPoint(container)).toBe('2:4');
+	});
+
+	it('never joins a row to the chip', async () => {
+		const { container, editor, saved } = mount(`one\n${chip}\ntwo`);
+		caretAt(container, 2, 0);
+		await pressBackspace(editor);
+		expect(saved()).toBe(`one\n${chip}\ntwo`);
+		expect(selectionLine()).toBe(1);
+
+		caretAt(container, 0, 3);
+		input(editor, 'deleteContentForward');
+		expect(saved()).toBe(`one\n${chip}\ntwo`);
+		expect(selectionLine()).toBe(1);
+
+		selectBetween(container, [0, 1], [1, 0]);
+		input(editor, 'deleteContentBackward');
+		expect(saved()).toBe(`o\n${chip}\ntwo`);
+	});
+
+	it('gives text typed or composed beside the chip a row of its own', async () => {
+		const behind = mount(`one\n${chip}`);
+		caretAt(behind.container, 1, 2 + 'a.webp'.length);
+		await typeText(behind.editor, 'hi');
+		expect(behind.saved()).toBe(`one\n${chip}\nhi`);
+
+		const before = mount(`one\n${chip}`);
+		caretAt(before.container, 1, 2);
+		await typeText(before.editor, 'hi');
+		expect(before.saved()).toBe(`one\nhi\n${chip}`);
+
+		const composed = mount(chip);
+		caretAt(composed.container, 0, 2 + 'a.webp'.length);
+		await fireEvent.compositionStart(composed.editor);
+		expect(selectionLine()).toBe(1);
+		const node = window.getSelection()!.focusNode as Text;
+		node.insertData(0, 'に');
+		await fireEvent.compositionEnd(composed.editor);
+		expect(composed.saved()).toBe(`${chip}\nに`);
+	});
+
+	it.each([
+		['behind the name', 2 + 'a.webp'.length, `one\n${chip}\n😊`],
+		['behind the hidden syntax', chip.length, `one\n${chip}\n😊`],
+		['in the name', 4, `one\n${chip}\n😊`],
+		['before the name', 2, `one\n😊\n${chip}`]
+	])('gives an emoji the browser wrote %s a row of its own', async (_name, offset, body) => {
+		const { container, editor, saved } = mount(`one\n${chip}`);
+		caretAt(container, 1, offset);
+		expect(input(editor, 'insertText').defaultPrevented).toBe(false);
+		const { focusNode, focusOffset } = window.getSelection()!;
+		(focusNode as Text).insertData(focusOffset, '😊');
+		select(focusNode!, focusOffset + 2);
+		await fireEvent.input(editor, { inputType: 'insertText' });
+		await tick();
+		expect(saved()).toBe(body);
+		await typeText(editor, '!');
+		expect(saved()).toBe(body.replace('😊', '😊!'));
+		expect(container.querySelector('[data-photo]')?.textContent).toBe('a.webp');
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		expect(saved()).toBe(`one\n${chip}`);
+	});
+
+	it.each([
+		['rows', 'one\ntwo\nthree', [0, 1], [2, 2], 'o😊ree'],
+		['a photo and the row below', `one\n${chip}\ntwo`, [1, 0], [2, 1], 'one\n😊wo'],
+		['a photo', `one\n${chip}\ntwo`, [1, 0], [1, chip.length], 'one\n😊\ntwo'],
+		['a row and its line break', 'one\ntwo\nthree', [1, 0], [2, 0], 'one\n😊\nthree'],
+		[
+			'cells',
+			'| a | b |\n| --- | --- |\n| c | d |',
+			[0, 2],
+			[0, 7],
+			'| 😊 |  |\n| --- | --- |\n| c | d |'
+		]
+	])('takes out %s an emoji without a payload replaces', async (_name, body, from, to, after) => {
+		const { container, editor, saved } = mount(body);
+		caretAt(container, from[0], from[1]);
+		const { focusNode: start, focusOffset: startOffset } = window.getSelection()!;
+		caretAt(container, to[0], to[1]);
+		const { focusNode: end, focusOffset: endOffset } = window.getSelection()!;
+		select(start!, startOffset, end!, endOffset);
+		expect(input(editor, 'insertText').defaultPrevented).toBe(false);
+		// As a browser does it: the rows go, and what is left of them ends up in one.
+		const written = window.getSelection()!.getRangeAt(0);
+		written.deleteContents();
+		written.insertNode(new Text('😊'));
+		for (const hidden of editor.querySelectorAll(
+			'[data-photo] .markdown-token-marker-hidden, .markdown-token-marker-hidden:empty'
+		))
+			hidden.remove();
+		await fireEvent.input(editor, { inputType: 'insertText' });
+		await tick();
+		expect(saved()).toBe(after);
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		expect(saved()).toBe(body);
+	});
+
+	it('pastes a chip into text on a row of its own', () => {
+		const { container, component, saved } = mount('hello');
+		caretAt(container, 0, 0);
+		component.insertTextAtCaret(chip);
+		expect(saved()).toBe(`${chip}\nhello`);
+
+		const middle = mount('hello');
+		caretAt(middle.container, 0, 2);
+		middle.component.insertTextAtCaret(chip);
+		expect(middle.saved()).toBe(`he\n${chip}\nllo`);
+		expect(selectionLine()).toBe(1);
+	});
+
+	it('pastes rows at a caret inside the chip’s name beside the chip', () => {
+		const { container, component, saved } = mount(chip);
+		caretAt(container, 0, 5);
+		component.insertTextAtCaret('Milk\nBread');
+		expect(saved()).toBe(`${chip}\nMilk\nBread`);
+	});
+
+	it('takes the whole chip when a selection covers part of its name', () => {
+		const { container, editor, saved } = mount(`one\n${chip}\ntwo`);
+		selectBetween(container, [1, 2], [1, 5]);
+		input(editor, 'deleteContentBackward');
+		expect(saved()).toBe('one\ntwo');
+	});
+});
+
+describe('BodyEditor text dragged inside the note', () => {
+	afterEach(() => {
+		delete (document as Partial<Document>).caretPositionFromPoint;
+	});
+
+	/** Drag what is selected and drop it at a row's offset. */
+	function drag(container: HTMLElement, [line, offset]: RowOffset, init: MouseEventInit = {}) {
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const setData = vi.fn();
+		const send = (type: string) => {
+			const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+			Object.defineProperty(event, 'dataTransfer', { value: { setData, clearData: vi.fn() } });
+			editor.dispatchEvent(event);
+			return event;
+		};
+		send('dragstart');
+		const text = container.querySelector(`[data-editor-line="${line}"] [data-line-text]`)!;
+		const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+		let node = walker.nextNode()!;
+		while (offset > node.textContent!.length) {
+			offset -= node.textContent!.length;
+			node = walker.nextNode()!;
+		}
+		document.caretPositionFromPoint = () =>
+			({ offsetNode: node, offset }) as unknown as CaretPosition;
+		expect(send('drop').defaultPrevented).toBe(true);
+		return setData.mock.calls[0]?.[1];
+	}
+
+	function mount(body: string) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		(container.querySelector('[data-body-editor]') as HTMLElement).focus();
+		return { container, component };
+	}
+
+	it.each([
+		[
+			'forward in its row',
+			'one **two** three four',
+			[0, 4],
+			[0, 11],
+			[0, 18],
+			'one  three **two**four'
+		],
+		['back in its row', 'alpha beta gamma', [0, 11], [0, 16], [0, 6], 'alpha gammabeta '],
+		['to a row below', 'milk\neggs\nbread', [0, 0], [0, 4], [2, 5], 'eggs\nbreadmilk'],
+		['to a row above', 'one\ntwo three', [1, 0], [1, 4], [0, 0], 'two one\nthree'],
+		['over a break', 'one\ntwo three', [0, 1], [1, 3], [1, 9], 'o threene\ntwo'],
+		['onto itself', 'one two', [0, 0], [0, 3], [0, 2], 'one two'],
+		['with their boxes', '[ ] a\n[x] b\ngamma', [0, 0], [1, 1], [2, 3], 'gamma\n[ ] a\n[x] b'],
+		['above a row', 'gamma\n[ ] a\n[x] b', [1, 0], [2, 1], [0, 0], '[ ] a\n[x] b\ngamma']
+	] as const)('moves text %s, undone in one step', async (_label, body, from, to, at, left) => {
+		const { container, component } = mount(body);
+		selectBetween(container, [...from], [...to]);
+		drag(container, [...at]);
+		expect(component.syncBodyNow()).toBe(left);
+		if (left === body) return;
+		component.undo();
+		await vi.waitFor(() => expect(component.syncBodyNow()).toBe(body));
+	});
+
+	it('gives other apps the text a copy would, and copies with Ctrl', () => {
+		const { container, component } = mount('[ ] a\n[x] b\nc');
+		selectBetween(container, [0, 0], [1, 1]);
+		expect(drag(container, [2, 1], { ctrlKey: true })).toBe('[ ] a\n[x] b');
+		expect(component.syncBodyNow()).toBe('[ ] a\n[x] b\nc\n[ ] a\n[x] b');
+	});
+});
+
 describe('BodyEditor vertical arrow keys', () => {
 	function caretOffset(): number | null {
 		const line = selectionLine();
@@ -5834,6 +6614,78 @@ describe('BodyEditor shared undo', () => {
 		expect(selection.focusOffset).toBe(0);
 	});
 
+	it('holds the text in view still when a synced change adds rows above it', async () => {
+		const rows = Array.from({ length: 200 }, (_, index) => `row ${index}`);
+		const scroller = document.createElement('div');
+		scroller.className = 'scrollable';
+		document.body.append(scroller);
+		const { component, container } = render(BodyEditor, {
+			target: scroller,
+			props: { body: rows.join('\n') }
+		});
+		// Rows of 20px in a 400px window onto the note, and what a chunk above them took up late.
+		let late = 0;
+		vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: Element
+		) {
+			if (this === scroller) return new DOMRect(0, 0, 300, 400);
+			const drawn = [...this.querySelectorAll('[data-editor-line]')];
+			const index = (row?: Element) => Number(row?.getAttribute('data-editor-line') ?? 0);
+			const first = this.closest('[data-editor-line]') ?? drawn[0];
+			const last = this.closest('[data-editor-line]') ?? drawn.at(-1);
+			const top = index(first) * 20 + late - scroller.scrollTop;
+			return new DOMRect(0, top, 300, (index(last) - index(first) + 1) * 20);
+		});
+		Object.defineProperties(scroller, {
+			clientHeight: { get: () => 400 },
+			scrollHeight: { get: () => scroller.querySelectorAll('[data-editor-line]').length * 20 }
+		});
+		const added = (count: number) => Array.from({ length: count }, (_, index) => `new ${index}`);
+		try {
+			// Reading, with nothing focused: the first row in view stays the first.
+			scroller.scrollTop = 1000;
+			expect(component.adoptBody([...added(10), ...rows].join('\n'))).toBe(true);
+			expect(scroller.scrollTop).toBe(1200);
+			// The browser gives an offscreen chunk its height only once it draws it: the note
+			// keeps room to scroll until then, and the row is put back after it.
+			const body = container.querySelector('[data-body-editor]') as HTMLElement;
+			expect(body.style.minHeight).toBe('1600px');
+			late = 60;
+			for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+			expect(scroller.scrollTop).toBe(1260);
+			expect(body.style.minHeight).toBe('');
+			late = 0;
+
+			// At the top of the note, what is added there is to be seen.
+			scroller.scrollTop = 0;
+			component.adoptBody(rows.join('\n'));
+			component.adoptBody([...added(10), ...rows].join('\n'));
+			expect(scroller.scrollTop).toBe(0);
+
+			// Typing: the caret's row stays where it is.
+			component.adoptBody(rows.join('\n'));
+			(container.querySelector('[data-body-editor]') as HTMLElement).focus();
+			caretAt(container, 60, 2);
+			scroller.scrollTop = 1000;
+			component.adoptBody(['row 0', ...added(25), ...rows.slice(1), 'end'].join('\n'));
+			expect(selectionLine()).toBe(85);
+			expect(scroller.scrollTop).toBe(1500);
+			for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+
+			// A note that does not scroll gets no room to: its title would scroll away and back.
+			scroller.scrollTop = 0;
+			component.adoptBody('one\ntwo\nthree');
+			for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+			caretAt(container, 2, 0);
+			component.adoptBody('zero\none\ntwo\nthree');
+			expect(selectionLine()).toBe(3);
+			expect(body.style.minHeight).toBe('');
+		} finally {
+			vi.mocked(Element.prototype.getBoundingClientRect).mockRestore();
+			scroller.remove();
+		}
+	});
+
 	it('closes an unclosed fence when leaving below it with ArrowDown', async () => {
 		const { component, container } = render(BodyEditor, { props: { body: '```js\ncode' } });
 		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
@@ -5907,6 +6759,68 @@ describe('BodyEditor find and replace', () => {
 		expect(document.activeElement).toBe(editor);
 		expect(window.getSelection()?.toString()).toBe('two');
 		expect(rawCaretText(container.querySelector('[data-line-text]')!)).toBe('one two ');
+	});
+
+	it('keeps focus in the bar when a click replaces the last match', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'cat cat' } });
+		await openFind(container.querySelector('[data-body-editor]') as HTMLElement, {
+			code: 'KeyH',
+			key: 'h'
+		});
+		await fireEvent.input(container.querySelector('[data-editor-find-query]')!, {
+			target: { value: 'cat' }
+		});
+		const button = container.querySelector<HTMLButtonElement>('button[aria-label="Replace all"]')!;
+		button.focus();
+		await fireEvent.click(button);
+		await tick();
+		expect(button.disabled).toBe(true);
+		expect(document.activeElement).toBe(container.querySelector('[data-editor-find-replacement]'));
+	});
+
+	it('leaves focus in the Find field when a tap that takes none replaces the last match', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'cat' } });
+		await openFind(container.querySelector('[data-body-editor]') as HTMLElement, {
+			code: 'KeyH',
+			key: 'h'
+		});
+		const query = container.querySelector<HTMLInputElement>('[data-editor-find-query]')!;
+		await fireEvent.input(query, { target: { value: 'cat' } });
+		query.focus();
+		await fireEvent.click(container.querySelector('button[aria-label="Replace all"]')!);
+		await tick();
+		expect(document.activeElement).toBe(query);
+	});
+
+	it('steps through matches without drawing them all again', async () => {
+		class FakeHighlight extends Set<Range> {
+			constructor(...ranges: Range[]) {
+				super(ranges);
+			}
+		}
+		const highlights = new Map<string, FakeHighlight>();
+		vi.stubGlobal('Highlight', FakeHighlight);
+		vi.stubGlobal('CSS', { highlights });
+		const { container, unmount } = render(BodyEditor, { props: { body: 'a b a b a' } });
+		await openFind(container.querySelector('[data-body-editor]') as HTMLElement);
+		const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
+		await fireEvent.input(query, { target: { value: 'a' } });
+		const matches = highlights.get('note-find-match')!;
+		const starts = (name: string) =>
+			[...highlights.get(name)!].map((range) => range.startOffset).sort();
+		expect(starts('note-find-current')).toEqual([0]);
+		expect(starts('note-find-match')).toEqual([4, 8]);
+
+		await fireEvent.keyDown(query, { key: 'Enter' });
+		expect(highlights.get('note-find-match')).toBe(matches);
+		expect(starts('note-find-current')).toEqual([4]);
+		expect(starts('note-find-match')).toEqual([0, 8]);
+
+		await fireEvent.input(query, { target: { value: 'b' } });
+		expect(starts('note-find-current')).toEqual([6]);
+		expect(starts('note-find-match')).toEqual([2]);
+		unmount();
+		expect(highlights.size).toBe(0);
 	});
 
 	it('does not replace a photo name even when it also occurs in the body', async () => {
@@ -6265,6 +7179,85 @@ describe('BodyEditor photo markers', () => {
 		expect(lineTexts(container)).toEqual(['```', 'code', '```', '![a](photo:1)', '', 'After']);
 	});
 
+	describe('a paste that comes late', () => {
+		const text = 'Sand\n![a](photo:1)\n[ ] Towel';
+
+		it('goes in as any paste while nothing was written or selected since', () => {
+			const { container, component } = mount('Milk\nBread');
+			caretAt(container, 0, 4);
+			component.holdPaste()(text);
+			expect(lineTexts(container)).toEqual(['MilkSand', '![a](photo:1)', 'Towel', 'Bread']);
+			expect(selectionLine()).toBe(2);
+		});
+
+		it('gets rows of its own below what was typed on in its row, with the caret left there', async () => {
+			const { container, component } = mount('Milk\nBread');
+			caretAt(container, 0, 4);
+			const land = component.holdPaste();
+			component.insertTextAtCaret(' and eggs');
+			expect(land(text)).toBe(true);
+			expect(component.syncBodyNow()).toBe('Milk and eggs\nSand\n![a](photo:1)\n[ ] Towel\nBread');
+			expect(component.caretPoint()).toEqual({ line: 0, offset: 'Milk and eggs'.length });
+
+			// One step of its own: what was typed meanwhile stays.
+			expect(component.undo()).toBe(true);
+			await vi.waitFor(() => expect(lineTexts(container)).toEqual(['Milk and eggs', 'Bread']));
+		});
+
+		it('keeps its place, and the caret, when rows came and went above it', () => {
+			const { container, component } = mount('Milk\n\nBread');
+			caretAt(container, 1, 0);
+			const land = component.holdPaste();
+			caretAt(container, 0, 0);
+			component.insertTextAtCaret('Eggs\n');
+			caretAt(container, 3, 2);
+			expect(land(text)).toBe(true);
+			expect(lineTexts(container)).toEqual([
+				'Eggs',
+				'Milk',
+				'Sand',
+				'![a](photo:1)',
+				'Towel',
+				'Bread'
+			]);
+			expect(component.caretPoint()).toEqual({ line: 5, offset: 2 });
+		});
+
+		it('keeps the caret in a long note, where the rows it adds redraw that row', () => {
+			const rows = Array.from({ length: 80 }, (_, index) => `Row ${index}`);
+			const { container, component } = mount(rows.join('\n'));
+			caretAt(container, 0, 5);
+			const land = component.holdPaste();
+			caretAt(container, 63, 3);
+			expect(land(text)).toBe(true);
+			expect(lineTexts(container)[66]).toBe('Row 63');
+			expect(component.caretPoint()).toEqual({ line: 66, offset: 3 });
+		});
+
+		it('goes back to where it was pasted when undone from another field', async () => {
+			const { container, component } = mount('Milk\nBread\nEggs');
+			caretAt(container, 0, 4);
+			const land = component.holdPaste();
+			const title = document.body.appendChild(document.createElement('textarea'));
+			title.focus();
+			window.getSelection()!.removeAllRanges();
+			expect(land(text)).toBe(true);
+			expect(document.activeElement).toBe(title);
+
+			component.undo();
+			await vi.waitFor(() => expect(component.caretPoint()).toEqual({ line: 0, offset: 4 }));
+			expect(lineTexts(container)).toEqual(['Milk', 'Bread', 'Eggs']);
+			title.remove();
+		});
+
+		it('is refused by an editor that is gone', () => {
+			const { component, unmount } = mount('Milk');
+			const land = component.holdPaste();
+			unmount();
+			expect(land(text)).toBe(false);
+		});
+	});
+
 	it('opens the photo from its chip, unless the photo is gone', async () => {
 		const opened: string[] = [];
 		const { container } = mount('![a](photo:1)\n![b](photo:2)', {
@@ -6360,5 +7353,169 @@ describe('BodyEditor syntax highlighting', () => {
 			expect(container.querySelector('.markdown-code-token-keyword')?.textContent).toBe('local');
 		});
 		expect(container.querySelector('.markdown-code-token-number')?.textContent).toBe('1');
+	});
+});
+
+describe('BodyEditor click between two rows', () => {
+	afterEach(() => {
+		delete (document as Partial<Document>).caretPositionFromPoint;
+	});
+
+	// A row is 24px high here, with 2px above and below its 20px of text.
+	it.each([
+		['above the letters, where the browser goes to the start', 0, 199, 5],
+		['below the letters, where the browser goes to the end', 11, 221, 5],
+		['beside the letters', 11, 210, 11]
+	])('%s', async (_, placed, clientY, expected) => {
+		const { container } = render(BodyEditor, { props: { body: 'first line\nsecond line' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		const row = container.querySelector('[data-editor-line="1"]') as HTMLElement;
+		row.getBoundingClientRect = () => new DOMRect(0, 198, 300, 24);
+		editor.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+		const letters = row.querySelector('[data-line-text]')!.firstChild!;
+		// Only a point at the height of the text finds the letter under it.
+		document.caretPositionFromPoint = (x, y) =>
+			({
+				offsetNode: document.createTreeWalker(letters, NodeFilter.SHOW_TEXT).nextNode() ?? letters,
+				offset: y >= 200 && y <= 220 ? Math.round(x / 8) : 0
+			}) as unknown as CaretPosition;
+		editor.focus();
+		caretAt(container, 1, placed);
+
+		await fireEvent.click(row, { clientX: expected * 8, clientY, detail: 1 });
+
+		expect(caretPoint(container)).toBe(`1:${expected}`);
+	});
+});
+
+describe('BodyEditor caret after a popup', () => {
+	/** A popup whose search field takes the focus and the selection, then hands focus back. */
+	async function throughPopup(editor: HTMLElement) {
+		const search = document.createElement('input');
+		document.body.append(search);
+		search.focus();
+		window.getSelection()?.removeAllRanges();
+		await tick();
+		search.remove();
+		editor.focus();
+	}
+
+	it('goes back to where the writer left it', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 5);
+		document.dispatchEvent(new Event('selectionchange'));
+
+		await throughPopup(editor);
+
+		expect(caretPoint(container)).toBe('1:5');
+	});
+
+	it('goes back there while a press beside the popup is still held', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 5);
+		document.dispatchEvent(new Event('selectionchange'));
+
+		await fireEvent.pointerDown(document.body, { pointerId: 1, isPrimary: true, button: 0 });
+		await throughPopup(editor);
+
+		expect(caretPoint(container)).toBe('1:5');
+	});
+
+	/** A body with the caret at `line:offset`, left for a popup. `change` runs while it is open. */
+	async function backAfter(body: string, at: RowOffset, change: (view: Mounted) => unknown) {
+		const { container, component } = render(BodyEditor, { props: { body } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, ...at);
+		document.dispatchEvent(new Event('selectionchange'));
+		await change({ container, component, editor });
+		return { container, component, editor };
+	}
+	type Mounted = {
+		container: HTMLElement;
+		editor: HTMLElement;
+		component: { adoptBody(text: string): boolean; syncBodyNow(): string };
+	};
+
+	it('goes back to the row above an empty new task that went away', async () => {
+		const { container, component, editor } = await backAfter(
+			'[ ] milk\n[ ] x\nend',
+			[1, 1],
+			async ({ editor }) => {
+				await fireEvent.keyDown(editor, { key: 'Enter' });
+				document.dispatchEvent(new Event('selectionchange'));
+				await throughPopup(editor);
+			}
+		);
+		expect(lineTexts(container)).toEqual(['milk', 'x', 'end']);
+		expect(caretPoint(container)).toBe('1:1');
+		await typeText(editor, 'X');
+		expect(component.syncBodyNow()).toBe('[ ] milk\n[ ] xX\nend');
+	});
+
+	it('goes back to its table cell once the table is formatted', async () => {
+		const { component, editor } = await backAfter(
+			'| a | b |\n| --- | --- |\n| long text | c |',
+			[0, 6],
+			async ({ editor }) => {
+				await typeText(editor, 'Q');
+				document.dispatchEvent(new Event('selectionchange'));
+				await throughPopup(editor);
+			}
+		);
+		expect(component.syncBodyNow().split('\n')[0]).toBe('| a         | Qb |');
+		await typeText(editor, 'Z');
+		expect(component.syncBodyNow().split('\n')[0]).toBe('| a         | QZb |');
+	});
+
+	it('goes back to its own text after a sync added rows above it', async () => {
+		const { container } = await backAfter('one\ntwo\nthree', [1, 3], async (view) => {
+			view.editor.blur();
+			expect(view.component.adoptBody('new first\nadded\none\ntwo\nthree')).toBe(true);
+			await throughPopup(view.editor);
+		});
+		expect(caretPoint(container)).toBe('3:3');
+	});
+
+	it('goes below photos that were added meanwhile', async () => {
+		const { container, component } = render(BodyEditor, { props: { body: 'one\n' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 0);
+		document.dispatchEvent(new Event('selectionchange'));
+		editor.blur();
+		await component.insertLines(['![p](photo:1)'], { line: 1, offset: 0 }, { focus: false });
+		await throughPopup(editor);
+		expect(caretPoint(container)).toBe('2:0');
+	});
+
+	it('puts a selection back in a note that is only read', async () => {
+		const { container } = render(BodyEditor, {
+			props: { body: 'first row\nhello world', readOnly: true }
+		});
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		selectBetween(container, [1, 0], [1, 5]);
+		document.dispatchEvent(new Event('selectionchange'));
+		await throughPopup(editor);
+		expect(window.getSelection()!.toString()).toBe('hello');
+	});
+
+	it('is left to a press that focuses the body', async () => {
+		const { container } = render(BodyEditor, { props: { body: 'first row\nhello world' } });
+		const editor = container.querySelector('[data-body-editor]') as HTMLElement;
+		editor.focus();
+		caretAt(container, 1, 5);
+		document.dispatchEvent(new Event('selectionchange'));
+		editor.blur();
+
+		await fireEvent.pointerDown(editor, { pointerId: 1, isPrimary: true, button: 0 });
+		editor.focus();
+
+		expect(caretPoint(container)).not.toBe('1:5');
 	});
 });

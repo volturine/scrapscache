@@ -46,6 +46,7 @@ type StoredNote = {
 	id: string;
 	title?: unknown;
 	body?: unknown;
+	secret?: unknown;
 	reminder?: unknown;
 	repeat?: unknown;
 	archived?: unknown;
@@ -82,6 +83,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 function reminderPreview(note: StoredNote): string {
 	const title = String(note.title || '').trim();
 	if (title) return title;
+	// A hidden preview keeps its text off the lock screen too.
+	if (note.secret) return 'Untitled note';
 	for (const raw of String(note.body || '').split('\n')) {
 		const line = raw
 			.replace(/^\s*[-*+•]\s+/, '')
@@ -566,7 +569,23 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 		);
 	});
 
+	/**
+	 * The app renames a notification whose note was hidden, and Firefox reports the older
+	 * one as closed. Its reminder is still up, so nobody dismissed it. The title decides:
+	 * a browser may still list the very notification it reports.
+	 */
+	async function renamed(closed: Notification): Promise<boolean> {
+		const up = await sw.registration.getNotifications({ tag: closed.tag });
+		return up.some((notification) => notification.title !== closed.title);
+	}
+
 	sw.addEventListener('notificationclose', (event) => {
-		event.waitUntil(recordReminderReceipt(event.notification.data, true).catch(() => undefined));
+		const closed = event.notification;
+		event.waitUntil(
+			renamed(closed)
+				.catch(() => false)
+				.then((still) => (still ? undefined : recordReminderReceipt(closed.data, true)))
+				.catch(() => undefined)
+		);
 	});
 }

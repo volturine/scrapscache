@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import {
+		liveStatus,
 		noteEditorReminderTone,
 		noteEditorStyles as styles,
 		visuallyHidden
@@ -19,17 +20,23 @@
 	import { noteContentTime, noteIsBlank, notesStore } from '#lib/stores/notes.svelte.js';
 	import { composerStore } from '#lib/stores/composer.svelte.js';
 	import { EditSession } from '#lib/stores/editSession.js';
+	import { TYPING_SAVE_MS } from '#lib/stores/noteSaving.js';
 	import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 	import { noteAttachments, splitPastedHeading } from '#lib/checklistBody.js';
-	import { readCopiedNotePaste, writeNoteToClipboard } from '#lib/noteClipboard.js';
-	import { bodyIsOnlyPhotoMarkers, photoMarker, type PhotoPlacement } from '#lib/photoMarker.js';
+	import { pastedText, readCopiedNotePaste, writeNoteToClipboard } from '#lib/noteClipboard.js';
+	import {
+		bodyIsOnlyPhotoMarkers,
+		foreignPhotoIds,
+		photoMarker,
+		type PhotoPlacement
+	} from '#lib/photoMarker.js';
+	import { displayImageSrc } from '#lib/imageThumb.js';
 	import { mergeHydratedImages } from '#lib/noteAttachmentHydration.js';
 	import type { Note, NoteImage } from '#lib/types.js';
 	import type { NotePatch } from '#lib/model/index.js';
 	import AppDialog from './AppDialog.svelte';
 	import ColorPalette from './ColorPalette.svelte';
 	import ReminderPicker from './ReminderPicker.svelte';
-	import { reminderStore } from '#lib/stores/reminders.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import LabelMenu from './LabelMenu.svelte';
 	import NoteEditorFooter from './NoteEditorFooter.svelte';
@@ -50,6 +57,7 @@
 	import { Bell, Check, ChevronLeft, Eye, EyeOff, Maximize2, Minimize2, Pin } from '@lucide/svelte';
 
 	import { revealEditorField, revealEditorPoint } from '#lib/editorVisibility.js';
+	import { mapRowSpan } from '#lib/rangePieces.js';
 	import {
 		dataTransferHasFiles,
 		dragLeftElement,
@@ -60,7 +68,7 @@
 	import { growWithText, keepOnOneLine, singleLineTitle } from '#lib/titleField.js';
 	import { isKeyboardField } from '#lib/appViewport.js';
 	import { modalLayer } from '#lib/modalLayer.js';
-	import { pressOnTouchRelease } from '#lib/touchPress.js';
+	import { keepFieldUnderPopup, pressOnTouchRelease } from '#lib/touchPress.js';
 	import { setEditorUndo, undoChord } from '#lib/stores/actionUndo.svelte.js';
 
 	let {
@@ -71,7 +79,8 @@
 		autofocusBody = false
 	}: {
 		noteId: string | null;
-		onClose: () => void;
+		/** `applied` settles once what the note was closed for, archiving it or so, is done. */
+		onClose: (applied?: Promise<void>) => void;
 		/** Hands the owner a close that saves the draft first and settles once the note is closed. */
 		registerClose?: (close: () => Promise<void>, dismissLayer: () => boolean) => void;
 		/** A new note or a composer hand-off that has never been put away. */
@@ -88,6 +97,8 @@
 	let bodyBase = opened;
 	const session = Symbol();
 	const openedWithError = untrack(() => Boolean(saveFailed));
+	// The composer hands its note over in place: it stays on screen, so nothing fades in.
+	const handedOver = untrack(() => noteId !== null && composerStore.draftId === noteId);
 	const recoveryText =
 		!untrack(() => newDraft) && opened && (opened.title.trim() || opened.body.trim())
 			? { title: opened.title, body: opened.body }
@@ -113,6 +124,8 @@
 	let paletteOpen = $state(false);
 	let reminderOpen = $state(false);
 	let reminderPicker = $state<ReminderPicker | undefined>();
+	let reminderBell = $state<HTMLButtonElement | null>(null);
+	let labelMenu = $state<LabelMenu | undefined>();
 	let labelOpen = $state(false);
 	let historyPreview = $state.raw<{
 		note: Note;
@@ -138,10 +151,13 @@
 	// this draft's stale copy beat a newer edit from another device in the merge.
 	let titleEdited = false;
 	let bodyEdited = false;
+	/** Pastes whose photos are still being read. */
+	const pastes = new Set<Promise<void>>();
 	let bodyEditor = $state<{
 		focusDefault(): void;
 		replaceBodyWithText(text: string): Promise<void>;
 		insertTextAtCaret(text: string): boolean;
+		holdPaste(): (text: string) => boolean;
 		syncBodyNow?(): string;
 		finishInput?(): string;
 		adoptBody?(text: string): boolean;
@@ -261,7 +277,8 @@
 			queueFocusedEditorReveal();
 		};
 		const onFocusIn = (event: FocusEvent) => {
-			if (event.target instanceof Node && editorDialog?.contains(event.target)) {
+			if (event.target instanceof HTMLElement && editorDialog?.contains(event.target)) {
+				if (isKeyboardField(event.target)) lastField = event.target;
 				lockPageScroll();
 				queueFocusedEditorReveal();
 			}
@@ -386,6 +403,8 @@
 			if (hasKeyboardOpen === hadKeyboardOpen) return;
 			hadKeyboardOpen = hasKeyboardOpen;
 			sync();
+			// In the frame that makes room for the keys, not a step after it.
+			if (hasKeyboardOpen) revealFocusedEditorField();
 		});
 		classObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
 
@@ -482,8 +501,9 @@
 		// The software keyboard shrinks the viewport; never flip the layout while typing.
 		const root = document.documentElement;
 		if (root.classList.contains('keyboard-open')) {
-			// A keyboard inherited from the previous screen can disappear without a resize.
-			if (!autoExpandWidth && !keyboardObserver) {
+			// The keyboard can disappear without a resize: one inherited from the previous
+			// screen, or one that was up while the phone was turned or folded.
+			if (!keyboardObserver) {
 				keyboardObserver = new MutationObserver(() => {
 					if (root.classList.contains('keyboard-open')) return;
 					keyboardObserver?.disconnect();
@@ -578,6 +598,16 @@
 		// action only places the exact caret, and task focus follows that caret.
 		field.focus({ preventScroll: true });
 		lockPageScroll();
+		// Placing the caret, WebKit focuses the field again without that option, and its
+		// keyboard then pans the page to a line it would cover: the whole note leapt down
+		// and slid back. The click comes after the caret; asking once more keeps the page.
+		field.addEventListener(
+			'click',
+			() => {
+				if (document.activeElement === field) field.focus({ preventScroll: true });
+			},
+			{ once: true }
+		);
 	}
 
 	let timeTravel = $state<TimeTravel>();
@@ -612,6 +642,10 @@
 			return true;
 		}
 		if (timeTravel?.dismissList()) return true;
+		if (restoreConfirmOpen && !restoringPreview) {
+			cancelRestoreConfirmation();
+			return true;
+		}
 		if (historyPreview) {
 			exitHistoryPreview();
 			return true;
@@ -623,20 +657,13 @@
 	// original press, even if the layer has already disappeared when it bubbles.
 	let layerEscape: KeyboardEvent | undefined;
 	function rememberLayer(event: KeyboardEvent) {
+		pressedFrom = null;
 		if (event.key === 'Escape' && nestedLayer()) layerEscape = event;
 	}
 
 	function handleEscape(event: KeyboardEvent) {
 		if (!isOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-		if (event === layerEscape || nestedLayer()) {
-			// The canvas owns its unsaved-change confirmation. Never dismiss the
-			// editor underneath it, even when the confirmation is cancelled.
-			const canvas = document.querySelector('.canvas-editor-shell:not([inert])');
-			if (canvas && !canvas.querySelector('[role="dialog"]')) {
-				canvas.querySelector<HTMLButtonElement>('.canvas-header-action')?.click();
-			}
-			return;
-		}
+		if (event === layerEscape || nestedLayer()) return;
 		if (!dismissLayer()) void close();
 	}
 
@@ -656,18 +683,33 @@
 		trapFocus?: boolean;
 		restoreFocus?: boolean;
 		initialFocusEl?: () => HTMLElement | null;
+		finalFocusEl?: () => HTMLElement | null;
 	}>({});
-	function openFooterPopup(open: () => void) {
+	/**
+	 * The field being written in as a mouse was pressed; none when a key made the click, or a
+	 * touch: focusing the field after that would raise a keyboard that was put away.
+	 */
+	let pressedFrom: HTMLElement | null = null;
+	function rememberPressedField(event: PointerEvent) {
+		const field = focusedField();
+		pressedFrom = event.pointerType === 'mouse' && isKeyboardField(field) ? field : null;
+	}
+	function openFooterPopup(open: () => void, keepKeyboard = true) {
 		closePopups();
 		const active = document.activeElement;
+		const field = pressedFrom;
 		const typing =
+			keepKeyboard &&
 			document.documentElement.classList.contains('keyboard-open') &&
 			active instanceof HTMLElement &&
 			isKeyboardField(active) &&
 			editorDialog?.contains(active) === true;
 		popupFocus = typing
 			? { trapFocus: false, restoreFocus: false, initialFocusEl: () => active }
-			: {};
+			: // With a mouse, writing goes on in the field, not on the button.
+				field
+				? { finalFocusEl: () => field }
+				: {};
 		open();
 	}
 
@@ -735,8 +777,7 @@
 	}
 
 	function openReminder() {
-		closePopups();
-		reminderOpen = true;
+		openFooterPopup(() => (reminderOpen = true), false);
 	}
 
 	function keepEditorFocused(event: PointerEvent) {
@@ -852,7 +893,37 @@
 			return;
 		}
 		const files = getClipboardFiles(event.clipboardData);
-		if (files.length === 0) return;
+		if (files.length === 0) {
+			const text = pastedText(event.clipboardData);
+			if (
+				(event.target as Element).matches('[data-note-title]') ||
+				foreignPhotoIds(text, images).length === 0
+			)
+				return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			const id = note!.id;
+			const insert = bodyEditor?.holdPaste();
+			const paste = notesStore
+				.withPastedPhotos(text, images, (pasted) => {
+					// Closed meanwhile, or showing an earlier version: it still goes into the note.
+					if (closing || !bodyEditor || !note || note.trashed) {
+						notesStore.appendPasted(id, pasted);
+						return;
+					}
+					if (pasted.images.length > 0) {
+						images = [...images, ...pasted.images];
+						commitDraft({ images });
+					}
+					const inserted = insert?.(pasted.text);
+					// Now, not after the pause typing gets: a switch of workspace may be waiting for it.
+					commitDraft();
+					if (!inserted) notesStore.appendPasted(id, { text: pasted.text, images: [] });
+				})
+				.finally(() => pastes.delete(paste));
+			pastes.add(paste);
+			return;
+		}
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		footer?.handlePickedFiles(files, bodyEditor?.caretPoint() ?? null);
@@ -866,9 +937,47 @@
 	const noteLayer = (dialog: HTMLElement) => modalLayer(dialog, '[data-column-stack]');
 
 	let backdropPressOutside = false;
+	/** The press under way put a menu or popup away, and does nothing else. */
+	let pressDismissedLayer = false;
+	let pressIsMouse = false;
+	/** The field of the note that was typed in last. */
+	let lastField: HTMLElement | null = null;
+
+	/** Seen before anything reacts to the press, so a menu it closes is still open. */
+	function notePress(event: PointerEvent) {
+		pressDismissedLayer = isOpen && nestedLayer();
+		pressIsMouse = event.pointerType === 'mouse';
+	}
+
+	/**
+	 * The Share menu has nothing behind it, so the press that puts it away also lands in
+	 * the note, where it would move the caret and raise the keyboard.
+	 */
+	function absorbDismissingPress(scroller: HTMLElement) {
+		const absorb = (event: MouseEvent) => {
+			// A click from the keyboard has no press behind it.
+			if (!pressDismissedLayer || (event.type === 'click' && event.detail === 0)) return;
+			if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+			event.stopPropagation();
+			if (event.type !== 'pointerdown') event.preventDefault();
+			if (event.type !== 'click') return;
+			// A touch closes the menu with this very click.
+			closePopups();
+			// Opening the menu took focus from the text, and this press may not give it back: go
+			// on where the writer was, once the menu has closed and let go of focus itself. A
+			// finger puts no keyboard up that was not there.
+			if (!pressIsMouse) return;
+			requestAnimationFrame(() => {
+				const field = lastField?.isConnected ? lastField : editorDialog;
+				field?.focus({ preventScroll: true });
+			});
+		};
+		const types = ['pointerdown', 'mousedown', 'click'] as const;
+		for (const type of types) scroller.addEventListener(type, absorb, true);
+	}
 
 	function handleBackdropPointerDown(event: PointerEvent) {
-		backdropPressOutside = !eventInsideEditor(event.target);
+		backdropPressOutside = !eventInsideEditor(event.target) && !pressDismissedLayer;
 	}
 
 	function handleBackdropClick(event: MouseEvent) {
@@ -907,14 +1016,11 @@
 	}
 
 	let timer: ReturnType<typeof setTimeout> | null = null;
-	let deadline = 0;
 	function scheduleCommit() {
-		if (timer) clearTimeout(timer);
-		else deadline = performance.now() + 2500;
-		timer = setTimeout(
-			() => commitDraft(),
-			Math.max(0, Math.min(800, deadline - performance.now()))
-		);
+		timer ??= setTimeout(() => {
+			timer = null;
+			commitDraft({}, true);
+		}, TYPING_SAVE_MS);
 	}
 
 	function markTitleEdited() {
@@ -927,8 +1033,8 @@
 		scheduleCommit();
 	}
 
-	/** Save the fields edited since the last commit, plus any explicit patch. */
-	function commitDraft(patch: NotePatch = {}) {
+	/** Save the fields edited since the last commit, plus any explicit patch; `typing` while more may come. */
+	function commitDraft(patch: NotePatch = {}, typing = false) {
 		if (!note || closing || workspace !== syncStore.activePid) return;
 		// Syncing can report input and arm the save timer; this commit covers it.
 		const synced = bodyEditor?.syncBodyNow?.();
@@ -944,7 +1050,7 @@
 		titleEdited = false;
 		bodyEdited = false;
 		if (Object.keys(next).length > 0) {
-			const authored = notesStore.updateNote(note.id, next, bodyBase ?? undefined);
+			const authored = notesStore.updateNote(note.id, next, bodyBase ?? undefined, typing);
 			// Until the IME releases the field, its next edit continues these
 			// operations, not the earlier base or the unseen merged document.
 			if (authored && next.body !== undefined) bodyBase = authored;
@@ -963,9 +1069,31 @@
 		);
 	}
 
+	/** Show a title changed elsewhere; a caret in it stays with the text it is at. */
+	function adoptTitle(next: string) {
+		const field = editorDialog?.querySelector<HTMLTextAreaElement>('[data-note-title]');
+		const at = (offset: number) => ({ line: 0, offset });
+		const caret =
+			field && field === document.activeElement
+				? mapRowSpan(
+						{ start: at(field.selectionStart), end: at(field.selectionEnd) },
+						[field.value],
+						[next]
+					)
+				: null;
+		const direction = field?.selectionDirection;
+		title = next;
+		if (!field || !caret) return;
+		// The browser puts the caret at the end of a value it is given.
+		void tick().then(() => {
+			if (field !== document.activeElement || field.value !== next) return;
+			field.setSelectionRange(caret.start.offset, caret.end.offset, direction);
+		});
+	}
+
 	/** Take a store change made elsewhere into every field this draft is not editing. */
 	function adoptStoreNote(current: Note) {
-		if (!titleEdited && current.title !== title) title = current.title;
+		if (!titleEdited && current.title !== title) adoptTitle(current.title);
 		const currentBody = current.body ?? '';
 		// With no editor mounted (a history preview is showing), nothing is mid-typing.
 		if (
@@ -978,7 +1106,11 @@
 		// Attachment edits commit immediately, so the store owns the list; the
 		// draft only contributes bytes it has already loaded.
 		const stored = noteAttachments(current);
-		if (attachmentSignature(stored) !== attachmentSignature(images)) {
+		// A photo listed before its bytes were there is shown once the store has them.
+		const nowShown = stored.some(
+			(attachment, i) => displayImageSrc(attachment) && images[i] && !displayImageSrc(images[i])
+		);
+		if (nowShown || attachmentSignature(stored) !== attachmentSignature(images)) {
 			images = mergeHydratedImages(
 				stored.map((attachment) => ({ ...attachment })),
 				images
@@ -1025,8 +1157,19 @@
 			return;
 		}
 		untrack(() => {
-			if (current) commitEdits();
-			else {
+			if (current) {
+				commitEdits();
+				// This window's own ways to the trash say so themselves, with their own undo.
+				if (current.fieldWriters?.trashed !== editContext.writer) {
+					const id = current.id;
+					actionUndo.push({
+						message: 'Note moved to trash elsewhere',
+						noteIds: [id],
+						undo: () => notesStore.updateNote(id, { trashed: false, trashedAt: null }),
+						redo: () => notesStore.updateNote(id, { trashed: true, trashedAt: Date.now() })
+					});
+				}
+			} else {
 				finishInput();
 				if (
 					workspace === syncStore.activePid &&
@@ -1061,8 +1204,16 @@
 		if (canReopen()) editorActions.openNote(id);
 	}
 
+	type CloseAction = 'restore' | 'archive' | 'delete';
+
+	async function close(action?: CloseAction): Promise<void> {
+		let done = () => {};
+		const applied = action && new Promise<void>((resolve) => (done = resolve));
+		await putAway(action, () => onClose(applied)).finally(done);
+	}
+
 	/** Hand off the current input before changing the note or dismissing the sheet. */
-	async function close(action?: 'restore' | 'archive' | 'delete'): Promise<void> {
+	async function putAway(action: CloseAction | undefined, hide: () => void): Promise<void> {
 		if (closing || !note) return;
 		if (!note.trashed) commitEdits();
 		closing = true;
@@ -1070,11 +1221,12 @@
 		const fresh = newDraft;
 		const wasTrashed = note.trashed;
 		const wasArchived = note.archived;
-		const pending = footer?.waitForPendingAttachments();
+		const pending = Promise.all([footer?.waitForPendingAttachments(), ...pastes]);
 		// Closing clears the composer's draft, and with it the reminder its view seeded.
 		const seededReminder = composerStore.seededReminderFor(id);
-		onClose();
-		// The last pending conversion can make an otherwise blank draft worth keeping.
+		notesStore.sortByContentTime();
+		hide();
+		// The last pending conversion or paste can make an otherwise blank draft worth keeping.
 		await pending;
 		if (workspace !== syncStore.activePid) return editSession.drop();
 		const latest = notesStore.notes.find((n) => n.id === id);
@@ -1083,6 +1235,7 @@
 		if (!latest || latest.trashed !== wasTrashed || latest.archived !== wasArchived)
 			return editSession.drop();
 		const blank = noteIsBlank(latest, seededReminder);
+		let deleted: Promise<void> | undefined;
 		if (fresh && blank) {
 			await notesStore.discardIfEmpty(id, seededReminder);
 		} else if (recoveryText && !latest.trashed && blank) {
@@ -1094,7 +1247,7 @@
 			else notesStore.toggleArchive(id);
 		} else if (action === 'delete') {
 			if (latest.trashed) {
-				void notesStore
+				deleted = notesStore
 					.deleteNoteForever(id)
 					.catch((err) => notesStore.recordPersistenceError('Could not delete note', err));
 			} else notesStore.trashNote(id);
@@ -1103,6 +1256,7 @@
 		void recoverFailedSave(id).catch((err) =>
 			notesStore.recordPersistenceError('Could not reopen the unsaved note', err)
 		);
+		await deleted;
 	}
 
 	async function restoreNoteVersion(version: Note, preview: typeof historyPreview, token: number) {
@@ -1290,7 +1444,7 @@
 	const subDialog = dialog({ size: 'sm' });
 	const dialogBackdrop = cx(subDialog.backdrop, styles.subDialogBackdrop);
 	const editorPopupTouch = {
-		[createAttachmentKey()]: pressOnTouchRelease,
+		[createAttachmentKey()]: keepFieldUnderPopup(closePopups),
 		onpointerdown: keepEditorFocused,
 		'data-editor-popup': ''
 	};
@@ -1299,6 +1453,7 @@
 <svelte:window
 	onkeydown={handleEscape}
 	onkeydowncapture={rememberLayer}
+	onpointerdowncapture={notePress}
 	onpagehide={flushOnHide}
 	onpastecapture={handlePaste}
 />
@@ -1313,6 +1468,7 @@
 		bind:this={editorOverlay}
 		class={styles.overlay}
 		data-editor-overlay
+		data-handed-over={handedOver ? '' : undefined}
 		role="presentation"
 		onpointerdown={handleBackdropPointerDown}
 		onclick={handleBackdropClick}
@@ -1333,6 +1489,7 @@
 					tabindex="-1"
 					aria-modal="true"
 					aria-label="Note editor"
+					onpointerdowncapture={rememberPressedField}
 					onpointerdown={beginEditorTouch}
 					onpointermove={moveEditorTouch}
 					onpointerup={completeEditorTouch}
@@ -1354,7 +1511,7 @@
 
 						<div class={spacer()} aria-hidden="true"></div>
 
-						<div class={hstack({ minW: 0, gap: '2xs' })}>
+						<div class={styles.reminderGroup}>
 							{#if !historyPreview && !note.trashed && !note.archived}
 								{#if note.reminder != null}
 									<button
@@ -1369,6 +1526,7 @@
 									</button>
 								{/if}
 								<button
+									bind:this={reminderBell}
 									{@attach pressOnTouchRelease}
 									type="button"
 									class={cx(
@@ -1402,7 +1560,6 @@
 									title="{note.secret ? 'Show preview' : 'Hide preview'} — {PREVIEW_HELP}"
 									onclick={togglePreview}
 									aria-label={note.secret ? 'Show preview' : 'Hide preview'}
-									aria-pressed={Boolean(note.secret)}
 									aria-describedby={previewHelpId}
 								>
 									<!-- The slashed eye offers to hide; the open eye, to show again. -->
@@ -1433,7 +1590,6 @@
 								title={expanded ? 'Shrink note' : 'Expand note'}
 								onclick={toggleExpanded}
 								aria-label={expanded ? 'Shrink note' : 'Expand note'}
-								aria-pressed={expanded}
 							>
 								{#if expanded}
 									<Minimize2 size={20} aria-hidden="true" />
@@ -1464,11 +1620,12 @@
 
 					<div
 						bind:this={editorScroller}
+						{@attach absorbDismissingPress}
 						class={cx(
 							'note-scrollbar-hidden scrollable',
 							styles.scroller,
 							historyPreview && styles.scrollerPreview,
-							timeTravel?.hasHistory() && styles.scrollerWithHistory,
+							syncStore.account && !note.trashed && styles.scrollerWithHistory,
 							uiStore.rawMarkdown && styles.rawScroller,
 							!historyPreview && photosFillEditor ? styles.scrollerFill : undefined
 						)}
@@ -1558,14 +1715,8 @@
 							<FileDropHint />
 						{/if}
 
-						{#if saveFailed}
-							<div role="alert" class={styles.attachError}>
-								<p class={styles.attachErrorText}>
-									Could not save this note on your device. Retrying… Keep this window open or copy
-									your text.
-								</p>
-							</div>
-						{/if}
+						<!-- The Share button only swaps its icon. Polite and not a status role, as in search. -->
+						<p class={liveStatus} aria-live="polite">{copyFlash ? 'Copied' : ''}</p>
 						<NoteEditorFooter
 							bind:this={footer}
 							bind:images
@@ -1578,6 +1729,7 @@
 							archived={note.archived}
 							trashed={note.trashed}
 							{copyFlash}
+							saveFailed={!!saveFailed}
 							fillPhotos={photosFillEditor}
 							onPhotosAdded={placePhotos}
 							color={note.color}
@@ -1635,7 +1787,11 @@
 				panel: styles.popupContent
 			}}
 			positioner={{ 'data-editor-popup': '' }}
+			{...popupFocus}
 			initialFocusEl={() => reminderPicker?.initialFocus() ?? null}
+			finalFocusEl={() =>
+				// The chip that opened it goes with the reminder; the bell beside it stays.
+				popupFocus.finalFocusEl?.() ?? (note?.reminder == null ? reminderBell : null)}
 		>
 			<ReminderPicker
 				bind:this={reminderPicker}
@@ -1643,7 +1799,6 @@
 				repeat={note.repeat}
 				onApply={(r, repeat) => {
 					commit({ reminder: r, repeat: repeat ?? undefined });
-					reminderStore.sync(notesStore.notes);
 					notesStore.reminderChanged();
 				}}
 				onClose={() => {
@@ -1658,19 +1813,18 @@
 			open
 			onClose={() => (labelOpen = false)}
 			label="Labels"
-			onEscapeKeyDown={(event) => {
-				// Let LabelMenu consume the first Escape to clear its search.
-				if (event.target instanceof HTMLInputElement && event.target.value) event.preventDefault();
-			}}
+			onEscapeKeyDown={(event) => labelMenu?.onEscapeKeyDown(event)}
 			classes={{
 				backdrop: dialogBackdrop,
 				positioner: styles.subDialogPositioner,
 				panel: styles.popupContent
 			}}
 			positioner={editorPopupTouch}
+			initialFocusEl={() => labelMenu?.initialFocus() ?? null}
 			{...popupFocus}
 		>
 			<LabelMenu
+				bind:this={labelMenu}
 				noteId={note.id}
 				onClose={() => {
 					labelOpen = false;

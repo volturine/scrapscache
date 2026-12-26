@@ -43,7 +43,7 @@ describe('ImportGuideDialog', () => {
 			'https://takeout.google.com'
 		);
 		expect(screen.getByText(/deselect all, then select only keep/i)).toBeTruthy();
-		expect(screen.getByText(/titles, text, checklists, colors/i)).toBeTruthy();
+		expect(screen.getByText(/titles, text, checklists, colours/i)).toBeTruthy();
 		expect(screen.getByText(/reminders \(takeout usually omits them\)/i)).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Choose file' })).toBeTruthy();
 	});

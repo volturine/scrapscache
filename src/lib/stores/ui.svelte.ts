@@ -1,4 +1,5 @@
 // Rune-based UI store: sidebar open, dark mode, density, Markdown mode, active view, search.
+import { layout } from '#lib/layout.svelte.js';
 import { writeMirror } from '#lib/localMirror.js';
 import { selectionStore } from './selection.svelte.js';
 import { activeFilterCount, NO_FILTERS, type SearchFilters } from '#lib/search.js';
@@ -156,7 +157,8 @@ const CLOSED_VIEWS: Record<View, boolean> = {
 };
 
 export class UIStore {
-	#sidebarOpen = $state(true);
+	/** Open at first, unless the window starts narrow: a phone turned on its side has little room for it. */
+	#sidebarOpen = $state(!layout.narrow);
 	/** Explicit preference. `null` means follow the operating system. */
 	#dark = $state<boolean | null>(null);
 	private systemDark = $state(prefersDark());
@@ -184,8 +186,9 @@ export class UIStore {
 	settingsOpen = $state(false);
 	/** The command palette: Mod+K or the phone's Search tab. */
 	paletteOpen = $state(false);
-	/** The phone's Labels screen, opened from the Labels tab. */
-	labelsOpen = $state(false);
+	#labelsOpen = $state(false);
+	/** The name typed into "New label" so far, null while its row is away. It outlives a turn of the phone. */
+	labelDraft = $state<string | null>(null);
 	/** The sync (cloud) dialog. The top bar shows it; anything that points to Sync opens it. */
 	syncOpen = $state(false);
 	/** Ephemeral calendar selection used when creating notes from the reminders view. */
@@ -196,6 +199,20 @@ export class UIStore {
 	#persistable = false;
 	#searchTimer: ReturnType<typeof setTimeout> | null = null;
 	viewChangeHandler: (() => void) | null = null;
+
+	/**
+	 * The phone's Labels screen, opened from the Labels tab. It belongs to the tab
+	 * navigation: a window turned or widened past that has the sidebar instead, and
+	 * finds the screen again when it is turned back.
+	 */
+	get labelsOpen(): boolean {
+		return this.#labelsOpen && layout.navigation !== 'sidebar';
+	}
+	set labelsOpen(value: boolean) {
+		// A name left half typed goes with the screen it was typed on.
+		if (this.#labelsOpen && !value) this.labelDraft = null;
+		this.#labelsOpen = value;
+	}
 
 	get sidebarOpen() {
 		return this.#sidebarOpen;

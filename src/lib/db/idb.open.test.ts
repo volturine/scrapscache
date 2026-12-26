@@ -96,4 +96,14 @@ describe('opening a workspace database', () => {
 		await putNote(PROFILE, note('again'));
 		expect((await getAllNotesMetadata(PROFILE)).map((item) => item.id)).toEqual(['again']);
 	});
+
+	it('opens afresh after an open that threw at once', async () => {
+		vi.spyOn(IDBFactory.prototype, 'open').mockImplementationOnce(() => {
+			throw new DOMException('Internal error', 'InvalidStateError');
+		});
+		await expect(getAllNotesMetadata(PROFILE)).rejects.toThrow('Internal error');
+
+		await putNote(PROFILE, note('kept'));
+		expect((await getAllNotesMetadata(PROFILE)).map((item) => item.id)).toEqual(['kept']);
+	});
 });

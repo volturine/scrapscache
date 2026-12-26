@@ -2,18 +2,19 @@
 	import AppDialog from '../AppDialog.svelte';
 	import KanbanCard from '#lib/components/KanbanCard.svelte';
 	import KanbanCardBody from '#lib/components/KanbanCardBody.svelte';
+	import MenuBackLayer from '#lib/components/MenuBackLayer.svelte';
 	import {
 		boardNotes,
 		BoardNoteFilterAction,
 		columnNotes,
-		insertIntoOrder,
 		noteFilterLabelIds,
+		orderWithCard,
 		slotPosition,
 		type KanbanColumn
 	} from '#lib/kanban.js';
 	import { boardColumnStarts, kanbanDrag, type KanbanDropTarget } from '#lib/kanbanDrag.svelte.js';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { moveCardToColumn, type MoveTargets } from '#lib/kanbanMove.js';
+	import { moveCardToColumn, otherColumnLabels, type MoveTargets } from '#lib/kanbanMove.js';
 	import { applyBoardTemplate, BOARD_TEMPLATES, labelNamed } from '#lib/kanbanTemplates.js';
 	import { portalToBody } from '#lib/appViewport.js';
 	import { layout } from '#lib/layout.svelte.js';
@@ -38,7 +39,7 @@
 		X
 	} from '@lucide/svelte';
 	import { flip, type FlipParams } from 'svelte/animate';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import type { Note } from '#lib/types.js';
 	import { css, cx } from 'styled-system/css';
 	import { vstack } from 'styled-system/patterns';
@@ -48,18 +49,28 @@
 		dialog,
 		iconButton,
 		input as inputRecipe,
-		menuItem
+		menuItem,
+		text
 	} from 'styled-system/recipes';
 
 	const { openNote } = useEditorActions();
 	const k = kanbanViewStyles;
-	const board = $derived(kanbanStore.activeBoard);
+	/**
+	 * The board as it is shown. Its note filter leaves out a label deleted since: nothing
+	 * would name it, and it would hide every note. The stored board keeps it, so an undone
+	 * delete brings the filter back.
+	 */
+	const board = $derived.by(() => {
+		const stored = kanbanStore.activeBoard;
+		const labelIds = stored.noteFilter.labelIds.filter((id) => notesStore.labelsById.has(id));
+		return { ...stored, noteFilter: { ...stored.noteFilter, labelIds } };
+	});
 	const unusedTags = $derived(
 		notesStore.labels.filter(
 			(label) => !board.columns.some((column) => column.labelId === label.id)
 		)
 	);
-	const noteFilter = $derived(board.noteFilter);
+	const noteFilter = $derived(kanbanStore.activeBoard.noteFilter);
 	/** Names of the labels the note filter acts on; none means the filter is off. */
 	const noteFilterNames = $derived(
 		noteFilterLabelIds(board).flatMap((id) => notesStore.labelsById.get(id)?.name ?? [])
@@ -91,6 +102,48 @@
 	let slidingTo: number | null = null;
 	let slideHold: ReturnType<typeof setTimeout> | undefined;
 
+	/**
+	 * Quiet time after the board last moved sideways that counts as it resting. A carried
+	 * card turns it column by column, so there it is longer than the pause between two.
+	 */
+	const REST_MS = 150;
+	const REST_CARRYING_MS = 300;
+	let restTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function onBoardScroll() {
+		followBoard();
+		clearTimeout(restTimer);
+		restTimer = setTimeout(
+			() => {
+				// Resting on a column, not held between two by a finger.
+				const start = boardScroller && boardColumnStarts(boardScroller)[activeColumnAt()];
+				if (start === undefined || !boardScroller) return;
+				const max = boardScroller.scrollWidth - boardScroller.clientWidth;
+				if (Math.abs(Math.min(start, max) - boardScroller.scrollLeft) <= 2)
+					keepColumnInSight(activeColumn);
+			},
+			kanbanDrag.active ? REST_CARRYING_MS : REST_MS
+		);
+	}
+
+	const activeColumnAt = () => board.columns.findIndex((column) => column.id === activeColumn?.id);
+
+	/** Less of a column than this at the top of the screen reads as an empty board. */
+	const COLUMN_SIGHT_PX = 48;
+	/**
+	 * The columns share the page's one scroll, so coming from deep in a long column a
+	 * short one ends above the screen. Bring the board's top back rather than show nothing.
+	 */
+	function keepColumnInSight(column: KanbanColumn) {
+		if (!layout.narrow || !boardScroller?.clientWidth) return;
+		const feed = boardScroller.closest<HTMLElement>('.app-feed');
+		const section = document.getElementById(sectionId(column));
+		if (!feed || !section || !tabRow) return;
+		const top = feed.getBoundingClientRect().top;
+		if (section.getBoundingClientRect().bottom >= top + COLUMN_SIGHT_PX) return;
+		feed.scrollTop += tabRow.getBoundingClientRect().top - top;
+	}
+
 	/** End a slide however it ended — arrived, stopped, or out of time: the tabs follow the board again. */
 	function endSlide() {
 		clearTimeout(slideHold);
@@ -99,7 +152,7 @@
 	}
 
 	/** Slide the phone board to a column; the tabs then follow the board. */
-	function showColumn(column: KanbanColumn) {
+	function showColumn(column: KanbanColumn, slide = !prefersReducedMotion.current) {
 		activeColumnId = column.id;
 		const at = board.columns.findIndex((each) => each.id === column.id);
 		const left = boardScroller && boardColumnStarts(boardScroller)[at];
@@ -109,8 +162,25 @@
 		// A slide a swipe interrupts may never arrive, and without a scroll end to
 		// say so nothing else would hand the tabs back.
 		slideHold = setTimeout(endSlide, SLIDE_HOLD_MS);
-		boardScroller?.scrollTo({ left, behavior: prefersReducedMotion.current ? 'auto' : 'smooth' });
+		boardScroller?.scrollTo({ left, behavior: slide ? 'smooth' : 'auto' });
+		keepColumnInSight(column);
 	}
+
+	/** Bring up a column just added, which stands past the end of a phone's screen. */
+	async function showNewColumn(column: KanbanColumn | null) {
+		if (!column || !layout.narrow) return;
+		await tick();
+		showColumn(column);
+	}
+
+	// A phone turned on its side shows a wide board with less room to scroll. Turned back,
+	// the board rests wherever that left it: return to the column whose tab was lit.
+	$effect(() => {
+		if (!layout.narrow) return;
+		untrack(() => {
+			if (activeColumnId && boardScroller?.clientWidth) showColumn(activeColumn, false);
+		});
+	});
 
 	let followFrame = 0;
 	/** Light the tab of the column nearest the board's start, wherever a swipe or a drag left it. */
@@ -138,6 +208,7 @@
 	onDestroy(() => {
 		cancelAnimationFrame(followFrame);
 		clearTimeout(slideHold);
+		clearTimeout(restTimer);
 	});
 
 	// Keep the lit tab in sight in its own row, without moving the page around it.
@@ -180,13 +251,25 @@
 		kanbanDrag.noteId ? notesStore.notes.find((note) => note.id === kanbanDrag.noteId) : undefined
 	);
 
-	onDestroy(() => kanbanDrag.cancel());
+	const draggedFrom = $derived(
+		board.columns.find((column) => column.id === kanbanDrag.sourceColumnId)
+	);
 
+	onDestroy(() => kanbanDrag.cancel());
+	// The board stays mounted out of sight: a card is not carried on over what covers it.
+	$effect(() => {
+		if (uiStore.view !== 'kanban' || uiStore.searching || uiStore.labelsOpen || uiStore.paletteOpen)
+			kanbanDrag.cancel();
+	});
+
+	let boardTrigger = $state<HTMLElement | null>(null);
+	let deleteCancel = $state<HTMLButtonElement | null>(null);
 	let renamingBoard = $state(false);
 	let boardName = $state('');
 	let boardMenuOpen = $state(false);
 	let pendingDelete = $state(false);
 	let noteFilterOpen = $state(false);
+	let filterPanel = $state<HTMLElement>();
 	let tagPickerOpen = $state(false);
 	/** The "New label…" prompt from the add-column menu and the starter panel. */
 	let newLabelOpen = $state(false);
@@ -198,8 +281,10 @@
 	let renamingColumn = $state<KanbanColumn | null>(null);
 	let renameName = $state('');
 	let renameInput = $state<HTMLInputElement | null>(null);
+	let renameTaken = $state(false);
 
 	function startRenameLabel(column: KanbanColumn) {
+		renameTaken = false;
 		renameName = columnName(column);
 		renamingColumn = column;
 	}
@@ -207,9 +292,11 @@
 	function commitRenameLabel() {
 		const column = renamingColumn;
 		const name = (renameInput?.value ?? renameName).trim();
+		if (column && column.labelId !== null && name) {
+			renameTaken = !notesStore.renameLabel(column.labelId, name);
+			if (renameTaken) return;
+		}
 		renamingColumn = null;
-		if (!column || column.labelId === null || !name) return;
-		notesStore.renameLabel(column.labelId, name);
 	}
 
 	/** Whether a label column can shift that way: Unsorted stays first, the ends stay ends. */
@@ -224,32 +311,69 @@
 		);
 	}
 
+	/** A column whose label was deleted: it holds nothing and takes nothing. */
+	function isDead(column: KanbanColumn): boolean {
+		return column.labelId !== null && !notesStore.labelsById.has(column.labelId);
+	}
+
+	/** Take a column off the board, handing keyboard focus on to the one that takes its place. */
+	async function removeColumn(column: KanbanColumn) {
+		const at = board.columns.indexOf(column);
+		kanbanStore.removeTagColumn(board.id, column.id);
+		await tick();
+		const next = board.columns[at] ?? board.columns[at - 1];
+		const control =
+			document.getElementById(sectionId(next))?.querySelector<HTMLElement>('[data-column-menu]') ??
+			document.querySelector<HTMLElement>('[data-add-column]');
+		control?.focus({ preventScroll: true });
+	}
+
+	/** Move a card to another column, and follow it there on a phone. */
+	function moveCard(
+		noteId: string,
+		source: KanbanColumn,
+		destination: KanbanColumn,
+		order: string[]
+	) {
+		const labels = notesStore.notes.find((note) => note.id === noteId)?.labels ?? [];
+		// A card that also sits in another column leaves this one without reaching Unsorted.
+		const lands =
+			destination.labelId !== null ||
+			otherColumnLabels(board.id, labels, source, destination).length === 0;
+		moveCardToColumn({
+			boardId: board.id,
+			noteId,
+			source,
+			destination,
+			order,
+			message: lands ? `Moved to ${columnName(destination)}` : `Removed from ${columnName(source)}`
+		});
+		if (layout.narrow && lands) showColumn(destination);
+	}
+
 	/** The card's menu lists the board's columns; picking one moves it there, at the end. */
 	function moveTargets(column: KanbanColumn, noteId: string): MoveTargets {
 		return {
-			columns: board.columns.map((candidate) => ({
-				id: candidate.id,
-				name: columnName(candidate)
-			})),
+			columns: board.columns
+				.filter((candidate) => !isDead(candidate))
+				.map((candidate) => ({ id: candidate.id, name: columnName(candidate) })),
 			current: column.id,
-			onMove: (columnId) => {
+			onMove: async (columnId) => {
 				const destination = board.columns.find((candidate) => candidate.id === columnId);
 				if (!destination || destination.id === column.id) return;
-				const order = [
-					...columnNotes(board, destination, notesStore.activeNotes)
-						.map((note) => note.id)
-						.filter((id) => id !== noteId),
-					noteId
-				];
-				moveCardToColumn({
-					boardId: board.id,
+				moveCard(
 					noteId,
-					source: column,
+					column,
 					destination,
-					order,
-					message: `Moved to ${columnName(destination)}`
-				});
-				if (layout.narrow) showColumn(destination);
+					orderWithCard(board, destination, notesStore.activeNotes, noteId, Infinity)
+				);
+				// The menu went with the card's old place; keyboard focus follows the card.
+				await tick();
+				const card = `[data-kanban-card="${CSS.escape(noteId)}"] article > button`;
+				(
+					document.getElementById(sectionId(destination))?.querySelector<HTMLElement>(card) ??
+					boardScroller?.querySelector<HTMLElement>(card)
+				)?.focus({ preventScroll: true });
 			}
 		};
 	}
@@ -268,7 +392,7 @@
 		const name = (newLabelInput?.value ?? newLabelName).trim();
 		if (!name) return;
 		const label = labelNamed(name);
-		if (label) kanbanStore.addTagColumn(board.id, label.id);
+		if (label) void showNewColumn(kanbanStore.addTagColumn(board.id, label.id));
 		newLabelOpen = false;
 		newLabelName = '';
 	}
@@ -280,13 +404,32 @@
 	];
 	const d = dialog({ size: 'sm' });
 
+	/** The board that the rename, question, dialog or menu now open is about. */
+	let openedFor = untrack(() => board.id);
+
 	function resetBoardUi() {
+		openedFor = board.id;
+		boardMenuOpen = false;
 		renamingBoard = false;
+		pendingDelete = false;
+		newLabelOpen = false;
 		noteFilterOpen = false;
 		tagPickerOpen = false;
 		activeColumnId = null;
 		boardScroller?.scrollTo({ left: 0 });
 	}
+
+	// Another window or device can delete the board on show, and another one takes its
+	// place. What was open for the first must not go on to act on the second.
+	$effect.pre(() => {
+		if (board.id === openedFor) return;
+		untrack(() => {
+			kanbanDrag.cancel();
+			// The rename field and the filter panel take the keyboard focus in them along.
+			if (renamingBoard || filterPanel?.contains(document.activeElement)) void endRename(false);
+			resetBoardUi();
+		});
+	});
 
 	function selectBoard(id: string) {
 		kanbanStore.selectBoard(id);
@@ -294,8 +437,8 @@
 	}
 
 	function createBoard() {
-		resetBoardUi();
 		kanbanStore.createBoard();
+		resetBoardUi();
 		startRename();
 	}
 
@@ -320,8 +463,12 @@
 		if (next && next !== board.name) kanbanStore.renameBoard(board.id, next);
 	}
 
-	function cancelRename() {
-		renamingBoard = false;
+	/** Enter and Escape end the rename with the field in focus: hand it to the board's button. */
+	async function endRename(commit: boolean) {
+		if (commit) commitBoardName();
+		else renamingBoard = false;
+		await tick();
+		boardTrigger?.focus({ preventScroll: true });
 	}
 
 	function confirmDeleteBoard() {
@@ -337,7 +484,7 @@
 
 	function addTagColumn(labelId: string) {
 		if (!labelId) return;
-		kanbanStore.addTagColumn(board.id, labelId);
+		void showNewColumn(kanbanStore.addTagColumn(board.id, labelId));
 		tagPickerOpen = false;
 	}
 
@@ -381,7 +528,8 @@
 	function columnItems(column: KanbanColumn): ColumnItem[] {
 		let index = 0;
 		const items: ColumnItem[] = columnNotes(board, column, notesStore.activeNotes).map((note) => {
-			const carried = note.id === kanbanDrag.noteId;
+			// A card in two columns leaves only the one it was picked up from.
+			const carried = note.id === kanbanDrag.noteId && column.id === kanbanDrag.sourceColumnId;
 			// Only the cards still on show are numbered: that is what a drop aims at.
 			return { key: note.id, note, index: carried ? -1 : index++, carried };
 		});
@@ -411,27 +559,24 @@
 		if (!target) return;
 		const destination = board.columns.find((column) => column.id === target.columnId);
 		if (!destination) return;
-		const order = insertIntoOrder(
-			columnNotes(board, destination, notesStore.activeNotes).map((note) => note.id),
-			noteId,
-			target.index
+		const at = columnNotes(board, destination, notesStore.activeNotes).findIndex(
+			(note) => note.id === noteId
 		);
+		const reorder = target.columnId === sourceColumnId;
+		// Put back where it was: storing that would fix the whole column's order by hand.
+		if (reorder && at === target.index) return;
+		// The slot counts the cards on show. A copy of this card already in the column is
+		// one of them, and is not there to count once the card takes its new place.
+		const index = !reorder && at !== -1 && at < target.index ? target.index - 1 : target.index;
+		const order = orderWithCard(board, destination, notesStore.activeNotes, noteId, index);
 		const source = board.columns.find((column) => column.id === sourceColumnId);
 		// A reorder within one column changes no label, so it is not recorded.
-		if (target.columnId === sourceColumnId || !source) {
+		if (reorder || !source) {
 			kanbanStore.placeCard(board.id, noteId, sourceColumnId, target.columnId, order);
 			return;
 		}
-		moveCardToColumn({
-			boardId: board.id,
-			noteId,
-			source,
-			destination,
-			order,
-			message: `Moved to ${columnName(destination)}`
-		});
-		// Dropped on a tab or the column peeking at the edge: bring that column up.
-		if (layout.narrow) showColumn(destination);
+		// Dropped on a tab or the column peeking at the edge, this brings that column up.
+		moveCard(noteId, source, destination, order);
 	}
 </script>
 
@@ -466,11 +611,13 @@
 <!-- A label column from the labels not yet on the board, or a new one. -->
 {#snippet addColumnMenu(compact: boolean)}
 	<Menu.Root bind:open={tagPickerOpen} positioning={{ placement: 'bottom-start' }}>
+		<MenuBackLayer />
 		<Menu.Trigger
 			class={compact
 				? cx(button({ variant: 'dashed', size: 'md' }), k.addColCompact)
 				: button({ variant: 'dashed', size: 'md' })}
 			aria-label="Add a label column"
+			data-add-column
 		>
 			{#if compact}
 				<Plus size={16} aria-hidden="true" />
@@ -484,13 +631,13 @@
 				class={cx(popover, k.tagPickerContent, compact && k.tagPickerContentCompact)}
 				aria-label="Add a label column"
 			>
-				<Menu.Item value="new-label" onSelect={openNewLabel} class={k.menuItem}>
-					<Plus size={14} aria-hidden="true" />
+				<Menu.Item value="new-label" onSelect={openNewLabel} class={menuItemClass}>
+					<Plus class={iconSm} aria-hidden="true" />
 					New label…
 				</Menu.Item>
 				{#each unusedTags as label (label.id)}
-					<Menu.Item value={label.id} onSelect={() => addTagColumn(label.id)} class={k.menuItem}>
-						{label.name}
+					<Menu.Item value={label.id} onSelect={() => addTagColumn(label.id)} class={menuItemClass}>
+						<span class={k.boardMenuName}>{label.name}</span>
 					</Menu.Item>
 				{/each}
 			</Menu.Content>
@@ -512,13 +659,22 @@
 				class={cx(inputRecipe({ variant: 'unstyled' }), k.boardInput)}
 				onblur={commitBoardName}
 				onkeydown={(event) => {
-					if (event.key === 'Enter' && !composing(event)) commitBoardName();
-					if (event.key === 'Escape') cancelRename();
+					if (event.key === 'Enter' && !composing(event)) {
+						// Focus moves on during this key, which must not press the button it lands on.
+						event.preventDefault();
+						void endRename(true);
+					}
+					if (event.key === 'Escape') void endRename(false);
 				}}
 			/>
 		{:else}
 			<Menu.Root bind:open={boardMenuOpen} positioning={{ placement: 'bottom-start' }}>
-				<Menu.Trigger class={k.boardTrigger} aria-label={`Board: ${board.name}`}>
+				<MenuBackLayer />
+				<Menu.Trigger
+					bind:ref={boardTrigger}
+					class={k.boardTrigger}
+					aria-label={`Board: ${board.name}`}
+				>
 					<span class={k.boardName}>{board.name}</span>
 					<ChevronDown class={k.boardChevron} aria-hidden="true" />
 				</Menu.Trigger>
@@ -574,10 +730,18 @@
 		>
 			<ListFilter class={iconSm} aria-hidden="true" />
 		</button>
+		{#if layout.narrow && kanbanDrag.active}
+			<p class={k.columnTabHint}>Drop on a column to move the note</p>
+		{/if}
 	</div>
 
 	{#if noteFilterOpen}
-		<div class={k.boardFilterGroup} role="group" aria-label="Board filter options">
+		<div
+			class={k.boardFilterGroup}
+			role="group"
+			aria-label="Board filter options"
+			bind:this={filterPanel}
+		>
 			<div class={k.filterHeader}>
 				<SegmentGroup.Root
 					value={noteFilter.action}
@@ -662,7 +826,9 @@
 						<span class={k.colCount}>
 							{columnNotes(board, column, notesStore.activeNotes).length}
 						</span>
-						<span data-kanban-list hidden></span>
+						{#if !isDead(column)}
+							<span data-kanban-list hidden></span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -670,15 +836,12 @@
 		{#if noLabelColumns}
 			<div class={k.starterPhone}>{@render starterPanel()}</div>
 		{/if}
-		{#if kanbanDrag.active}
-			<p class={k.columnTabHint} data-kanban-keep-clear>Drop on a column to move the note</p>
-		{/if}
 	{/if}
 
 	<div
 		class={['kanban-columns', k.columnsContainer]}
 		bind:this={boardScroller}
-		onscroll={followBoard}
+		onscroll={onBoardScroll}
 		onscrollend={endSlide}
 	>
 		<div class={k.columnsTrack}>
@@ -701,10 +864,12 @@
 						</div>
 						{#if column.labelId !== null}
 							<Menu.Root positioning={{ placement: 'bottom-end' }} lazyMount unmountOnExit>
+								<MenuBackLayer />
 								<Menu.Trigger
 									class={iconButton({ variant: 'ghost', size: 'compact' })}
 									aria-label={`${columnName(column)} column actions`}
 									title="Column actions"
+									data-column-menu
 								>
 									<EllipsisVertical class={iconSm} aria-hidden="true" />
 								</Menu.Trigger>
@@ -742,7 +907,7 @@
 										<Menu.Separator class={k.boardMenuSeparator} />
 										<Menu.Item
 											value="remove"
-											onSelect={() => kanbanStore.removeTagColumn(board.id, column.id)}
+											onSelect={() => removeColumn(column)}
 											class={menuItemClass}
 										>
 											<X class={iconSm} aria-hidden="true" />
@@ -756,7 +921,7 @@
 					</div>
 
 					<!-- Positioned: card offsets are measured against this list while dragging. -->
-					<div class={k.cardsList} data-kanban-list aria-live="polite">
+					<div class={k.cardsList} data-kanban-list={isDead(column) ? undefined : ''}>
 						{#each items as item (item.key)}
 							<!-- Cards and the drop slot share one animated element, so the whole
 							     column glides when the preview moves between slots. -->
@@ -782,7 +947,7 @@
 								{/if}
 							</div>
 						{/each}
-						{#if items.length === 0}
+						{#if items.every((item) => item.carried) && !isDead(column)}
 							<div class={k.emptyDrop}>Drop a note here</div>
 						{/if}
 					</div>
@@ -871,12 +1036,18 @@
 					{@attach focusAndSelect}
 					bind:this={renameInput}
 					bind:value={renameName}
+					oninput={() => (renameTaken = false)}
 					type="text"
 					aria-label="Label name"
 					placeholder="Label name"
 					enterkeyhint="done"
 					class={cx(inputRecipe({ variant: 'outline', size: 'md' }), k.newLabelInput)}
 				/>
+				{#if renameTaken}
+					<p class={cx(text({ tone: 'danger' }), k.renameError)} role="alert">
+						You already have a label with this name.
+					</p>
+				{/if}
 				<div class={newLabelDialog.footer}>
 					<button
 						type="button"
@@ -911,7 +1082,7 @@
 		aria-hidden="true"
 	>
 		<div class={k.dragGhostCard} data-lifted={kanbanDrag.lifted}>
-			<KanbanCardBody note={draggedNote} />
+			<KanbanCardBody note={draggedNote} hideLabelId={draggedFrom?.labelId} />
 		</div>
 	</div>
 {/if}
@@ -920,6 +1091,7 @@
 	<AppDialog
 		open
 		onClose={() => (pendingDelete = false)}
+		initialFocusEl={() => deleteCancel}
 		classes={{
 			portal: css({ position: 'absolute', inset: 0, zIndex: 80 }),
 			backdrop: d.backdrop,
@@ -945,6 +1117,7 @@
 				Delete board
 			</button>
 			<button
+				bind:this={deleteCancel}
 				type="button"
 				onclick={() => (pendingDelete = false)}
 				class={button({ variant: 'ghost', size: 'md' })}

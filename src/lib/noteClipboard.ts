@@ -114,6 +114,11 @@ function copiedPhotoContentHash(dataUrl: string): string {
 	return bytesToHex(sha256Bytes(new TextEncoder().encode(stableStringify(dataUrl))));
 }
 
+/** The plain text of a paste. A Windows clipboard ends its lines with CRLF; a body has only LF. */
+export function pastedText(clipboardData: DataTransfer | null): string {
+	return (clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+}
+
 /**
  * Read the Scraps Cache copy representation before file-only paste handling. Only the
  * private wrapper is trusted; embedded images must be validated data URLs so paste

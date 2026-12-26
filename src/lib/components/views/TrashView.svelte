@@ -5,9 +5,11 @@
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { uiStore } from '#lib/stores/ui.svelte.js';
 	import { useEditorActions } from '#lib/editorContext.js';
+	import { focusFirstCard, keyboardFocused } from '#lib/cardFocus.js';
 	import { TRASH_PURGE_DAYS } from '#lib/utils.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { Info, Trash2 } from '@lucide/svelte';
+	import { tick } from 'svelte';
 	import { css } from 'styled-system/css';
 	import { button, text } from 'styled-system/recipes';
 	import { iconSizeSm, notesShell, trashViewStyles, viewHeading, viewPage } from '$panda/styles';
@@ -16,10 +18,28 @@
 	const trashed = $derived(notesStore.trashedNotes);
 
 	let confirmEmpty = $state(false);
+	let emptyButton = $state<HTMLButtonElement | null>(null);
+	let noButton = $state<HTMLButtonElement | null>(null);
 
-	function emptyTrash() {
-		notesStore.emptyTrash();
+	// The view stays mounted when another takes its place: the question does not wait there.
+	$effect(() => {
+		if (uiStore.view !== 'trash' || uiStore.labelsOpen || uiStore.searching) confirmEmpty = false;
+	});
+
+	/** Ask, or take the question back; the keyboard goes on with what replaced the pressed button. */
+	async function ask(open: boolean) {
+		const refocus = keyboardFocused();
+		confirmEmpty = open;
+		await tick();
+		if (refocus) (open ? noButton : emptyButton)?.focus({ preventScroll: true });
+	}
+
+	async function emptyTrash() {
+		const refocus = keyboardFocused();
+		const emptied = notesStore.emptyTrash();
 		confirmEmpty = false;
+		await emptied;
+		if (refocus) void focusFirstCard([]);
 	}
 </script>
 
@@ -41,7 +61,7 @@
 		</div>
 		<SectionHeader label="Trash" count={trashed.length}>
 			{#if confirmEmpty}
-				<span class={text({ style: 'caption' })}>Delete all?</span>
+				<span class={[text({ style: 'caption' }), trashViewStyles.question]}>Delete all?</span>
 				<button
 					type="button"
 					onclick={emptyTrash}
@@ -51,15 +71,17 @@
 				</button>
 				<button
 					type="button"
-					onclick={() => (confirmEmpty = false)}
-					class={button({ variant: 'quiet', size: 'xs' })}
+					bind:this={noButton}
+					onclick={() => void ask(false)}
+					class={[button({ variant: 'quiet', size: 'xs' }), trashViewStyles.keep]}
 				>
 					No
 				</button>
 			{:else}
 				<button
 					type="button"
-					onclick={() => (confirmEmpty = true)}
+					bind:this={emptyButton}
+					onclick={() => void ask(true)}
 					class={button({ variant: 'quiet', size: 'xs' })}
 				>
 					<Trash2 class={iconSizeSm} aria-hidden="true" />Empty trash

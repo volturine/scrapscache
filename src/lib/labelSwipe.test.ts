@@ -11,10 +11,10 @@ function session() {
 		setOpen: (labelId) => opened.push(labelId)
 	});
 
-	function event(clientX: number, clientY: number): PointerEvent {
+	function event(clientX: number, clientY: number, pointerType = 'touch'): PointerEvent {
 		return {
 			pointerId: 1,
-			pointerType: 'touch',
+			pointerType,
 			button: 0,
 			clientX,
 			clientY,
@@ -28,7 +28,8 @@ function session() {
 		opened,
 		open: () => opened[opened.length - 1] ?? null,
 		last: () => visuals[visuals.length - 1],
-		down: (x: number, y = 100, id = 'work') => swipe.onPointerDown(event(x, y), id),
+		down: (x: number, y = 100, id = 'work', pointerType?: string) =>
+			swipe.onPointerDown(event(x, y, pointerType), id),
 		move: (x: number, y = 100) => swipe.onPointerMove(event(x, y)),
 		up: (x: number, y = 100) => swipe.onPointerUp(event(x, y)),
 		cancel: (x: number, y = 100) => swipe.onPointerCancel(event(x, y))
@@ -44,6 +45,19 @@ function reveal(s: ReturnType<typeof session>, id = 'work') {
 }
 
 describe('createLabelSwipe', () => {
+	it('is not a gesture for a mouse, whose release beside the row it would never hear of', () => {
+		const s = session();
+		s.down(300, 100, 'work', 'mouse');
+		s.move(200);
+		expect(s.last()).toBeUndefined();
+		expect(s.swipe.consumeDrag()).toBe(false);
+
+		// Nor does a swipe before it cost the mouse its click.
+		reveal(s);
+		s.down(300, 100, 'work', 'mouse');
+		expect(s.swipe.consumeDrag()).toBe(false);
+	});
+
 	it('uncovers the row actions after a left swipe past half the tray', () => {
 		const s = session();
 		s.down(300);

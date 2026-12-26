@@ -126,6 +126,8 @@
 	{onClose}
 	classes={{
 		...d,
+		// The phone's sheet is the whole screen, so nothing is left to dim.
+		backdrop: layout.kind === 'phone' ? undefined : d.backdrop,
 		positioner: cx(d.positioner, layout.narrow && styles.phonePositioner),
 		panel: cx(d.panel, styles.panel, layout.narrow && styles.phonePanel)
 	}}

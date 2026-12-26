@@ -30,7 +30,7 @@ describe('StorageSettings', () => {
 		await select(
 			screen.getByRole('menuitem', {
 				name: /Keep notes on this device/,
-				description: 'Not guaranteed: the browser may delete them. Tap to ask it to keep them.'
+				description: 'Not guaranteed: the browser may delete them. Select to ask it to keep them.'
 			})
 		);
 
@@ -44,7 +44,7 @@ describe('StorageSettings', () => {
 				})
 			).toBeTruthy()
 		);
-		expect(screen.queryByText(/Tap to ask/)).toBeNull();
+		expect(screen.queryByText(/Select to ask/)).toBeNull();
 	});
 
 	it('says so and points to export or sync when the browser refuses', async () => {
@@ -61,11 +61,11 @@ describe('StorageSettings', () => {
 			expect(
 				screen.getByRole('menuitem', {
 					name: /Keep notes on this device/,
-					description: /Not granted: .*Export a backup or turn on sync/
+					description: /Not granted: .*Back up notes or turn on sync/
 				})
 			).toBeTruthy()
 		);
-		expect(screen.queryByText(/Tap to ask/)).toBeNull();
+		expect(screen.queryByText(/Select to ask/)).toBeNull();
 	});
 
 	it('shows nothing when the browser has no Storage API', async () => {

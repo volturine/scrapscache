@@ -33,6 +33,7 @@ function note(id: string, partial: Partial<Note> = {}): Note {
 
 beforeEach(() => {
 	notesStore.loaded = true;
+	Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => {
 	notesStore.loaded = false;
@@ -104,5 +105,26 @@ describe('SearchResults', () => {
 		expect(screen.queryByRole('button', { name: /^Create a note titled/ })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
 		expect(uiStore.searching).toBe(false);
+	});
+
+	it('shows its cards at once, without the entrance of a card that is new to a view', () => {
+		notesStore.notes = [note('Active', { body: 'tram' })];
+		uiStore.search = 'tram';
+		const { container } = render(SearchResults);
+		expect(container.querySelector('article')).toBeTruthy();
+		expect(container.innerHTML).not.toContain('cardIn');
+	});
+
+	it('starts a changed search on its first page', async () => {
+		notesStore.notes = Array.from({ length: 230 }, (_, index) =>
+			note(`Note ${index}`, { body: 'tram' })
+		);
+		uiStore.search = 'tram';
+		render(SearchResults);
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		expect(screen.getByText('201–230 of 230')).toBeTruthy();
+
+		uiStore.search = 'tra';
+		expect(await screen.findByText('1–200 of 230')).toBeTruthy();
 	});
 });

@@ -110,4 +110,22 @@ describe('createCardSwipe', () => {
 		expect(onSwipeRight).not.toHaveBeenCalled();
 		swipe.dispose();
 	});
+
+	it('goes back and ignores the rest of a press that became a hold', () => {
+		const onSwipeLeft = vi.fn();
+		const setVisual = vi.fn();
+		const swipe = createCardSwipe({ onSwipeLeft, onSwipeRight: vi.fn(), setVisual });
+		const el = makeEl();
+
+		swipe.onPointerDown(makePointer('pointerdown', 200, 40, el));
+		swipe.onPointerMove(makePointer('pointermove', 180, 40, el));
+		swipe.cancel();
+		expect(swipe.getOffsetX()).toBe(0);
+		expect(setVisual).toHaveBeenLastCalledWith({ offsetX: 0, dragging: false });
+		swipe.onPointerMove(makePointer('pointermove', 60, 40, el));
+		swipe.onPointerUp(makePointer('pointerup', 60, 40, el));
+
+		expect(onSwipeLeft).not.toHaveBeenCalled();
+		swipe.dispose();
+	});
 });

@@ -36,6 +36,11 @@ export function fieldTime(note: Note, field: NoteField): number {
 	return Number(note.fieldTimes?.[field]) || note.updatedAt;
 }
 
+/** Metadata revisions still sync, but only writing or attaching changes the activity date. */
+export function noteContentTime(note: Note): number {
+	return Math.max(fieldTime(note, 'title'), fieldTime(note, 'body'), fieldTime(note, 'images'));
+}
+
 export type Side<T> = { value: T; time: number; writer?: string };
 
 /**

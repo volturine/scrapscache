@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { backupStyles } from '$panda/styles';
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import type { BackupImportMode } from '#lib/backup.js';
+	import { cx } from 'styled-system/css';
 	import { button, dialog } from 'styled-system/recipes';
 	import AppDialog from './AppDialog.svelte';
 	import ImportModeChoices from './ImportModeChoices.svelte';
@@ -10,15 +12,21 @@
 		busy = false,
 		error = '',
 		keepImport = false,
+		missing = 0,
 		onSelect,
-		onClose
+		onClose,
+		finalFocusEl
 	}: {
 		open?: boolean;
 		busy?: boolean;
 		error?: string;
 		keepImport?: boolean;
+		/** How many attachments are neither in the backup nor on this device. */
+		missing?: number;
 		onSelect: (mode: BackupImportMode) => void | Promise<void>;
 		onClose: () => void;
+		/** Where focus goes when this closes: what opened the import is long gone. */
+		finalFocusEl?: () => HTMLElement | null;
 	} = $props();
 
 	let keepButton: HTMLButtonElement | null = $state(null);
@@ -35,6 +43,7 @@
 	closeOnEscape={!busy}
 	closeOnInteractOutside={!busy}
 	initialFocusEl={() => keepButton}
+	{finalFocusEl}
 	lazyMount
 	unmountOnExit
 >
@@ -44,6 +53,13 @@
 				? 'How should these Keep notes be imported?'
 				: 'How should this backup be imported?'}
 		</Dialog.Title>
+		{#if missing > 0}
+			<Dialog.Description class={cx(d.description, backupStyles.description)}>
+				{missing === 1
+					? '1 attachment is neither in this backup nor on this device, and may be missing from the restored notes.'
+					: `${missing} attachments are neither in this backup nor on this device, and may be missing from the restored notes.`}
+			</Dialog.Description>
+		{/if}
 	</div>
 
 	<div class={d.body}>

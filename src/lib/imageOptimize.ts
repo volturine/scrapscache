@@ -1,3 +1,5 @@
+import { cutPixels, type PhotoCut } from './photoCrop';
+
 export type ImageQuality = 'compressed' | 'hd';
 
 export type ImageOptimizationRecipe = {
@@ -106,18 +108,46 @@ export async function loadDrawable(source: Blob): Promise<Drawable> {
 	return loadWithImageElement(source);
 }
 
+/** Draw the part of a picture a crop keeps, turned as it was, filling the canvas. */
+function drawCut(
+	context: CanvasRenderingContext2D,
+	drawable: Drawable,
+	cut: PhotoCut,
+	size: { width: number; height: number }
+): void {
+	const { width, height } = drawable;
+	const area = cutPixels(cut, drawable);
+	const scaleX = size.width / area.width;
+	const scaleY = size.height / area.height;
+	context.setTransform(scaleX, 0, 0, scaleY, -area.x * scaleX, -area.y * scaleY);
+	if (cut.turns === 1) context.transform(0, 1, -1, 0, height, 0);
+	else if (cut.turns === 2) context.transform(-1, 0, 0, -1, width, height);
+	else if (cut.turns === 3) context.transform(0, -1, 1, 0, 0, width);
+	context.drawImage(drawable, 0, 0);
+}
+
+/** JPEG has no transparency and turns it black, which hides dark ink: put paper behind it. */
+export function fillTransparency(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) {
+	context.setTransform(1, 0, 0, 1, 0, 0);
+	context.globalCompositeOperation = 'destination-over';
+	context.fillStyle = '#ffffff';
+	context.fillRect(0, 0, canvas.width, canvas.height);
+}
+
 /**
- * Re-encode a browser-decodable image before persistence.
+ * Re-encode a browser-decodable image before persistence, all of it or the part a crop keeps.
  * Canvas output removes source metadata, including embedded GPS/EXIF blocks.
  */
 export async function optimizeImageBlob(
 	source: Blob,
-	quality: ImageQuality
+	quality: ImageQuality,
+	cut?: PhotoCut
 ): Promise<OptimizedImage> {
 	const recipe = imageOptimizationRecipe(quality);
 	const drawable = await loadDrawable(source);
 	try {
-		let dimensions = fitImageDimensions(drawable.width, drawable.height, recipe.maxLongEdge);
+		const kept = cut ? cutPixels(cut, drawable) : drawable;
+		let dimensions = fitImageDimensions(kept.width, kept.height, recipe.maxLongEdge);
 		let encodeQuality = recipe.initialQuality;
 		let encoded: Blob | null = null;
 		let requestedMime = PREFERRED_MIME;
@@ -130,12 +160,15 @@ export async function optimizeImageBlob(
 			if (!context) throw new Error('Browser image processing is unavailable');
 			context.imageSmoothingEnabled = true;
 			context.imageSmoothingQuality = 'high';
-			context.drawImage(drawable, 0, 0, dimensions.width, dimensions.height);
+			if (cut) drawCut(context, drawable, cut, dimensions);
+			else context.drawImage(drawable, 0, 0, dimensions.width, dimensions.height);
+			if (requestedMime === FALLBACK_MIME) fillTransparency(canvas, context);
 			encoded = await canvasBlob(canvas, requestedMime, encodeQuality);
 			// `toBlob` silently substitutes PNG for a type the browser cannot encode
 			// (Safari has no WebP encoder), so the blob's own type is the truth.
 			if (requestedMime === PREFERRED_MIME && encoded.type !== PREFERRED_MIME) {
 				requestedMime = FALLBACK_MIME;
+				fillTransparency(canvas, context);
 				encoded = await canvasBlob(canvas, requestedMime, encodeQuality);
 			}
 			canvas.width = 1;

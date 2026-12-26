@@ -283,6 +283,8 @@
 						src={displayImageSrc(img)}
 						alt={img.name ?? 'Photo'}
 						class={p.img}
+						width={img.width}
+						height={img.height}
 						loading="lazy"
 						decoding="async"
 						draggable="false"

@@ -10,8 +10,9 @@
 	import ReminderAlert from '#lib/components/ReminderAlert.svelte';
 	import { focusBodyEditorSync } from '#lib/bodyCaret.js';
 	import { composerStore, type HandOffCaret } from '#lib/stores/composer.svelte.js';
-	import { readCopiedNotePaste } from '#lib/noteClipboard.js';
+	import { pastedText, readCopiedNotePaste } from '#lib/noteClipboard.js';
 	import { getClipboardFiles } from '#lib/noteImages.js';
+	import { foreignPhotoIds } from '#lib/photoMarker.js';
 	import type { NoteImage } from '#lib/types.js';
 	import { iconSizeMd, phoneTabsStyles } from '$panda/styles';
 	import { Plus } from '@lucide/svelte';
@@ -28,19 +29,20 @@
 	import { provideEditorActions } from '#lib/editorContext.js';
 	import { rememberRecentNote } from '#lib/recentNotes.js';
 	import { splitPastedHeading } from '#lib/checklistBody.js';
-	import { Drawer } from '@ark-ui/svelte/drawer';
 	import { flushSync, onMount, tick, untrack } from 'svelte';
 	import { attachSyncCloudIndicator } from '#lib/syncCloudIndicator.js';
 	import { attachAppViewport } from '#lib/appViewport.js';
+	import { holdCardFocus } from '#lib/cardFocus.js';
+	import { attachDoublePressGuard } from '#lib/doublePress.js';
 	import { isNativeApp } from '#lib/native.js';
 	import { layout } from '#lib/layout.svelte.js';
 	import { sideColumn } from '#lib/sideColumn.svelte.js';
 	import { dayKey, dayKeySpan, reminderTimeForDay } from '#lib/utils.js';
 	import { appClock } from '#lib/appClock.svelte.js';
-	import { noteAddressHistory } from '#lib/noteAddressHistory.js';
+	import { backLayers, layerWhile, nextTask, type LayerName } from '#lib/backLayers.svelte.js';
 	import { profileForWorkspaceTag, readNoteLink, withNoteLink } from '#lib/noteLinks.js';
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { profileCoordinator } from '#lib/stores/profiles.svelte.js';
 	import type { StoredProfile } from '#lib/profiles.js';
 	import NoteLinkNotice from '#lib/components/NoteLinkNotice.svelte';
@@ -62,6 +64,8 @@
 	let editingNewDraft = $state(false);
 	let closeOpenNote: (() => Promise<void>) | null = null;
 	let dismissEditorLayer: (() => boolean) | undefined;
+	/** Puts the keyboard back by the open note's card, which may be gone by the time it closes. */
+	let returnToCard: (() => void) | undefined;
 
 	function applyEditorOpen(open: boolean) {
 		document.documentElement.classList.toggle('editor-open', open);
@@ -97,6 +101,7 @@
 			return;
 		}
 		rememberRecentNote(syncStore.activePid, id);
+		returnToCard = holdCardFocus([id]);
 		autoFocusBody = false;
 		editingNewDraft = false;
 		editingId = id;
@@ -128,10 +133,8 @@
 		}
 		if (editingId !== null) {
 			await closeOpenNote?.();
-			// The address follows the closed note in an effect.
-			await tick();
 		}
-		await noteEntryLeaving;
+		await backLayers.settled();
 	}
 
 	/** Make `pid` the open workspace, closing an open note first. */
@@ -160,83 +163,73 @@
 
 	let noteLinkProblem = $state<string | null>(null);
 	/** Off until the address this window opened with has been read. */
-	let addressFollowsNote = $state(false);
-	/** History entry pushed so Back closes the note instead of leaving the page. */
-	let noteEntry: string | null = null;
-	/** Settles when the Back that takes a closed note's entry away has landed. */
-	let noteEntryLeaving: Promise<void> | null = null;
-	/** Back already popped the note entry; don't push it again while the editor saves and closes. */
-	let notePopped = false;
-	/** Forward or back landed on a note entry that is already in history. */
-	let noteFromHistory = false;
+	let addressRead = false;
+
+	/**
+	 * The open note's own layer: Back first puts away what is open inside the note (a
+	 * menu, the find bar, a version preview), then saves and closes the note.
+	 */
+	layerWhile(
+		() => editingId !== null,
+		'note',
+		() => {
+			if (dismissEditorLayer?.()) return;
+			if (closeOpenNote) void closeOpenNote();
+			else closeEditor();
+		}
+	);
+
+	// Here, not in the screen itself, which stays mounted while it fades out.
+	layerWhile(
+		() => uiStore.labelsOpen,
+		'labels',
+		() => (uiStore.labelsOpen = false)
+	);
 
 	// The address names the open note and its workspace, so copying it shares
-	// the note and reloading reopens it. The note gets its own history entry
-	// so Back closes it. Later changes to that entry are replaced, which does
-	// not fire hashchange.
+	// the note and reloading reopens it.
 	$effect(() => {
-		if (!addressFollowsNote) return;
-		const noteId = editingId;
-		const workspace = syncStore.activeProfile;
-		untrack(() => showNoteInAddress(noteId, workspace));
+		void editingId;
+		void syncStore.activeProfile;
+		untrack(() => backLayers.changed());
 	});
 
-	function addressOf(url: URL): string {
-		return `${url.pathname}${url.search}${url.hash}`;
+	/** This address with the open note in it, or without one when `layers` holds no note. */
+	function addressWith(layers: readonly LayerName[]): string {
+		const profile = syncStore.activeProfile;
+		const open =
+			layers.includes('note') && editingId && profile ? { profile, noteId: editingId } : null;
+		return withNoteLink(new URL(window.location.href), open);
 	}
 
-	function showNoteInAddress(noteId: string | null, workspace: StoredProfile | null) {
-		if (notePopped) {
-			if (!noteId) notePopped = false;
-			return;
+	/** Settles once no navigation is under way: two at a time would undo each other. */
+	async function navigationIdle() {
+		// SvelteKit reads the entry a popstate came to a few microtasks after the event.
+		await nextTask();
+		let seen: Promise<void> | null = null;
+		while (navigating.complete && navigating.complete !== seen) {
+			seen = navigating.complete;
+			await seen.catch(() => undefined);
+			await nextTask();
 		}
-		const url = new URL(window.location.href);
-		const current = addressOf(url);
-		const next = withNoteLink(url, noteId && workspace ? { profile: workspace, noteId } : null);
-		if (noteFromHistory && noteId) {
-			noteFromHistory = false;
-			noteEntry = next;
-			return;
-		}
-		const update = noteAddressHistory({
-			current,
-			next,
-			closed: withNoteLink(url, null),
-			open: noteId !== null,
-			covering: noteEntry
-		});
-		noteEntry = update.covering;
-		if (update.replace)
-			void goto(update.replace, { shallow: true, replace: true, state: page.state });
-		// Only the hash changes, so SvelteKit treats Back to the page underneath as
-		// shallow routing: it restores the address and state without navigating.
-		if (update.push) void goto(update.push, { shallow: true, state: page.state });
-		if (update.back) {
-			const leaving = new Promise<void>((resolve) =>
-				window.addEventListener(
-					'popstate',
-					() => {
-						if (noteEntryLeaving === leaving) noteEntryLeaving = null;
-						resolve();
-					},
-					{ once: true }
-				)
-			);
-			noteEntryLeaving = leaving;
-			history.back();
-		}
+	}
+
+	// A reload on the phone's Labels screen comes back to it: the entry says it was open.
+	if (page.state.layers?.includes('labels') && layout.navigation !== 'sidebar') {
+		uiStore.labelsOpen = true;
 	}
 
 	/**
-	 * Open the note a link points at, in the workspace the link names. Runs once
-	 * the boot workspace has loaded and synced. A link without a workspace opens
-	 * in the active one.
+	 * Open the note a link points at, in the workspace the link names. A link without a
+	 * workspace opens in the active one. The address is left alone until that is done:
+	 * a note's entry that Back, Forward or a reload came to is the one it opens in.
 	 */
 	async function openNoteFromLink() {
+		const release = backLayers.hold();
 		try {
 			await followNoteLink();
 		} finally {
-			addressFollowsNote = true;
+			release();
 		}
 	}
 
@@ -244,6 +237,8 @@
 		const link = readNoteLink(new URL(window.location.href));
 		if (!link || link.noteId === editingId) return;
 		// A link pasted into an open tab lands while another note may be open: save it first.
+		// A drawing not saved yet asks, and keeps its note open if the answer is no.
+		if (!(await backLayers.closeOver('note'))) return;
 		await closeEditingNote();
 		if (link.workspaceTag) {
 			const workspace = profileForWorkspaceTag(syncStore.profiles, link.workspaceTag);
@@ -268,17 +263,35 @@
 		openEditor(link.noteId);
 	}
 
-	// A window that narrows into the phone layout must not pop the desktop sidebar
-	// open as a drawer over the page; the drawer opens from More when it is wanted.
-	// Untracked: the setter persists the UI state, and those reads must not make the
-	// drawer's own open state a dependency, or Labels could never open it on a phone.
+	/**
+	 * What decides when a reminder comes, and whether it may show the note's text: one shown
+	 * before may still be up after the reminder is taken off. The text itself is left out,
+	 * so typing does not count.
+	 */
+	const reminderTimes = $derived(
+		JSON.stringify(
+			notesStore.notes.flatMap((note) =>
+				note.reminder == null && !note.secret
+					? []
+					: [[note.id, note.reminder, note.repeat, note.archived, note.trashed, note.secret]]
+			)
+		)
+	);
+	// However a note came, changed or went, its reminder follows: a list taken only
+	// where one is picked would miss notes made, archived or trashed elsewhere.
 	$effect(() => {
-		if (layout.narrow) untrack(() => (uiStore.sidebarOpen = false));
+		void reminderTimes;
+		// Being loaded again, the list is empty for a while: its reminders are not gone.
+		if (!notesStore.loaded) return;
+		const pid = syncStore.activePid;
+		const notes = notesStore.notes;
+		untrack(() => reminderStore.sync(pid, notes));
 	});
 
 	onMount(() => {
 		applyEditorOpen(editingId !== null);
 		const stopViewport = attachAppViewport(document.documentElement);
+		const stopDoublePressGuard = attachDoublePressGuard();
 		// The iPhone app's pieces load only there; the web bundle leaves them out.
 		let stopNative: (() => void) | null = null;
 		let nativeStopped = false;
@@ -290,44 +303,59 @@
 				})
 				.catch(() => undefined);
 		}
+		const stopLayers = backLayers.attach({
+			// A link pasted into the tab makes an entry of the browser's own, with no state.
+			here: () => (history.state === null ? [] : (page.state.layers ?? [])),
+			address: () => {
+				const { pathname, search, hash } = window.location;
+				return `${pathname}${search}${hash}`;
+			},
+			addressWith,
+			write: (how, address, layers) =>
+				goto(address, {
+					shallow: true,
+					replace: how === 'replace',
+					state: { layers: [...layers] },
+					persistState: true
+				}),
+			back: (entries) => history.go(-entries),
+			idle: navigationIdle
+		});
+		// The link this window opened with waits for its workspace to load and sync.
+		const releaseAddress = readNoteLink(new URL(window.location.href)) ? backLayers.hold() : null;
 		uiStore.viewChangeHandler = restoreFeedScroll;
 		attachSyncCloudIndicator(syncScheduler);
-		notesStore.onAfterSync = () => reminderStore.publish(notesStore.notes);
+		notesStore.onAfterSync = () => reminderStore.sync(syncStore.activePid, notesStore.notes);
+		// Whichever workspace it was: its reminders are due with the workspace closed too.
+		const stopPublishing = syncScheduler.whenCommitted((pid, notes) =>
+			reminderStore.publish(pid, notes)
+		);
 		notesStore.onProfileReload = (pid, notes) => reminderStore.activateProfile(pid, notes);
 		void notesStore.init().then(async () => {
 			await notesStore.refreshProfileEffects();
 			// A note only the relay has yet is here once the catch-up the load asked for ends.
 			await syncScheduler.catchUp(syncStore.activeId, CAUGHT_UP_MS);
 			await openNoteFromLink();
+			addressRead = true;
+			releaseAddress?.();
 		});
-		// Pasting a link into this tab only changes the fragment; nothing reloads.
-		const onHashChange = async () => {
-			if (!addressFollowsNote) return;
-			await followNoteLink();
-			// A link that could not open leaves the address as the open note has it.
-			showNoteInAddress(editingId, syncStore.activeProfile);
-		};
-		window.addEventListener('hashchange', onHashChange);
-		const onPopState = () => {
-			if (noteEntryLeaving !== null) return;
-			const here = addressOf(new URL(window.location.href));
-			if (editingId !== null && noteEntry !== null && here !== noteEntry) {
-				noteEntry = null;
-				if (dismissEditorLayer?.()) {
-					showNoteInAddress(editingId, syncStore.activeProfile);
-					return;
-				}
-				notePopped = true;
-				if (closeOpenNote) void closeOpenNote();
-				else closeEditor();
-				return;
-			}
-			if (editingId === null && composerStore.writing) {
-				void composerStore.finish();
-			}
-			if (editingId === null && readNoteLink(new URL(window.location.href))) noteFromHistory = true;
+		const onPopState = (event: PopStateEvent) => {
+			// A link pasted into this tab only changes the fragment, on an entry with no state
+			// yet. Nothing was gone back from, so what is open closes as for any other note.
+			if (event.state === null) backLayers.changed();
+			else if (backLayers.popped()) return;
+			const link = readNoteLink(new URL(window.location.href));
+			if (addressRead && link && link.noteId !== editingId) void openNoteFromLink();
 		};
 		window.addEventListener('popstate', onPopState);
+		// First of all: SvelteKit has the open bar put away on this event, and its layer with it.
+		const onBeforeUnload = () => backLayers.unloading();
+		window.addEventListener('beforeunload', onBeforeUnload, true);
+		// Gone back to, the browser may show this very page again, its layers still open.
+		const onPageShow = (event: PageTransitionEvent) => {
+			if (event.persisted) backLayers.stayed();
+		};
+		window.addEventListener('pageshow', onPageShow);
 		const stopSyncEvents = syncEventsClient.subscribe((seq?: number) => {
 			void syncScheduler.heard(syncStore.activeId, seq);
 			if (syncStore.activeId) void reminderStore.syncRemoteWakes(syncStore.activeId);
@@ -343,11 +371,15 @@
 			// A note deleted for good may still have a row until its workspace next syncs.
 			loadNotes: async (pid) =>
 				withoutTombstoned(await getAllNotesMetadata(pid), (await readStoredTombstones(pid)).notes),
+			notesRead: () => !notesStore.loading && !notesStore.deviceReadFailed,
 			reconcile: reconcileReminders,
 			openNote: (pid, noteId) => void openNoteInWorkspace(pid, noteId),
 			// A reminder fired before its note synced: the workspace is shown and pulls it.
-			openWorkspace: (pid) =>
-				void switchToWorkspace(pid).then((shown) => shown && syncScheduler.request(pid)),
+			openWorkspace: async (pid) => {
+				const shown = await switchToWorkspace(pid);
+				if (shown) void syncScheduler.request(pid);
+				return shown;
+			},
 			triggerSync: (pid) => void syncScheduler.request(pid)
 		});
 		void preloadVapidPublicKey();
@@ -355,7 +387,7 @@
 			if (import.meta.env.PROD) {
 				void registerServiceWorker()
 					.then((reg) => reg.update())
-					.then(() => reminderStore.sync(notesStore.notes))
+					.then(() => reminderStore.sync(syncStore.activePid, notesStore.notes))
 					.catch(() => undefined);
 			} else {
 				void navigator.serviceWorker
@@ -367,13 +399,17 @@
 			}
 		}
 		return () => {
-			window.removeEventListener('hashchange', onHashChange);
 			window.removeEventListener('popstate', onPopState);
+			window.removeEventListener('beforeunload', onBeforeUnload, true);
+			window.removeEventListener('pageshow', onPageShow);
+			stopLayers();
 			stopSyncEvents();
 			notesStore.onProfileReload = null;
 			notesStore.onAfterSync = null;
+			stopPublishing();
 			uiStore.viewChangeHandler = null;
 			stopViewport();
+			stopDoublePressGuard();
 			nativeStopped = true;
 			stopNative?.();
 			applyEditorOpen(false);
@@ -382,8 +418,18 @@
 		};
 	});
 
-	beforeNavigate(() => {
+	beforeNavigate((navigation) => {
+		// Only a layer's entry comes or goes; the view stays.
+		if (navigation.shallow) return;
 		if (composerStore.writing) void composerStore.finish();
+		const { to, type, willUnload } = navigation;
+		if (willUnload || !to || type === 'popstate' || !backLayers.covering) return;
+		// A page gone to from a layer (a label from the Labels screen, a place from the
+		// palette) waits for the layer's entry to go: Back would stop at it on the way.
+		navigation.cancel();
+		void backLayers.toPage(() =>
+			goto(to.url, { replace: to.url.pathname === window.location.pathname })
+		);
 	});
 
 	type NoteSeed = { title?: string; body?: string; images?: NoteImage[] };
@@ -421,7 +467,8 @@
 		startNoteInEditor(seed, plain);
 	}
 
-	function startNoteInEditor(seed?: NoteSeed, plain = startsPlain()) {
+	/** What a note started in the view that is open begins with. */
+	function viewDefaults(plain: boolean): { labels: string[]; reminder: number | null } {
 		const labels =
 			!plain &&
 			uiStore.view === 'label' &&
@@ -429,10 +476,15 @@
 			notesStore.labels.some((label) => label.id === uiStore.activeLabelId)
 				? [uiStore.activeLabelId]
 				: [];
-		const seededReminder =
+		const reminder =
 			!plain && uiStore.view === 'reminders'
 				? reminderTimeForDay(uiStore.reminderFilter?.from ?? dayKey(Date.now()))
 				: null;
+		return { labels, reminder };
+	}
+
+	function startNoteInEditor(seed?: NoteSeed, plain = startsPlain()) {
+		const { labels, reminder: seededReminder } = viewDefaults(plain);
 		const n = notesStore.createNote({
 			title: seed?.title ?? '',
 			body: seed?.body ?? '',
@@ -541,11 +593,37 @@
 			if (openComposer({ files })) event.preventDefault();
 			return;
 		}
-		const text = event.clipboardData?.getData('text/plain');
-		if (!text?.trim()) return;
+		const text = pastedText(event.clipboardData);
+		if (!text.trim()) return;
 		event.preventDefault();
-		const split = splitPastedHeading(text);
-		startNewNote(split ? { title: split.title, body: split.body } : { body: text });
+		const seed = (text: string, images?: NoteImage[]) => ({
+			...(splitPastedHeading(text) ?? { body: text }),
+			images
+		});
+		if (foreignPhotoIds(text, []).length === 0) {
+			startNewNote(seed(text));
+			return;
+		}
+		const defaults = viewDefaults(startsPlain());
+		const place = viewKey();
+		const focused = document.activeElement;
+		const writing = composerStore.writing;
+		void notesStore.withPastedPhotos(text, [], (pasted) => {
+			if (!pasted.text.trim()) return;
+			const note = seed(pasted.text, pasted.images);
+			// Gone on to something else while the photos were read: the note joins the feed
+			// without opening over it, as it was started where the paste was. Nor does it open
+			// in a workspace that is being left, which would take it away again.
+			if (
+				profileCoordinator.switching ||
+				editingId !== null ||
+				composerStore.writing !== writing ||
+				document.activeElement !== focused ||
+				viewKey() !== place
+			) {
+				notesStore.createNote({ ...note, ...defaults });
+			} else startNewNote(note);
+		});
 	}
 
 	/**
@@ -611,7 +689,8 @@
 		untrack(restoreFeedScroll);
 	});
 
-	function closeEditor() {
+	/** `applied` settles once what the note was closed for, archiving it or so, is done. */
+	function closeEditor(applied?: Promise<void>) {
 		const closingId = editingId;
 		editingId = null;
 		autoFocusBody = false;
@@ -621,10 +700,10 @@
 		if (closingId !== null && composerStore.draftId === closingId) {
 			composerStore.draftId = null;
 		}
-	}
-
-	function closeMobileSidebar() {
-		uiStore.sidebarOpen = false;
+		// Its card is still in the list until then, and would take the keyboard along with it.
+		if (applied) void applied.then(returnToCard);
+		else returnToCard?.();
+		returnToCard = undefined;
 	}
 
 	const metaTitle = $derived.by(() => {
@@ -663,39 +742,11 @@
 {/if}
 <div class="app-viewport">
 	<div class={cx('app-shell', styles.shell)}>
-		{#if layout.narrow}
-			<Drawer.Root
-				open={uiStore.sidebarOpen}
-				onOpenChange={(details) => {
-					uiStore.sidebarOpen = details.open;
-				}}
-				preventScroll={false}
-				lazyMount
-				unmountOnExit
-			>
-				<Drawer.Backdrop
-					data-sidebar-backdrop
-					class={styles.backdrop}
-					onclick={closeMobileSidebar}
-				/>
-				<Drawer.Positioner class={styles.drawerPositioner}>
-					<Drawer.Content
-						draggable={false}
-						class={styles.drawer}
-						aria-label="Sidebar"
-						data-sidebar-drawer
-					>
-						<Sidebar onNavigate={closeMobileSidebar} />
-					</Drawer.Content>
-				</Drawer.Positioner>
-			</Drawer.Root>
-		{:else}
-			<!-- iPhone Duo's rail carries the navigation; the open phone on its side has no sidebar. -->
-			{#if uiStore.sidebarOpen && layout.navigation === 'sidebar'}
-				<div class={styles.sidebar}>
-					<Sidebar />
-				</div>
-			{/if}
+		<!-- A phone and iPhone Duo have their own navigation: the tab bar, and the rail. -->
+		{#if uiStore.sidebarOpen && layout.navigation === 'sidebar'}
+			<div class={styles.sidebar}>
+				<Sidebar />
+			</div>
 		{/if}
 
 		<div class={styles.column}>
@@ -752,9 +803,6 @@
 		<div class={phoneTabsStyles.actions} data-column-actions></div>
 		<PhoneTabBar rail={sideColumn.side} />
 	</div>
-{/if}
-{#if layout.narrow && uiStore.sidebarOpen}
-	<div class={styles.drawerSafeArea} aria-hidden="true"></div>
 {/if}
 <div class="app-overlay" data-app-overlay>
 	<UndoBar />

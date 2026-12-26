@@ -51,6 +51,8 @@
 	let working = $state<'rename' | 'unlink' | null>(null);
 	let draft = $state('');
 	let rowElement: HTMLDivElement | undefined;
+	let optionsElement: HTMLDivElement | undefined;
+	let expandButton: HTMLButtonElement | undefined;
 	let renameInput: HTMLInputElement | undefined;
 	let trigger: HTMLElement | null = null;
 
@@ -143,7 +145,11 @@
 		event.preventDefault();
 		event.stopPropagation();
 		if (mode !== 'idle') cancel();
-		else onexpand();
+		else {
+			// The options go with whatever in them has focus: their button takes it first.
+			if (optionsElement?.contains(document.activeElement)) expandButton?.focus();
+			onexpand();
+		}
 	}
 </script>
 
@@ -266,6 +272,7 @@
 				<Download size={16} aria-hidden="true" />
 			</button>
 			<button
+				bind:this={expandButton}
 				type="button"
 				class={iconButtonRecipe({ size: 'compact' })}
 				disabled={locked}
@@ -282,7 +289,7 @@
 		</div>
 	</div>
 
-	<div class={styles.menu} hidden={!expanded || mode !== 'idle'}>
+	<div bind:this={optionsElement} class={styles.menu} hidden={!expanded || mode !== 'idle'}>
 		{#if onrename}
 			<button
 				type="button"

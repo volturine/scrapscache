@@ -155,8 +155,10 @@ describe('MasonryGrid offscreen cards', () => {
 		await nextFrame();
 		expect(wrappers()[0].style.containIntrinsicSize).toBe('auto 101px');
 
+		// WebKit tells when a font starts to load, and may never send 'loadingdone'.
+		fonts.dispatchEvent(new Event('loading'));
 		fontLoaded = true;
-		fonts.dispatchEvent(new Event('loadingdone'));
+		await fonts.ready;
 		await tick();
 		expect(wrappers().map((el) => el.style.contentVisibility)).toEqual(['', '', '']);
 
@@ -174,7 +176,8 @@ describe('MasonryGrid offscreen cards', () => {
 		unmount();
 
 		const spy = vi.spyOn(window, 'requestAnimationFrame');
-		fonts.dispatchEvent(new Event('loadingdone'));
+		fonts.dispatchEvent(new Event('loading'));
+		await fonts.ready;
 		expect(spy).not.toHaveBeenCalled();
 	});
 

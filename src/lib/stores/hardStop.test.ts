@@ -9,14 +9,32 @@ import * as canvasLibrary from '#lib/canvasLibrary.js';
 import { readCanvasLibrary } from '#lib/canvasLibrary.js';
 import * as idb from '#lib/db/idb.js';
 import { clearSyncOutbox, getSyncOutboxKeys, setSyncState } from '#lib/db/idb.js';
+import { createCanvasAttachment, decodeCanvasAttachment } from '#lib/canvasAttachment.js';
+import * as canvasFile from '#lib/excalidrawFile.js';
+import * as noteImages from '#lib/noteImages.js';
+import {
+	attachmentIdOf,
+	isAwaitingAttachment,
+	keepDrawing,
+	keepFiles
+} from '#lib/unfinishedAttachments.js';
+import type { Note, NoteImage } from '#lib/types.js';
+import { photoMarker } from '#lib/photoMarker.js';
+import { sha256 } from '#lib/syncHash.js';
 import { normalizeBoard, type KanbanBoard } from '#lib/kanban.js';
-import { LABELS_MIRROR_KEY, pendingLabels, pendingNoteDeletes } from '#lib/noteStorage.js';
+import {
+	dropNotesMirror,
+	LABELS_MIRROR_KEY,
+	pendingLabels,
+	pendingNoteDeletes
+} from '#lib/noteStorage.js';
 import * as syncTombstones from '#lib/syncTombstones.js';
 import { BOARDS_IDB, loadBoardsFromDevice, readStoredTombstones } from '#lib/syncTombstones.js';
 import { CanvasLibraryStore } from './canvasLibrary';
 import { KanbanStore } from './kanban.svelte';
 import { notesStore } from './notes.svelte';
 import { syncStore } from './sync.svelte';
+import { linkTestWorkspace, unlinkTestWorkspace } from '../../tests/syncing';
 import { emptyWorkspace, TEST_WORKSPACE } from '../../tests/workspace';
 
 /** A save the app is stopped before the end of. */
@@ -115,6 +133,50 @@ describe('a note deleted for good', () => {
 			)
 		);
 		await vi.waitFor(() => expect(pendingNoteDeletes.read(TEST_WORKSPACE)).toEqual({}));
+	});
+
+	it('leaves nothing of itself on the device when the app stopped before its row went', async () => {
+		const note = await trashed('Gone for good');
+		const stored = (await idb.getAllNotesMetadata(TEST_WORKSPACE)).find(
+			({ id }) => id === note.id
+		)!;
+		await syncTombstones.addTombstones(
+			TEST_WORKSPACE,
+			{ [note.id]: Date.now() },
+			{ expected: new Map([[note.id, stored]]) }
+		);
+		expect((await idb.getAllNotesMetadata(TEST_WORKSPACE)).map(({ id }) => id)).toContain(note.id);
+
+		await notesStore.reloadForProfile();
+
+		expect(notesStore.notes.map(({ id }) => id)).not.toContain(note.id);
+		await vi.waitFor(async () =>
+			expect((await idb.getAllNotesMetadata(TEST_WORKSPACE)).map(({ id }) => id)).not.toContain(
+				note.id
+			)
+		);
+	});
+
+	it('does not take the same note from a workspace opened while this one was loading', async () => {
+		const other = 'other-workspace';
+		await emptyWorkspace(other);
+		const note = await trashed('In both');
+		await idb.putNote(other, { ...note, trashed: false, trashedAt: null });
+		await syncTombstones.addTombstones(TEST_WORKSPACE, { [note.id]: Date.now() });
+		const home = syncStore.activeId;
+		vi.spyOn(idb, 'getStoredAttachmentVersions').mockImplementationOnce(async () => {
+			syncStore.activeId = other;
+			return new Map();
+		});
+		const removed = vi.spyOn(idb, 'deleteNote');
+		try {
+			await notesStore.reloadForProfile();
+			expect(syncStore.activeId).toBe(other);
+			await Promise.all(removed.mock.results.map(({ value }) => value));
+			expect((await idb.getAllNotesMetadata(other)).map(({ id }) => id)).toContain(note.id);
+		} finally {
+			syncStore.activeId = home;
+		}
 	});
 
 	it('is kept when it was taken out of the trash before the next start', async () => {
@@ -442,5 +504,524 @@ describe('a canvas library item', () => {
 			])
 		);
 		expect(await getSyncOutboxKeys('library-retried')).toContain('library-item:star');
+	});
+});
+
+describe('an attachment on its way into a note', () => {
+	const KEPT = 'unfinished-attachment:';
+	const png = 'data:image/png;base64,iVBORw0KGgo=';
+
+	/** The window that was at work is gone: what it held has an owner nobody hears from. */
+	async function stopTheApp() {
+		await vi.waitFor(async () =>
+			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).not.toEqual([])
+		);
+		for (const [key, item] of await idb.getSyncStateEntries<object>(TEST_WORKSPACE, KEPT))
+			await setSyncState(TEST_WORKSPACE, key, { ...item, owner: 'gone' });
+	}
+	const stored = async (id: string) =>
+		(await idb.getAllNotesMetadata(TEST_WORKSPACE)).find((note) => note.id === id)?.images ?? [];
+	const kept = () => idb.getSyncStateEntries(TEST_WORKSPACE, KEPT);
+
+	it('goes in at the next start, in the order it was picked', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		keepFiles(
+			TEST_WORKSPACE,
+			note.id,
+			[new File(['one'], 'one.txt'), new File(['two'], 'two.txt')],
+			'hd'
+		);
+		await vi.waitFor(async () =>
+			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toHaveLength(2)
+		);
+		await stopTheApp();
+
+		await notesStore.reloadForProfile();
+
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt', 'two.txt'])
+		);
+		await vi.waitFor(async () =>
+			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toEqual([])
+		);
+	});
+
+	it('is a drawing beside the canvas it was made on, in a note that was empty but for it', async () => {
+		vi.spyOn(canvasFile, 'canvasFromScene').mockImplementation((scene, name) =>
+			createCanvasAttachment(scene, png, { name } as NoteImage)
+		);
+		const note = notesStore.createNote({});
+		localStorage.setItem('scrapscache-composer-draft', note.id);
+		await keepDrawing(TEST_WORKSPACE, note.id, 'Canvas').save({
+			elements: [{ id: 'a', type: 'rectangle', x: 0, y: 0, width: 5, height: 5 }],
+			appState: {}
+		});
+		await stopTheApp();
+
+		await notesStore.reloadForProfile();
+
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['Canvas'])
+		);
+	});
+
+	it('is left alone while the window at work on it lives', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		const { release } = keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd');
+		await vi.waitFor(async () =>
+			expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toHaveLength(1)
+		);
+		await notesStore.reloadForProfile();
+		await notesStore.waitForPendingProfileWrites();
+		expect(await stored(note.id)).toEqual([]);
+		await release();
+		expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toEqual([]);
+	});
+
+	it('is tried again at the next start when it failed while the page was going away', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		const files = [new File(['one'], 'one.txt'), new File(['two'], 'two.txt')];
+		await keepFiles(TEST_WORKSPACE, note.id, files, 'hd').release([files[1]]);
+		await stopTheApp();
+		await notesStore.reloadForProfile();
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['two.txt'])
+		);
+	});
+
+	it('is left to the window already finishing it, and an empty note waits for it', async () => {
+		const note = notesStore.createNote({});
+		localStorage.setItem('scrapscache-composer-draft', note.id);
+		keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd');
+		await stopTheApp();
+		const request = async (name: string, _options: unknown, work: (lock: unknown) => unknown) =>
+			work(name.includes(':finish:') ? null : {});
+		vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request } }));
+		await notesStore.reloadForProfile();
+		await notesStore.waitForPendingProfileWrites();
+		vi.unstubAllGlobals();
+
+		expect(await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT)).toMatchObject([
+			[expect.any(String), { owner: 'gone' }]
+		]);
+		expect(await stored(note.id)).toEqual([]);
+		expect(notesStore.notes.some(({ id }) => id === note.id)).toBe(true);
+	});
+
+	/** A start of the app, and what it left unfinished done as far as it goes. */
+	async function start() {
+		await stopTheApp();
+		// The page is gone, and with it what it was waiting for.
+		notesStore.saving.forgetNotes();
+		Object.assign(notesStore, { finishing: Promise.resolve(), attachmentWork: new Set() });
+		await notesStore.reloadForProfile();
+	}
+
+	it('is let go once it has stopped the app three times, with a note that was blank but for it', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		const blank = notesStore.createNote({});
+		await notesStore.flushNote(blank.id);
+		keepFiles(TEST_WORKSPACE, blank.id, [new File(['one'], 'one.txt')], 'hd');
+		vi.spyOn(noteImages, 'fileToNoteImage').mockImplementation(neverLands);
+		for (let time = 1; time <= 3; time++) {
+			await start();
+			await vi.waitFor(() => expect(noteImages.fileToNoteImage).toHaveBeenCalledTimes(time));
+			expect(await kept()).toHaveLength(1);
+		}
+		await start();
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
+		await vi.waitFor(() => expect(notesStore.notes.map(({ id }) => id)).toEqual([note.id]));
+		expect(noteImages.fileToNoteImage).toHaveBeenCalledTimes(3);
+	});
+
+	it('goes in with no room left to count its starts in', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd');
+		await stopTheApp();
+		const setItem = Storage.prototype.setItem;
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+			if (key.startsWith('scrapscache-converting:'))
+				throw new DOMException('full', 'QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+		await notesStore.reloadForProfile();
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+		);
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
+		expect(isAwaitingAttachment(note.id)).toBe(false);
+	});
+
+	it('keeps the blank note it failed to get into, which has it at the next start', async () => {
+		const note = notesStore.createNote({});
+		await notesStore.flushNote(note.id);
+		const files = [new File(['one'], 'one.txt')];
+		await keepFiles(TEST_WORKSPACE, note.id, files, 'hd').release(files);
+
+		// The bar or the sheet closes.
+		await notesStore.discardIfEmpty(note.id);
+		expect(notesStore.notes.map(({ id }) => id)).toEqual([note.id]);
+		expect(await kept()).toHaveLength(1);
+
+		await start();
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+		);
+	});
+
+	it('leaves no blank note behind when the device could not hold it either', async () => {
+		const note = notesStore.createNote({});
+		await notesStore.flushNote(note.id);
+		vi.spyOn(idb, 'mergeWorkspaceState').mockRejectedValueOnce(
+			new DOMException('Storage full', 'QuotaExceededError')
+		);
+		const files = [new File(['one'], 'one.txt')];
+		await keepFiles(TEST_WORKSPACE, note.id, files, 'hd').release(files);
+
+		await notesStore.discardIfEmpty(note.id);
+		expect(notesStore.notes).toEqual([]);
+	});
+
+	it('goes when its note is gone', async () => {
+		keepFiles(TEST_WORKSPACE, 'no-such-note', [new File(['two'], 'two.txt')], 'hd');
+		await start();
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
+	});
+
+	it.each(['cannot be saved', 'cannot be converted'])(
+		'is not let go however many starts it %s at',
+		async (trouble) => {
+			const note = notesStore.createNote({});
+			await notesStore.flushNote(note.id);
+			await keepFiles(TEST_WORKSPACE, note.id, [new File(['one'], 'one.txt')], 'hd').saved;
+			const save = idb.saveNote;
+			if (trouble === 'cannot be saved')
+				// A full disk refuses the photo's bytes, and still takes a small write.
+				vi.spyOn(idb, 'saveNote').mockImplementation(async (...args) => {
+					if (args[1].images?.some((image) => image.dataUrl))
+						throw new DOMException('Storage full', 'QuotaExceededError');
+					return save(...args);
+				});
+			else
+				vi.spyOn(noteImages, 'fileToNoteImage').mockRejectedValue(new Error('Could not be loaded'));
+			for (let time = 1; time <= 5; time++) {
+				await start();
+				await notesStore.waitForPendingProfileWrites();
+				expect(await kept()).toHaveLength(1);
+			}
+			vi.restoreAllMocks();
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+			await start();
+			await vi.waitFor(async () =>
+				expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+			);
+			await vi.waitFor(async () => expect(await kept()).toEqual([]));
+		}
+	);
+
+	const oneFile = () => [new File(['one'], 'one.txt')];
+
+	it('waits for a note the database could not hand over, and goes in once it can', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		keepFiles(TEST_WORKSPACE, note.id, oneFile(), 'hd');
+		await stopTheApp();
+		await notesStore.waitForPendingProfileWrites();
+		// No copy for a quicker start lists the note either.
+		notesStore.saving.cancelScheduledMirror();
+		dropNotesMirror(TEST_WORKSPACE);
+		vi.spyOn(idb, 'getAllNotesMetadata').mockRejectedValueOnce(new Error('Internal error'));
+
+		await notesStore.reloadForProfile();
+		await notesStore.waitForPendingProfileWrites();
+		expect(notesStore.deviceReadFailed).toBe(true);
+		expect(notesStore.notes.some(({ id }) => id === note.id)).toBe(false);
+		expect(await kept()).toHaveLength(1);
+
+		// A save in another window has this one read the database, without a new start.
+		await (notesStore as unknown as { show(pid: string): Promise<void> }).show(TEST_WORKSPACE);
+		expect(notesStore.deviceReadFailed).toBe(false);
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+		);
+		await vi.waitFor(async () => expect(await kept()).toEqual([]));
+	});
+
+	it('waits for its note when that goes to the trash while it is converted', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		keepFiles(TEST_WORKSPACE, note.id, oneFile(), 'hd');
+		await stopTheApp();
+		vi.spyOn(noteImages, 'fileToNoteImage').mockImplementationOnce(async () => {
+			notesStore.trashNote(note.id);
+			return {
+				id: 'one',
+				mime: 'text/plain',
+				dataUrl: 'data:text/plain;base64,b25l',
+				createdAt: 1
+			};
+		});
+
+		await notesStore.finishAbandonedAttachments();
+		await notesStore.waitForPendingProfileWrites();
+		expect(notesStore.notes.find(({ id }) => id === note.id)?.trashed).toBe(true);
+		expect(await stored(note.id)).toEqual([]);
+		expect(await kept()).toHaveLength(1);
+
+		notesStore.restoreNote(note.id);
+		await stopTheApp();
+		await notesStore.reloadForProfile();
+		await vi.waitFor(async () =>
+			expect((await stored(note.id)).map(({ name }) => name)).toEqual(['one.txt'])
+		);
+	});
+
+	it('leaves the database with a note deleted for good, and is not written after it', async () => {
+		const note = notesStore.createNote({ title: 'Trip' });
+		const other = notesStore.createNote({ title: 'Kept' });
+		const files = oneFile();
+		await keepFiles(TEST_WORKSPACE, note.id, files, 'hd').release(files);
+		await keepFiles(TEST_WORKSPACE, other.id, files, 'hd').release(files);
+		expect(await kept()).toHaveLength(2);
+		notesStore.trashNote(note.id);
+		await notesStore.deleteNoteForever(note.id);
+		await notesStore.waitForPendingProfileWrites();
+		expect(await kept()).toMatchObject([[expect.any(String), { noteId: other.id }]]);
+
+		// A pick whose bytes were still being read when its note went.
+		await keepFiles(TEST_WORKSPACE, note.id, files, 'hd').release(files);
+		expect(await kept()).toHaveLength(1);
+
+		// A rewrite that drops the note, or replaces the workspace whole, takes them too.
+		const rewrite = { clear: false, notes: [], labels: [], dropNotes: [other.id] };
+		await idb.rewriteWorkspace(TEST_WORKSPACE, [], [], () => rewrite);
+		expect(await kept()).toEqual([]);
+		const last = notesStore.createNote({ title: 'Last' });
+		await keepFiles(TEST_WORKSPACE, last.id, files, 'hd').release(files);
+		expect(await kept()).toHaveLength(1);
+		await emptyWorkspace(TEST_WORKSPACE);
+		expect(await kept()).toEqual([]);
+	});
+
+	/** The bytes the device holds of each attachment a note lists, by attachment. */
+	const bytesOf = async (id: string) => {
+		const row = (await idb.getAllNotesMetadata(TEST_WORKSPACE)).find((note) => note.id === id)!;
+		const { images } = await idb.hydrateNoteAttachments(TEST_WORKSPACE, row);
+		return Object.fromEntries((images ?? []).map((image) => [image.id, image.dataUrl]));
+	};
+	/** The save of a note, its photos' bytes with it, starts and the app is stopped before it ends. */
+	async function stopBeforeBytesLand(change: () => void) {
+		vi.spyOn(idb, 'saveNote').mockImplementation(neverLands);
+		change();
+		vi.mocked(idb.saveNote).mockRestore();
+	}
+	const restart = async () => {
+		await notesStore.reloadForProfile();
+		await notesStore.waitForPendingProfileWrites();
+	};
+
+	describe.each(['private', 'synced'])('in a %s workspace', (kind) => {
+		beforeEach(() => {
+			if (kind === 'synced') linkTestWorkspace();
+			// Offline: no sync settles anything.
+			vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
+		});
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			unlinkTestWorkspace();
+		});
+
+		const bytes = `data:image/png;base64,${btoa('photo')}`;
+		const converted = async (id = 'made'): Promise<NoteImage> => ({
+			id,
+			mime: 'image/png',
+			dataUrl: bytes,
+			name: 'beach.png',
+			createdAt: 1,
+			contentHash: await sha256(bytes)
+		});
+		/** A photo picked into a note, kept on the device and converted, and not in the note yet. */
+		async function pick(note: Note) {
+			vi.spyOn(noteImages, 'fileToNoteImage').mockImplementation(async () => converted());
+			const kept = keepFiles(TEST_WORKSPACE, note.id, [new File(['p'], 'beach.png')], 'hd');
+			await kept.saved;
+			const [[key]] = await idb.getSyncStateEntries(TEST_WORKSPACE, KEPT);
+			return converted(attachmentIdOf(key));
+		}
+		const place = (note: Note, photo: NoteImage) =>
+			notesStore.updateNote(note.id, {
+				images: [photo],
+				body: `above\n${photoMarker(photo)}\nbelow`
+			});
+		const newNote = async () => {
+			const note = notesStore.createNote({ title: 'Trip', body: 'above\nbelow' });
+			await notesStore.flushNote(note.id);
+			return note;
+		};
+
+		it('is there once when the app stopped before its note listed it', async () => {
+			const note = await newNote();
+			const photo = await pick(note);
+			await stopTheApp();
+			await restart();
+			expect(await bytesOf(note.id)).toEqual({ [photo.id]: bytes });
+			expect(await kept()).toEqual([]);
+			await restart();
+			expect(await bytesOf(note.id)).toEqual({ [photo.id]: bytes });
+		});
+
+		it('gets its bytes back, in its place, when the app stopped before they landed', async () => {
+			const note = await newNote();
+			const photo = await pick(note);
+			await stopBeforeBytesLand(() => place(note, photo));
+			await stopTheApp();
+			await restart();
+			expect(await bytesOf(note.id)).toEqual({ [photo.id]: bytes });
+			expect(notesStore.notes.find(({ id }) => id === note.id)?.body).toBe(
+				`above\n${photoMarker(photo)}\nbelow`
+			);
+			expect(await kept()).toEqual([]);
+			expect(await getSyncOutboxKeys(TEST_WORKSPACE)).toContain(`attachment:${photo.id}`);
+			await restart();
+			expect(Object.keys(await bytesOf(note.id))).toEqual([photo.id]);
+		});
+
+		it('gets them back though it is converted to other bytes than the first time', async () => {
+			const note = await newNote();
+			const photo = { ...(await pick(note)), contentHash: 'as-converted-by-an-older-version' };
+			await stopBeforeBytesLand(() => place(note, photo));
+			await stopTheApp();
+			await restart();
+			expect(await bytesOf(note.id)).toEqual({ [photo.id]: bytes });
+			expect(await kept()).toEqual([]);
+		});
+
+		it('gets them back when the start that was doing so is stopped too', async () => {
+			const note = await newNote();
+			const photo = await pick(note);
+			await stopBeforeBytesLand(() => place(note, photo));
+			await stopTheApp();
+			// The listing is replayed into the database; the bytes' own save never ends.
+			const save = idb.saveNote;
+			vi.spyOn(idb, 'saveNote').mockImplementation((...args) =>
+				args[1].images?.some((image) => image.dataUrl) ? neverLands() : save(...args)
+			);
+			await notesStore.reloadForProfile();
+			await vi.waitFor(async () =>
+				expect(vi.mocked(idb.saveNote).mock.calls.some(([, n]) => n.images?.[0]?.dataUrl)).toBe(
+					true
+				)
+			);
+			vi.mocked(idb.saveNote).mockRestore();
+			expect(await kept()).toHaveLength(1);
+			// The page is gone, and with it what it was waiting for.
+			Object.assign(notesStore, { finishing: Promise.resolve(), attachmentWork: new Set() });
+			await stopTheApp();
+
+			await restart();
+			expect(await bytesOf(note.id)).toEqual({ [photo.id]: bytes });
+			expect(await kept()).toEqual([]);
+		});
+
+		it('is not added again when only its entry was left, whatever became of it since', async () => {
+			const cropped = `data:image/png;base64,${btoa('crop')}`;
+			for (const after of ['nothing', 'crop', 'removal']) {
+				const note = await newNote();
+				const photo = await pick(note);
+				place(note, photo);
+				await notesStore.flushNote(note.id);
+				if (after === 'crop')
+					await notesStore.flushNote(note.id, {
+						images: [{ ...photo, dataUrl: cropped, contentHash: await sha256(cropped) }]
+					});
+				if (after === 'removal') await notesStore.removeAttachment(note.id, photo);
+				await stopTheApp();
+				await restart();
+				expect(await bytesOf(note.id), after).toEqual(
+					{
+						nothing: { [photo.id]: bytes },
+						crop: { [photo.id]: cropped },
+						removal: {}
+					}[after]
+				);
+				expect(await kept()).toEqual([]);
+			}
+		});
+
+		describe('a drawing', () => {
+			const scene = {
+				elements: [{ id: 'a', type: 'rectangle', x: 0, y: 0, width: 5, height: 5 }],
+				appState: {}
+			};
+			const otherPreview = 'data:image/png;base64,AA==';
+			beforeEach(() => {
+				// Its preview comes out different each time, and its hash with it.
+				vi.spyOn(canvasFile, 'canvasFromScene').mockImplementation((given, name) =>
+					createCanvasAttachment(given, otherPreview, { name } as NoteImage)
+				);
+			});
+
+			it('is there once wherever the save on Done was stopped', async () => {
+				for (const stopped of ['before', 'listed', 'stored']) {
+					const note = await newNote();
+					const saved = await createCanvasAttachment(scene, png);
+					await keepDrawing(TEST_WORKSPACE, note.id, 'Canvas').save(scene, saved.contentHash);
+					const add = () => notesStore.updateNote(note.id, { images: [saved] });
+					if (stopped === 'listed') await stopBeforeBytesLand(add);
+					if (stopped === 'stored') {
+						add();
+						await notesStore.flushNote(note.id);
+					}
+					await stopTheApp();
+					await restart();
+					const held = Object.values(await bytesOf(note.id));
+					expect(held, stopped).toHaveLength(1);
+					expect(held[0], stopped).toContain('base64,');
+					expect(await kept()).toEqual([]);
+				}
+			});
+
+			it('is not lost when it was edited and the save on Done was stopped', async () => {
+				const original = await createCanvasAttachment(
+					{ ...scene, elements: [{ ...scene.elements[0], id: 'original' }] },
+					png
+				);
+				// On one device the preview usually comes out the same, and the hash with it.
+				for (const preview of [png, otherPreview]) {
+					vi.mocked(canvasFile.canvasFromScene).mockImplementation((given, name) =>
+						createCanvasAttachment(given, preview, { name } as NoteImage)
+					);
+					const note = await newNote();
+					await notesStore.flushNote(note.id, { images: [original] });
+					const edited = await createCanvasAttachment(scene, png, original);
+					const drawing = keepDrawing(TEST_WORKSPACE, note.id, 'Canvas (edited copy)');
+					await drawing.save(scene, edited.contentHash);
+					await stopBeforeBytesLand(() => notesStore.updateNote(note.id, { images: [edited] }));
+					await stopTheApp();
+					await restart();
+					const drawn = await Promise.all(
+						Object.values(await bytesOf(note.id))
+							.filter(Boolean)
+							.map(async (dataUrl) => {
+								const { elements } = await decodeCanvasAttachment({ ...edited, dataUrl });
+								return elements[0].id;
+							})
+					);
+					expect(drawn).toContain('a');
+					expect(await kept()).toEqual([]);
+				}
+			});
+
+			it('drawn on after a save that failed comes back beside what was saved', async () => {
+				const note = await newNote();
+				const saved = await createCanvasAttachment(scene, png);
+				const drawing = keepDrawing(TEST_WORKSPACE, note.id, 'Canvas');
+				await drawing.save(scene, saved.contentHash);
+				await notesStore.flushNote(note.id, { images: [saved] });
+				await drawing.save({ ...scene, elements: [{ ...scene.elements[0], id: 'later' }] });
+				await stopTheApp();
+				await restart();
+				expect(Object.keys(await bytesOf(note.id))).toHaveLength(2);
+			});
+		});
 	});
 });

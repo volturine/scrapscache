@@ -1,3 +1,5 @@
+import { shortcutLetter } from './shortcutLetter.js';
+
 /** A match of the find query inside one row of the note body. */
 export type FindMatch = { line: number; start: number; end: number };
 
@@ -62,15 +64,16 @@ type ShortcutKeys = Pick<
  */
 export function findShortcut(event: ShortcutKeys, apple: boolean): FindShortcut | null {
 	const mod = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-	if (mod && !event.shiftKey && event.code === 'KeyF') {
+	const letter = shortcutLetter(event);
+	if (mod && !event.shiftKey && letter === 'f') {
 		if (!event.altKey) return 'find';
 		return apple ? 'replace' : null;
 	}
-	if (!apple && mod && !event.altKey && !event.shiftKey && event.code === 'KeyH') return 'replace';
+	if (!apple && mod && !event.altKey && !event.shiftKey && letter === 'h') return 'replace';
 	if (event.key === 'F3' && !event.metaKey && !event.ctrlKey && !event.altKey) {
 		return event.shiftKey ? 'previous' : 'next';
 	}
-	if (mod && !event.altKey && event.code === 'KeyG') return event.shiftKey ? 'previous' : 'next';
+	if (mod && !event.altKey && letter === 'g') return event.shiftKey ? 'previous' : 'next';
 	if (mod && event.altKey && !event.shiftKey && event.key === 'Enter') return 'replaceAll';
 	return null;
 }

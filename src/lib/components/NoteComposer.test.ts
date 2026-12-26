@@ -1,8 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoteImage } from '#lib/types.js';
+import { applyNoteEdit, BodyAuthor } from '#lib/model/index.js';
 import { noteToClipboardHtml } from '#lib/noteClipboard.js';
+import { MAX_ATTACHMENT_BYTES } from '#lib/noteImages.js';
+import { readPendingNotes } from '#lib/noteStorage.js';
+import * as idb from '#lib/db/idb.js';
 import { createSyncIdentity } from '#lib/syncPairing.js';
 import { actionUndo } from '#lib/stores/actionUndo.svelte.js';
 import { composerStore } from '#lib/stores/composer.svelte.js';
@@ -108,9 +112,40 @@ async function typeTitle(text: string) {
 	const box = titleBox();
 	box.value = text;
 	await fireEvent.input(box);
-	// The bar saves 800 ms after the last key.
-	await new Promise((done) => setTimeout(done, 900));
+	// The bar saves 300 ms after the first key it has not saved.
+	await new Promise((done) => setTimeout(done, 400));
 }
+
+/** Type at the end of the body's first line. */
+async function typeBody(text: string) {
+	const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+	field.focus();
+	const line = document.querySelector('[data-line-text]')!;
+	const range = document.createRange();
+	range.selectNodeContents(line);
+	range.collapse(false);
+	window.getSelection()?.removeAllRanges();
+	window.getSelection()?.addRange(range);
+	for (const data of text) {
+		field.dispatchEvent(
+			new InputEvent('beforeinput', {
+				bubbles: true,
+				cancelable: true,
+				inputType: 'insertText',
+				data
+			})
+		);
+	}
+	await tick();
+}
+
+/** The draft's body as another window saved it, shown here the way its save arrives. */
+async function savedElsewhere(body: string) {
+	const edited = applyNoteEdit(notesStore.notes[0], { body }, elsewhere);
+	notesStore.notes = [edited, ...notesStore.notes.slice(1)];
+	await tick();
+}
+const elsewhere = { now: () => Date.now() + 1000, writer: 'elsewhere', author: new BodyAuthor() };
 
 describe('NoteComposer', () => {
 	beforeEach(() => {
@@ -263,6 +298,25 @@ describe('NoteComposer', () => {
 		expect(await screen.findByRole('dialog')).toBeTruthy();
 	});
 
+	it('takes the first Escape in the labels to clear what was typed, the next to close them', async () => {
+		notesStore.labels = [{ id: 'work', name: 'Work', createdAt: 1, updatedAt: 1 }];
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
+		const dialog = await screen.findByRole('dialog');
+		const query = dialog.querySelector<HTMLInputElement>('input:not([type=checkbox])')!;
+		await fireEvent.input(query, { target: { value: 'Wo' } });
+		await fireEvent.keyDown(query, { key: 'Escape' });
+		expect(query.value).toBe('');
+		expect(screen.queryByRole('dialog')).not.toBeNull();
+
+		// A ticked checkbox has a value of its own, and nothing to clear.
+		const box = dialog.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+		await fireEvent.click(box);
+		await fireEvent.keyDown(box, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
 	it('adds a paste to an open bar instead of dropping it', async () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
@@ -362,14 +416,14 @@ describe('NoteComposer', () => {
 		});
 		await waitFor(() => {
 			expect(notesStore.notes).toHaveLength(1);
-			expect(notesStore.notes[0].images?.map((attachment) => attachment.id)).toEqual([
-				'slow-photo'
+			expect(notesStore.notes[0].images?.map((attachment) => attachment.name)).toEqual([
+				'slow.webp'
 			]);
 			expect(composerStore.draftId).toBeNull();
 		});
 	});
 
-	it('discards a blank draft in the background if its only pending import fails after Done (F8)', async () => {
+	it('keeps a blank draft, with the original, if its only import fails after Done', async () => {
 		const pending = deferred<NoteImage>();
 		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
 		render(NoteComposer);
@@ -380,8 +434,27 @@ describe('NoteComposer', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 		expect(prompt()).toBeTruthy();
+		const [{ id }] = notesStore.notes;
 
 		pending.reject(new Error('decode failed'));
+		// Shown in the feed: what it is waiting for goes in at the next start.
+		await waitFor(() => expect(composerStore.draftId).toBeNull());
+		await idb.waitForDeviceWrites('composer');
+		expect(notesStore.notes.map((note) => note.id)).toEqual([id]);
+		expect([...(await idb.notesAwaitingAttachments('composer'))]).toContain(id);
+	});
+
+	it('drops a blank draft after Done if what was picked turned out too big to add', async () => {
+		const pending = deferred<NoteImage>();
+		imageConversion.fileToNoteImage.mockReturnValueOnce(pending.promise);
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		const shot = new File(['png'], 'huge.png', { type: 'image/png' });
+		titleBox().dispatchEvent(clipboardEvent([shot]));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Compressed/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+		pending.resolve({ ...convertedFile(shot), byteSize: MAX_ATTACHMENT_BYTES + 1 });
 		await waitFor(() => {
 			expect(notesStore.notes).toHaveLength(0);
 			expect(composerStore.draftId).toBeNull();
@@ -506,7 +579,7 @@ describe('NoteComposer', () => {
 		expect(box.selectionStart).toBe(box.value.length);
 	});
 
-	it('commits continuous typing within 2.5 s and flushes synchronously on pagehide (L1/C1)', async () => {
+	it('commits typing every 300 ms and flushes synchronously on pagehide (L1/C1)', async () => {
 		vi.useFakeTimers();
 		try {
 			render(NoteComposer);
@@ -515,11 +588,15 @@ describe('NoteComposer', () => {
 			for (let i = 1; i <= 5; i += 1) {
 				box.value = `Step ${i}`;
 				await fireEvent.input(box);
-				vi.advanceTimersByTime(600);
+				vi.advanceTimersByTime(100);
 			}
-			// 3000 ms elapsed without an 800 ms pause: max-wait must have committed.
+			// Never a pause, and yet the third key is saved: later keys do not put it off.
 			expect(notesStore.notes).toHaveLength(1);
-			expect(notesStore.notes[0].title).toBe('Step 5');
+			expect(notesStore.notes[0].title).toBe('Step 3');
+			// What was saved can be read by the next start at once.
+			expect(Object.values(readPendingNotes(syncStore.activePid)).map((n) => n.title)).toEqual([
+				'Step 3'
+			]);
 
 			// Immediate edit followed by pagehide flushes synchronously before mirror.
 			box.value = 'Before hide';
@@ -652,8 +729,8 @@ describe('NoteComposer', () => {
 	it('discards an untouched Reminders-view draft even after picking a colour (C15)', async () => {
 		render(NoteComposer, { props: { reminderDay: '2030-01-07' } });
 		await fireEvent.click(prompt());
-		await fireEvent.click(screen.getByRole('button', { name: 'Color' }));
-		const blue = await screen.findByRole('radio', { name: 'Set color blue' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Colour' }));
+		const blue = await screen.findByRole('radio', { name: 'Blue' });
 		await fireEvent.click(blue);
 		expect(notesStore.notes).toHaveLength(1);
 
@@ -801,5 +878,345 @@ describe('NoteComposer', () => {
 		).toBe(true);
 		expect(notesStore.notes).toHaveLength(1);
 		expect(notesStore.notes[0].images?.map((img) => img.id)).toEqual(['shot']);
+	});
+
+	it('saves what is on screen as a new note when an import replaced the draft', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeTitle('Still being written');
+		notesStore.notes = [];
+		await typeTitle('Still being written, more');
+		expect(notesStore.notes.map(({ title }) => title)).toEqual(['Still being written, more']);
+		expect(composerStore.draftId).toBe(notesStore.notes[0].id);
+
+		notesStore.notes = [];
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		expect(notesStore.notes.map(({ title }) => title)).toEqual(['Still being written, more']);
+	});
+
+	it('puts the last words into the draft when it is put away while the list is read again', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeTitle('Written');
+		const [kept] = notesStore.notes;
+		notesStore.notes = [];
+		notesStore.loading = true;
+		const loaded = deferred<void>();
+		vi.spyOn(notesStore, 'whenLoaded').mockReturnValueOnce(loaded.promise);
+
+		titleBox().value = 'Written to the end';
+		await fireEvent.input(titleBox());
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		expect(notesStore.notes).toEqual([]);
+
+		notesStore.notes = [kept];
+		notesStore.loading = false;
+		loaded.resolve();
+		await waitFor(() => expect(composerStore.draftId).toBeNull());
+		expect(notesStore.notes.map(({ id, title }) => [id, title])).toEqual([
+			[kept.id, 'Written to the end']
+		]);
+	});
+
+	it('closes on Escape when nothing in it has the focus, and gives the prompt the focus', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		titleBox().blur();
+		await fireEvent.keyDown(document.body, { key: 'Escape' });
+		expect(screen.queryByPlaceholderText('Title', { exact: true })).toBeNull();
+		await waitFor(() => expect(document.activeElement).toBe(prompt()));
+	});
+
+	it('leaves Escape to the IME, to another field and to a dialog over it', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.keyDown(titleBox(), { key: 'Escape', isComposing: true });
+		const other = document.createElement('input');
+		document.body.append(other);
+		await fireEvent.keyDown(other, { key: 'Escape' });
+		const dialog = document.createElement('div');
+		dialog.setAttribute('role', 'dialog');
+		document.body.append(dialog);
+		await fireEvent.keyDown(document.body, { key: 'Escape' });
+		dialog.remove();
+		other.remove();
+		expect(titleBox()).toBeTruthy();
+	});
+
+	it('gives the prompt the focus after Done from the keyboard', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }), { detail: 0 });
+		await waitFor(() => expect(document.activeElement).toBe(prompt()));
+	});
+
+	it('puts the caret in the body within the Enter in the title', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		// Not awaited: the next key may come before anything else runs.
+		void fireEvent.keyDown(titleBox(), { key: 'Enter' });
+		expect(document.activeElement).toBe(bar().querySelector('[data-body-editor]'));
+	});
+
+	it('goes back to the text when asked to open while open with the focus nowhere', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		titleBox().blur();
+		composerStore.open();
+		await waitFor(() => expect(document.activeElement).toBe(titleBox()));
+	});
+
+	it('opens nothing with the second press of a double click on Done', async () => {
+		const main = document.createElement('main');
+		const card = document.createElement('button');
+		const opened = vi.fn();
+		card.addEventListener('click', opened);
+		main.append(card);
+		document.body.append(main);
+		const at = (x: number) => ({ clientX: x, clientY: 200, pointerId: 1, button: 0, detail: 1 });
+		const press = async (target: Element, x: number) => {
+			// All at one moment: a slow machine must not make two presses of the double click.
+			for (const type of ['pointerDown', 'pointerUp', 'click'] as const) {
+				const event = createEvent[type](target, at(x));
+				Object.defineProperty(event, 'timeStamp', { value: 1000 });
+				await fireEvent(target, event);
+			}
+		};
+		try {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await press(screen.getByRole('button', { name: 'Done' }), 300);
+			expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+			await press(card, 304);
+			expect(opened).not.toHaveBeenCalled();
+			// Somewhere else, it is a press of its own.
+			await press(card, 600);
+			expect(opened).toHaveBeenCalledOnce();
+		} finally {
+			main.remove();
+		}
+	});
+
+	it('clears the search in Labels with the first Escape and stays open', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.click(screen.getByRole('button', { name: 'Labels' }));
+		const search = (await screen.findByRole('textbox', { name: /label/i })) as HTMLInputElement;
+		search.focus();
+		await fireEvent.input(search, { target: { value: 'home' } });
+		await fireEvent.keyDown(search, { key: 'Escape' });
+		await tick();
+		expect(screen.queryByRole('dialog', { name: 'Labels' })).toBeTruthy();
+		expect(search.value).toBe('');
+	});
+
+	it('keeps the software keyboard while a colour is chosen', async () => {
+		document.documentElement.classList.add('keyboard-open');
+		try {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			expect(document.activeElement).toBe(titleBox());
+			await fireEvent.click(screen.getByRole('button', { name: 'Colour' }));
+			await screen.findByRole('dialog', { name: 'Colour' });
+			await new Promise((done) => setTimeout(done, 50));
+			expect(document.activeElement).toBe(titleBox());
+		} finally {
+			document.documentElement.classList.remove('keyboard-open');
+		}
+	});
+
+	it('keeps a change made while the list was read again when the draft came back', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeTitle('Written');
+		const [kept] = notesStore.notes;
+		await fireEvent.click(screen.getByRole('button', { name: 'Colour' }));
+		notesStore.notes = [];
+		notesStore.loading = true;
+		await fireEvent.click(await screen.findByRole('radio', { name: 'Blue' }));
+
+		notesStore.notes = [kept];
+		notesStore.loading = false;
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		expect(notesStore.notes.map(({ id, color }) => [id, color])).toEqual([[kept.id, 'blue']]);
+	});
+
+	it.each([
+		['mouse', true],
+		// A finger may find the keyboard put away and the field still focused: focus would raise it.
+		['touch', false]
+	])(
+		'after a colour chosen with a %s, gives the field the focus: %s',
+		async (pointerType, back) => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			const colour = screen.getByRole('button', { name: 'Colour' });
+			await fireEvent.pointerDown(colour, { pointerType, pointerId: 1, button: 0 });
+			colour.focus();
+			await fireEvent.click(colour, { detail: 1 });
+			const popup = await screen.findByRole('dialog', { name: 'Colour' });
+			await waitFor(() => expect(popup.contains(document.activeElement)).toBe(true));
+			await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+			await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Colour' })).toBeNull());
+			await waitFor(() => expect(document.activeElement).toBe(back ? titleBox() : colour));
+		}
+	);
+
+	it.each([
+		['the next save while typing', () => new Promise((done) => setTimeout(done, 400))],
+		['Done', () => fireEvent.click(screen.getByRole('button', { name: 'Done' }))],
+		['the bar going with its view', () => cleanup()]
+	])('keeps what another window wrote in the draft through %s', async (_name, save) => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeBody('Milk');
+		await new Promise((done) => setTimeout(done, 400));
+		expect(notesStore.notes[0].body).toBe('Milk');
+
+		await typeBody(' and tea');
+		await savedElsewhere('Bread\nMilk');
+		await save();
+
+		expect(notesStore.notes.map(({ body }) => body)).toEqual(['Bread\nMilk and tea']);
+	});
+
+	it('goes on from its own words after a save that left the other window’s unseen', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await typeBody('Milk');
+		await new Promise((done) => setTimeout(done, 400));
+		// An IME holds the field, so the body cannot show what arrives.
+		const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+		const line = document.querySelector('[data-line-text]')!;
+		await fireEvent.compositionStart(field);
+		for (const composed of ['Milké', 'Milkée']) {
+			line.textContent = composed;
+			await fireEvent.input(field, { inputType: 'insertCompositionText', isComposing: true });
+			if (composed === 'Milké') await savedElsewhere('Bread\nMilk');
+			await new Promise((done) => setTimeout(done, 400));
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+		expect(notesStore.notes.map(({ body }) => body)).toEqual(['Bread\nMilkée']);
+	});
+
+	describe('text with photo lines pasted from another note', () => {
+		const source = () => ({
+			...notesStore.createNote({ title: 'Trip' }),
+			body: '![shot.png](photo:shot)',
+			images: [photo()]
+		});
+		const byId = (id: string) => notesStore.notes.find((note) => note.id === id);
+
+		/** Paste it with the reading of the photo held up until `read` is called. */
+		async function pasteHeld() {
+			const trip = source();
+			notesStore.notes = notesStore.notes.map((note) => (note.id === trip.id ? trip : note));
+			const held = deferred<void>();
+			vi.spyOn(idb, 'hydrateNoteAttachments').mockImplementationOnce(async (_pid, note) => {
+				await held.promise;
+				return note;
+			});
+			const field = document.querySelector<HTMLElement>('[data-body-editor]')!;
+			field.dispatchEvent(clipboardEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
+			await tick();
+			return { trip, read: () => held.resolve() };
+		}
+		const withCopy = /^Sand\n!\[shot\.png\]\(photo:(?!shot\))[^)]+\)\nSea$/;
+
+		it('goes into the bar it was pasted in, and is saved at once', async () => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('');
+			const { trip, read } = await pasteHeld();
+			read();
+			await notesStore.waitForPendingProfileWrites();
+
+			const [draft] = notesStore.notes.filter((note) => note.id !== trip.id);
+			expect(draft.body).toMatch(withCopy);
+			expect(draft.images).toHaveLength(1);
+			expect(composerStore.draftId).toBe(draft.id);
+		});
+
+		it('goes into its own note, not the next one, when the bar was put away meanwhile', async () => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('');
+			const { trip, read } = await pasteHeld();
+			await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+			await fireEvent.click(prompt());
+			await typeTitle('Next');
+			const next = composerStore.draftId!;
+			read();
+
+			await waitFor(() => expect(notesStore.notes).toHaveLength(3));
+			await waitFor(() => {
+				const pasted = notesStore.notes.find(({ id }) => id !== next && id !== trip.id)!;
+				expect(pasted.body).toMatch(withCopy);
+				expect(pasted.images).toHaveLength(1);
+			});
+			expect(byId(next)).toMatchObject({ title: 'Next', body: '', images: [] });
+			expect(document.querySelector('[data-line-text]')!.textContent).not.toContain('Sand');
+		});
+
+		it('keeps the text when the photo cannot be read', async () => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('');
+			notesStore.notes = [source()];
+			vi.spyOn(idb, 'hydrateNoteAttachments').mockRejectedValueOnce(new Error('no database'));
+			document
+				.querySelector('[data-body-editor]')!
+				.dispatchEvent(clipboardEvent([], 'Sand\n![shot.png](photo:shot)\nSea'));
+			await notesStore.waitForPendingProfileWrites();
+
+			expect(byId(composerStore.draftId!)?.body).toBe('Sand\nSea');
+		});
+
+		it('is added at the end when the caret has left the body meanwhile', async () => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('Beach');
+			const { read } = await pasteHeld();
+			titleBox().focus();
+			read();
+			await notesStore.waitForPendingProfileWrites();
+
+			expect(document.activeElement).toBe(titleBox());
+			expect(byId(composerStore.draftId!)?.body).toMatch(/Beach\n?Sand\n[^\n]+\nSea$/);
+		});
+
+		it('replaces nothing written or selected since the paste', async () => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('Beach');
+			document.querySelector<HTMLElement>('[data-body-editor]')!.focus();
+			const { read } = await pasteHeld();
+			await typeBody(' day');
+			const row = document.querySelector('[data-line-text]')!;
+			window.getSelection()!.selectAllChildren(row);
+			read();
+			await notesStore.waitForPendingProfileWrites();
+
+			expect(byId(composerStore.draftId!)?.body).toMatch(/^Beach day\nSand\n[^\n]+\nSea$/);
+			expect(window.getSelection()!.toString()).toBe('Beach day');
+		});
+
+		it('stays with its photo when the draft was deleted elsewhere meanwhile', async () => {
+			render(NoteComposer);
+			await fireEvent.click(prompt());
+			await typeBody('Beach');
+			const { trip, read } = await pasteHeld();
+			titleBox().focus();
+			notesStore.notes = notesStore.notes.filter((note) => note.id === trip.id);
+			read();
+			await notesStore.waitForPendingProfileWrites();
+
+			const written = notesStore.notes.filter((note) => note.id !== trip.id);
+			expect(written).toHaveLength(1);
+			expect(written[0].body).toMatch(/Beach\n?Sand\n[^\n]+\nSea$/);
+			expect(written[0].images).toHaveLength(1);
+		});
 	});
 });

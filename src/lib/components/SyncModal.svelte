@@ -10,7 +10,7 @@
 	import TurnstileWidget from './TurnstileWidget.svelte';
 	import PairingQrScanner from './PairingQrScanner.svelte';
 	import { loadTurnstileNeed, type TurnstileNeed } from '#lib/turnstileOrigin.js';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import QRCode from 'qrcode';
 	import { Clipboard } from '@ark-ui/svelte/clipboard';
 	import { Dialog } from '@ark-ui/svelte/dialog';
@@ -30,7 +30,7 @@
 	import { notesStore } from '#lib/stores/notes.svelte.js';
 	import { syncScheduler } from '#lib/stores/syncScheduler.js';
 	import { buildProfileMarkdownNotes, isLocalWorkspace } from '#lib/profiles.js';
-	import { buildNotesMarkdownZip } from '#lib/notesMarkdownExport.js';
+	import { buildNotesMarkdownZip, safeSegment } from '#lib/notesMarkdownExport.js';
 	import { estimateProfileBytes } from '#lib/db/idb.js';
 	import { saveFile } from '#lib/saveFile.js';
 	import {
@@ -44,12 +44,26 @@
 		X
 	} from '@lucide/svelte';
 	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import { layerWhile } from '#lib/backLayers.svelte.js';
 
 	let { onClose, initialPairingCode = '' }: { onClose: () => void; initialPairingCode?: string } =
 		$props();
 	let mode = $state<'menu' | 'new' | 'register' | 'link' | 'waiting' | 'pairing' | 'confirm'>(
 		'menu'
 	);
+	/** The heading of the step shown, which names it. */
+	let stepTitle = $state<HTMLElement | null>(null);
+	let shownStep = 'menu';
+	// The button that moves on goes with its step, and focus with it. The new step's
+	// heading takes it, so a screen reader says where the dialog is now; not a field,
+	// which would raise a phone's keyboard.
+	$effect(() => {
+		if (mode === shownStep) return;
+		shownStep = mode;
+		void tick().then(() => {
+			if (document.activeElement === document.body) stepTitle?.focus();
+		});
+	});
 	let code = $state('');
 	let scanningQr = $state(false);
 	let error = $state('');
@@ -113,8 +127,9 @@
 	// started from this modal owns its visible "Syncing" state.
 	const syncing = $derived(operation === 'sync' || operation === 'force-sync');
 	const busy = $derived(operation !== null || profileCoordinator.switching);
-	// "Sync now" waits on the relay too, so it does not hold a switch up either.
-	const switchBlocked = $derived(busy && operation !== 'sync');
+	// "Sync now" waits on the relay too, so it holds up neither a switch nor leaving:
+	// the sync goes on in the background.
+	const leaveBlocked = $derived(busy && operation !== 'sync');
 	const rowOwnsEscape = $derived(rowHoldingEscape !== null || expandedId !== null);
 
 	// Approximate on-device footprint per saved key. Measured when the modal
@@ -141,7 +156,7 @@
 			kind === 'pair'
 				? operation !== null || profileCoordinator.switching
 				: kind === 'switch'
-					? switchBlocked
+					? leaveBlocked
 					: busy
 		)
 			return undefined;
@@ -160,7 +175,7 @@
 
 	async function exportProfile(id: string) {
 		error = '';
-		await runOperation('export', 'Could not export that sync key\u2019s notes.', async () => {
+		await runOperation('export', 'Could not export that workspace’s notes.', async () => {
 			const name = syncStore.profiles.find((profile) => profile.id === id)?.name ?? 'workspace';
 			const notes = await buildProfileMarkdownNotes(id);
 			if (!notes) {
@@ -172,7 +187,7 @@
 			new Uint8Array(archiveBuffer).set(archive);
 			await saveFile(
 				new Blob([archiveBuffer], { type: 'application/zip' }),
-				`scrapscache-${name.replace(/[^a-z0-9_-]+/gi, '-').toLowerCase()}-${new Date()
+				`scrapscache-${safeSegment(name, 'workspace').toLowerCase()}-${new Date()
 					.toISOString()
 					.slice(0, 10)}.zip`
 			);
@@ -587,18 +602,26 @@
 		void beginLink();
 	}
 
+	function backTo(step: 'menu' | 'new') {
+		error = '';
+		info = '';
+		mode = step;
+	}
+
 	function close() {
-		if (operation !== null || profileCoordinator.switching) return;
+		if (leaveBlocked) return;
 		stopWaiting();
 		onClose();
 	}
+
+	layerWhile(() => true, 'dialog', close);
 
 	function onWindowKeyDown(event: KeyboardEvent) {
 		// Ark's dialog marks every Escape defaultPrevented when closeOnEscape is
 		// false, yet it never acts on it — that flag exists only so the modal can
 		// own Escape itself. Nothing inside consumes it, so the guard below is the
 		// real owner: busy operations and row editing hold it, everything else closes.
-		if (event.key !== 'Escape' || busy || rowOwnsEscape) return;
+		if (event.key !== 'Escape' || leaveBlocked || rowOwnsEscape) return;
 		event.preventDefault();
 		close();
 	}
@@ -650,7 +673,7 @@
 		>
 			<Dialog.Content class={d.panel}>
 				<div class={d.header}>
-					<Dialog.Title class={d.title}>
+					<Dialog.Title bind:ref={stepTitle} tabindex={-1} class={d.title}>
 						<Cloud size={20} aria-hidden="true" />
 						{mode === 'menu'
 							? 'Sync and workspaces'
@@ -672,7 +695,7 @@
 					</Dialog.Title>
 					<button
 						type="button"
-						disabled={busy}
+						disabled={leaveBlocked}
 						class={iconButton({ variant: 'ghost', size: 'compact' })}
 						aria-label="Close"
 						onclick={() => close()}
@@ -695,7 +718,7 @@
 									caption={`${synced ? 'Synced' : 'Only on this device'}${sizeLabel(profile.id) ? ' · ' + sizeLabel(profile.id) : ''}`}
 									{active}
 									disabled={busy}
-									selectDisabled={switchBlocked}
+									selectDisabled={leaveBlocked}
 									expanded={expandedId === profile.id}
 									onselect={() => {
 										if (!active) void switchProfile(profile.id);
@@ -992,9 +1015,7 @@
 				{:else if mode === 'register'}
 					<div class={vstack({ gap: 'lg', alignItems: 'stretch' })}>
 						<p class={syncMutedBody}>
-							{syncStore.account
-								? 'It starts empty. Your existing workspaces stay unchanged.'
-								: 'Your current anonymous notes will be copied into it.'}
+							The notes in this workspace stay here and are also synced, encrypted.
 						</p>
 						<div class={vstack({ gap: 'sm', alignItems: 'stretch' })}>
 							<input
@@ -1026,17 +1047,12 @@
 								{operation === 'create' ? 'Starting sync…' : 'Start sync'}
 							</button>
 						</div>
-						<div class={hstack({ gap: 'md', alignItems: 'center' })} aria-hidden="true">
-							<span class={styles.dividerLine}></span>
-							<span class={css({ textStyle: 'overline' })}>or</span>
-							<span class={styles.dividerLine}></span>
-						</div>
 						<button
 							type="button"
 							disabled={busy}
 							class={syncBackLink}
 							onclick={() => {
-								mode = 'menu';
+								backTo('menu');
 								promoteSource = null;
 							}}
 						>
@@ -1071,7 +1087,7 @@
 							</p>{/if}
 						<button
 							type="button"
-							onclick={() => (mode = 'menu')}
+							onclick={() => backTo('menu')}
 							disabled={busy}
 							class={syncBackLink}
 						>
@@ -1129,7 +1145,7 @@
 							type="button"
 							onclick={() => {
 								scanningQr = false;
-								mode = 'new';
+								backTo('new');
 							}}
 							disabled={busy}
 							class={syncBackLink}

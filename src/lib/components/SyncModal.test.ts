@@ -473,6 +473,57 @@ describe('SyncModal profile interactions', () => {
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
+	it('moves the focus to the new step’s heading, which names it, whichever way it changes', async () => {
+		vi.spyOn(profileCoordinator, 'createLocal').mockResolvedValue({ success: true });
+		vi.spyOn(profileCoordinator, 'remove').mockResolvedValue({ success: true });
+		render(SyncModal, { props: { onClose: vi.fn() } });
+		const press = async (name: string | RegExp, heading: string | RegExp) => {
+			const button = screen.getByRole('button', { name });
+			button.focus();
+			await fireEvent.click(button);
+			await waitFor(() =>
+				expect(document.activeElement).toBe(screen.getByRole('heading', { name: heading }))
+			);
+		};
+		await press('+ New workspace', 'New workspace');
+		await press(/Join a synced workspace/, 'Join synced workspace');
+		await press('← Back', 'New workspace');
+		await press('← Back to workspaces', 'Sync and workspaces');
+		await press('+ New workspace', 'New workspace');
+		await press(/Create workspace/, 'Sync and workspaces');
+		await expand('Side');
+		await press(/Delete from this device/, /Delete “Side”/);
+		await press('Delete from this device', 'Sync and workspaces');
+		await expand('Home');
+		await press(/Sync this workspace/, 'Sync workspace');
+	});
+
+	it('gives the focus back to the row’s button when Escape closes the options it was in', async () => {
+		render(SyncModal, { props: { onClose: vi.fn() } });
+		await expand('Side');
+		screen.getByRole('button', { name: 'Rename Side' }).focus();
+		await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Side' }));
+	});
+
+	it('leaves an error behind with the step it belongs to', async () => {
+		render(SyncModal, { props: { onClose: vi.fn() } });
+		await fireEvent.click(screen.getByRole('button', { name: '+ New workspace' }));
+		await fireEvent.click(screen.getByRole('button', { name: /Join a synced workspace/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Start connection' }));
+		expect(screen.getByRole('alert').textContent).toBe('Enter the full one-time code');
+		await fireEvent.click(screen.getByRole('button', { name: '← Back' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says a workspace keeps its notes when it starts to sync, whichever one is open', async () => {
+		render(SyncModal, { props: { onClose: vi.fn() } });
+		await expand('Home');
+		await fireEvent.click(screen.getByRole('button', { name: /sync this workspace/i }));
+		expect(screen.getByText(/The notes in this workspace stay here/)).toBeTruthy();
+		expect(screen.queryByText(/starts empty/)).toBeNull();
+	});
+
 	it('releases the UI after an unexpected sync rejection', async () => {
 		vi.spyOn(syncScheduler, 'request').mockRejectedValueOnce(new Error('relay failed'));
 		render(SyncModal, { props: { onClose: vi.fn() } });
@@ -671,6 +722,25 @@ describe('SyncModal profile interactions', () => {
 			showOpenWorkspaceSyncing(false);
 			workspaceRewrites.importing = false;
 		}
+	});
+
+	it('closes while a sync started from the modal still waits, in every way it closes', async () => {
+		const sync = vi.spyOn(syncScheduler, 'request').mockReturnValue(new Promise(() => undefined));
+		const leaveBy = [
+			() => fireEvent.click(screen.getByRole('button', { name: 'Close' })),
+			() => fireEvent.keyDown(window, { key: 'Escape' }),
+			() => fireEvent.click(document.querySelector('[data-part="backdrop"]')!)
+		];
+		for (const leave of leaveBy) {
+			const onClose = vi.fn();
+			const { unmount } = render(SyncModal, { props: { onClose } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+			expect(screen.getByRole('button', { name: 'Syncing…' })).toBeTruthy();
+			await leave();
+			expect(onClose).toHaveBeenCalledOnce();
+			unmount();
+		}
+		expect(sync).toHaveBeenCalledTimes(leaveBy.length);
 	});
 
 	it('switches workspace while a sync started from the modal still waits', async () => {

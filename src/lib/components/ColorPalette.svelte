@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { colorPaletteStyles, popover } from '$panda/styles';
 	import { ToggleGroup } from '@ark-ui/svelte/toggle-group';
-	import { NOTE_COLOR_ORDER, type NoteColor } from '#lib/types.js';
+	import { NOTE_COLOR_NAMES, NOTE_COLOR_ORDER, type NoteColor } from '#lib/types.js';
 	import { cx } from 'styled-system/css';
 	import { grid } from 'styled-system/patterns';
 	import { noteSurface } from 'styled-system/recipes';
@@ -27,8 +27,8 @@
 		<ToggleGroup.Item
 			value={c}
 			class={cx(colorPaletteStyles.swatch, noteSurface({ color: c }))}
-			aria-label="Set color {c}"
-			title={c}
+			aria-label={NOTE_COLOR_NAMES[c]}
+			title={NOTE_COLOR_NAMES[c]}
 		>
 			{#if c === color}
 				<span class={colorPaletteStyles.checkmark}>✓</span>

@@ -60,6 +60,31 @@ describe('SyncAttentionBanner', () => {
 		expect(banner()).toBeNull();
 	});
 
+	it('says so while a note cannot be saved on this device, in a private workspace too', async () => {
+		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
+		render(SyncAttentionBanner);
+
+		notesStore.failedNoteSaves = { n1: true };
+		await tick();
+		expect(banner()?.textContent).toContain('could not be saved on this device');
+		expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+
+		delete notesStore.failedNoteSaves.n1;
+		await tick();
+		expect(banner()).toBeNull();
+	});
+
+	it('offers to read the notes again when the device could not', async () => {
+		const read = vi.spyOn(notesStore, 'readDeviceAgain').mockResolvedValue();
+		syncStore.activateLocalWorkspace(TEST_WORKSPACE);
+		render(SyncAttentionBanner);
+		notesStore.deviceReadFailed = true;
+		await tick();
+		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(read).toHaveBeenCalledOnce();
+		notesStore.deviceReadFailed = false;
+	});
+
 	it('stays quiet when the server could only not be reached, since the sync is tried again', async () => {
 		render(SyncAttentionBanner);
 

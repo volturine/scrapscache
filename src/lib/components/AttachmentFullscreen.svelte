@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { css, cx } from 'styled-system/css';
-	import { iconButton } from 'styled-system/recipes';
+	import { button, iconButton } from 'styled-system/recipes';
 	import type { NoteImage } from '#lib/types.js';
 	import { dataUrlToBlob } from '#lib/imageBlob.js';
 	import { ChevronLeft, Download } from '@lucide/svelte';
-	import { saveAttachment } from '#lib/noteImages.js';
-	import { portalToAppFloat } from '#lib/appViewport.js';
+	import { openAttachment, saveAttachment } from '#lib/noteImages.js';
+	import { canFramePdf } from '#lib/platform.js';
+	import { portalToAppOverlay } from '#lib/appViewport.js';
+	import { layerWhile } from '#lib/backLayers.svelte.js';
 	import { modalLayer } from '#lib/modalLayer.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { fullscreen } from '$panda/styles';
@@ -34,7 +36,7 @@
 	);
 	const isPdf = $derived(mime === 'application/pdf');
 
-	const portal = portalToAppFloat;
+	const portal = portalToAppOverlay;
 	let previewUrl: string | null = null;
 
 	function revokePreview() {
@@ -84,6 +86,8 @@
 		onClose();
 	}
 
+	layerWhile(() => !!attachment, 'dialog', close);
+
 	function onKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') close();
 	}
@@ -130,6 +134,8 @@
 			{:else if failed}
 				<div class={fs.notice}>Could not open this attachment.</div>
 			{:else if isText}
+				<!-- The text keeps its own spaces and breaks, so the markup may add none. -->
+				<!-- prettier-ignore -->
 				<pre
 					class={`scrollable ${css({
 						minH: 0,
@@ -140,9 +146,7 @@
 						p: 'lg',
 						fontFamily: 'mono',
 						lineHeight: 'relaxed'
-					})}`}>
-					{textContent ?? ''}
-				</pre>
+					})}`}>{textContent ?? ''}</pre>
 			{:else if isAudio && sourceUrl}
 				<div class={css({ display: 'grid', flex: '1', placeItems: 'center', p: '2xl' })}>
 					<audio class={css({ w: 'full', maxW: '32rem' })} controls src={sourceUrl}></audio>
@@ -160,6 +164,19 @@
 				>
 					<video class={css({ maxH: 'full', maxW: 'full' })} controls playsinline src={sourceUrl}
 					></video>
+				</div>
+			{:else if isPdf && !canFramePdf()}
+				<div class={fs.notice}>
+					<div class={css({ display: 'grid', justifyItems: 'center', gap: 'md' })}>
+						<p>This browser cannot show a PDF here.</p>
+						<button
+							type="button"
+							class={button({ variant: 'secondary' })}
+							onclick={() => void openAttachment(attachment).catch(() => {})}
+						>
+							Open PDF
+						</button>
+					</div>
 				</div>
 			{:else if isPdf && sourceUrl}
 				<iframe

@@ -8,6 +8,7 @@ afterEach(() => {
 function key(target: EventTarget, init: KeyboardEventInit, prevented = false) {
 	return {
 		key: init.key ?? '',
+		code: init.code ?? '',
 		metaKey: init.metaKey ?? false,
 		ctrlKey: init.ctrlKey ?? false,
 		altKey: init.altKey ?? false,
@@ -153,6 +154,8 @@ describe('undoChord', () => {
 		expect(undoChord(key(document.body, { key: 'Z', ctrlKey: true, shiftKey: true }))).toBe('redo');
 		expect(undoChord(key(document.body, { key: 'y', ctrlKey: true }))).toBe('redo');
 		expect(undoChord(key(document.body, { key: 'y', metaKey: true }))).toBeNull();
+		// A Cyrillic keyboard types я with the Z key.
+		expect(undoChord(key(document.body, { key: 'я', code: 'KeyZ', metaKey: true }))).toBe('undo');
 		expect(undoChord(key(document.body, { key: 'z', ctrlKey: true, altKey: true }))).toBeNull();
 	});
 });

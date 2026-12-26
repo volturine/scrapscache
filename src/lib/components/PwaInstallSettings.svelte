@@ -21,7 +21,7 @@
 		class={cx(menuItem({ density: 'compact' }), settingsMenuStyles.row)}
 		aria-label="Install app"
 	>
-		<Download class={cx(iconSizeSm, css({ color: 'scrapscache.accent' }))} aria-hidden="true" />
+		<Download class={settingsMenuStyles.deviceIcon} aria-hidden="true" />
 		<span>Install app</span>
 	</Menu.Item>
 {/if}

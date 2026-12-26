@@ -8,6 +8,7 @@
 		ReplaceAll,
 		X
 	} from '@lucide/svelte';
+	import { tick } from 'svelte';
 	import { cx } from 'styled-system/css';
 	import { iconButton, input } from 'styled-system/recipes';
 	import { editorFindStyles as styles } from '$panda/styles';
@@ -69,6 +70,18 @@
 			caseSensitive = !caseSensitive;
 			onquery();
 		}
+	}
+
+	/**
+	 * A replaced last match disables the pressed button. Focus goes to the field, not to the page.
+	 * A tap on iOS leaves the focus in the field it was in, and there it stays.
+	 */
+	async function replaceByButton(event: MouseEvent, replace: () => void) {
+		const button = event.currentTarget as HTMLButtonElement;
+		const keepsFocus = document.activeElement?.matches('input, [contenteditable]');
+		replace();
+		await tick();
+		if (button.disabled && !keepsFocus) replaceField?.focus();
 	}
 
 	function handleFindKeydown(event: KeyboardEvent) {
@@ -190,7 +203,7 @@
 				aria-label="Replace"
 				title="Replace (Enter)"
 				disabled={total === 0}
-				onclick={onreplace}
+				onclick={(event) => replaceByButton(event, onreplace)}
 			>
 				<Replace size={16} aria-hidden="true" />
 			</button>
@@ -200,7 +213,7 @@
 				aria-label="Replace all"
 				title={`Replace all (${mod}${apple ? '⌥' : 'Alt+'}Enter)`}
 				disabled={total === 0}
-				onclick={() => onshortcut('replaceAll')}
+				onclick={(event) => replaceByButton(event, () => onshortcut('replaceAll'))}
 			>
 				<ReplaceAll size={16} aria-hidden="true" />
 			</button>

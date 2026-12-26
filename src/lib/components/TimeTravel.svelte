@@ -2,7 +2,7 @@
 	import { historyStyles as styles } from '$panda/styles';
 	import { Swap } from '@ark-ui/svelte/swap';
 	import { ChevronLeft, ChevronRight, X } from '@lucide/svelte';
-	import { onMount, tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { button, iconButton } from 'styled-system/recipes';
 	import { appClock } from '#lib/appClock.svelte.js';
 	import {
@@ -19,7 +19,8 @@
 	import type { Note } from '#lib/types.js';
 	import { formatActivityRelative } from '#lib/utils.js';
 	import { syncStore } from '#lib/stores/sync.svelte.js';
-	import type { SyncAccount } from '#lib/relayClient.js';
+	import { syncScheduler } from '#lib/stores/syncScheduler.js';
+	import { relayNotReached, type SyncAccount } from '#lib/relayClient.js';
 
 	let {
 		account,
@@ -53,8 +54,12 @@
 	const MAX_DIFF_LINES = 4;
 
 	let entries = $state.raw<NoteHistoryEntry[]>([]);
+	// The save of the note the list was last asked for, null until the relay has answered once.
+	let loadedFor = $state<number | null>(null);
 	let openingId = $state<number | null>(null);
-	let error = $state('');
+	let loadError = $state('');
+	let openError = $state('');
+	const error = $derived(openError || loadError);
 	let pinned = $state(false);
 	// The tick under a mouse pointer and where its preview card sits.
 	let hoveredRow = $state<number | null>(null);
@@ -65,6 +70,8 @@
 	let list = $state<HTMLElement | null>(null);
 	let lastPointerType = '';
 	let openRequest = 0;
+	let loads = 0;
+	let shownLoad = 0;
 
 	const versions = $derived(distinctNoteVersions(entries));
 	// Row 0 is the live note: its newest save, or "Now" while local edits have not synced.
@@ -76,14 +83,11 @@
 			change: describeNoteVersionChange(entry.note, versions[index + 1]?.note)
 		}))
 	]);
-	const activeRow = $derived(
-		previewEntry ? rows.findIndex((row) => row.entry?.historyId === previewEntry.historyId) : 0
-	);
+	const hasHistory = $derived(versions.length > 0 || !!error);
+	const liveSummary = $derived(loadedFor === null ? '' : 'Not synced yet');
+	const activeRow = $derived(previewEntry ? rowOf(previewEntry) : 0);
 	const expanded = $derived(pinned);
 	const hoveredCard = $derived(hoveredRow === null || expanded ? null : (rows[hoveredRow] ?? null));
-	export function hasHistory(): boolean {
-		return versions.length > 0 || !!error;
-	}
 	const tickWidths = $derived(
 		rows.map(({ change }) => (change ? 6 + Math.min(4, change.added + change.removed) * 3 : 12))
 	);
@@ -94,6 +98,15 @@
 		tickWidths.map((width, row) => ({ width, row })).slice(tickStart, tickStart + MAX_TICKS)
 	);
 	const extraRows = $derived(error ? 1 : 0);
+
+	function rowOf(shown: NoteHistoryEntry): number {
+		const listed = rows.findIndex((row) => row.entry?.historyId === shown.historyId);
+		if (listed >= 0) return listed;
+		// A later save can replace the version being looked at while it is open. The save
+		// that took its place is the oldest one that is not older than it.
+		const newer = rows.findLastIndex((row) => !row.entry || row.entry.savedAt >= shown.savedAt);
+		return Math.max(0, newer);
+	}
 
 	function currentAccount(): boolean {
 		return syncStore.account?.accountId === account.accountId;
@@ -117,17 +130,51 @@
 		return label === 'just now' ? 'Just now' : label;
 	}
 
+	function failure(cause: unknown, fallback: string): string {
+		if (relayNotReached(cause)) return 'The server could not be reached.';
+		return cause instanceof Error ? cause.message : fallback;
+	}
+
 	async function load() {
+		const mine = ++loads;
+		const savedAt = note.updatedAt;
 		try {
 			const loaded = await loadNoteHistory(account, note.id);
-			if (currentAccount()) entries = loaded.filter((entry) => entry.note.id === note.id);
+			if (mine < shownLoad || !currentAccount()) return;
+			shownLoad = mine;
+			entries = loaded.filter((entry) => entry.note.id === note.id);
+			loadedFor = savedAt;
+			loadError = '';
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : 'Could not load note history.';
+			// The list on screen stays good when a newer one cannot be had.
+			if (mine < shownLoad || loadedFor !== null) return;
+			// Being offline is no error: the list is loaded with the next sync that goes through.
+			loadError = relayNotReached(cause) ? '' : failure(cause, 'Could not load note history.');
 		}
 	}
 
-	onMount(() => {
-		void load();
+	/** The relay may have a version of this note the list does not. */
+	let outdated = $state(true);
+	/** After a sync, a restore's included; one that left the listed note as it was changes nothing. */
+	function noteSynced() {
+		if (loadedFor !== note.updatedAt || unsynced) outdated = true;
+	}
+	$effect(() => {
+		void syncStore.lastSync;
+		untrack(noteSynced);
+	});
+	// Another window's sync does not say what it saved.
+	$effect(() =>
+		syncScheduler.whenSynced((pid, saved) => {
+			if (pid === syncStore.activePid && !saved) noteSynced();
+		})
+	);
+
+	// Rows do not change under a finger or the keyboard, nor beside the version being read.
+	$effect(() => {
+		if (!outdated || (loadedFor !== null && (pinned || previewEntry))) return;
+		outdated = false;
+		untrack(() => void load());
 	});
 
 	// Touch has no hover, so a tap pins the panel open until the next tap elsewhere.
@@ -195,15 +242,14 @@
 	async function openVersion(entry: NoteHistoryEntry) {
 		const request = ++openRequest;
 		openingId = entry.historyId;
-		error = '';
+		openError = '';
 		try {
 			const { note: version, missingAttachments } = await hydrateHistoryNote(account, entry);
 			if (request !== openRequest || !currentAccount()) return;
 			pinned = false;
 			onPreviewVersion(version, entry, missingAttachments);
 		} catch (cause) {
-			if (request === openRequest)
-				error = cause instanceof Error ? cause.message : 'Could not load this note version.';
+			if (request === openRequest) openError = failure(cause, 'Could not load this note version.');
 		} finally {
 			if (request === openRequest) openingId = null;
 		}
@@ -297,7 +343,7 @@
 	{/if}
 {/snippet}
 
-{#if hasHistory()}
+{#if hasHistory}
 	<div class={styles.railAnchor} bind:this={anchor}>
 		<nav
 			bind:this={rail}
@@ -382,7 +428,7 @@
 										</span>
 										{#if row.change}{@render stats(row.change.added, row.change.removed)}{/if}
 									</span>
-									<span class={styles.rowSummary}>{row.change?.summary ?? 'Not synced yet'}</span>
+									<span class={styles.rowSummary}>{row.change?.summary ?? liveSummary}</span>
 								</button>
 							{/each}
 							{#if error}
@@ -404,7 +450,7 @@
 						)}{/if}
 				</p>
 				{#if !hoveredCard.change?.summaryInDiff}
-					<p class={styles.tickCardText}>{hoveredCard.change?.summary ?? 'Not synced yet'}</p>
+					<p class={styles.tickCardText}>{hoveredCard.change?.summary ?? liveSummary}</p>
 				{/if}
 				{#if hoveredCard.change?.diff.length}
 					{@const diff = hoveredCard.change.diff}

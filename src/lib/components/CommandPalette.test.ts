@@ -6,6 +6,7 @@ import { composerStore } from '#lib/stores/composer.svelte.js';
 import { notesStore } from '#lib/stores/notes.svelte.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { uiStore } from '#lib/stores/ui.svelte.js';
+import BodyEditor from './BodyEditor.svelte';
 import CommandPalette from './CommandPalette.svelte';
 
 const navigation = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
@@ -184,11 +185,110 @@ describe('CommandPalette search', () => {
 		expect(text(within(group('Notes')).getByRole('option'))).toBe('Groceries Oat milk');
 	});
 
+	it('names a photo by its name, never by the id in its line', async () => {
+		const marker = '![beach.webp](photo:358a7e78-b7d9-4670)';
+		notesStore.notes = [note('', { body: marker }), note('Trip', { body: marker })];
+		const field = open();
+		await fireEvent.input(field, { target: { value: 'beach' } });
+		expect(optionText().filter((name) => name?.includes('beach'))).toEqual([
+			'beach.webp',
+			'Trip beach.webp'
+		]);
+		await fireEvent.input(field, { target: { value: '4670' } });
+		expect(screen.queryByText(/beach\.webp/)).toBeNull();
+	});
+
 	it('says when nothing matches', async () => {
 		const field = open();
 		await fireEvent.input(field, { target: { value: 'zzzz' } });
 		expect(screen.getByRole('status').textContent).toBe('Nothing matches “zzzz”.');
 		expect(screen.queryAllByRole('option')).toHaveLength(0);
+	});
+});
+
+describe('CommandPalette and a note whose preview is hidden', () => {
+	beforeEach(() => {
+		notesStore.notes = [
+			note('bank', { title: 'Bank', body: 'pass swordfish pear', labels: ['work'], secret: true }),
+			note('untitled', { title: '', body: 'door code 9921 pear', secret: true })
+		];
+	});
+
+	it('shows none of its text among the recent notes', () => {
+		rememberRecentNote(WORKSPACE, 'bank');
+		rememberRecentNote(WORKSPACE, 'untitled');
+		open();
+		expect(text(group('Recent'))).toContain('Untitled note');
+		expect(text(group('Recent'))).toContain('Bank');
+		expect(text(group('Recent'))).not.toMatch(/9921|swordfish/);
+	});
+
+	it('is still found by its text, without showing it', async () => {
+		await fireEvent.input(open(), { target: { value: 'pear' } });
+		const found = within(group('Notes')).getAllByRole('option').map(text);
+		expect(found).toEqual(['Bank Preview hidden', 'Untitled note Preview hidden']);
+	});
+});
+
+describe('CommandPalette with more matches than it shows', () => {
+	beforeEach(() => {
+		notesStore.notes = Array.from({ length: 12 }, (_, index) => note(`Trip ${index}`));
+		notesStore.labels = Array.from({ length: 6 }, (_, index) => ({
+			id: `trip-${index}`,
+			name: `Trip label ${index}`,
+			createdAt: 1,
+			updatedAt: 1
+		}));
+	});
+	const rows = (name: string) => within(group(name)).getAllByRole('option').map(text);
+
+	it('says how many there are, and shows them all without closing', async () => {
+		const field = open();
+		await fireEvent.input(field, { target: { value: 'trip' } });
+		expect(rows('Notes')).toHaveLength(9);
+		expect(rows('Notes').at(-1)).toBe('Show all 12 notes');
+		expect(rows('Labels').at(-1)).toBe('Show all 6 labels');
+
+		for (let step = 0; step < 8; step += 1) await fireEvent.keyDown(field, { key: 'ArrowDown' });
+		await fireEvent.keyDown(field, { key: 'Enter' });
+		expect(onClose).not.toHaveBeenCalled();
+		expect(rows('Notes')).toHaveLength(12);
+		expect(rows('Notes').at(-1)).toBe('Trip 11');
+		expect(rows('Labels')).toHaveLength(5);
+
+		await fireEvent.input(field, { target: { value: 'tri' } });
+		expect(rows('Notes')).toHaveLength(9);
+	});
+
+	it('goes back to the top of the list when the query changes', async () => {
+		const field = open();
+		await fireEvent.input(field, { target: { value: 'trip' } });
+		const list = screen.getByRole('listbox').parentElement!;
+		list.scrollTop = 120;
+		await fireEvent.input(field, { target: { value: 'tri' } });
+		expect(list.scrollTop).toBe(0);
+	});
+});
+
+describe('CommandPalette over a note being written', () => {
+	it('puts the caret back where it was, before an entry runs too', async () => {
+		const note = render(BodyEditor, { props: { body: 'row 0\nrow 1' } });
+		const body = note.container.querySelector<HTMLElement>('[data-body-editor]')!;
+		const caret = () => [getSelection()!.anchorNode?.textContent, getSelection()!.anchorOffset];
+		const last = body.querySelectorAll('[data-line-text]')[1].firstChild!;
+		body.focus();
+		getSelection()!.collapse(last, 4);
+
+		const { unmount } = render(CommandPalette, { props: { onClose: () => unmount(), onBackup } });
+		const field = screen.getByRole('combobox');
+		field.focus();
+		getSelection()!.collapse(document.body, 0);
+		await fireEvent.input(field, { target: { value: 'as a list' } });
+		await fireEvent.keyDown(field, { key: 'Enter' });
+
+		await waitFor(() => expect(uiStore.layout).toBe('list'));
+		expect(document.activeElement).toBe(body);
+		expect(caret()).toEqual(['row 1', 4]);
 	});
 });
 

@@ -5,6 +5,8 @@ export type CardSwipeHandlers = {
 	onPointerMove: (e: PointerEvent) => void;
 	onPointerUp: (e: PointerEvent) => void;
 	onPointerCancel: (e: PointerEvent) => void;
+	/** Lets go of the press in hand, which became something else; the card goes back. */
+	cancel: () => void;
 	/** True briefly after a drag so click does not open the note. */
 	wasDrag: () => boolean;
 	getOffsetX: () => number;
@@ -129,7 +131,10 @@ export function createCardSwipe(opts: {
 	}
 
 	function onPointerCancel(e: PointerEvent) {
-		if (e.pointerId !== pointerId) return;
+		if (e.pointerId === pointerId) cancel();
+	}
+
+	function cancel() {
 		finishTracking();
 		if (!dragging) return;
 		dragging = false;
@@ -142,6 +147,7 @@ export function createCardSwipe(opts: {
 		onPointerMove,
 		onPointerUp,
 		onPointerCancel,
+		cancel,
 		wasDrag: () => justDragged,
 		getOffsetX: () => offsetX,
 		isDragging: () => dragging,

@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { DatePicker, type DatePickerVisibleRangeChangeDetails } from '@ark-ui/svelte/date-picker';
 	import { getLocalTimeZone, parseDate, type DateValue } from '@internationalized/date';
 	import DatePickerViews from './DatePickerViews.svelte';
@@ -39,8 +40,9 @@
 	const range = $derived.by(() => {
 		if (shown) return shown;
 		const month = (selected?.from ?? dayKey(Date.now())).slice(0, 8);
+		// The fixed grid shows six weeks, the first of them holding the 1st.
 		const { start } = dayKeySpan(`${month}01`);
-		return { start: start - WEEK_MS, end: start + 31 * 24 * 60 * 60 * 1000 + WEEK_MS };
+		return { start: start - WEEK_MS, end: start + 7 * WEEK_MS };
 	});
 	/** Each day in view with a reminder: how many are still to come, how many are overdue. */
 	const reminderDays = $derived.by(() => {
@@ -73,6 +75,20 @@
 		if (marks.overdue > 0) parts.push(`${count(marks.overdue)} overdue`);
 		if (marks.coming > 0) parts.push(`${parts.length ? marks.coming : count(marks.coming)} coming`);
 		return parts.join(', ');
+	}
+
+	/** A day's spoken name: the date picker's words, but one filtered day is not the start of a range. */
+	function dayCell(day: {
+		firstInRange: boolean;
+		lastInRange: boolean;
+		inRange: boolean;
+		valueText: string;
+	}): string {
+		if (day.firstInRange && day.lastInRange) return `Selected date. ${day.valueText}`;
+		if (day.firstInRange) return `Starting range from ${day.valueText}`;
+		if (day.lastInRange) return `Range ending at ${day.valueText}`;
+		if (day.inRange) return `In range. ${day.valueText}`;
+		return `Choose ${day.valueText}`;
 	}
 
 	function onVisibleRangeChange({ visibleRange }: DatePickerVisibleRangeChangeDetails) {
@@ -111,14 +127,14 @@
 		}
 	}
 
-	function handleDayClick(day: DateValue, event?: MouseEvent) {
+	function handleDayClick(day: DateValue, event: MouseEvent | KeyboardEvent) {
 		cancelPress();
 		if (longPressed) {
 			longPressed = false;
 			return;
 		}
 		const key = day.toString();
-		if (event?.shiftKey && (!selected || selected.to !== null)) {
+		if (event.shiftKey && (!selected || selected.to !== null)) {
 			selected = { from: key, to: null };
 			return;
 		}
@@ -134,9 +150,26 @@
 		selected = { from: key, to: key };
 	}
 
+	/** The day the calendar is at, in the month it shows. */
+	let calendarAt = $state.raw<DateValue>(
+		parseDate(untrack(() => selected?.from) ?? dayKey(Date.now()))
+	);
+	/** The day Today asked for. */
+	let broughtUp = $state.raw<DateValue | undefined>();
+
 	function filterToday() {
 		const key = dayKey(Date.now());
-		if (selected && selected.to !== null && key >= selected.from && key <= selected.to) {
+		const today = parseDate(key);
+		// Pressed again it takes the filter off, but from another month it comes back to today first.
+		const onScreen = calendarAt.year === today.year && calendarAt.month === today.month;
+		broughtUp = today;
+		if (
+			onScreen &&
+			selected &&
+			selected.to !== null &&
+			key >= selected.from &&
+			key <= selected.to
+		) {
 			selected = null;
 			return;
 		}
@@ -180,11 +213,14 @@
 		startOfWeek={1}
 		fixedWeeks
 		selectionMode="range"
+		translations={{ dayCell }}
 		value={pickerValue}
+		onFocusChange={(details) => (calendarAt = details.focusedValue)}
 		closeOnSelect={false}
 		{onVisibleRangeChange}
 	>
 		<DatePickerViews
+			at={broughtUp}
 			{dayNote}
 			onDayClick={handleDayClick}
 			onDayPointerDown={startPress}

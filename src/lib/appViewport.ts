@@ -134,6 +134,7 @@ export function appKeyboardFrame(options: {
 	visualTop: number;
 	visualHeight: number;
 	layoutHeight: number;
+	visualScale?: number;
 	occlusion: { top: number; bottom: number };
 }): AppKeyboardFrame {
 	if (!options.editorOpen) {
@@ -146,7 +147,8 @@ export function appKeyboardFrame(options: {
 	const keyboardOverlaysLayout = options.occlusion.top > 0 || options.occlusion.bottom > 0;
 	if (!keyboardOverlaysLayout) {
 		return {
-			viewportOffsetTop: Math.max(0, options.visualTop),
+			// Zoomed in, the visual viewport moves because the reader pans over the note.
+			viewportOffsetTop: isPinchZoomed(options.visualScale) ? 0 : Math.max(0, options.visualTop),
 			keyboardTop: 0,
 			keyboardBottom: 0
 		};
@@ -179,7 +181,22 @@ function setInsetVar(name: string, value: number) {
 	document.documentElement.style.setProperty(name, `${value}px`);
 }
 
+/**
+ * Whether a shorter window can mean a keyboard came up, as on Android. Where a mouse or
+ * trackpad is the main pointer, a touch laptop, the person made the window shorter.
+ */
+function keyboardMayShrinkWindow(): boolean {
+	return !(typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches);
+}
+
+/** iOS lays its keyboard over the page and lets go of the field itself. */
+function isIosWebKit(): boolean {
+	return typeof CSS !== 'undefined' && CSS.supports?.('-webkit-touch-callout', 'none');
+}
+
 let keyboardFrameHolds = 0;
+/** The device turned under a hold: the frame it kept is another orientation's. */
+let holdTurned = false;
 let applyViewport: (() => void) | null = null;
 
 /**
@@ -187,6 +204,7 @@ let applyViewport: (() => void) | null = null;
  * A system picker drops the keyboard without blurring the field, and an iPad
  * anchors its popover to the touch that opened it: holding the frame keeps the
  * pressed control under that popover instead of sliding it down the screen.
+ * Turning the device ends the hold's effect, as the safe areas change sides.
  */
 export function holdKeyboardFrame(): () => void {
 	keyboardFrameHolds += 1;
@@ -195,7 +213,9 @@ export function holdKeyboardFrame(): () => void {
 		if (released) return;
 		released = true;
 		keyboardFrameHolds -= 1;
-		if (keyboardFrameHolds === 0) applyViewport?.();
+		if (keyboardFrameHolds > 0) return;
+		holdTurned = false;
+		applyViewport?.();
 	};
 }
 
@@ -212,6 +232,8 @@ export function attachAppViewport(_node: HTMLElement) {
 	let lastLayoutWidth = window.innerWidth;
 	let editorOpen = document.documentElement.classList.contains('editor-open');
 	let keyboardVisible = false;
+	/** The insets were last remembered in the other orientation, and stand for nothing now. */
+	let safeAreaTurned = false;
 	let lastOcclusion = { top: 0, bottom: 0 };
 	let lastKeyboardFrame: AppKeyboardFrame = {
 		viewportOffsetTop: 0,
@@ -224,7 +246,11 @@ export function attachAppViewport(_node: HTMLElement) {
 	const touchScreen = navigator.maxTouchPoints > 0;
 
 	const apply = () => {
-		if (keyboardFrameHolds > 0) return;
+		if (keyboardFrameHolds > 0 && !holdTurned) {
+			if (window.innerWidth === lastLayoutWidth) return;
+			// The insets can follow the turn in a later call, at the same width.
+			holdTurned = true;
+		}
 		const viewport = window.visualViewport;
 		const visualHeight = viewport?.height ?? window.innerHeight;
 		const visualTop = viewport?.offsetTop ?? 0;
@@ -235,6 +261,7 @@ export function attachAppViewport(_node: HTMLElement) {
 		lastLayoutWidth = layoutWidth;
 		const zoomed = isPinchZoomed(visualScale);
 		const currentHeight = Math.max(layoutHeight, visualHeight);
+		const keyboardShrankLayout = keyboardShrunkenHeight !== null;
 		const occludingNow =
 			touchScreen &&
 			isKeyboardOccluding({
@@ -278,6 +305,11 @@ export function attachAppViewport(_node: HTMLElement) {
 			}
 		}
 
+		if (!zoomed && !keyboardMayShrinkWindow()) {
+			restingLayoutHeight = currentHeight;
+			keyboardShrunkenHeight = null;
+		}
+
 		const nextKeyboardVisible =
 			zoomed && fieldFocused
 				? keyboardVisible
@@ -291,10 +323,22 @@ export function attachAppViewport(_node: HTMLElement) {
 							restingLayoutHeight,
 							visualScale
 						}));
-		if (keyboardVisible && !nextKeyboardVisible && fieldFocused && !widthChanged && !zoomed) {
+		if (
+			keyboardVisible &&
+			!nextKeyboardVisible &&
+			keyboardShrankLayout &&
+			!isIosWebKit() &&
+			fieldFocused &&
+			!widthChanged &&
+			!zoomed
+		) {
 			// Android's native keyboard dismiss keeps contenteditable focused. Once
 			// the viewport has returned to its resting height, release that stale
 			// focus so editor state follows the keyboard that is actually visible.
+			// iOS lays its keyboard over the page and lets go of the field itself when
+			// it is dismissed. A field still focused there means a hardware keyboard
+			// has taken over, or an iPad window was made taller, and letting go of it
+			// would drop everything typed on it.
 			const active = document.activeElement;
 			fieldFocused = false;
 			if (active instanceof HTMLElement && isKeyboardField(active)) active.blur();
@@ -314,7 +358,12 @@ export function attachAppViewport(_node: HTMLElement) {
 
 		const occluding =
 			zoomed && fieldFocused ? lastOcclusion.top > 0 || lastOcclusion.bottom > 0 : occludingNow;
-		cachedSafe = rememberSafeArea(cachedSafe, readSafeAreaInsets(), occluding);
+		// What the keyboard hides is remembered from before it came up. Turned under the
+		// keyboard, those insets are the other orientation's: a notch's height kept its
+		// band above the note in landscape, where the notch is at the side.
+		if (!occluding) safeAreaTurned = false;
+		else if (widthChanged) safeAreaTurned = true;
+		cachedSafe = rememberSafeArea(cachedSafe, readSafeAreaInsets(), occluding && !safeAreaTurned);
 		const occlusion =
 			zoomed && fieldFocused
 				? lastOcclusion
@@ -337,6 +386,7 @@ export function attachAppViewport(_node: HTMLElement) {
 						visualTop,
 						visualHeight,
 						layoutHeight,
+						visualScale,
 						occlusion
 					});
 		lastOcclusion = occlusion;

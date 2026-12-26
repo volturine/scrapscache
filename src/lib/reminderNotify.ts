@@ -12,6 +12,8 @@ export type ReminderNote = {
 	id: string;
 	title: string;
 	body: string;
+	/** The preview is hidden: the text stays out of alerts and off the lock screen. */
+	secret?: boolean;
 	reminder: number | null;
 	repeat?: ReminderRepeat | null;
 	archived: boolean;
@@ -27,9 +29,10 @@ export type ReminderAlert = {
 	title: string;
 };
 
-export function reminderPreview(note: Pick<ReminderNote, 'title' | 'body'>): string {
+export function reminderPreview(note: Pick<ReminderNote, 'title' | 'body' | 'secret'>): string {
 	const title = note.title.trim();
 	if (title) return title;
+	if (note.secret) return 'Untitled note';
 	for (const raw of (note.body ?? '').split('\n')) {
 		const line = plainLine(raw);
 		if (line) return line.slice(0, 80);
@@ -77,6 +80,8 @@ export type NotificationBackend = {
 	request(): Promise<NotificationPermission>;
 	/** Take down what the system still shows for these reminders. */
 	close(wakeIds: ReadonlySet<string>): Promise<void>;
+	/** Take down what the system still shows for these notes under a title other than theirs now. */
+	removeHiddenText(workspaceId: string, titles: ReadonlyMap<string, string>): Promise<void>;
 };
 
 let backend: NotificationBackend | null = null;
@@ -106,6 +111,36 @@ export async function requestReminderPermission(): Promise<NotificationPermissio
 	}
 }
 
+/** Notifications this window has asked for that are not up yet. */
+const showing = new Set<Promise<unknown>>();
+/** A browser that never answers holds up nothing else for longer than this. */
+const SHOWING_MS = 1_000;
+
+function show(
+	registration: ServiceWorkerRegistration,
+	title: string,
+	options: NotificationOptions
+): Promise<void> {
+	const shown = registration.showNotification(title, options);
+	const slow = new Promise((resolve) => setTimeout(resolve, SHOWING_MS));
+	const settled: Promise<unknown> = Promise.race([shown, slow])
+		.catch(() => undefined)
+		.finally(() => showing.delete(settled));
+	showing.add(settled);
+	return shown;
+}
+
+/**
+ * Chrome forgets a notification that is still going up while they are listed: it can
+ * then be neither found nor clicked. So none may be listed until those are up.
+ */
+async function allShown(): Promise<void> {
+	while (showing.size) await Promise.all(showing);
+}
+
+/** What this page showed without a worker: no registration lists those. */
+const shownByPage = new Set<{ notification: Notification; alert: ReminderAlert }>();
+
 export async function showReminderNotification(
 	alert: ReminderAlert,
 	onClick?: () => void
@@ -128,10 +163,13 @@ export async function showReminderNotification(
 		// visit still installing), so ask for the registration as it is now.
 		const registration = await navigator.serviceWorker?.getRegistration();
 		if (registration?.active) {
-			await registration.showNotification(alert.title, payload);
+			await show(registration, alert.title, payload);
 			return true;
 		}
 		const notification = new Notification(alert.title, payload);
+		const shown = { notification, alert };
+		shownByPage.add(shown);
+		notification.onclose = () => shownByPage.delete(shown);
 		notification.onclick = () => {
 			onClick?.();
 			notification.close();
@@ -143,25 +181,80 @@ export async function showReminderNotification(
 	}
 }
 
+/** Every reminder notification still up, whichever of the app's workers showed it. */
+async function shownNotifications(): Promise<
+	{
+		registration: ServiceWorkerRegistration;
+		notification: Notification;
+		data: Record<string, unknown>;
+	}[]
+> {
+	if (typeof navigator === 'undefined' || !navigator.serviceWorker) return [];
+	const registrations = await navigator.serviceWorker.getRegistrations();
+	await allShown();
+	const shown = await Promise.all(
+		registrations.map(async (registration) =>
+			(await registration.getNotifications().catch(() => [])).map((notification) => ({
+				registration,
+				notification,
+				data: (notification.data ?? {}) as Record<string, unknown>
+			}))
+		)
+	);
+	return shown.flat().filter(({ data }) => data.type === 'reminder');
+}
+
 /** Take down system notifications for reminders that were dismissed elsewhere. */
 export async function closeReminderNotifications(wakeIds: ReadonlySet<string>): Promise<void> {
 	if (!wakeIds.size) return;
 	if (backend) return backend.close(wakeIds).catch(() => undefined);
-	if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+	for (const { notification, alert } of shownByPage) {
+		if (wakeIds.has(alert.wakeId)) notification.close();
+	}
 	try {
-		const registrations = await navigator.serviceWorker.getRegistrations();
-		const shown = (
-			await Promise.all(
-				registrations.map((registration) => registration.getNotifications().catch(() => []))
-			)
-		).flat();
-		for (const notification of shown) {
-			const data = notification.data as { type?: unknown; wakeId?: unknown } | null;
-			if (data?.type === 'reminder' && typeof data.wakeId === 'string' && wakeIds.has(data.wakeId))
-				notification.close();
+		for (const { notification, data } of await shownNotifications()) {
+			if (typeof data.wakeId === 'string' && wakeIds.has(data.wakeId)) notification.close();
 		}
 	} catch {
 		/* Notifications stay up; the user can still dismiss them. */
+	}
+}
+
+/**
+ * A notification that went up before its note's preview was hidden still shows the
+ * text: one that names the note as it may be named now takes its place. One the page
+ * showed without a worker only goes.
+ */
+export async function removeHiddenText(workspaceId: string, notes: ReminderNote[]): Promise<void> {
+	const titles = new Map(
+		notes.filter((note) => note.secret).map((note) => [note.id, reminderPreview(note)])
+	);
+	if (!titles.size) return;
+	for (const { notification, alert } of shownByPage) {
+		const title = alert.workspaceId === workspaceId && titles.get(alert.noteId);
+		if (title && title !== alert.title) notification.close();
+	}
+	try {
+		if (backend) return await backend.removeHiddenText(workspaceId, titles);
+		for (const { registration, notification, data } of await shownNotifications()) {
+			const title = data.workspaceId === workspaceId && titles.get(String(data.noteId));
+			if (!title || title === notification.title) continue;
+			await show(registration, title, {
+				body: notification.body,
+				tag: notification.tag,
+				icon: notification.icon,
+				data,
+				silent: true
+			}).catch(() => undefined);
+			await allShown();
+			// The tag has the new one replace it. Where it did not, or none could be shown,
+			// the text goes all the same.
+			for (const left of await registration.getNotifications({ tag: notification.tag })) {
+				if (left.title !== title) left.close();
+			}
+		}
+	} catch {
+		/* The system would not say what it shows, or no longer allows a notification. */
 	}
 }
 

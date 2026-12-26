@@ -215,6 +215,12 @@ export function encryptSyncPayload(syncKey: string, payload: unknown, slot: stri
 	return bytesToBase64url(packed);
 }
 
+/** How long the envelope `encryptSyncPayload` makes of a payload is. */
+export function sealedPayloadLength(payload: unknown): number {
+	const sealed = 1 + 24 + encoder.encode(JSON.stringify(payload)).length + 16;
+	return Math.ceil((sealed * 4) / 3);
+}
+
 /**
  * Opens an envelope written for this account and slot. Anything else, including
  * an envelope moved from another slot or one without a slot binding, fails to

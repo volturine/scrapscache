@@ -1,7 +1,13 @@
-import { render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AttachmentFullscreen from './AttachmentFullscreen.svelte';
 import type { NoteImage } from '#lib/types.js';
+
+const files = vi.hoisted(() => ({ openAttachment: vi.fn(), saveAttachment: vi.fn() }));
+vi.mock('#lib/noteImages.js', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/noteImages.js')>()),
+	...files
+}));
 
 function pdfAttachment(partial: Partial<NoteImage> = {}): NoteImage {
 	return {
@@ -80,6 +86,21 @@ describe('AttachmentFullscreen PDF viewer', () => {
 		});
 		expect(document.body.querySelector('iframe')).toBeNull();
 	});
+});
+
+it.each([
+	['Download file', files.saveAttachment],
+	['Open PDF', files.openAttachment]
+])('says so when %s fails', async (name, action) => {
+	vi.stubGlobal('GestureEvent', class {});
+	action.mockRejectedValueOnce(new Error('No space left.'));
+	try {
+		render(AttachmentFullscreen, { props: { attachment: pdfAttachment(), onClose: () => {} } });
+		await fireEvent.click(await screen.findByRole('button', { name }));
+		expect((await screen.findByRole('alert')).textContent).toContain('No space left.');
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });
 
 it('opens in the layer that stays clear of the notch and the home indicator', () => {

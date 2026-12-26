@@ -66,6 +66,28 @@ describe('repoGuard', () => {
 		expect(okHoverable).toEqual([]);
 	});
 
+	it('checks expressions in Svelte markup like code in a script', () => {
+		const bad = checkSource(
+			'src/lib/components/Demo.svelte',
+			`{#each rows as row}
+				<button
+					class={css({ _hover: { opacity: 1 }, transition: 'all 1s' })}
+					onclick={() => console.log(syncKey)}>{row}</button>
+			{/each}`
+		);
+		expect(bad.map((v) => [v.line, v.rule])).toEqual([
+			[3, 'panda/no-raw-hover'],
+			[3, 'panda/no-transition-all'],
+			[4, 'privacy/no-sensitive-console-log']
+		]);
+
+		const named = checkSource(
+			'src/lib/components/Demo.svelte',
+			`{#if a}\n{@const s = css({ p: 1 })}<p class={s}></p>{/if}`
+		);
+		expect(named.map((v) => [v.line, v.rule])).toEqual([[2, 'panda/no-svelte-style-contracts']]);
+	});
+
 	it('enforces client/server module boundaries', () => {
 		const clientToServer = checkSource(
 			'src/lib/badClient.ts',

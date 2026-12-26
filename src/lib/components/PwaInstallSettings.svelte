@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { Dialog } from '@ark-ui/svelte/dialog';
 	import { Menu } from '@ark-ui/svelte/menu';
-	import { iconSizeSm, iconSizeXs, pwaStyles as styles, settingsMenuStyles } from '$panda/styles';
+	import {
+		iconSizeMd,
+		iconSizeSm,
+		iconSizeXs,
+		pwaStyles as styles,
+		settingsMenuStyles
+	} from '$panda/styles';
 	import { css, cx } from 'styled-system/css';
 	import { button, menuItem } from 'styled-system/recipes';
 	import { Download, Share, Smartphone, X } from '@lucide/svelte';
@@ -35,10 +41,7 @@
 >
 	<div class={styles.iosHeader}>
 		<div class={styles.iosTitle}>
-			<Smartphone
-				class={cx(iconSizeSm, css({ w: '1.25rem', h: '1.25rem', color: 'scrapscache.accent' }))}
-				aria-hidden="true"
-			/>
+			<Smartphone class={cx(iconSizeMd, css({ color: 'scrapscache.accent' }))} aria-hidden="true" />
 			<Dialog.Title>Install Scraps Cache</Dialog.Title>
 		</div>
 		<Dialog.CloseTrigger class={styles.iosClose} aria-label="Close">

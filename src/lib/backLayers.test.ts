@@ -268,16 +268,22 @@ describe('back layers', () => {
 		expect(tab.entry.layers).toEqual(['menu']);
 	});
 
-	it('closes what lies over the note, and says when something would not go', async () => {
+	it('closes what would cover a note, and says why something would not go', async () => {
 		open('note');
 		open('menu');
-		expect(await finish(layers.closeOver('note'))).toBe(true);
+		expect(await finish(layers.clearForNote())).toBe('clear');
 		expect(closed).toEqual(['menu']);
 
 		// A drawing not saved yet asks first, and may stay.
-		layers.open({ name: 'dialog', close: () => closed.push('asked') });
-		expect(await finish(layers.closeOver('note'))).toBe(false);
-		expect(closed).toEqual(['menu', 'asked']);
+		const canvas = layers.open({ name: 'dialog', close: () => 'kept' });
+		expect(await finish(layers.clearForNote())).toBe('kept');
+		canvas();
+
+		// A dialog at work does not close at all.
+		layers.open({ name: 'dialog', close: () => {} });
+		open('menu');
+		expect(await finish(layers.clearForNote())).toBe('blocked');
+		expect(closed).toEqual(['menu', 'menu']);
 	});
 
 	it('sends no Back while the page unloads, which would stop the load, until one is gone back', async () => {

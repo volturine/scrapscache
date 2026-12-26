@@ -17,6 +17,7 @@ import {
 } from '#lib/db/names.js';
 import { isReminderTime, normalizeRepeat } from '#lib/model/reminderRepeat.js';
 import { reminderWakeId } from '#lib/model/reminderWakes.js';
+import { plainLine } from '#lib/noteLine.js';
 
 /** What one build of the app needs offline. */
 export interface Build {
@@ -86,10 +87,7 @@ function reminderPreview(note: StoredNote): string {
 	// A hidden preview keeps its text off the lock screen too.
 	if (note.secret) return 'Untitled note';
 	for (const raw of String(note.body || '').split('\n')) {
-		const line = raw
-			.replace(/^\s*[-*+•]\s+/, '')
-			.replace(/^(?:\s*(?:[-*•]\s+)?)?\[[ xX]?\]\s*/, '')
-			.trim();
+		const line = plainLine(raw);
 		if (line) return line.slice(0, 80);
 	}
 	return 'Untitled note';
@@ -510,12 +508,13 @@ export function startServiceWorker(sw: ServiceWorkerGlobalScope, build: Build): 
 				reminder: wake.fireAt
 			}
 		});
+		// The reminder is up: a receipt that cannot be stored must not put the generic one over it.
 		await recordReminderReceipt({
 			workspaceId: found.workspace.id,
 			noteId: found.note.id,
 			wakeId: wake.id,
 			reminder: wake.fireAt
-		});
+		}).catch(() => undefined);
 	}
 
 	sw.addEventListener('push', (event) => {

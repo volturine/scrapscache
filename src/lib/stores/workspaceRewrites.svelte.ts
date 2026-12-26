@@ -309,7 +309,7 @@ class WorkspaceRewrites {
 			return there ? { success: true } : { success: false, error: IMPORT_TARGET_GONE };
 		} catch (err) {
 			// Only the open workspace's trouble shows on its sync indicator.
-			if (pid === syncStore.activeId) notesStore.recordPersistenceError(failure, err);
+			if (pid === syncStore.activeId) notesStore.recordPersistenceError(failure, err, pid);
 			else console.error(`[notes] ${failure}`, err);
 			return { success: false, error: `${failure}: ${formatStorageError(err)}` };
 		} finally {
@@ -366,7 +366,7 @@ class WorkspaceRewrites {
 						then.whenOpen?.();
 					}
 				} catch (err) {
-					notesStore.recordPersistenceError('Could not show what a rewrite landed', err);
+					notesStore.recordPersistenceError('Could not show what a rewrite landed', err, pid);
 				} finally {
 					syncScheduler.changed(pid);
 					syncScheduler.announce(pid, 'rewritten');
@@ -416,7 +416,7 @@ class WorkspaceRewrites {
 			if (!there) return { success: false, error: 'That workspace is no longer on this device' };
 		} catch (err) {
 			if (pid === syncStore.activeId)
-				notesStore.recordPersistenceError('Could not replace the cloud copy', err);
+				notesStore.recordPersistenceError('Could not replace the cloud copy', err, pid);
 			else console.error('[notes] Could not replace the cloud copy', err);
 			return {
 				success: false,

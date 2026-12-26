@@ -107,7 +107,7 @@ export function fileIconLabel(mime: string, name?: string): string {
 	const m = (mime || '').toLowerCase();
 	const ext = (name?.split('.').pop() || '').toLowerCase();
 	if (ext === 'excalidraw') return 'DRAW';
-	if (mime.includes('pdf') || ext === 'pdf') return 'PDF';
+	if (m.includes('pdf') || ext === 'pdf') return 'PDF';
 	if (m.includes('zip') || m.includes('compressed') || ext === 'zip' || ext === 'rar') return 'ZIP';
 	if (m.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'aac'].includes(ext)) return 'AUD';
 	if (m.startsWith('video/') || ['mp4', 'mov', 'webm'].includes(ext)) return 'VID';

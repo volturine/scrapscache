@@ -98,7 +98,13 @@ describe('Slovak', async () => {
 		['za 2h', at(10, 21, 13, 15)],
 		['za 30min', at(10, 21, 11, 45)],
 		['o 2 hodiny', at(10, 21, 13, 15)],
+		['o 5 minút', at(10, 21, 11, 20)],
 		['o 2 hod', at(10, 22, 2)],
+		['dneska o 14', at(10, 21, 14)],
+		['dnes o 4 večer', at(10, 21, 16)],
+		['dnes večer o 3', at(10, 21, 15)],
+		['5.6.14:30', at(6, 5, 14, 30, 2027)],
+		['23.10.o 9', at(10, 23, 9)],
 		// A day or a part of the day beside it, on either side, makes it a clock time.
 		['zajtra o 7 hodín', at(10, 22, 7)],
 		['o 7 hodín zajtra', at(10, 22, 7)],
@@ -166,6 +172,10 @@ describe('Slovak', async () => {
 		expect(read('keď prídem domov')).toBeNull();
 		expect(read('9')).toBeNull();
 		expect(read('31. 2.')).toBeNull();
+		// Nor is the start of a longer word a day.
+		expect(read('kúpiť dnešné noviny')).toBeNull();
+		expect(read('pozajtrajší obed s mamou')?.text).toBe('obed');
+		expect(read('5.6.2027abc')).toBeNull();
 		// A number word it does not know is no number: never "one minute" by default.
 		expect(read('za dvadsať minút')).toBeNull();
 		expect(read('za tridsať hodín')).toBeNull();
@@ -187,9 +197,33 @@ describe('Czech', async () => {
 		['příští týden', at(10, 28, 12)],
 		['večer v 8', at(10, 21, 20)],
 		['za dva měsíce v 9', at(12, 21, 9)],
-		['24. října ve 13:15', at(10, 24, 13, 15)]
+		['24. října ve 13:15', at(10, 24, 13, 15)],
+		['dnešní večer', at(10, 21, 18)],
+		['5. led.', at(1, 5, 12, 0, 2027)],
+		['5. led 2027', at(1, 5, 12, 0, 2027)],
+		['24. pro', at(12, 24, 12)],
+		['24. pro 2026', at(12, 24, 12)],
+		['24 pro 2026 v 9', at(12, 24, 9)],
+		['24. pro 9', at(12, 24, 9)],
+		['5 led 2027', at(1, 5, 12, 0, 2027)],
+		['24 pro v 9', at(12, 24, 9)],
+		['24 pro 14:30', at(12, 24, 14, 30)],
+		['24 pro večer', at(12, 24, 18)],
+		['5 led v 9', at(1, 5, 9, 0, 2027)],
+		['24. pro v 9', at(12, 24, 9)],
+		['24. pro 14:30', at(12, 24, 14, 30)],
+		['24. pro večer', at(12, 24, 18)],
+		['zítra 9 pro mámu', at(10, 22, 9)]
 	])('reads "%s"', (text, expected) => {
 		expect(read(text)?.at).toEqual(expected);
+	});
+
+	it('takes "pro" and "led" for the words they are, not for months', () => {
+		expect(read('koupit 2 pro mámu')).toBeNull();
+		expect(read('koupit 2. pro mámu')).toBeNull();
+		expect(read('5. pro 9 lidí')).toBeNull();
+		expect(read('5. pro 9 hostů')).toBeNull();
+		expect(read('5 led')).toBeNull();
 	});
 });
 
@@ -246,6 +280,7 @@ describe('time-of-day words in every language', () => {
 	it.each([
 		['en', 'tomorrow evening', at(10, 22, 18)],
 		['de', 'morgen abend', at(10, 22, 18)],
+		['de', 'morgen früh', at(10, 22, 8)],
 		['fr', 'demain soir', at(10, 22, 18)],
 		['it', 'domani sera', at(10, 22, 18)],
 		['pt', 'amanhã à noite', at(10, 22, 18)],
@@ -253,6 +288,7 @@ describe('time-of-day words in every language', () => {
 		['id', 'besok malam', at(10, 22, 18)],
 		['ru', 'завтра вечером', at(10, 22, 18)],
 		['uk', 'завтра ввечері', at(10, 22, 18)],
+		['uk', 'у п’ятницю ввечері', at(10, 23, 18)],
 		['ar', 'غدا مساء', at(10, 22, 18)],
 		['es', 'mañana por la tarde', at(10, 22, 15)],
 		['es', 'mañana por la mañana', at(10, 22, 8)],
@@ -273,9 +309,149 @@ describe('time-of-day words in every language', () => {
 		expect(phrase?.text).toBe(text);
 	});
 
+	it.each([
+		['es', 'pasado mañana a las 9'],
+		['fr', 'après-demain à 9h'],
+		['nl', 'overmorgen om 9 uur'],
+		['pt', 'depois de amanhã às 9'],
+		['ja', '明後日9時'],
+		['zh', '后天的9点']
+	] as const)('%s reads the day after tomorrow in "%s"', async (language, text) => {
+		expect((await reader(language))(text)).toEqual({ text, at: at(10, 23, 9) });
+	});
+
+	it.each([
+		['zh', '大后天'],
+		['zh', '大后天开会'],
+		['ja', 'しあさって'],
+		['ja', '明明後日']
+	] as const)('%s does not take "%s", three days ahead, for two', async (language, text) => {
+		expect((await reader(language))(text)).toBeNull();
+	});
+
+	it.each([
+		['fr', 'demain à 9h préparer la soirée', 'demain à 9h', at(10, 22, 9)],
+		['fr', 'réunion demain à 9h, dîner le soir', 'demain à 9h', at(10, 22, 9)],
+		['fr', "demain à 9h courses pour l'après-midi", 'demain à 9h', at(10, 22, 9)],
+		['fr', 'photos du soir, envoyer demain à 9h', 'demain à 9h', at(10, 22, 9)],
+		['fr', 'tous les jours à 9h préparer la soirée', 'tous les jours à 9h', at(10, 22, 9)],
+		['es', 'mañana a las 9 comprar para la noche', 'mañana a las 9', at(10, 22, 9)],
+		['fr', 'soirée demain à 9h du soir', 'demain à 9h', at(10, 22, 21)],
+		['fr', 'demain soir à 9h', 'demain soir à 9h', at(10, 22, 21)]
+	] as const)(
+		'%s moves the time in "%s" only by a part of the day beside it',
+		async (language, text, read, expected) => {
+			expect((await reader(language))(text)).toEqual({ text: read, at: expected });
+		}
+	);
+
 	it('keeps a clock time over the part of the day', async () => {
 		expect((await reader('zh'))('明天上午9点')?.at).toEqual(at(10, 22, 9));
 		expect((await reader('es'))('mañana a las 9 de la noche')?.at).toEqual(at(10, 22, 21));
+		expect((await reader('es'))('a las 9 de la noche')?.at).toEqual(at(10, 21, 21));
+		expect((await reader('es'))('a las 11:30 de la mañana')?.at).toEqual(at(10, 21, 11, 30));
+		expect((await reader('es'))('hoy a las 2 de la noche')?.at).toEqual(at(10, 22, 2));
+		expect((await reader('de'))('früh um 9')?.at).toEqual(at(10, 22, 9));
+		expect((await reader('fr'))('aujourd’hui à 9h du soir')?.at).toEqual(at(10, 21, 21));
+		expect((await reader('nl'))('vanavond om 4 uur')?.at).toEqual(at(10, 21, 16));
+	});
+
+	it.each([
+		['ja', '明日の夜9時半', '明日の夜9時半', at(10, 22, 21, 30)],
+		['ja', '明日の夜9時', '明日の夜9時', at(10, 22, 21)],
+		['ja', '明後日の夜9時', '明後日の夜9時', at(10, 23, 21)],
+		['es', 'mañana, a las 9:30 de la noche', 'mañana, a las 9:30', at(10, 22, 21, 30)],
+		['es', 'a las 9 de la noche, mañana', 'las 9 de la noche, mañana', at(10, 22, 21)],
+		[
+			'es',
+			'viernes por la tarde a las 4:30',
+			'viernes por la tarde a las 4:30',
+			at(10, 23, 16, 30)
+		],
+		['zh', '明天晚上的9点半', '明天晚上的9点半', at(10, 22, 21, 30)],
+		['nl', 'vrijdagavond om 9:30', 'vrijdagavond om 9:30', at(10, 23, 21, 30)]
+	] as const)(
+		'%s keeps the day named apart from the time in "%s"',
+		async (language, text, read, expected) => {
+			expect((await reader(language))(text)).toEqual({ text: read, at: expected });
+		}
+	);
+
+	// The small hours of a day's night are on the morning after it.
+	it.each([
+		['en', 'tonight 2', at(10, 22, 2)],
+		['en', 'tomorrow night 2', at(10, 23, 2)],
+		['en', 'friday night 2', at(10, 24, 2)],
+		['en', '2 friday night', at(10, 24, 2)],
+		['it', 'domani notte 2', at(10, 23, 2)],
+		['es', 'mañana por la noche 2', at(10, 23, 2)],
+		['es', 'mañana por la noche a las 2', at(10, 23, 2)],
+		['ja', '明日の夜2時', at(10, 23, 2)],
+		// chrono makes these afternoon hours.
+		['en', 'tonight at 2', at(10, 22, 2)],
+		['en', 'tomorrow night at 2', at(10, 23, 2)],
+		['en', 'tomorrow night 2:30', at(10, 23, 2, 30)],
+		['en', 'tomorrow night at 2pm', at(10, 22, 14)],
+		['en', 'tomorrow night at 14:30', at(10, 22, 14, 30)],
+		['en', 'tomorrow night at 12:30pm', at(10, 22, 12, 30)],
+		['en', 'tomorrow night at 12', at(10, 23, 0)],
+		// "am" says no more than the night does.
+		['en', 'friday night at 2am', at(10, 24, 2)],
+		['en', 'tonight at 12am', at(10, 22, 0)],
+		['es', 'viernes por la noche a las 2am', at(10, 24, 2)],
+		['en', 'friday at 2am', at(10, 23, 2)],
+		['en', 'tomorrow at 5 at night', at(10, 22, 5)],
+		['en', 'tonight 12', at(10, 22, 0)],
+		['en', 'friday night at midnight', at(10, 24, 0)],
+		// The 5 is the day, not the hour.
+		['en', 'nov 5 night 12', at(11, 6, 0)],
+		['en', '23 october night 12', at(10, 24, 0)],
+		['en', '12 night nov 5', at(11, 6, 0)],
+		['es', '5 de noviembre noche 12', at(11, 6, 0)],
+		['it', '5 novembre notte 12', at(11, 6, 0)],
+		['it', 'domani notte alle 2', at(10, 23, 2)],
+		['pt', 'amanhã à noite às 2', at(10, 23, 2)],
+		['fi', 'huomenna yöllä klo 2', at(10, 23, 2)],
+		['id', 'besok malam jam 2', at(10, 23, 2)],
+		['ar', 'غدا ليلا الساعة 2', at(10, 23, 2)],
+		['es', 'mañana noche a las 2', at(10, 23, 2)],
+		['de', 'morgen Nacht um 2', at(10, 23, 2)],
+		['ja', '今夜2時', at(10, 22, 2)],
+		['zh', '明天晚上2点', at(10, 23, 2)]
+	] as const)('%s reads the night hour in "%s"', async (language, text, expected) => {
+		expect((await reader(language))(text)).toEqual({ text, at: expected });
+	});
+
+	// chrono moves the day on when the afternoon hour it makes of the night's is gone.
+	it.each([
+		['en', 'friday night at 2:30', at(10, 24, 2, 30)],
+		['en', 'friday night at 2am', at(10, 24, 2)],
+		['en', 'oct 23 night at 2:30', at(10, 24, 2, 30)],
+		['es', 'viernes por la noche a las 9', at(10, 23, 21)],
+		['en', 'next friday night at 2:30', at(10, 31, 2, 30)],
+		['en', 'friday night at 2pm', at(10, 30, 14)],
+		['en', 'friday night at 7', at(10, 30, 19)]
+	] as const)(
+		'%s takes the coming night for "%s" on its evening',
+		async (language, text, expected) => {
+			const friday = new Date(2026, 9, 23, 19, 15);
+			const phrase = readReminderPhrase(text, await loadPhraseReaders([language]), friday, WHEELS);
+			expect(new Date(phrase!.at)).toEqual(expected);
+		}
+	);
+
+	it('keeps the day of a small hour that is itself at night', async () => {
+		const read = await reader('es');
+		expect(read('mañana a las 2 de la noche')?.at).toEqual(at(10, 22, 2));
+		expect(read('a las 2 de la noche, mañana')?.at).toEqual(at(10, 22, 2));
+	});
+
+	it.each([
+		['tonight 9', at(10, 21, 21)],
+		['tomorrow night 9', at(10, 22, 21)],
+		['7 tomorrow morning', at(10, 22, 7)]
+	])('takes the lone number in "%s" for the hour', async (text, expected) => {
+		expect((await reader('en'))(text)).toEqual({ text, at: expected });
 	});
 });
 

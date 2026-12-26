@@ -328,6 +328,16 @@ function checkSvelteFile(source: string, relPath: string): GuardViolation[] {
 		});
 	}
 
+	const checkCode = (code: string, start: number) => {
+		violations.push(
+			...checkScriptAst(code, relPath, 'client', {
+				isSvelte: true,
+				lineOffset: lineOfOffset(source, start) - 1,
+				checkPrivacy: true
+			})
+		);
+	};
+
 	const checkScriptBlock = (block: { start: number; end: number } | null | undefined) => {
 		if (!block) return;
 		const raw = source.slice(block.start, block.end);
@@ -335,24 +345,27 @@ function checkSvelteFile(source: string, relPath: string): GuardViolation[] {
 		const closeStart = raw.lastIndexOf('</script');
 		if (openEnd < 0 || closeStart <= openEnd) return;
 		const contentStart = block.start + openEnd + 1;
-		const content = source.slice(contentStart, block.start + closeStart);
-		const lineOffset = lineOfOffset(source, contentStart) - 1;
-		violations.push(
-			...checkScriptAst(content, relPath, 'client', {
-				isSvelte: true,
-				lineOffset,
-				checkPrivacy: true
-			})
-		);
+		checkCode(source.slice(contentStart, block.start + closeStart), contentStart);
 	};
 
 	checkScriptBlock(ast.instance);
 	checkScriptBlock(ast.module);
 
-	// Walk template nodes for post-Safari-16.4 HTML attributes
+	// Walk template nodes: post-Safari-16.4 HTML attributes, and the script checks on
+	// every expression. Svelte gives `loc` to expression nodes, not to its own.
 	const walkNode = (node: unknown) => {
 		if (!node || typeof node !== 'object') return;
 		const record = node as Record<string, unknown>;
+		// A declaration tag (`{@const …}`) is checked whole: some rules look at what is declared.
+		if (record.type === 'VariableDeclaration') {
+			const { start, end } = record as { start: number; end: number };
+			checkCode(source.slice(start, end), start);
+			return;
+		}
+		if (record.loc && typeof record.start === 'number' && typeof record.end === 'number') {
+			checkCode(`(${source.slice(record.start, record.end)})`, record.start);
+			return;
+		}
 		if (record.type === 'RegularElement' && Array.isArray(record.attributes)) {
 			for (const attr of record.attributes as Array<Record<string, unknown>>) {
 				if (attr.type === 'Attribute' && typeof attr.name === 'string') {

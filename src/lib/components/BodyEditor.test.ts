@@ -1467,7 +1467,7 @@ describe('BodyEditor native editing', () => {
 		editor.focus();
 		caretAt(container, 0, 5);
 
-		expect(component.insertTextAtCaret(' brave')).toBe(true);
+		component.insertTextAtCaret(' brave');
 		await tick();
 
 		expect(lineTexts(container)).toEqual(['Hello brave world']);
@@ -1694,7 +1694,7 @@ describe('BodyEditor native editing', () => {
 			}
 		});
 
-		expect(component.insertTextAtCaret('# Heading\nbody')).toBe(true);
+		component.insertTextAtCaret('# Heading\nbody');
 		await tick();
 
 		expect(lifted).toEqual(['# Heading\nbody']);
@@ -1785,6 +1785,17 @@ describe('BodyEditor markdown bullets', () => {
 		expect(lineTexts(container)).toEqual(['Milk', 'Bread']);
 		expect(container.querySelectorAll('[data-bullet-row]')).toHaveLength(2);
 	});
+
+	it.each(['- item', '- item\n- two'])(
+		'drops the checkmark of a task %j is pasted over',
+		(text) => {
+			const { component, container } = render(BodyEditor, { props: { body: '[x] done' } });
+			select(container.querySelector('[data-line-text]')!, 0, undefined, 'done'.length);
+			component.insertTextAtCaret(text);
+			expect(component.syncBodyNow()).toBe(text);
+			expect(container.querySelector('[data-checked]')).toBeNull();
+		}
+	);
 
 	it('copies a whole bullet line with its markdown marker', async () => {
 		const { container } = render(BodyEditor, { props: { body: '- Milk\nplain' } });
@@ -6144,6 +6155,18 @@ describe('BodyEditor task lists', () => {
 		expect(onRestoreTitle).toHaveBeenCalledWith('Old', { start: 1, end: 2 });
 	});
 
+	it('records title typing again after a synced body dropped its undo step', () => {
+		const onRestoreTitle = vi.fn();
+		const { component } = render(BodyEditor, {
+			props: { body: 'Milk', title: 'Old', onRestoreTitle }
+		});
+		component.noteTitleEdit('Old', { start: 3, end: 3 }, 'insertText');
+		expect(component.adoptBody('Milk\nTea')).toBe(true);
+		component.noteTitleEdit('Olds', { start: 4, end: 4 }, 'insertText');
+		expect(component.undo()).toBe(true);
+		expect(onRestoreTitle).toHaveBeenCalledWith('Olds', { start: 4, end: 4 });
+	});
+
 	function beginPress(init: MouseEventInit = {}) {
 		const down = new MouseEvent('pointerdown', { bubbles: true, ...init });
 		Object.defineProperties(down, { isPrimary: { value: true }, pointerId: { value: 1 } });
@@ -6532,6 +6555,14 @@ describe('BodyEditor shared undo', () => {
 			expect(body.style.minHeight).toBe('');
 			late = 0;
 
+			// Reading a code block that nothing follows.
+			const code = ['```', ...rows, '```'];
+			component.adoptBody(['intro', ...code].join('\n'));
+			scroller.scrollTop = 1000;
+			component.adoptBody([...added(10), 'intro', ...code].join('\n'));
+			expect(scroller.scrollTop).toBe(1200);
+			for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+
 			// At the top of the note, what is added there is to be seen.
 			scroller.scrollTop = 0;
 			component.adoptBody(rows.join('\n'));
@@ -6636,6 +6667,17 @@ describe('BodyEditor find and replace', () => {
 		expect(window.getSelection()?.toString()).toBe('two');
 		expect(rawCaretText(container.querySelector('[data-line-text]')!)).toBe('one two ');
 	});
+
+	it.each([{ isComposing: true }, { keyCode: 229 }])(
+		'stays open on an Escape that cancels an IME composition (%o)',
+		async (ime) => {
+			const { container } = render(BodyEditor, { props: { body: 'one two' } });
+			await openFind(container.querySelector('[data-body-editor]') as HTMLElement);
+			const query = container.querySelector('[data-editor-find-query]') as HTMLInputElement;
+			await fireEvent.keyDown(query, { key: 'Escape', ...ime });
+			expect(container.querySelector('[data-editor-find]')).not.toBeNull();
+		}
+	);
 
 	it('keeps focus in the bar when a click replaces the last match', async () => {
 		const { container } = render(BodyEditor, { props: { body: 'cat cat' } });

@@ -1,4 +1,4 @@
-import { McpSession } from './engine.js';
+import { McpSession, noteIdFromUri } from './engine.js';
 import type { GrantedWorkspace } from './grant.js';
 import { ScrapscacheSyncClient } from './syncClient.js';
 
@@ -202,23 +202,49 @@ export class VaultSession {
 		return { workspaces: this.vaults.map((vault) => ({ workspace: vault.name })) };
 	}
 
-	private async byNoteId(name: string, args: Record<string, unknown>): Promise<unknown> {
-		const hits: { vault: Vault; result: unknown }[] = [];
-		for (const vault of this.vaults) {
-			try {
-				hits.push({ vault, result: await vault.session.callTool(name, args) });
-			} catch (err) {
-				const message = err instanceof Error ? err.message : '';
-				if (!/not found/i.test(message)) throw err;
-			}
-		}
-		if (hits.length === 1) return annotate(hits[0].result, hits[0].vault.name);
-		if (hits.length === 0) {
-			throw new Error(`Note not found with id: ${String(args.id || '')}`);
-		}
-		throw new Error(
-			`That note id exists in ${hits.map((hit) => hit.vault.name).join(', ')}. Pass workspace.`
+	/**
+	 * Finds the note's only workspace before any tool runs, so an ambiguous id changes
+	 * nothing. A read settles for the workspaces that answered; a write needs them all,
+	 * as one that did not answer may hold the note too.
+	 */
+	private async vaultWithNote(id: string, whenAmbiguous: string, writes = false): Promise<Vault> {
+		const holders: Vault[] = [];
+		const unavailable: string[] = [];
+		await Promise.all(
+			this.vaults.map(async (vault) => {
+				try {
+					if (await vault.session.hasNote(id)) holders.push(vault);
+				} catch (err) {
+					const reason = err instanceof Error ? err.message : 'Workspace request failed';
+					unavailable.push(`${vault.name}: ${reason}`);
+				}
+			})
 		);
+		if (holders.length === 1) {
+			if (!writes || unavailable.length === 0) return holders[0];
+			throw new Error(
+				`That note id is in ${holders[0].name}, but may also be in a workspace that did not answer. ${whenAmbiguous} Unavailable: ${unavailable.join('; ')}`
+			);
+		}
+		if (holders.length > 1) {
+			const names = this.vaults.filter((vault) => holders.includes(vault)).map(({ name }) => name);
+			throw new Error(`That note id exists in ${names.join(', ')}. ${whenAmbiguous}`);
+		}
+		if (unavailable.length > 0) {
+			throw new Error(
+				`The note is not in the workspaces that answered. Unavailable: ${unavailable.join('; ')}`
+			);
+		}
+		throw new Error(`Note not found with id: ${id}`);
+	}
+
+	private async byNoteId(name: string, args: Record<string, unknown>): Promise<unknown> {
+		const vault = await this.vaultWithNote(
+			String(args.id || ''),
+			'Pass workspace.',
+			name === 'update_note'
+		);
+		return annotate(await vault.session.callTool(name, args), vault.name);
 	}
 
 	async listResources(): Promise<{
@@ -251,21 +277,7 @@ export class VaultSession {
 			return target.session.readResource(`scrapscache://notes/${named[2]}`);
 		}
 		if (this.vaults.length === 1) return this.vaults[0].session.readResource(uri);
-		let found: unknown = null;
-		for (const vault of this.vaults) {
-			try {
-				const content = await vault.session.readResource(uri);
-				if (found) {
-					throw new Error('That note exists in more than one workspace. Use a workspace URI.');
-				}
-				found = content;
-			} catch (err) {
-				const message = err instanceof Error ? err.message : '';
-				if (message.startsWith('That note exists')) throw err;
-				if (!/not found/i.test(message) && !/Invalid resource/i.test(message)) throw err;
-			}
-		}
-		if (!found) throw new Error(`Resource not found: ${uri}`);
-		return found;
+		const vault = await this.vaultWithNote(noteIdFromUri(uri), 'Use a workspace URI.');
+		return vault.session.readResource(uri);
 	}
 }

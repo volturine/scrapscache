@@ -13,6 +13,7 @@
 		busy = false,
 		error = '',
 		keepReady = false,
+		missing = 0,
 		onFile,
 		onSelectMode,
 		onClose,
@@ -22,6 +23,8 @@
 		busy?: boolean;
 		error?: string;
 		keepReady?: boolean;
+		/** How many attachments the notes in the Keep export name that it does not hold. */
+		missing?: number;
 		onFile: (file: File) => void | Promise<void>;
 		onSelectMode: (mode: BackupImportMode) => void | Promise<void>;
 		onClose: () => void;
@@ -77,6 +80,11 @@
 			{keepReady
 				? 'Your Keep export is ready. Choose how to add it to the workspace that is open now.'
 				: 'The file is read in this browser and added to the workspace that is open now. Nothing is uploaded.'}
+			{#if keepReady && missing > 0}
+				{missing === 1
+					? '1 attachment is not in this export and will be missing from the imported notes.'
+					: `${missing} attachments are not in this export and will be missing from the imported notes.`}
+			{/if}
 		</Dialog.Description>
 	</div>
 

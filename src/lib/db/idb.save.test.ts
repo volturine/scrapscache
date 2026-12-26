@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	applyNoteEdit,
 	createEditContext,
@@ -12,6 +12,7 @@ import {
 	getSyncOutboxKeys,
 	hydrateNoteAttachments,
 	mergeNote,
+	mergeStoredLabels,
 	putNote,
 	saveNote
 } from './idb';
@@ -167,4 +168,20 @@ describe('saving an edited note', () => {
 		expect(saved.title).toBe('Captioned');
 		expect(saved.images?.[0].dataUrl).toBe(dataUrl);
 	});
+});
+
+it('hands on why merging labels failed, and leaves no other error behind', async () => {
+	const unhandled = vi.fn();
+	process.on('unhandledRejection', unhandled);
+	try {
+		await expect(
+			mergeStoredLabels(TEST_WORKSPACE, 'label-deletes', () => {
+				throw new Error('Cannot merge');
+			})
+		).rejects.toThrow('Cannot merge');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(unhandled).not.toHaveBeenCalled();
+	} finally {
+		process.off('unhandledRejection', unhandled);
+	}
 });

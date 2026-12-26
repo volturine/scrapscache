@@ -275,7 +275,7 @@ decides and the adapter refuses anything far beyond it before reading it.
 | `GET /health/ready`         | none                                             | Database readiness                                        |
 | `GET /metrics`              | `Authorization: Bearer $SCRAPSCACHE_ADMIN_TOKEN` | Prometheus-style metrics                                  |
 | `GET /api/admin/status`     | same bearer token                                | Anonymous JSON: storage, users, activity, retention       |
-| `GET /api/admin/telemetry`  | same bearer token                                | Request counts and operational counters over a window     |
+| `GET /api/admin/telemetry`  | same bearer token                                | Request counts and operational counters since start       |
 | `POST /api/admin/retention` | same bearer token                                | Run the inactive-account sweeper now                      |
 | `GET /api/admin/accounts`   | same bearer token                                | Accounts with their effective limits                      |
 | `PATCH /api/admin/accounts` | same bearer token                                | Set or clear one account's storage quota and request rate |

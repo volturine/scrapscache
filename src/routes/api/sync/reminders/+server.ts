@@ -2,11 +2,7 @@ import type { RequestHandler } from './$types';
 import { getSyncAuth } from '#lib/server/syncAuth.js';
 import { readJsonBody } from '#lib/server/request.js';
 import { clientAddress, getPublicApiLimiter, rateLimitResponse } from '#lib/server/rateLimit.js';
-import {
-	exchangeReminderHistory,
-	validReminderPacket,
-	ReminderHistoryQuotaError
-} from '#lib/server/reminderHistoryRelay.js';
+import { exchangeReminderHistory, validReminderPacket } from '#lib/server/reminderHistoryRelay.js';
 import { REMINDER_BATCH_SIZE } from '#lib/reminderChannel.js';
 
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
@@ -42,17 +38,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	try {
 		const page = await exchangeReminderHistory(accountId, Number(body.cursor), body.notes);
 		return Response.json(page, {
+			status: page.refused ? 507 : 200,
 			headers: { 'cache-control': 'no-store' }
 		});
-	} catch (error) {
-		return Response.json(
-			{
-				error:
-					error instanceof ReminderHistoryQuotaError
-						? 'Reminder history storage is full'
-						: 'Reminder history is temporarily unavailable'
-			},
-			{ status: error instanceof ReminderHistoryQuotaError ? 507 : 503 }
-		);
+	} catch {
+		return Response.json({ error: 'Reminder history is temporarily unavailable' }, { status: 503 });
 	}
 };

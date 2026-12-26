@@ -69,6 +69,24 @@ export class SignInRefused extends Error {
 	}
 }
 
+/** The relay said the key was deleted for good, and its account with it. */
+class KeyRetired extends SignInRefused {
+	constructor() {
+		super('This sync key was deleted from the cloud. Create a new key to keep syncing.', 410);
+	}
+}
+
+/** Whether JSON that came back is the relay's answer to a round, and not something in front of it. */
+function isRoundAnswer(data: Record<string, unknown> | null): data is Record<string, unknown> {
+	return (
+		Number.isSafeInteger(data?.cursor) &&
+		Array.isArray(data?.envelopes) &&
+		Array.isArray(data?.conflicts) &&
+		typeof data?.hasMore === 'boolean' &&
+		typeof data?.writesAccepted === 'boolean'
+	);
+}
+
 export class RelayClient {
 	private sessions = new Map<string, { accessToken: string; expiresAt: number }>();
 	private pendingSessions = new Map<string, Promise<string>>();
@@ -98,10 +116,7 @@ export class RelayClient {
 
 	private retired(account: SyncAccount): Error {
 		this.onRetired?.(account);
-		return new SignInRefused(
-			'This sync key was deleted from the cloud. Create a new key to keep syncing.',
-			410
-		);
+		return new KeyRetired();
 	}
 
 	/** A sign-in for the account: the one it has while that is good, a new one otherwise. */
@@ -238,15 +253,16 @@ export class RelayClient {
 				// A sign-in is judged as a sync request is: what the relay refuses stands
 				// until something changes, and a relay that could not serve is only not reached.
 				const status = error instanceof SignInRefused ? error.status : undefined;
+				const refused = status !== undefined && status >= 400 && status < 500;
 				return {
 					success: false,
 					error: error instanceof Error ? error.message : 'Authentication failed',
 					...(status !== undefined ? { status } : {}),
-					...(relayNotReached(error) || (status !== undefined && status >= 500)
+					...(relayNotReached(error) || (status !== undefined && !refused)
 						? { unreachable: true }
 						: {}),
 					// A key deleted for good is its own case: nothing signs it in again.
-					...(status !== undefined && status < 500 && status !== 410 ? { signInRefused: true } : {})
+					...(refused && status !== 410 ? { signInRefused: true } : {})
 				};
 			}
 			// A delta round is idempotent: an upload the relay already stored carries
@@ -335,12 +351,13 @@ export class RelayClient {
 			let sentAt = 0;
 			xhr.onload = () => {
 				const receivedAt = Date.now();
-				let data: Record<string, unknown> = {};
+				let answer: Record<string, unknown> | null = null;
 				try {
-					data = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+					answer = JSON.parse(xhr.responseText) as Record<string, unknown> | null;
 				} catch {
 					/* handled below */
 				}
+				const data = answer ?? {};
 				if (xhr.status < 200 || xhr.status >= 300) {
 					const header = xhr.getResponseHeader('retry-after');
 					const retryAfter = header === null ? NaN : Number(header);
@@ -372,9 +389,17 @@ export class RelayClient {
 					});
 					return;
 				}
+				if (!isRoundAnswer(answer)) {
+					settle({
+						success: false,
+						error: 'The sync server could not be reached',
+						unreachable: true
+					});
+					return;
+				}
 				// Only the relay's own answer sets the clock; an error page is anyone's.
-				observeRelayTime(data.serverTime, sentAt, receivedAt);
-				settle({ success: true, data });
+				observeRelayTime(answer.serverTime, sentAt, receivedAt);
+				settle({ success: true, data: answer });
 			};
 			xhr.onerror = () =>
 				settle({ success: false, error: 'Sync network error', transient: true, unreachable: true });
@@ -501,6 +526,8 @@ export class RelayClient {
 			}
 			return { success: true };
 		} catch (error) {
+			// An earlier delete went through and its answer was lost, or another device deleted it.
+			if (error instanceof KeyRetired) return { success: true };
 			return {
 				success: false,
 				error: error instanceof Error ? error.message : 'Network error'

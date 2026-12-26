@@ -302,7 +302,9 @@ text, reminder times or keys. Receipts have their own per-account bound,
 `SCRAPSCACHE_REMINDER_MAX_ACCOUNT_BYTES` (10 MB by default, including row
 overhead), apart from the note quota, a 4 KiB ciphertext limit, 12-note pages, and
 independent request rate limits. A replacement is written only if it fits, so a
-full account keeps what it has; deleting a note always frees its row. An upload
+full account keeps what it has; deleting a note always frees its row. Deletion
+markers may take the account to twice the bound, so a full account can still
+delete and keep downloading. An upload
 never replaces a row its device has not downloaded. Deletion keeps an opaque
 marker to reject later uploads from an offline device. Account deletion cascades
 to receipts.

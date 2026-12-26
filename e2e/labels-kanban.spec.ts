@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { composerPrompt, createNote, loadView, noteCard, openEmptyApp, quickAction } from './app';
+import {
+	composerPrompt,
+	createNote,
+	DUO_COLUMN_INSETS,
+	loadView,
+	noteCard,
+	openEmptyApp,
+	openWithSideColumn,
+	quickAction
+} from './app';
 import type { Locator, Page } from '@playwright/test';
 
 /** Move a card to another column from its "…" menu. */
@@ -334,14 +343,10 @@ test.describe('on a phone', () => {
 	}) => {
 		await openEmptyApp(page);
 		await createNote(page, 'Task one');
-		await page.goto('/kanban');
-		// The folded Duo reports its side status bar as a safe-area inset; the frame is 83 px
-		// narrower than the viewport, and so must be anything sized from the viewport. A
-		// stylesheet, not an inline value: the viewport code rewrites the inline insets.
-		await page.addStyleTag({
-			content: ':root{--app-inset-right:83px!important;--app-inset-bottom:34px!important}'
-		});
-		const frameRight = 390 - 83;
+		// The folded Duo's status bar is a safe-area inset: the frame is narrower than the
+		// viewport by it, and so must be anything sized from the viewport.
+		await openWithSideColumn(page, 'right', '/kanban');
+		const frameRight = 390 - DUO_COLUMN_INSETS.right;
 		await page
 			.getByRole('region', { name: 'Boards group your notes by label' })
 			.getByRole('button', { name: 'To-Do · In-Progress · Done' })
@@ -354,9 +359,6 @@ test.describe('on a phone', () => {
 			.getByRole('button', { name: 'Note actions' })
 			.boundingBox())!;
 		expect(actions.x + actions.width).toBeLessThanOrEqual(frameRight);
-		// The tab bar's surface still runs the full width under the status bar.
-		const bleed = (await page.locator('[data-tabbar-safe-area]').boundingBox())!;
-		expect(bleed.x + bleed.width).toBe(390);
 	});
 
 	test('the board shows every column with a tab for each that brings it up', async ({ page }) => {

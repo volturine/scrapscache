@@ -148,8 +148,8 @@ export function extractHttpUrls(text: string): string[] {
 		const line = between.lastIndexOf('\n') + 1;
 		if (line > 0) open.clear();
 		followMarks(open, between.slice(line));
-		read = match.index;
 		const value = cleanUrl(match[0], open);
+		read = match.index + value.length;
 		const href = normalizePreviewUrl(value);
 		if (!href || seen.has(href)) continue;
 		seen.add(href);

@@ -43,8 +43,8 @@ export interface SavingHost {
 	labels(): Label[];
 	/** False while what the window holds is older than the database, and is not to be written anywhere. */
 	mayMirror(): boolean;
-	/** A save went wrong, said where the person sees it; and one went through. */
-	failed(context: string, err: unknown): void;
+	/** A save of `pid` went wrong, said where the person sees it if they are there; and one went through. */
+	failed(context: string, err: unknown, pid: string): void;
 	saved(): void;
 	noteSaved?(id: string, ok: boolean): void;
 }
@@ -96,7 +96,7 @@ export class NoteSaving {
 			if (pid === this.host.pid()) this.host.saved();
 			syncScheduler.changed(pid);
 		} catch (err) {
-			this.host.failed(`Could not save note ${note.id}`, err);
+			this.host.failed(`Could not save note ${note.id}`, err, pid);
 			this.scheduleNoteRetry(note.id, bytesLanded);
 			throw err;
 		}
@@ -166,11 +166,12 @@ export class NoteSaving {
 		this.labelRetries.trying(slot);
 		// Written before the save starts, so the change outlives a stop that comes first.
 		// A replay writes nothing: another window may have journaled something newer since.
-		if (!replayed && !isProfileReleased(pid) && !pendingLabels.add(pid, { [id]: change })) {
-			const failure = new Error('localStorage write failed');
-			if (pid === this.host.pid()) this.host.failed('Could not journal an unsaved label', failure);
-			else console.error('[notes] Could not journal an unsaved label', failure);
-		}
+		if (!replayed && !isProfileReleased(pid) && !pendingLabels.add(pid, { [id]: change }))
+			this.host.failed(
+				'Could not journal an unsaved label',
+				new Error('localStorage write failed'),
+				pid
+			);
 		const deleting = change.kind === 'delete';
 		const saved: Promise<unknown> =
 			change.kind === 'delete'
@@ -187,9 +188,7 @@ export class NoteSaving {
 				syncScheduler.changed(pid);
 			},
 			(err) => {
-				const failure = deleting ? 'Could not delete label' : 'Could not save label';
-				if (pid === this.host.pid()) this.host.failed(failure, err);
-				else console.error(`[notes] ${failure}`, err);
+				this.host.failed(deleting ? 'Could not delete label' : 'Could not save label', err, pid);
 				const asked = this.labelsAsked.get(slot);
 				if (isProfileReleased(pid) || asked === undefined) {
 					this.labelsAsked.delete(slot);
@@ -203,13 +202,15 @@ export class NoteSaving {
 	mirrorToLS() {
 		this.cancelScheduledMirror();
 		if (!this.host.mayMirror()) return;
-		if (!writeNotesMirror(this.host.notes(), this.host.pid())) {
+		const pid = this.host.pid();
+		if (!writeNotesMirror(this.host.notes(), pid)) {
 			this.host.failed(
 				'Could not update the local notes mirror',
-				new Error('localStorage write failed')
+				new Error('localStorage write failed'),
+				pid
 			);
 		}
-		writeLabelsMirror(this.host.labels(), this.host.pid());
+		writeLabelsMirror(this.host.labels(), pid);
 	}
 
 	mirrorLabels() {
@@ -242,9 +243,14 @@ export class NoteSaving {
 
 	/** Journal notes whose IndexedDB writes are about to start. False when it did not fit. */
 	journal(notes: Note[]): boolean {
-		if (isProfileReleased(this.host.pid())) return true;
-		if (journalPendingNotes(notes, this.host.pid())) return true;
-		this.host.failed('Could not journal unsaved notes', new Error('localStorage write failed'));
+		const pid = this.host.pid();
+		if (isProfileReleased(pid)) return true;
+		if (journalPendingNotes(notes, pid)) return true;
+		this.host.failed(
+			'Could not journal unsaved notes',
+			new Error('localStorage write failed'),
+			pid
+		);
 		return false;
 	}
 
@@ -326,37 +332,45 @@ export class NoteSaving {
 					settlePendingNotes({ [id]: noteForLocalStorage(note) }, pid);
 					// A write that failed while this one was under way keeps its own wait.
 					this.noteRetries.succeeded(id);
-					this.host.saved();
+					if (pid === this.host.pid()) this.host.saved();
 					syncScheduler.changed(pid);
 					allLanded();
 				})
 				.catch((err) => {
-					this.host.failed(`Could not retry note ${id}`, err);
+					this.host.failed(`Could not retry note ${id}`, err, pid);
 					this.scheduleNoteRetry(id, allLanded);
 				});
 		});
 	}
 
-	/** Replay localStorage notes/labels that never landed in IndexedDB after a crash. */
+	/**
+	 * Replay localStorage notes/labels that never landed in IndexedDB after a crash. It
+	 * stops once `wanted` is false: the workspace's next load replays what is left.
+	 */
 	async recoverMirrorIntoIndexedDB(
+		pid: string,
 		dbNotes: Note[],
 		dbLabels: Label[],
 		/** Labels something else saves in this load. */
-		skipLabels: ReadonlySet<string> = new Set()
+		skipLabels: ReadonlySet<string>,
+		/** False once the window has left the workspace this load is for. */
+		wanted: () => boolean
 	): Promise<void> {
 		const dbById = new Map(dbNotes.map((item) => [item.id, item]));
 		for (const item of this.host.notes()) {
 			if (!noteNeedsDurableWrite(dbById.get(item.id), item)) continue;
-			await saveNote(this.host.pid(), item, noteRecordKeys(item));
-			syncScheduler.landed(this.host.pid());
+			await saveNote(pid, item, noteRecordKeys(item));
+			syncScheduler.landed(pid);
+			if (!wanted()) return;
 		}
 		const dbLabelById = new Map(dbLabels.map((item) => [item.id, item]));
 		for (const label of this.host.labels()) {
 			if (skipLabels.has(label.id)) continue;
 			const current = dbLabelById.get(label.id);
 			if (current && current.name === label.name && current.updatedAt === label.updatedAt) continue;
-			await saveLabel(this.host.pid(), label, [recordKey('label', label.id)]);
-			syncScheduler.landed(this.host.pid());
+			await saveLabel(pid, label, [recordKey('label', label.id)]);
+			syncScheduler.landed(pid);
+			if (!wanted()) return;
 		}
 	}
 
@@ -410,7 +424,7 @@ export class NoteSaving {
 				return true;
 			},
 			(err) => {
-				this.host.failed(`Could not save note ${id}`, err);
+				this.host.failed(`Could not save note ${id}`, err, pid);
 				this.scheduleNoteRetry(id, bytesLanded);
 				return false;
 			}

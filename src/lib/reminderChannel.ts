@@ -29,6 +29,8 @@ export type ReminderPage = {
 	cursor: number;
 	hasMore: boolean;
 	notes: (ReminderPacket & { seq: number })[];
+	/** Tags of uploads the account has no room for, on a page answered with 507. */
+	refused?: string[];
 };
 export type ReminderChannelState = {
 	accountId: string;

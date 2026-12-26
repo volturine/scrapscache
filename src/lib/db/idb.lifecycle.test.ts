@@ -5,7 +5,7 @@
  * callers that happen to await the right thing.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openDB } from 'idb';
 import {
 	closeDeviceDatabase,
@@ -230,6 +230,23 @@ describe('deleteStoredProfile', () => {
 
 		expect(readProfiles().map((entry) => entry.id)).not.toContain(PROFILE);
 		expect(await databaseNames()).not.toContain(PROFILE_DB);
+	});
+
+	it('does not call a held-up delete complete while the keyring still names the workspace', async () => {
+		await saveProfile({ id: PROFILE, name: 'Held up', syncKey: '', createdAt: 1 });
+		await putNote(PROFILE, note('kept-for-now'));
+		await closeDeviceDatabase();
+		const other = await openDB(PROFILE_DB);
+		const failure = await removeProfileRecord(PROFILE).catch((error: Error) => error);
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+
+		other.close();
+
+		await expect((failure as DeleteBlockedError).completion).rejects.toThrow(/could not be saved/);
+		full.mockRestore();
+		expect(readProfiles().map((entry) => entry.id)).toContain(PROFILE);
 	});
 });
 

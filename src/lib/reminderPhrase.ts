@@ -2,8 +2,8 @@
 // repeats: "every monday at 9", "každý deň o 8". chrono-node reads English and its
 // other languages; Slovak and Czech have our own grammar. Each language loads on
 // first use, so only the ones picked in Settings reach the device's memory.
-import type { Chrono, ParsedComponents, ParsedResult, Parser } from 'chrono-node';
-import type { TypedRepeat } from './reminderRepeatWords.js';
+import type { Chrono, ParsedComponents, ParsedResult } from 'chrono-node';
+import type { FoundRepeat, TypedRepeat } from './reminderRepeatWords.js';
 
 /** What one language made of the text. */
 export interface PhraseReading {
@@ -12,15 +12,31 @@ export interface PhraseReading {
 	date: Date;
 	/** False when only a day was given; the picker's time then stays. */
 	timeGiven: boolean;
+	/** The part of the day that set the time, alone or before a clock time ("večer o 8"). */
+	part?: Vague;
+	/** The night was named before its small hour, which comes on the morning after: "friday night at 2". */
+	morningAfter?: boolean;
 	/** How it repeats, when the text said. */
 	repeat?: TypedRepeat;
 }
 
-/** `repeats` when a repeat was read already and `text` is what the rest of it says. */
-export type PhraseReader = (text: string, now: Date, repeats?: boolean) => PhraseReading | null;
+/** `found` when a repeat was read already and `text` is what the rest of it says. */
+export type PhraseReader = (text: string, now: Date, found?: FoundRepeat) => PhraseReading | null;
 
 /** The hour a time-of-day word means, in every language. */
-export const VAGUE_HOURS = { morning: 8, noon: 12, afternoon: 15, evening: 18 } as const;
+export const VAGUE_HOURS = { morning: 8, noon: 12, afternoon: 15, evening: 18, night: 18 } as const;
+export type Vague = keyof typeof VAGUE_HOURS;
+
+/** The hour meant with a part of the day: "8 večer" is 20:00, "o 1 na obed" 13:00, "2 at night" 2:00, "12 at night" midnight. */
+export function hourIn(part: Vague | null | undefined, hour: number): number {
+	if (part === 'night' && hour === 12) return 0;
+	const later =
+		(part === 'afternoon' && hour < 12) ||
+		(part === 'evening' && hour < 12) ||
+		(part === 'night' && hour >= 5 && hour < 12) ||
+		(part === 'noon' && hour < 6);
+	return later ? hour + 12 : hour;
+}
 
 export const REMINDER_LANGUAGES = [
 	{ code: 'en', name: 'English', example: 'tomorrow 9am' },
@@ -53,15 +69,14 @@ export function defaultReminderLanguages(preferred: readonly string[]): Reminder
 	return [...new Set<ReminderLanguage>([...codes, 'en'])];
 }
 
-/** chrono's tags for a time of day it only implied, and the hour we use for each. */
-const CHRONO_VAGUE: Record<string, number> = {
-	'casualReference/morning': VAGUE_HOURS.morning,
-	'casualReference/afternoon': VAGUE_HOURS.afternoon,
-	'casualReference/evening': VAGUE_HOURS.evening,
-	'casualReference/tonight': VAGUE_HOURS.evening
+/** chrono's tags for a time of day it only implied, and the part of the day each names. */
+const CHRONO_VAGUE: Record<string, Vague> = {
+	'casualReference/morning': 'morning',
+	'casualReference/afternoon': 'afternoon',
+	'casualReference/evening': 'evening',
+	'casualReference/tonight': 'night'
 };
 
-type Vague = keyof typeof VAGUE_HOURS;
 /** Time-of-day words a chrono locale leaves without an hour, as patterns per part of the day. */
 type VagueWords = Partial<Record<Vague, RegExp>>;
 
@@ -70,7 +85,8 @@ const WORD = '(?<![\\p{L}])';
 
 /**
  * Where chrono reads the day but not the part of it ("mañana por la tarde",
- * "明天晚上", "明日の夜"), or nothing at all ("今晚"). Compounds are matched inside a
+ * "明天晚上", "明日の夜"), leaves it out beside a clock time ("demain à 9h du soir"), or
+ * reads nothing at all ("今晚"). Compounds are matched inside a
  * word only where the language builds them (Dutch "morgenavond"). Swedish and
  * Vietnamese are left out: chrono reads neither their clock times nor their
  * two-word days ("i morgon", "tối mai"), so a reading would be wrong, not partial.
@@ -80,7 +96,12 @@ const VAGUE_WORDS: Partial<Record<ReminderLanguage, VagueWords>> = {
 		morning: new RegExp(`${WORD}(?:por|de) la mañana`, 'iu'),
 		noon: new RegExp(`${WORD}(?:al )?mediod[ií]a`, 'iu'),
 		afternoon: new RegExp(`${WORD}(?:(?:por|de) la )?tarde`, 'iu'),
-		evening: new RegExp(`${WORD}(?:(?:por|de) la |esta )?noche`, 'iu')
+		night: new RegExp(`${WORD}(?:(?:por|de) la |esta )?noche`, 'iu')
+	},
+	de: { morning: new RegExp(`${WORD}(?:in der )?fruh(?!\\p{L})`, 'iu') },
+	fr: {
+		afternoon: new RegExp(`${WORD}(?:(?:de )?l'|cet )?après-midi(?!\\p{L})`, 'iu'),
+		evening: new RegExp(`${WORD}(?:(?:ce|du|le) )?soir(?!\\p{L})`, 'iu')
 	},
 	nl: {
 		morning: /ochtend|'s morgens/iu,
@@ -88,31 +109,41 @@ const VAGUE_WORDS: Partial<Record<ReminderLanguage, VagueWords>> = {
 		afternoon: /middag/iu,
 		evening: /avond/iu
 	},
-	ja: { morning: /朝|午前/u, noon: /昼|正午/u, afternoon: /午後/u, evening: /夜|晩/u },
+	ja: { morning: /朝|午前/u, noon: /昼|正午/u, afternoon: /午後/u, night: /夜|晩/u },
 	zh: {
 		morning: /早上|上午|早晨/u,
 		noon: /中午/u,
 		afternoon: /下午|午后/u,
-		evening: /晚上|今晚|傍晚/u
+		evening: /傍晚/u,
+		night: /晚上|今晚/u
 	}
 };
 
-/** The time-of-day word earliest in `text`, the longer one winning at the same place. */
+interface FoundVague {
+	part: Vague;
+	index: number;
+	end: number;
+}
+
+/** The time-of-day word earliest in `text` that `fits`, the longer one winning at the same place. */
 function findVague(
 	text: string,
-	words: VagueWords
-): { part: Vague; index: number; end: number } | null {
-	let found: { part: Vague; index: number; end: number } | null = null;
+	words: VagueWords,
+	fits: (word: FoundVague) => boolean = () => true
+): FoundVague | null {
+	let found: FoundVague | null = null;
 	for (const [part, pattern] of Object.entries(words) as [Vague, RegExp][]) {
-		const match = pattern.exec(text);
-		if (!match) continue;
-		const candidate = { part, index: match.index, end: match.index + match[0].length };
-		if (
-			!found ||
-			candidate.index < found.index ||
-			(candidate.index === found.index && candidate.end > found.end)
-		) {
-			found = candidate;
+		for (const match of text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) {
+			const candidate = { part, index: match.index, end: match.index + match[0].length };
+			if (!fits(candidate)) continue;
+			if (
+				!found ||
+				candidate.index < found.index ||
+				(candidate.index === found.index && candidate.end > found.end)
+			) {
+				found = candidate;
+			}
+			break;
 		}
 	}
 	return found;
@@ -144,62 +175,241 @@ function dateOf(start: ParsedComponents): Date {
 	);
 }
 
-/** chrono reads "the day after tomorrow", but only "tomorrow" without the "the". */
-const DAY_AFTER_TOMORROW: Parser = {
-	pattern: () => /(?<!\p{L})(?:the\s+)?day\s+after\s+tomorrow(?!\p{L})/iu,
-	extract: ({ refDate }) => {
-		const date = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate() + 2);
-		return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+/** The night, not midnight, in the languages where chrono takes it for the evening: "friday night", "domani notte". */
+const NIGHT =
+	/(?<!mid)night|(?<!mezza)notte|(?<!meia[-\s])noite|(?<!media)noche|(?<!mitter)nachts?|(?<!keski)yö(?:llä|nä)?|(?<!tengah\s)malam|(?<!منتصف ال)ليل[اة]?|(?<!傍)晚上?|[今明]夜|晩/iu;
+
+/** The part of the day chrono read without an hour of its own. */
+function chronoVague(result: ParsedResult): Vague | undefined {
+	const tag = [...result.tags()].find((name) => name in CHRONO_VAGUE);
+	if (tag === undefined) return undefined;
+	return NIGHT.test(result.text) ? 'night' : CHRONO_VAGUE[tag];
+}
+
+function dayNamed({ start }: ParsedResult): boolean {
+	return (['day', 'weekday', 'month'] as const).some((part) => start.isCertain(part));
+}
+
+/** "pm" typed with the hour, as chrono takes it. */
+const PM = /\d\s*(?:pm?|م)(?!\p{L})/iu;
+
+/**
+ * The hour typed before or after the night: chrono makes `read`, an afternoon hour, of
+ * "tomorrow night at 2". `leads` when the night is the day's own: "night at 2", not "2 at night".
+ */
+function nightHour(
+	parse: (text: string) => ParsedResult[],
+	before: string,
+	after: string,
+	read: number
+): { hour: number; leads: boolean } {
+	const timeIn = (text: string) => parse(text).find(({ start }) => start.isCertain('hour'));
+	if (read < 12 || read > 16) return { hour: read, leads: !!timeIn(after) };
+	const typed = timeIn(`${before} ${after}`);
+	// With the night gone a lone number is no time: "tonight 12". In "nov 5 night 12" the 5 is the day.
+	const numbers = `${after} ${before}`.match(/(?<!\d)\d{1,2}(?!\d)/g) ?? [];
+	const hour = typed
+		? dateOf(typed.start).getHours()
+		: numbers.map(Number).find((number) => number % 12 === read % 12);
+	return { hour: hour ?? read, leads: !!after.trim() };
+}
+
+/** What chrono read, as far as it goes in the text; `day` when that was read apart from the time. */
+interface Read {
+	result: ParsedResult;
+	day?: ParsedResult;
+	index: number;
+	end: number;
+}
+
+/**
+ * The day and the clock time chrono leaves apart when a part of the day or a small word
+ * stands between them: "明日の夜9時半", "viernes por la tarde a las 4:30", "mañana, a las 9:30".
+ */
+function dayWithTime(
+	parse: (text: string) => ParsedResult[],
+	text: string,
+	whole: ParsedResult[],
+	vague: VagueWords,
+	joins: (gap: string) => boolean
+): Read | null {
+	const rest = Object.values(vague).reduce(
+		(left, word) =>
+			left.replace(new RegExp(word, `${word.flags}g`), (found) => ' '.repeat(found.length)),
+		text
+	);
+	// As typed too: with its word gone, "9:30 früh am Freitag" would be 9:30 a.m.
+	// The "mañana" of "a las 9 de la mañana" is no tomorrow.
+	const typed = whole.filter(({ index, text: { length } }) =>
+		rest.slice(index, index + length).trim()
+	);
+	for (const results of rest === text ? [whole] : [parse(rest), typed]) {
+		for (const [i, result] of results.entries()) {
+			const end = result.index + result.text.length;
+			const timed = result.start.isCertain('hour');
+			if (timed && dayNamed(result)) return { result, index: result.index, end };
+			const next = results[i + 1];
+			if (
+				next &&
+				dayNamed(result) === !timed &&
+				dayNamed(next) === timed &&
+				next.start.isCertain('hour') === !timed &&
+				joins(rest.slice(end, next.index))
+			) {
+				const [day, clock] = timed ? [next, result] : [result, next];
+				return { result: clock, day, index: result.index, end: next.index + next.text.length };
+			}
+		}
 	}
+	return null;
+}
+
+/** The hour a lone number names when it is all there is before `index` or after `end`: "every night 9". */
+export function loneHour(
+	text: string,
+	index: number,
+	end: number
+): { hour: number; index: number; end: number } | null {
+	const after = /^(\s*)(\d{1,2})[\s.,!?]*$/.exec(text.slice(end));
+	const match = after ?? /^(\s*)(\d{1,2})\s*$/.exec(text.slice(0, index));
+	if (!match || Number(match[2]) > 23) return null;
+	const from = (after ? end : 0) + match[1].length;
+	return { hour: Number(match[2]), index: from, end: from + match[2].length };
+}
+
+/** The day after tomorrow where chrono has no word for it, or takes "pasado mañana" for "mañana". */
+const DAY_AFTER_TOMORROW: Partial<Record<ReminderLanguage, RegExp>> = {
+	// chrono reads "the day after tomorrow", but only "tomorrow" without the "the".
+	en: /(?<!\p{L})(?:the\s+)?day\s+after\s+tomorrow(?!\p{L})/iu,
+	es: /(?<!\p{L})pasado\s+mañana(?!\p{L})/iu,
+	fr: /(?<!\p{L})après[-\s]demain(?!\p{L})/iu,
+	// "overmorgenavond" is written as one word.
+	nl: /(?<!\p{L})overmorgen/iu,
+	pt: /(?<!\p{L})depois\s+de\s+amanhã(?!\p{L})/iu,
+	ja: /(?<!明)明後日|(?<!し)あさって/u,
+	zh: /(?<!大)(?:后天|後天)/u
 };
 
-function english(chrono: Chrono): Chrono {
+function withDayAfterTomorrow(chrono: Chrono, pattern: RegExp): Chrono {
 	const extended = chrono.clone();
-	extended.parsers.push(DAY_AFTER_TOMORROW);
+	extended.parsers.push({
+		pattern: () => pattern,
+		extract: ({ refDate }) => {
+			const date = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate() + 2);
+			return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+		}
+	});
 	return extended;
 }
 
-export function chronoReader(chrono: Chrono, vague: VagueWords = {}): PhraseReader {
-	return (text, now) => {
-		const result = longest(chrono.parse(text, now, { forwardDate: true }));
-		const word = result?.start.isCertain('hour') ? null : findVague(text, vague);
-		if (word) {
-			// The day chrono read (or today), at the hour the word means; the reading
-			// covers both, so the line under the field shows what was used.
-			const date = result ? dateOf(result.start) : new Date(now);
-			date.setHours(VAGUE_HOURS[word.part], 0, 0, 0);
-			if (!result && date < now) date.setDate(date.getDate() + 1);
-			const start = Math.min(result?.index ?? word.index, word.index);
-			const end = Math.max(result ? result.index + result.text.length : word.end, word.end);
-			return { text: text.slice(start, end), date, timeGiven: true };
+export function chronoReader(
+	chrono: Chrono,
+	joins: (gap: string) => boolean,
+	vague: VagueWords = {}
+): PhraseReader {
+	return (input, now, found) => {
+		// chrono knows "п'ятницю" by the plain apostrophe only, and takes the "fr" of "früh" for Friday.
+		const text = input.replace(/[’ʼ]/g, "'").replace(/(?<=fr)ü(?=h)/giu, 'u');
+		const parse = (part: string) => chrono.parse(part, now, { forwardDate: true });
+		const results = parse(text);
+		const best = longest(results);
+		let read: Read | null = best && {
+			result: best,
+			index: best.index,
+			end: best.index + best.text.length
+		};
+		if (read && !(dayNamed(read.result) && read.result.start.isCertain('hour'))) {
+			const whole = dayWithTime(parse, text, results, vague, joins);
+			if (whole && whole.end - whole.index >= read.end - read.index) read = whole;
 		}
-		if (!result) return null;
-		const date = dateOf(result.start);
-		if (result.start.isCertain('hour')) {
+		const result = read?.result;
+		const dayGiven = !!read?.day || (!!result && dayNamed(result));
+		const date = result ? dateOf(result.start) : new Date(now);
+		if (read?.day) {
+			const day = dateOf(read.day.start);
+			date.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
+		}
+		/**
+		 * The time on the day named, or the next one it comes on. `nightOfDay` when the night is
+		 * the named day's own: its 2:00 is on the morning after.
+		 */
+		const setTime = (hour: number, minute: number, part: Vague, nightOfDay: boolean) => {
+			const small = part === 'night' && hour < 5;
+			const isToday = (day: Date) => day.toDateString() === now.toDateString();
+			const on = (day: Date, later: boolean) =>
+				new Date(day.getFullYear(), day.getMonth(), day.getDate() + Number(later), hour, minute);
+			// Today's "2 at night" is the coming one.
+			const moment = (day: Date) =>
+				on(day, small && nightOfDay && !(isToday(day) && on(day, false) > now));
+			// chrono moves "friday" a week on when the hour it read is gone. The one meant may not be.
+			const named = read?.day ?? result;
+			const nearest = dayGiven && named && chrono.parse(named.text, now)[0];
+			let at = moment(nearest ? dateOf(nearest.start) : dayGiven ? date : now);
+			if (at <= now) at = dayGiven ? moment(date) : on(now, true);
+			if (at <= now && small && isToday(at)) at = on(at, true);
+			date.setTime(at.getTime());
+		};
+
+		if (read && result?.start.isCertain('hour')) {
 			if (!result.start.isCertain('minute')) date.setMinutes(0);
 			const ahead = date > now;
 			date.setSeconds(0, 0);
-			// The midnight of tonight is the one that ends the day; chrono makes it noon.
-			const tags = result.tags();
-			if (tags.has('casualReference/tonight') && tags.has('casualReference/midnight')) {
-				date.setHours(24, 0);
-			}
 			// "in 30 seconds" must not be a minute already begun, which is overdue at once.
 			if (ahead && date <= now) date.setMinutes(date.getMinutes() + 1);
 			// "a las 9 de la noche" is 21:00: a part of the day makes a morning hour an evening one.
-			const part = result.start.isCertain('meridiem') ? null : findVague(text, vague)?.part;
-			if ((part === 'afternoon' || part === 'evening') && date.getHours() < 12) {
-				date.setHours(date.getHours() + 12);
+			// Beside a day and its time, only a word that belongs to them does: not "demain à 9h, dîner le soir".
+			const { index, end } = read;
+			const word = findVague(text, vague, (at) =>
+				at.end <= index
+					? !dayGiven || joins(text.slice(at.end, index))
+					: at.index < end || joins(text.slice(end, at.index))
+			);
+			const phrase = text.slice(Math.min(index, word?.index ?? index), end);
+			const night = NIGHT.exec(phrase) ?? vague.night?.exec(phrase);
+			const part = night ? 'night' : (found?.part ?? word?.part);
+			let nightOfDay = false;
+			if (part) {
+				const [before, after] = night
+					? [phrase.slice(0, night.index), phrase.slice(night.index + night[0].length)]
+					: [phrase, ''];
+				const hour = date.getHours();
+				const typed = nightHour(parse, before, after, hour);
+				nightOfDay = part === 'night' && typed.leads;
+				// What was said stands: "2pm", "5 at night". A certain afternoon hour alone may be
+				// chrono's own doing, and Chinese has "12点" for a certain noon in any part of the day.
+				const said = result.start.isCertain('meridiem') && (hour < 12 || PM.test(phrase));
+				setTime(said ? hour : hourIn(part, typed.hour), date.getMinutes(), part, nightOfDay);
 			}
-			return { text: result.text, date, timeGiven: true };
+			return {
+				text: input.slice(read.index, read.end),
+				date,
+				timeGiven: true,
+				part: chronoVague(result),
+				morningAfter: nightOfDay && date.getHours() < 5
+			};
 		}
-		for (const tag of result.tags()) {
-			const hour = CHRONO_VAGUE[tag];
-			if (hour === undefined) continue;
-			date.setHours(hour, 0, 0, 0);
-			return { text: result.text, date, timeGiven: true };
+
+		// The day chrono read (or today), at the hour the word means; the reading
+		// covers both, so the line under the field shows what was used.
+		const word = findVague(text, vague);
+		const index = Math.min(read?.index ?? text.length, word?.index ?? text.length);
+		const end = Math.max(read?.end ?? 0, word?.end ?? 0);
+		const named = word?.part ?? (result && chronoVague(result));
+		const part = named ?? found?.part;
+		const seen = index < end ? { index, end } : found;
+		const lone = part && seen ? loneHour(text, seen.index, seen.end) : null;
+		if (part && lone) {
+			setTime(hourIn(part, lone.hour), 0, part, named === 'night');
+			const phrase = input.slice(Math.min(index, lone.index), Math.max(end, lone.end));
+			const morningAfter = named === 'night' && date.getHours() < 5;
+			return { text: phrase, date, timeGiven: true, part: named, morningAfter };
 		}
-		return { text: result.text, date, timeGiven: false };
+		if (index >= end) return null;
+		const phrase = input.slice(index, end);
+		if (!named) return { text: phrase, date, timeGiven: false };
+		date.setHours(VAGUE_HOURS[named], 0, 0, 0);
+		if (!result && date < now) date.setDate(date.getDate() + 1);
+		return { text: phrase, date, timeGiven: true, part: named };
 	};
 }
 
@@ -227,35 +437,56 @@ function withRepeats(read: PhraseReader, language: ReminderLanguage): Promise<Ph
 					const before = single ? text.slice(0, text.indexOf(single.text)) : '';
 					return endsInEvery(before, language) ? null : single;
 				}
-				const rest = `${text.slice(0, found.index)}${' '.repeat(found.end - found.index)}${text.slice(found.end)}`;
-				const reading = read(rest, now, true);
+				const { part } = found;
+				const readFrom = (from: number) => {
+					const rest = `${text.slice(0, found.index)}${' '.repeat(from - found.index)}${text.slice(from)}`;
+					const reading = read(rest, now, found);
+					// "every morning and evening": there is one time a day, and the first part named has it.
+					if (!reading || (part && reading.part && VAGUE_HOURS[reading.part] !== VAGUE_HOURS[part]))
+						return null;
+					const index = rest.indexOf(reading.text);
+					return { ...reading, index, end: index + reading.text.length };
+				};
+				const reading = readFrom(found.end);
+				// "every night 10", "8 každý večer": a lone number is the hour only beside its part of the day.
+				const beside =
+					found.partIndex !== undefined && !reading?.timeGiven ? readFrom(found.partIndex) : null;
+				const clock = beside?.timeGiven ? beside : null;
+				const index = Math.min(found.index, clock?.index ?? found.index);
+				const end = Math.max(found.end, clock?.end ?? found.end);
+
+				const date = new Date(reading?.date ?? now);
+				if (clock) date.setHours(clock.date.getHours(), clock.date.getMinutes(), 0, 0);
+				else if (part && !reading?.timeGiven) date.setHours(VAGUE_HOURS[part], 0, 0, 0);
 				// "every month on the 15th": the 15th is the first time's day.
-				const monthDay = found.monthDay === undefined ? null : nextMonthDay(now, found.monthDay);
-				if (!reading) {
-					return {
-						text: text.slice(found.index, found.end),
-						date: monthDay ?? new Date(now),
-						timeGiven: false,
-						repeat: found.repeat
-					};
+				if (found.monthDay !== undefined) {
+					const day = nextMonthDay(now, found.monthDay);
+					date.setFullYear(day.getFullYear(), day.getMonth(), day.getDate());
 				}
-				const at = rest.indexOf(reading.text);
-				const start = at < 0 ? found.index : Math.min(found.index, at);
-				const end = at < 0 ? found.end : Math.max(found.end, at + reading.text.length);
-				// Words between the two that were not read must show as such.
-				const [gapStart, gapEnd] =
-					at > found.index ? [found.end, at] : [at + reading.text.length, found.index];
-				const whole = at < 0 || joins(text.slice(gapStart, gapEnd), language);
-				const date = new Date(reading.date);
-				if (monthDay)
-					date.setFullYear(monthDay.getFullYear(), monthDay.getMonth(), monthDay.getDate());
+				const { weekdays } = found.repeat;
+				const repeat =
+					reading?.morningAfter && weekdays
+						? {
+								...found.repeat,
+								weekdays: weekdays.map((day) => (day + 1) % 7).sort((a, b) => a - b)
+							}
+						: found.repeat;
+				let phrase = text.slice(index, end);
+				if (reading) {
+					// Words between the two that were not read must show as such.
+					const [gapStart, gapEnd] =
+						reading.index > index ? [end, reading.index] : [reading.end, index];
+					const last = Math.max(end, reading.end);
+					const first = Math.min(index, reading.index);
+					phrase = joins(text.slice(gapStart, gapEnd), language)
+						? text.slice(first, last)
+						: `${text.slice(first, gapStart).trim()} … ${text.slice(gapEnd, last).trim()}`;
+				}
 				return {
-					...reading,
 					date,
-					text: whole
-						? text.slice(start, end)
-						: `${text.slice(start, gapStart).trim()} … ${text.slice(gapEnd, end).trim()}`,
-					repeat: found.repeat
+					timeGiven: !!reading?.timeGiven || part !== undefined,
+					text: phrase,
+					repeat
 				};
 			}
 	);
@@ -266,19 +497,27 @@ function chronoLoader(
 	language: ReminderLanguage,
 	vague?: VagueWords
 ): () => Promise<PhraseReader> {
-	return () => load().then((m) => withRepeats(chronoReader(m.casual, vague), language));
+	const dayAfter = DAY_AFTER_TOMORROW[language];
+	return async () => {
+		const [{ casual }, { joins }] = await Promise.all([load(), import('./reminderRepeatWords.js')]);
+		return withRepeats(
+			chronoReader(
+				dayAfter ? withDayAfterTomorrow(casual, dayAfter) : casual,
+				(gap) => joins(gap, language),
+				vague
+			),
+			language
+		);
+	};
 }
 
 const LOADERS: Record<ReminderLanguage, () => Promise<PhraseReader>> = {
-	en: chronoLoader(
-		() => import('chrono-node/en').then(({ casual }) => ({ casual: english(casual) })),
-		'en'
-	),
+	en: chronoLoader(() => import('chrono-node/en'), 'en'),
 	sk: () => import('./reminderPhraseSlavic.js').then((m) => withRepeats(m.slovak, 'sk')),
 	cs: () => import('./reminderPhraseSlavic.js').then((m) => withRepeats(m.czech, 'cs')),
-	de: chronoLoader(() => import('chrono-node/de'), 'de'),
+	de: chronoLoader(() => import('chrono-node/de'), 'de', VAGUE_WORDS.de),
 	es: chronoLoader(() => import('chrono-node/es'), 'es', VAGUE_WORDS.es),
-	fr: chronoLoader(() => import('chrono-node/fr'), 'fr'),
+	fr: chronoLoader(() => import('chrono-node/fr'), 'fr', VAGUE_WORDS.fr),
 	it: chronoLoader(() => import('chrono-node/it'), 'it'),
 	nl: chronoLoader(() => import('chrono-node/nl'), 'nl', VAGUE_WORDS.nl),
 	pt: chronoLoader(() => import('chrono-node/pt'), 'pt'),

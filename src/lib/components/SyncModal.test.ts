@@ -199,6 +199,15 @@ describe('SyncModal profile interactions', () => {
 		expect(screen.getByRole('button', { name: 'Rename Side' })).toBeTruthy();
 	});
 
+	it('closes on Escape in a further step after a row was expanded', async () => {
+		const onClose = vi.fn();
+		render(SyncModal, { props: { onClose } });
+		await expand('Side');
+		await fireEvent.click(screen.getByRole('button', { name: '+ New workspace' }));
+		await fireEvent.keyDown(document.body, { key: 'Escape' });
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
 	it('holds the dialog open while a row awaits confirmation, wherever Escape lands', async () => {
 		const hits: string[] = [];
 		const origWarn = console.warn;

@@ -77,6 +77,106 @@ describe('editing a note while the workspace changes', () => {
 		expect(notesStore.deletedLabelIds[deleted.id]).toBeGreaterThan(0);
 	});
 
+	describe('left for another workspace', () => {
+		const other = { id: 'lifecycle-other', name: 'Other', syncKey: '', createdAt: 1 };
+
+		/** Holds the next call of a database function until it is released. */
+		function hold(name: 'saveNote' | 'getAllNotesMetadata') {
+			const real = idb[name] as (...args: unknown[]) => Promise<unknown>;
+			let release: () => void = () => undefined;
+			const held = new Promise<void>((resolve) => (release = resolve));
+			const spy = vi.spyOn(idb, name).mockImplementationOnce((async (...args: unknown[]) => {
+				await held;
+				return real(...args);
+			}) as never);
+			return { spy, release };
+		}
+
+		it('saves nothing it recovers into the other one, nor calls that one loaded', async () => {
+			localStorage.setItem('scrapscache-seeded', '1');
+			await emptyWorkspace(other.id);
+			for (const title of ['One', 'Two', 'Three']) notesStore.createNote({ title });
+			await notesStore.waitForPendingProfileWrites();
+			notesStore.saving.mirrorToLS();
+			await emptyWorkspace(TEST_WORKSPACE);
+
+			const recovering = hold('saveNote');
+			const load = notesStore.init();
+			await vi.waitFor(() => expect(recovering.spy).toHaveBeenCalledOnce());
+			syncStore.activateProfile(other);
+			const reading = hold('getAllNotesMetadata');
+			const entered = notesStore.reloadForProfile();
+			recovering.release();
+			await load;
+			expect(notesStore.loaded).toBe(false);
+			reading.release();
+			await entered;
+
+			expect(notesStore.loaded).toBe(true);
+			expect(notesStore.notes).toEqual([]);
+			expect(await idb.getAllNotesMetadata(other.id)).toEqual([]);
+
+			syncStore.activateLocalWorkspace(TEST_WORKSPACE);
+			await notesStore.reloadForProfile();
+			expect(notesStore.notes.map((note) => note.title).sort()).toEqual(['One', 'Three', 'Two']);
+			expect(await idb.getAllNotesMetadata(TEST_WORKSPACE)).toHaveLength(3);
+		});
+
+		it('does not show there that a save of the one left has failed', async () => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			let fail: (err: Error) => void = () => undefined;
+			vi.spyOn(idb, 'saveNote').mockReturnValueOnce(
+				new Promise((_resolve, reject) => (fail = reject))
+			);
+			const note = notesStore.createNote({ title: 'Unsaved' });
+			syncStore.activateProfile(other);
+			await notesStore.reloadForProfile();
+			fail(new Error('Storage full'));
+			await notesStore.saving.waitForNote(note.id);
+			await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+			expect(notesStore.lastPersistError).toBeNull();
+			notesStore.saving.forgetNotes();
+		});
+
+		it('does not show there that dropping an empty note of the one left has failed', async () => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			const draft = notesStore.createNote();
+			await notesStore.waitForPendingProfileWrites();
+			let fail: (err: Error) => void = () => undefined;
+			vi.spyOn(notesStore.saving, 'saveNoteDeletes').mockReturnValueOnce(
+				new Promise((_resolve, reject) => (fail = reject))
+			);
+			const dropped = notesStore.discardIfEmpty(draft.id);
+			syncStore.activateProfile(other);
+			await notesStore.reloadForProfile();
+			fail(new Error('Workspace gone'));
+			await dropped;
+			expect(console.error).toHaveBeenCalledWith(
+				'[notes] Could not drop an empty note',
+				expect.any(Error)
+			);
+			expect(notesStore.lastPersistError).toBeNull();
+		});
+
+		it('does not show there that attachments of the one left could not be read', async () => {
+			vi.spyOn(console, 'error').mockImplementation(() => undefined);
+			const note = notesStore.createNote({ title: 'Photo' });
+			await notesStore.waitForPendingProfileWrites();
+			notesStore.notes[0].images = [{ id: 'p', mime: 'image/webp', dataUrl: '', createdAt: 1 }];
+			let fail: (err: Error) => void = () => undefined;
+			vi.spyOn(idb, 'hydrateNoteAttachments').mockReturnValueOnce(
+				new Promise((_resolve, reject) => (fail = reject))
+			);
+			const loading = notesStore.ensureNoteAttachments(note.id);
+			syncStore.activateProfile(other);
+			await notesStore.reloadForProfile();
+			fail(new Error('Workspace gone'));
+			await loading;
+			expect(console.error).toHaveBeenCalled();
+			expect(notesStore.lastPersistError).toBeNull();
+		});
+	});
+
 	it('greets a new device that made a label before its first load was done', async () => {
 		localStorage.removeItem('scrapscache-seeded');
 		vi.spyOn(kanbanStore, 'hydrateFromDevice').mockImplementationOnce(async () => {
@@ -236,6 +336,10 @@ it('reports a failed refresh after a stale permanent delete was refused', async 
 	).mockRejectedValueOnce(failure);
 	const reported = vi.spyOn(notesStore, 'recordPersistenceError').mockImplementation(() => {});
 	await notesStore.deleteNoteForever(keep.id);
-	expect(reported).toHaveBeenCalledWith('Could not refresh notes after deleting', failure);
+	expect(reported).toHaveBeenCalledWith(
+		'Could not refresh notes after deleting',
+		failure,
+		TEST_WORKSPACE
+	);
 	expect((await readStoredTombstones(TEST_WORKSPACE)).notes[keep.id]).toBeUndefined();
 });

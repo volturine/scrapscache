@@ -9,6 +9,12 @@ function finite(value: unknown): number | undefined {
 	return value != null && Number.isFinite(number) ? number : undefined;
 }
 
+/** A moment a date can hold, or null: formatting any other number throws. */
+function moment(value: unknown): number | null {
+	const time = value == null ? Number.NaN : new Date(Number(value)).getTime();
+	return Number.isNaN(time) ? null : time;
+}
+
 function timeMap(value: unknown): Record<string, number> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
 	return Object.fromEntries(
@@ -79,7 +85,7 @@ export function copyNote(note: Note): Note {
 	);
 	const imageTombstones = timeMap(note.imageTombstones);
 	const linkPreviews = (note.linkPreviews ?? []).map(copyLinkPreview);
-	const reminder = note.reminder == null ? null : Number(note.reminder);
+	const reminder = moment(note.reminder);
 	const repeat = reminder == null ? undefined : normalizeRepeat(note.repeat);
 	return {
 		id: String(note.id),
@@ -90,7 +96,7 @@ export function copyNote(note: Note): Note {
 		pinned: Boolean(note.pinned),
 		archived: Boolean(note.archived),
 		trashed: Boolean(note.trashed),
-		trashedAt: note.trashedAt == null ? null : Number(note.trashedAt),
+		trashedAt: moment(note.trashedAt),
 		...(note.secret ? { secret: true } : {}),
 		createdAt: finite(note.createdAt) ?? 0,
 		updatedAt: finite(note.updatedAt) ?? 0,

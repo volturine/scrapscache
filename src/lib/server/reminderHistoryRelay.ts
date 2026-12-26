@@ -19,7 +19,7 @@ export function reminderMaxAccountBytes(): number {
 }
 /** Accounted per row on top of its ciphertext, for the tag and index. */
 const ROW_OVERHEAD_BYTES = 256;
-export class ReminderHistoryQuotaError extends Error {}
+
 export function validReminderPacket(value: unknown): value is ReminderPacket {
 	const row = value as ReminderPacket | null;
 
@@ -48,7 +48,8 @@ const UNSEEN = `EXISTS (SELECT 1 FROM reminder_receipts WHERE account_id = ? AND
  * the uploader has already seen: otherwise that row comes back in this page, and
  * the device merges it and uploads again, so no device's receipts are lost. A
  * deletion always applies and leaves an opaque marker for good, so an offline
- * device cannot bring the note's receipts back.
+ * device cannot bring the note's receipts back. An upload the account has no room
+ * for is named in `refused` and holds up nothing else.
  */
 export async function exchangeReminderHistory(
 	accountId: string,
@@ -65,9 +66,12 @@ export async function exchangeReminderHistory(
 		})
 	).rows[0];
 	if (cursor > Number(latest.cursor)) return { cursor: 0, hasMore: false, notes: [], reset: true };
+	const refused: string[] = [];
 	for (const row of notes) {
 		const size = row.ciphertext.length + ROW_OVERHEAD_BYTES;
-		const fits = [accountId, row.note, size, maxBytes];
+		// Deletion markers get room of their own: a full account must not stop a device deleting.
+		const limit = row.deleted ? maxBytes * 2 : maxBytes;
+		const fits = [accountId, row.note, size, limit];
 		const unseen = [accountId, row.note, cursor];
 		// Atomic on SQLite and D1. The live row is replaced only when the new one
 		// fits and was seen, so a full account keeps what it has; a deletion always frees it.
@@ -95,14 +99,14 @@ export async function exchangeReminderHistory(
 			],
 			'write'
 		);
-		if (inserted.rowsAffected > 0 || row.deleted) continue;
+		if (inserted.rowsAffected > 0) continue;
 		// Receipts for a deleted note are dropped on purpose, and an unseen row is
 		// this page's to deliver; anything else did not fit.
 		const kept = await db.relay.execute({
 			sql: `SELECT 1 FROM reminder_receipts WHERE account_id = ? AND note = ? AND (deleted = 1 OR seq > ?)`,
 			args: [accountId, row.note, cursor]
 		});
-		if (!kept.rows.length) throw new ReminderHistoryQuotaError('Reminder history storage is full');
+		if (!kept.rows.length) refused.push(row.note);
 	}
 
 	// Kept to the hour, like every other touch, so a touch inside it writes nothing.
@@ -126,6 +130,7 @@ export async function exchangeReminderHistory(
 	return {
 		notes: page,
 		cursor: page.at(-1)?.seq ?? cursor,
-		hasMore: rows.length > REMINDER_BATCH_SIZE
+		hasMore: rows.length > REMINDER_BATCH_SIZE,
+		...(refused.length ? { refused } : {})
 	};
 }

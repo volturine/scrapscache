@@ -144,6 +144,10 @@ export class SyncStore implements SyncHost {
 	profiles = $state<StoredProfile[]>([]);
 	/** The workspace this window reads and writes. Empty until the keyring names one for it. */
 	activeId = $state('');
+	/** The first workspace, while the keyring does not name it: the next start could not find its notes. */
+	private unsavedId = $state('');
+	/** Workspaces whose data is gone but which the keyring still names: these can be deleted again. */
+	readonly unfinishedRemovals = new Set<string>();
 	private profilesReady: Promise<void> | null = null;
 	// Non-reactive callbacks avoid re-rendering the note grid for cloud feedback.
 	onAccountChange: (() => void) | null = null;
@@ -177,6 +181,11 @@ export class SyncStore implements SyncHost {
 		return this.profiles.find((profile) => profile.id === this.activeId) ?? null;
 	}
 
+	/** True while the open workspace is lost once this window closes. */
+	get workspaceUnsaved(): boolean {
+		return this.unsavedId !== '' && this.unsavedId === this.activeId;
+	}
+
 	/** Namespace this window reads and writes right now. */
 	get activePid(): string {
 		return this.activeId;
@@ -198,7 +207,11 @@ export class SyncStore implements SyncHost {
 						syncKey: '',
 						createdAt: Date.now()
 					};
-					await saveProfile(workspace);
+					// Kept for this start when it cannot be saved: the app opens all the same.
+					await saveProfile(workspace).catch((err) => {
+						this.unsavedId = workspace.id;
+						console.error('[sync] could not save the first workspace:', err);
+					});
 					profiles = [workspace];
 				}
 				// The service worker finds workspaces through this list, so it follows the keyring.
@@ -218,14 +231,35 @@ export class SyncStore implements SyncHost {
 		return this.profilesReady;
 	}
 
-	/** Adopt the keyring as another window has just rewritten it. */
+	/** Adopt the keyring as another window has just rewritten it. It cannot name the unsaved workspace. */
 	reloadKeyring(): StoredProfile[] {
-		this.profiles = readProfiles();
+		const unsaved = this.unsavedProfile;
+		const named = readProfiles();
+		this.profiles = unsaved ? [...named, unsaved].sort((a, b) => a.createdAt - b.createdAt) : named;
 		return this.profiles;
+	}
+
+	private get unsavedProfile(): StoredProfile | undefined {
+		return this.profiles.find(
+			(entry) => entry.id === this.unsavedId && !isProfileReleased(entry.id)
+		);
+	}
+
+	/** Try again to put the unsaved workspace on the keyring. Throws while there is still no room. */
+	async saveUnsavedWorkspace(): Promise<void> {
+		const unsaved = this.unsavedProfile;
+		if (unsaved) await this.saveKeyringEntry(unsaved);
+	}
+
+	private async saveKeyringEntry(profile: StoredProfile): Promise<void> {
+		await saveProfile(profile);
+		if (this.unsavedId === profile.id) this.unsavedId = '';
 	}
 
 	/** Persist a keyring entry and surface it in the reactive profile list. */
 	async addKeyringEntry(profile: StoredProfile): Promise<void> {
+		// A keyring naming only the new workspace would leave the unsaved one behind for good.
+		await this.saveUnsavedWorkspace();
 		await saveProfile(profile);
 		this.profiles = [...this.profiles, profile].sort((a, b) => a.createdAt - b.createdAt);
 	}
@@ -237,7 +271,7 @@ export class SyncStore implements SyncHost {
 		const profile = this.profiles.find((entry) => entry.id === id);
 		if (!profile || profile.name === trimmed) return profile ?? null;
 		const updated = { ...profile, name: trimmed };
-		await saveProfile(updated);
+		await this.saveKeyringEntry(updated);
 		this.profiles = this.profiles.map((entry) => (entry.id === id ? updated : entry));
 		return updated;
 	}
@@ -246,8 +280,9 @@ export class SyncStore implements SyncHost {
 	 * Remove a non-active workspace together with its dataset on this device.
 	 * `pending` means another window is holding its database open: the delete
 	 * cannot be called off, and the workspace leaves the list when it lands.
+	 * `listed` means its data is gone but the keyring still names it.
 	 */
-	async removeProfile(id: string): Promise<'removed' | 'pending' | 'failed'> {
+	async removeProfile(id: string): Promise<'removed' | 'pending' | 'listed' | 'failed'> {
 		if (this.activeProfile?.id === id) return 'failed';
 		if (!this.profiles.some((entry) => entry.id === id)) return 'failed';
 		try {
@@ -256,12 +291,18 @@ export class SyncStore implements SyncHost {
 			if (err instanceof DeleteBlockedError) {
 				void err.completion.then(
 					() => this.forgetProfile(id),
-					() => undefined
+					(cause) => {
+						this.unfinishedRemovals.add(id);
+						console.error('[sync] could not finish removing a profile:', cause);
+					}
 				);
 				return 'pending';
 			}
 			console.error('[sync] could not remove profile:', err);
-			return 'failed';
+			// Only a workspace whose data is still here goes on being served.
+			if (!isProfileReleased(id)) return 'failed';
+			this.unfinishedRemovals.add(id);
+			return 'listed';
 		}
 		this.forgetProfile(id);
 		return 'removed';
@@ -270,6 +311,7 @@ export class SyncStore implements SyncHost {
 	private forgetProfile(id: string): void {
 		this.profiles = this.profiles.filter((entry) => entry.id !== id);
 		delete this.states[id];
+		this.unfinishedRemovals.delete(id);
 		try {
 			localStorage.removeItem(`${LS_SYNC_STATUS_PREFIX}:${id}`);
 		} catch {
@@ -357,6 +399,7 @@ export class SyncStore implements SyncHost {
 	}
 
 	private async replaceKeyringEntry(profile: StoredProfile): Promise<void> {
+		await this.saveKeyringEntry(profile);
 		const previous = this.profiles.find((entry) => entry.id === profile.id);
 		if (previous && previous.syncKey !== profile.syncKey && typeof localStorage !== 'undefined') {
 			try {
@@ -365,7 +408,6 @@ export class SyncStore implements SyncHost {
 				/* status is only a display cache */
 			}
 		}
-		await saveProfile(profile);
 		this.profiles = this.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
 	}
 
@@ -388,7 +430,7 @@ export class SyncStore implements SyncHost {
 		if (!profile || !trimmed || profile.name === trimmed) return;
 		const updated = { ...profile, name: trimmed };
 		this.profiles = this.profiles.map((entry) => (entry.id === profile.id ? updated : entry));
-		void saveProfile(updated).catch((err) =>
+		void this.saveKeyringEntry(updated).catch((err) =>
 			console.error('[sync] could not store the synced profile name:', err)
 		);
 	}

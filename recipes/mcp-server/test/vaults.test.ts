@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bytesToBase64Url, computeSlot, encryptSyncPayload, randomBytes } from '../src/crypto.js';
 import { McpSession } from '../src/engine.js';
-import { ScrapscacheSyncClient } from '../src/syncClient.js';
+import { ScrapscacheSyncClient, type SyncEnvelope } from '../src/syncClient.js';
 import { VaultSession } from '../src/vaults.js';
 
 function workspace(name: string) {
@@ -10,6 +10,34 @@ function workspace(name: string) {
 		name,
 		syncKey,
 		accountId: 'account-' + name.toLowerCase()
+	};
+}
+
+/** Note `x` as the relay delivers it to the workspace that owns `syncKey`. */
+function noteEnvelope(syncKey: string, fields: Record<string, unknown>): SyncEnvelope {
+	const at = Date.now() - 60_000;
+	const slot = computeSlot(syncKey, 'note:x');
+	const value = {
+		id: 'x',
+		title: '',
+		body: '',
+		labels: [],
+		color: 'default',
+		pinned: false,
+		archived: false,
+		trashed: false,
+		trashedAt: null,
+		reminder: null,
+		createdAt: at,
+		updatedAt: at,
+		fieldTimes: { title: at, body: at, secret: at },
+		...fields
+	};
+	return {
+		id: 'v1',
+		slot,
+		ciphertext: encryptSyncPayload(syncKey, { kind: 'note', value }, slot),
+		expectedId: null
 	};
 }
 
@@ -75,36 +103,11 @@ describe('multi-workspace MCP sessions', () => {
 		const personal = workspace('Personal');
 		const work = workspace('Work');
 		const session = new VaultSession('https://scrapscache.example', [personal, work]);
-		const at = Date.now() - 60_000;
-		const slot = computeSlot(work.syncKey, 'note:x');
-		const hidden = {
-			id: 'v1',
-			slot,
-			ciphertext: encryptSyncPayload(
-				work.syncKey,
-				{
-					kind: 'note',
-					value: {
-						id: 'x',
-						title: 'Bank things',
-						body: 'the vault code is HUNTER2-9931',
-						secret: true,
-						labels: [],
-						color: 'default',
-						pinned: false,
-						archived: false,
-						trashed: false,
-						trashedAt: null,
-						reminder: null,
-						createdAt: at,
-						updatedAt: at,
-						fieldTimes: { title: at, body: at, secret: at }
-					}
-				},
-				slot
-			),
-			expectedId: null
-		};
+		const hidden = noteEnvelope(work.syncKey, {
+			title: 'Bank things',
+			body: 'the vault code is HUNTER2-9931',
+			secret: true
+		});
 		const relay = vi
 			.spyOn(ScrapscacheSyncClient.prototype, 'syncDelta')
 			.mockImplementation(async function (this: ScrapscacheSyncClient, cursor: number) {
@@ -148,6 +151,82 @@ describe('multi-workspace MCP sessions', () => {
 			for (const uri of ['scrapscache://notes/x', 'scrapscache://workspace/Work/notes/x']) {
 				await expect(session.readResource(uri)).rejects.toThrow(/open_secret_note/);
 			}
+		} finally {
+			relay.mockRestore();
+		}
+	});
+
+	it('writes nothing when the note id is in more than one workspace', async () => {
+		const session = new VaultSession('https://scrapscache.example', [
+			workspace('Personal'),
+			workspace('Work')
+		]);
+		const uploads: SyncEnvelope[] = [];
+		const relay = vi
+			.spyOn(ScrapscacheSyncClient.prototype, 'syncDelta')
+			.mockImplementation(async function (
+				this: ScrapscacheSyncClient,
+				cursor: number,
+				sent: SyncEnvelope[] = []
+			) {
+				uploads.push(...sent);
+				return {
+					cursor: cursor + 1,
+					envelopes: cursor === 0 ? [noteEnvelope(this.getSyncKey(), { body: 'b' })] : [],
+					conflicts: [],
+					hasMore: false,
+					reset: false,
+					writesAccepted: true
+				};
+			});
+		try {
+			await expect(session.callTool('update_note', { id: 'x', appendBody: 'z' })).rejects.toThrow(
+				'exists in Personal, Work. Pass workspace.'
+			);
+			expect(uploads).toEqual([]);
+			await expect(session.readResource('scrapscache://notes/x')).rejects.toThrow(
+				'exists in Personal, Work. Use a workspace URI.'
+			);
+		} finally {
+			relay.mockRestore();
+		}
+	});
+
+	it('names an unavailable workspace instead of calling the note missing', async () => {
+		const personal = workspace('Personal');
+		const work = workspace('Work');
+		const session = new VaultSession('https://scrapscache.example', [personal, work]);
+		let workHasNote = false;
+		const relay = vi
+			.spyOn(ScrapscacheSyncClient.prototype, 'syncDelta')
+			.mockImplementation(async function (this: ScrapscacheSyncClient, cursor: number) {
+				if (this.getSyncKey() === personal.syncKey) throw new Error('Sync account not found');
+				return {
+					cursor: cursor + 1,
+					envelopes: workHasNote ? [noteEnvelope(work.syncKey, { body: 'b' })] : [],
+					conflicts: [],
+					hasMore: false,
+					reset: false,
+					writesAccepted: true
+				};
+			});
+		try {
+			const unavailable = 'Personal: Sync account not found';
+			await expect(session.callTool('open_note', { id: 'x' })).rejects.toThrow(unavailable);
+			await expect(session.readResource('scrapscache://notes/x')).rejects.toThrow(unavailable);
+
+			workHasNote = true;
+			expect(await session.callTool('open_note', { id: 'x' })).toMatchObject({
+				body: 'b',
+				workspace: 'Work'
+			});
+			// The unreachable workspace may hold the note as well: only a read may guess.
+			await expect(session.callTool('update_note', { id: 'x', appendBody: 'z' })).rejects.toThrow(
+				unavailable
+			);
+			expect(
+				await session.callTool('update_note', { id: 'x', appendBody: 'z', workspace: 'Work' })
+			).toMatchObject({ workspace: 'Work' });
 		} finally {
 			relay.mockRestore();
 		}

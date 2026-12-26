@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Label, Note } from '#lib/types.js';
 import { readProfiles } from './profiles';
 import {
@@ -198,6 +198,28 @@ describe('per-tab active-profile pointer', () => {
 		setLastActiveProfileId(null);
 		expect(sessionStorage.getItem('scrapscache-last-active-profile-tab')).toBeNull();
 		expect(localStorage.getItem('scrapscache-last-active-profile')).toBeNull();
+	});
+});
+
+describe('saving the keyring', () => {
+	it('gives up the fast-boot copy of the notes when there is no room left', async () => {
+		localStorage.clear();
+		const mirror = 'scrapscache-notes-mirror:p-1';
+		localStorage.setItem(mirror, '[]');
+		const setItem = Storage.prototype.setItem;
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+			this: Storage,
+			key,
+			value
+		) {
+			if (this.getItem(mirror) !== null) throw new DOMException('full', 'QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+		onTestFinished(() => full.mockRestore());
+
+		await saveProfile({ id: 'p-1', name: 'P1', syncKey: 'k1', createdAt: 1 });
+
+		expect(readProfiles().map(({ id }) => id)).toEqual(['p-1']);
 	});
 });
 

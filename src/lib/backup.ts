@@ -1,7 +1,7 @@
 import { renamePhotoMarkers } from './photoMarker';
 import type { KanbanBoard } from '#lib/kanban.js';
 import { NOTE_FIELDS, uid, type EditContext } from './model';
-import type { Layout, View } from '#lib/stores/ui.svelte.js';
+import type { Layout } from '#lib/stores/ui.svelte.js';
 import type { Label, Note } from '#lib/types.js';
 import { cloneNote } from '#lib/utils.js';
 import type { CanvasLibraryItem } from '#lib/canvasLibrary.js';
@@ -27,7 +27,6 @@ export type ScrapsCacheBackup = {
 		sidebarOpen: boolean;
 		dark: boolean | null;
 		layout: Layout;
-		view: View;
 		rawMarkdown: boolean;
 	};
 };

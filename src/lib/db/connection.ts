@@ -238,13 +238,17 @@ export function getDeviceDB(): Promise<IDBPDatabase> {
 		return Promise.reject(new Error('IndexedDB is not available'));
 	}
 	if (deviceDbPromise) return deviceDbPromise;
+	const forget = () => {
+		if (deviceDbPromise === opening) deviceDbPromise = null;
+	};
 	const opening: Promise<IDBPDatabase> = openDB(DEVICE_DB_NAME, DEVICE_DB_VERSION, {
 		// A newer build in another window needs a newer schema. Let it upgrade, and
 		// reopen on next use, rather than leave that window waiting on this one.
 		blocking() {
-			if (deviceDbPromise === opening) deviceDbPromise = null;
+			forget();
 			void opening.then((db) => db.close()).catch(() => undefined);
 		},
+		terminated: forget,
 		upgrade(db) {
 			if (!db.objectStoreNames.contains(WORKSPACES_STORE))
 				db.createObjectStore(WORKSPACES_STORE, { keyPath: 'id' });
@@ -255,6 +259,7 @@ export function getDeviceDB(): Promise<IDBPDatabase> {
 		}
 	});
 	deviceDbPromise = opening;
+	opening.catch(forget);
 	return opening;
 }
 

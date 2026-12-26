@@ -59,7 +59,7 @@
 		void onSubmit(passphrase);
 	}
 
-	const d = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const d = dialog({ presentation: 'appOverlay' });
 	const passphraseField = cx(
 		input({ variant: 'outline', size: 'md' }),
 		css({ w: 'full', py: 'list', fontSize: 'subtitle' })

@@ -14,7 +14,7 @@ import {
 	fitDownloadPage
 } from '#lib/syncLimits.js';
 import type { HistoryEnvelope, HistoryList } from '#lib/syncHistory.js';
-import { deleteHistoryRows, OLDER_VERSION, purgeDeletedRecords } from './history';
+import { deleteHistoryRows, deleteObjects, OLDER_VERSION, purgeDeletedRecords } from './history';
 
 export type EncryptedEnvelope = { seq: number; id: string; ciphertext: string; slot: string };
 export type OpaqueUpload = Omit<EncryptedEnvelope, 'seq'> & {
@@ -406,13 +406,17 @@ export class SyncStore {
 		if (!response.ok) throw new Error(`Account coordinator failed (${response.status})`);
 		return response.json();
 	}
-	async deleteAccount(accountId: string): Promise<boolean> {
+	deleteAccount(accountId: string): Promise<boolean> {
+		return this.requestDeletion(accountId);
+	}
+	/** With `staleBefore`, deletes the account only if it was last seen before then. */
+	private async requestDeletion(accountId: string, staleBefore?: number): Promise<boolean> {
 		const namespace = this.bindings.ACCOUNT_COORDINATOR;
 		const response = await namespace
 			.get(namespace.idFromName(accountId))
 			.fetch('https://coordinator/delete', {
 				method: 'POST',
-				body: JSON.stringify({ accountId })
+				body: JSON.stringify({ accountId, staleBefore })
 			});
 		if (!response.ok) throw new Error(`Account coordinator failed (${response.status})`);
 		return Boolean(((await response.json()) as { deleted?: unknown }).deleted);
@@ -465,8 +469,10 @@ export class SyncStore {
 				args: [staleBefore]
 			})
 		).rows;
-		for (const row of rows) await this.deleteAccount(String(row.accountId));
-		return rows.length;
+		let deleted = 0;
+		for (const row of rows)
+			if (await this.requestDeletion(String(row.accountId), staleBefore)) deleted += 1;
+		return deleted;
 	}
 	/**
 	 * Daily storage upkeep. Deletes already remove a record, its versions and its objects right
@@ -516,26 +522,34 @@ export class SyncStore {
 			})
 		).rows;
 		const cutoff = now - PENDING_UPLOAD_GRACE_MS;
-		const [, ...removed] = await batch(this.db, [
-			{
-				sql: `DELETE FROM pending_envelopes WHERE created_at <= ? AND EXISTS (
-					SELECT 1 FROM envelopes e
-					WHERE e.account_id=pending_envelopes.account_id AND e.id=pending_envelopes.id
-				)`,
-				args: [cutoff]
-			},
-			// Matched on the key and age that were read: a retry that re-reserved this
-			// upload in the meantime owns a new row, and its object must survive.
-			...rows.map((r) => ({
-				sql: 'DELETE FROM pending_envelopes WHERE account_id=? AND id=? AND r2_key=? AND created_at <= ?',
-				args: [String(r.accountId), String(r.id), String(r.r2Key), cutoff]
-			}))
-		]);
-		const reclaimed = rows.filter((_, index) => removed[index]?.rowsAffected === 1);
-		await Promise.all(
-			reclaimed.map((r) => this.bindings.SCRAPSCACHE_ENVELOPES.delete(String(r.r2Key)))
+		// Objects first: a run cut short leaves the rows that name them for the next one.
+		// A retry never reuses a reserved key, so none of these can be live by now.
+		await deleteObjects(
+			this.bindings.SCRAPSCACHE_ENVELOPES,
+			rows.map((r) => String(r.r2Key))
 		);
-		return reclaimed.length;
+		await execute(this.db, {
+			sql: `DELETE FROM pending_envelopes WHERE created_at <= ? AND EXISTS (
+				SELECT 1 FROM envelopes e
+				WHERE e.account_id=pending_envelopes.account_id AND e.id=pending_envelopes.id
+			)`,
+			args: [cutoff]
+		});
+		let removed = 0;
+		// In chunks: a deletion cut short leaves a row for every object the account had.
+		for (let index = 0; index < rows.length; index += 100) {
+			// Matched on the key and age that were read: a retry that re-reserved this
+			// upload in the meantime owns a new row, which must survive.
+			const results = await batch(
+				this.db,
+				rows.slice(index, index + 100).map((r) => ({
+					sql: 'DELETE FROM pending_envelopes WHERE account_id=? AND id=? AND r2_key=? AND created_at <= ?',
+					args: [String(r.accountId), String(r.id), String(r.r2Key), cutoff]
+				}))
+			);
+			removed += results.filter((row) => row.rowsAffected === 1).length;
+		}
+		return removed;
 	}
 	/**
 	 * Register one account-scoped push address: a browser's endpoint, or an iPhone

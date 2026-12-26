@@ -43,9 +43,12 @@ function clipboardEvent(files: File[], text = ''): ClipboardEvent {
 }
 
 /** What "Copy note" leaves on the clipboard, pasted. */
-function copiedNotePaste(note: { title: string; body: string }): ClipboardEvent {
+function copiedNotePaste(
+	note: { title: string; body: string },
+	photos: NoteImage[] = []
+): ClipboardEvent {
 	const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-	const html = noteToClipboardHtml(note, []);
+	const html = noteToClipboardHtml(note, photos);
 	Object.defineProperty(event, 'clipboardData', {
 		value: {
 			files: [],
@@ -381,6 +384,30 @@ describe('NoteComposer', () => {
 			expect(await screen.findByText('Photo quality')).toBeTruthy();
 			await fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
 		}
+	});
+
+	it('leaves a copied note pasted into the find bar to its fields', async () => {
+		const { container } = render(NoteComposer);
+		expect(composerStore.open({ body: 'Milk' })).toBe(true);
+		await tick();
+		await fireEvent.keyDown(container.querySelector('[data-body-editor]')!, {
+			key: 'f',
+			code: 'KeyF',
+			ctrlKey: true
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Show replace' }));
+
+		for (const field of ['[data-editor-find-query]', '[data-editor-find-replacement]']) {
+			const input = container.querySelector<HTMLInputElement>(field)!;
+			input.focus();
+			const paste = copiedNotePaste({ title: 'Packing', body: 'socks' }, [photo()]);
+			input.dispatchEvent(paste);
+			await tick();
+			expect(paste.defaultPrevented).toBe(false);
+		}
+		window.dispatchEvent(new Event('pagehide'));
+		expect(notesStore.notes).toHaveLength(1);
+		expect(notesStore.notes[0]).toMatchObject({ body: 'Milk', images: [] });
 	});
 
 	it('writes the note when a pasted file attaches to a blank bar', async () => {
@@ -952,6 +979,16 @@ describe('NoteComposer', () => {
 		render(NoteComposer);
 		await fireEvent.click(prompt());
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }), { detail: 0 });
+		await waitFor(() => expect(document.activeElement).toBe(prompt()));
+	});
+
+	it('gives the prompt the focus after Done from the keyboard, a right-click before it', async () => {
+		render(NoteComposer);
+		await fireEvent.click(prompt());
+		await fireEvent.pointerDown(titleBox(), { button: 2, pointerType: 'mouse' });
+		const done = screen.getByRole('button', { name: 'Done' });
+		await fireEvent.keyDown(done, { key: 'Enter' });
+		await fireEvent.click(done, { detail: 0 });
 		await waitFor(() => expect(document.activeElement).toBe(prompt()));
 	});
 

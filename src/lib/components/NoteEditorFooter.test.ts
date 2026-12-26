@@ -13,12 +13,14 @@ import { layCropper } from './PhotoFullscreen.cropperMock.js';
 
 const conversion = vi.hoisted(() => ({
 	fileToNoteImage: vi.fn(),
-	cropNoteImage: vi.fn()
+	cropNoteImage: vi.fn(),
+	openAttachment: vi.fn()
 }));
 vi.mock('#lib/noteImages.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/noteImages.js')>()),
 	fileToNoteImage: conversion.fileToNoteImage,
-	cropNoteImage: conversion.cropNoteImage
+	cropNoteImage: conversion.cropNoteImage,
+	openAttachment: conversion.openAttachment
 }));
 vi.mock('@ark-ui/svelte/image-cropper', async (importOriginal) => {
 	const original = await importOriginal<typeof import('@ark-ui/svelte/image-cropper')>();
@@ -522,6 +524,42 @@ describe('NoteEditorFooter attachment work', () => {
 		} finally {
 			overlay.remove();
 		}
+	});
+
+	it('says so when a file cannot be handed on', async () => {
+		conversion.openAttachment.mockRejectedValueOnce(new Error('No space left.'));
+		const zip = { ...image('zip', 'zip'), mime: 'application/zip', name: 'all.zip' };
+		render(NoteEditorFooter, { props: { images: [zip] } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Show previews' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open all.zip' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('No space left.');
+	});
+
+	it('keeps the file opened last when one tapped before it arrives', async () => {
+		const text = (id: string, body: string) => ({
+			...image(id, id),
+			mime: 'text/plain',
+			name: `${id}.txt`,
+			dataUrl: `data:text/plain;base64,${btoa(body)}`
+		});
+		const slow = text('slow', 'slow text');
+		const ready = text('ready', 'ready text');
+		const note = notesStore.createNote({ title: 'Files', images: [slow, ready] });
+		const bytes = deferred<void>();
+		const hydrate = vi
+			.spyOn(notesStore, 'ensureNoteAttachments')
+			.mockReturnValueOnce(bytes.promise);
+		render(NoteEditorFooter, {
+			props: { noteId: note.id, images: [{ ...slow, dataUrl: '' }, ready] }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Show previews' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open slow.txt' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Open ready.txt' }));
+		await screen.findByRole('dialog', { name: 'ready.txt' });
+		bytes.resolve();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(screen.getByRole('dialog', { name: 'ready.txt' })).toBeTruthy();
+		hydrate.mockRestore();
 	});
 
 	it('does not recreate the preview panel ResizeObserver when panelHeight changes (F17)', async () => {

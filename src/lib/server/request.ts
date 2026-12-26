@@ -1,7 +1,7 @@
 export class InvalidRequestBody extends Error {}
 
 /**
- * Parse JSON without allowing a chunked request to grow without bound before validation.
+ * Parse a JSON object without allowing a chunked request to grow without bound before validation.
  * `Request.json()` cannot enforce a byte limit while streaming.
  */
 export async function readJsonBody(request: Request, maxBytes: number): Promise<unknown> {
@@ -32,9 +32,13 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
 	}
 	const text = parts.join('');
 
+	let body: unknown;
 	try {
-		return JSON.parse(text) as unknown;
+		body = JSON.parse(text);
 	} catch {
 		throw new InvalidRequestBody('Request body must be valid JSON');
 	}
+	if (typeof body !== 'object' || body === null || Array.isArray(body))
+		throw new InvalidRequestBody('Request body must be a JSON object');
+	return body;
 }

@@ -92,6 +92,13 @@ describe('describeNoteVersionChange', () => {
 		);
 	});
 
+	it('does not take an indented check row for a toggled one', () => {
+		const previous = note({ body: '[ ] Milk\n[x] Bread' });
+		expect(
+			describeNoteVersionChange(note({ body: '  [ ] Milk\n[x] Bread' }), previous).summary
+		).toBe('Milk');
+	});
+
 	it('prefers a title change over body edits', () => {
 		const change = describeNoteVersionChange(note({ title: 'Books', body: 'New' }), note());
 		expect(change).toMatchObject({ added: 1, removed: 1, summary: 'Renamed “Books”' });

@@ -5,7 +5,7 @@ import { MARKDOWN_COLOR_DEFAULTS, MARKDOWN_KINDS, UIStore, uiStore } from './ui.
 describe('ui store persistence', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
-		uiStore.restoreState({ dark: null, layout: 'grid', view: 'notes' });
+		uiStore.restoreState({ dark: null, layout: 'grid' });
 	});
 
 	it('keeps a backup restore going when localStorage is full', () => {

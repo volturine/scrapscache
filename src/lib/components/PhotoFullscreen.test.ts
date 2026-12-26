@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { backLayers } from '#lib/backLayers.svelte.js';
 import PhotoFullscreen from './PhotoFullscreen.svelte';
 import { cropperHarness, layCropper } from './PhotoFullscreen.cropperMock.js';
 
@@ -136,6 +137,31 @@ describe('PhotoFullscreen', () => {
 		expect(viewer.textContent).toContain('(2 of 2)');
 	});
 
+	it('stays on the photo moved to while a delete is still saving', async () => {
+		const pending = deferred<boolean>();
+		const photos = [photo('a', 'one.png'), photo('b', 'two.png'), photo('c', 'three.png')];
+		const view = render(PhotoFullscreen, {
+			props: {
+				images: photos,
+				activeIndex: 0,
+				onDelete: async () => {
+					await view.rerender({ images: photos.slice(1) });
+					return pending.promise;
+				}
+			}
+		});
+		const viewer = document.body.querySelector('[aria-label="Photo"]')!;
+		const remove = screen.getByRole('button', { name: 'Delete photo' });
+		await fireEvent.click(remove);
+		await waitFor(() => expect(viewer.textContent).toContain('(1 of 2)'));
+		await fireEvent.click(screen.getByRole('button', { name: 'three.png' }));
+		expect(viewer.textContent).toContain('(2 of 2)');
+
+		pending.resolve(true);
+		await waitFor(() => expect(remove.getAttribute('aria-disabled')).toBe('false'));
+		expect(viewer.textContent).toContain('(2 of 2)');
+	});
+
 	it('deletes one photo for one press, however long the key is held', () => {
 		render(PhotoFullscreen, {
 			props: { images: [photo('a', 'one.png')], activeIndex: 0, onDelete: vi.fn() }
@@ -209,6 +235,31 @@ describe('PhotoFullscreen', () => {
 
 		expect(document.body.querySelector('[aria-label="Photo"]')).toBeTruthy();
 		expect(document.body.querySelector('img[alt="one.png"]')).toBeTruthy();
+	});
+
+	it('keeps a failed save or delete with the photo it was for', async () => {
+		const pending = deferred<boolean>();
+		saved.saveAttachment.mockRejectedValue(new Error('No space left.'));
+		render(PhotoFullscreen, {
+			props: {
+				images: [photo('a', 'one.png'), photo('b', 'two.png')],
+				activeIndex: 0,
+				onDelete: () => pending.promise
+			}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Download photo' }));
+		await screen.findByText('No space left.');
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete photo' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Next photo' }));
+		pending.resolve(false);
+		await waitFor(() =>
+			expect(
+				screen.getByRole('button', { name: 'Delete photo' }).getAttribute('aria-disabled')
+			).toBe('false')
+		);
+		expect(document.body.querySelector('img[alt="two.png"]')).toBeTruthy();
+		expect(screen.queryByText('No space left.')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 
 	it('waits for the last delete to succeed before closing the viewer', async () => {
@@ -294,6 +345,39 @@ describe('PhotoFullscreen', () => {
 
 		expect(onCrop).not.toHaveBeenCalled();
 		expect(document.body.querySelector('[aria-label="Crop photo"]')).toBeTruthy();
+	});
+
+	async function crop(onCrop = vi.fn()) {
+		render(PhotoFullscreen, {
+			props: { images: [photo('a', 'one.png')], activeIndex: 0, onCrop }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		await screen.findByRole('button', { name: 'Apply crop' });
+	}
+
+	it('makes way for a note with its crop open, which Back alone puts away first', async () => {
+		await crop();
+		backLayers.top!.close();
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply crop' })).toBeNull());
+		expect(screen.getByRole('dialog', { name: 'Photo' })).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Crop photo' }));
+		expect(await backLayers.clearForNote()).toBe('clear');
+		expect(screen.queryByRole('dialog', { name: 'Photo' })).toBeNull();
+	});
+
+	it('stays open for a crop being saved', async () => {
+		const saving = deferred<void>();
+		saved.cropNoteImage.mockResolvedValue(photo('a', 'one.webp'));
+		const onCrop = vi.fn(() => saving.promise);
+		await crop(onCrop);
+		await fireEvent.click(screen.getByRole('button', { name: 'Apply crop' }));
+		await waitFor(() => expect(onCrop).toHaveBeenCalled());
+
+		expect(await backLayers.clearForNote()).toBe('blocked');
+		saving.resolve();
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply crop' })).toBeNull());
+		expect(await backLayers.clearForNote()).toBe('clear');
 	});
 
 	function frame(): { width: number; height: number } {

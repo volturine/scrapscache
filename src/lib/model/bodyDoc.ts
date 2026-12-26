@@ -203,7 +203,8 @@ function settleTaskMarks(doc: Y.Doc, left: Required<BodyState>, right: Y.Doc): v
 	let index = 0;
 	doc.transact(() => {
 		for (const row of rows) {
-			const [, ticks = '', rest = ''] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(row) ?? [];
+			// Backticks with another one behind them on the line are inline code, not a fence.
+			const [, ticks = '', rest = ''] = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/.exec(row) ?? [];
 			if (!fence) fence = ticks;
 			else if (ticks.startsWith(fence) && !rest.trim()) fence = '';
 			const [, opening = '', marks = ''] = (!fence && DOUBLED_MARK.exec(row)) || [];

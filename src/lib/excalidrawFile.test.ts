@@ -62,6 +62,14 @@ describe('Excalidraw file detection', () => {
 		expect(await isExcalidrawFile(normalJsonFile)).toBe(false);
 	});
 
+	it.each([
+		['notes.md', 'The file starts with {"type": "excalidraw"} and `application/vnd.excalidraw`.'],
+		['links.md', '[format](https://example.com)\n\n{"type": "excalidraw", "elements": []}'],
+		['nested.json', '{"example": {"type": "excalidraw"}}']
+	])('leaves %s, which only quotes the format, a file', async (name, text) => {
+		expect(await isExcalidrawFile(new File([text], name))).toBe(false);
+	});
+
 	it('detects excalidraw scenes embedded in SVG files', async () => {
 		const svgWithPayload = `
 			<svg xmlns="http://www.w3.org/2000/svg">

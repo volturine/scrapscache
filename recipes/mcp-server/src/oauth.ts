@@ -13,6 +13,8 @@ import { InMemoryOAuthStateStore, type OAuthStateStore } from './oauthState.js';
 export const MCP_OAUTH_SCOPE = 'mcp';
 export const MCP_OAUTH_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const MCP_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+/** Outlives the access token, so a connection left idle past its expiry can still refresh. */
+const MCP_REFRESH_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
 export type OAuthClientInfo = {
 	id: string;
@@ -133,6 +135,11 @@ export function verifyPkce(verifier: string, challenge: string): boolean {
 	return computed === challenge;
 }
 
+/**
+ * A registered client_id seals its own callbacks and travels in URLs, where the
+ * authorize redirect seals it once more: this keeps that URL under 16 KB.
+ */
+export const MAX_CLIENT_ID_LENGTH = 4096;
 const MAX_CLIENT_NAME_LENGTH = 100;
 const MAX_REDIRECT_URIS = 16;
 const MAX_REDIRECT_URI_LENGTH = 2048;
@@ -224,6 +231,7 @@ export class OAuthManager {
 		}
 		const sealed = sealPayload({ name, redirectUris }, this.secret);
 		const id = `client_${sealed}`;
+		if (id.length > MAX_CLIENT_ID_LENGTH) throw new Error('Invalid client registration');
 		return {
 			id,
 			name,
@@ -413,24 +421,35 @@ export class OAuthManager {
 		if (!verifyPkce(params.codeVerifier, storedCode.codeChallenge)) return null;
 		if (!(await this.stateStore.consumeCode(params.code, now))) return null;
 
-		const tokenData = {
-			clientId: params.clientId,
-			syncKey: storedCode.syncKey,
-			accountId: storedCode.accountId,
-			...(storedCode.workspaces?.length ? { workspaces: storedCode.workspaces } : {}),
-			expiresAt: now + MCP_TOKEN_TTL_MS
-		};
-		const accessToken = `sc_mcp_${sealPayload(tokenData, this.secret)}`;
-		const refreshToken = `sc_ref_${sealPayload(tokenData, this.secret)}`;
-		const storedToken: StoredOAuthToken = {
-			accessToken,
-			refreshToken,
-			...tokenData
-		};
+		return this.issueTokens(
+			{
+				clientId: params.clientId,
+				syncKey: storedCode.syncKey,
+				accountId: storedCode.accountId,
+				workspaces: storedCode.workspaces
+			},
+			now
+		);
+	}
 
-		await this.stateStore.registerAccessToken(accessToken, storedToken.expiresAt);
-		await this.stateStore.registerRefreshToken(refreshToken, accessToken, storedToken.expiresAt);
-		return storedToken;
+	private async issueTokens(
+		grant: Pick<StoredOAuthToken, 'clientId' | 'syncKey' | 'accountId' | 'workspaces'>,
+		now: number
+	): Promise<StoredOAuthToken> {
+		const grantData = {
+			clientId: grant.clientId,
+			syncKey: grant.syncKey,
+			accountId: grant.accountId,
+			...(grant.workspaces?.length ? { workspaces: grant.workspaces } : {})
+		};
+		const expiresAt = now + MCP_TOKEN_TTL_MS;
+		const refreshExpiresAt = now + MCP_REFRESH_TOKEN_TTL_MS;
+		const accessToken = `sc_mcp_${sealPayload({ ...grantData, expiresAt }, this.secret)}`;
+		const refreshToken = `sc_ref_${sealPayload({ ...grantData, expiresAt: refreshExpiresAt }, this.secret)}`;
+
+		await this.stateStore.registerAccessToken(accessToken, expiresAt);
+		await this.stateStore.registerRefreshToken(refreshToken, accessToken, refreshExpiresAt);
+		return { accessToken, refreshToken, ...grantData, expiresAt };
 	}
 
 	async resolveToken(token: string, now = Date.now()): Promise<ResolvedOAuthToken | null> {
@@ -473,24 +492,7 @@ export class OAuthManager {
 		if (!oldAccessToken) return null;
 		await this.stateStore.revokeAccessToken(oldAccessToken);
 
-		const tokenData = {
-			clientId: data.clientId,
-			syncKey: data.syncKey,
-			accountId: data.accountId,
-			...(data.workspaces?.length ? { workspaces: data.workspaces } : {}),
-			expiresAt: now + MCP_TOKEN_TTL_MS
-		};
-		const newAccessToken = `sc_mcp_${sealPayload(tokenData, this.secret)}`;
-		const newRefreshToken = `sc_ref_${sealPayload(tokenData, this.secret)}`;
-		const newToken: StoredOAuthToken = {
-			accessToken: newAccessToken,
-			refreshToken: newRefreshToken,
-			...tokenData
-		};
-
-		await this.stateStore.registerAccessToken(newAccessToken, newToken.expiresAt);
-		await this.stateStore.registerRefreshToken(newRefreshToken, newAccessToken, newToken.expiresAt);
-		return newToken;
+		return this.issueTokens(data, now);
 	}
 }
 

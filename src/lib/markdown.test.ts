@@ -34,6 +34,14 @@ describe('inline Markdown tokenizer', () => {
 		const tokens = parseInlineMarkdown(`what ever ${url}`);
 		expect(tokens.some((token) => token.kind === 'marker')).toBe(false);
 		expect(tokens.map((token) => token.text).join('')).toBe(`what ever ${url}`);
+		const bracketed = 'see (https://a.com/x?_ga=1&_gl=2) ok';
+		expect(parseInlineMarkdown(bracketed)).toEqual([{ kind: 'text', text: bracketed, styles: [] }]);
+		for (const ended of ['[x](https://a.com/b_(c))_b_', '(https://a.com),_b_'])
+			expect(parseInlineMarkdown(ended)).toContainEqual({
+				kind: 'text',
+				text: 'b',
+				styles: ['emphasis']
+			});
 		expect(parseInlineMarkdown('_still italic_').some((token) => token.kind === 'marker')).toBe(
 			true
 		);
@@ -257,6 +265,15 @@ describe('Markdown block tokenizer', () => {
 			lineIndex: 0
 		});
 	});
+
+	it.each(['[ ] tea | milk', '- x | y'])('ends a table before the list line "%s"', (line) => {
+		const blocks = parseMarkdownBlocks(`| A | B |\n| --- | --- |\n| 1 | 2 |\n${line}`);
+		expect(blocks).toMatchObject([
+			{ type: 'table', rows: [['1', '2']] },
+			{ type: 'line', segment: { lineIndex: 3 } }
+		]);
+	});
+
 	it('parses editor markdown blocks directly from line objects with end offsets', () => {
 		const lines = [
 			{ text: '# Title' },

@@ -83,6 +83,11 @@ describe('extractHttpUrls addresses', () => {
 		]);
 	});
 
+	it('does not take a mark inside one address for one that closes behind the next', () => {
+		const urls = ['https://a.example/_next/x', 'https://youtu.be/dQw4w9WgXc_'];
+		expect(extractHttpUrls(urls.join(' '))).toEqual(urls);
+	});
+
 	it('reads a line of many bold links once', () => {
 		const line = Array.from({ length: 5000 }, (_, n) => `**https://example.com/${n}**`).join(' ');
 		const started = performance.now();

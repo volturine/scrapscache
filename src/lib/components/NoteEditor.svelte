@@ -156,7 +156,7 @@
 	let bodyEditor = $state<{
 		focusDefault(): void;
 		replaceBodyWithText(text: string): Promise<void>;
-		insertTextAtCaret(text: string): boolean;
+		insertTextAtCaret(text: string): void;
 		holdPaste(): (text: string) => boolean;
 		syncBodyNow?(): string;
 		finishInput?(): string;
@@ -662,7 +662,7 @@
 	}
 
 	function handleEscape(event: KeyboardEvent) {
-		if (!isOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+		if (!isOpen || event.key !== 'Escape' || event.defaultPrevented || composing(event)) return;
 		if (event === layerEscape || nestedLayer()) return;
 		if (!dismissLayer()) void close();
 	}
@@ -1141,6 +1141,8 @@
 
 	// Run before the conditional markup tears down the body and its pending DOM input.
 	let reloading = false;
+	/** Moving a note to the trash unpins it, so its undo needs the pin from before. */
+	let pinnedBefore = false;
 	$effect.pre(() => {
 		const current = note;
 		if (!noteId || closing) return;
@@ -1154,6 +1156,7 @@
 		if (current && (!current.trashed || opened?.trashed)) {
 			if (reloading) untrack(() => commitDraft());
 			reloading = false;
+			pinnedBefore = current.pinned;
 			return;
 		}
 		untrack(() => {
@@ -1165,8 +1168,14 @@
 					actionUndo.push({
 						message: 'Note moved to trash elsewhere',
 						noteIds: [id],
-						undo: () => notesStore.updateNote(id, { trashed: false, trashedAt: null }),
-						redo: () => notesStore.updateNote(id, { trashed: true, trashedAt: Date.now() })
+						undo: () =>
+							notesStore.updateNote(id, {
+								trashed: false,
+								trashedAt: null,
+								pinned: pinnedBefore
+							}),
+						redo: () =>
+							notesStore.updateNote(id, { trashed: true, trashedAt: Date.now(), pinned: false })
 					});
 				}
 			} else {
@@ -1249,12 +1258,14 @@
 			if (latest.trashed) {
 				deleted = notesStore
 					.deleteNoteForever(id)
-					.catch((err) => notesStore.recordPersistenceError('Could not delete note', err));
+					.catch((err) =>
+						notesStore.recordPersistenceError('Could not delete note', err, workspace)
+					);
 			} else notesStore.trashNote(id);
 		}
 		editSession.close();
 		void recoverFailedSave(id).catch((err) =>
-			notesStore.recordPersistenceError('Could not reopen the unsaved note', err)
+			notesStore.recordPersistenceError('Could not reopen the unsaved note', err, workspace)
 		);
 		await deleted;
 	}

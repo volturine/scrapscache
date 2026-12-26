@@ -489,13 +489,11 @@ export class UIStore {
 		sidebarOpen?: boolean;
 		dark?: boolean | null;
 		layout?: Layout;
-		view?: View;
 		rawMarkdown?: boolean;
 	}): void {
 		if (typeof state.sidebarOpen === 'boolean') this.sidebarOpen = state.sidebarOpen;
 		if (typeof state.dark === 'boolean' || state.dark === null) this.dark = state.dark;
 		if (state.layout === 'grid' || state.layout === 'list') this.layout = state.layout;
-		if (isView(state.view)) this.view = state.view;
 		if (typeof state.rawMarkdown === 'boolean') this.rawMarkdown = state.rawMarkdown;
 	}
 }

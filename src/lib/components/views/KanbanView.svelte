@@ -276,23 +276,25 @@
 	let newLabelName = $state('');
 	let newLabelInput = $state<HTMLInputElement | null>(null);
 	/** Anchored to the top, so a phone keyboard never covers the field or Create. */
-	const newLabelDialog = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const newLabelDialog = dialog({ presentation: 'appOverlay' });
 	/** The column whose label is being renamed from its menu. */
 	let renamingColumn = $state<KanbanColumn | null>(null);
 	let renameName = $state('');
+	/** The name the dialog opened with: left as it was, it is no rename, whatever a sync brought. */
+	let renameFrom = '';
 	let renameInput = $state<HTMLInputElement | null>(null);
 	let renameTaken = $state(false);
 
 	function startRenameLabel(column: KanbanColumn) {
 		renameTaken = false;
-		renameName = columnName(column);
+		renameName = renameFrom = columnName(column);
 		renamingColumn = column;
 	}
 
 	function commitRenameLabel() {
 		const column = renamingColumn;
 		const name = (renameInput?.value ?? renameName).trim();
-		if (column && column.labelId !== null && name) {
+		if (column && column.labelId !== null && name && name !== renameFrom) {
 			renameTaken = !notesStore.renameLabel(column.labelId, name);
 			if (renameTaken) return;
 		}

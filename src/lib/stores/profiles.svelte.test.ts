@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDB } from 'idb';
+import * as idb from '#lib/db/idb.js';
 import {
 	closeDeviceDatabase,
 	dropDatabase,
@@ -10,7 +11,7 @@ import {
 	resolveDbName
 } from '#lib/db/idb.js';
 import { readNotesMirror, writeNotesMirror } from '#lib/noteStorage.js';
-import { readProfiles, saveProfile, type StoredProfile } from '#lib/profiles.js';
+import { LS_PROFILES, readProfiles, saveProfile, type StoredProfile } from '#lib/profiles.js';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
 import type { Note } from '#lib/types.js';
 import { unregisterReminderDevice } from '#lib/reminderWake.js';
@@ -85,6 +86,25 @@ describe('workspace changes', () => {
 		notesStore.notes = [];
 		notesStore.labels = [];
 		localStorage.clear();
+	});
+
+	it('does not report a workspace or key the device had no room to save', async () => {
+		const local = workspace(TEST_WORKSPACE, false);
+		await saveProfile(local);
+		syncStore.profiles = [local];
+		syncStore.activateProfile(local);
+		stubChange();
+		vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+		});
+		const failure = { success: false, error: 'The workspace could not be saved on this device.' };
+
+		expect(await new ProfileCoordinator().createLocal()).toEqual(failure);
+		expect(await new ProfileCoordinator().startSync(local.id)).toEqual(failure);
+
+		expect(syncStore.profiles).toEqual([local]);
+		expect(readProfiles()).toEqual([local]);
 	});
 
 	it('starts syncing the active workspace in place', async () => {
@@ -301,6 +321,23 @@ describe('workspace changes', () => {
 		expect(await noteIds(active.id)).toEqual(['kept-note']);
 	});
 
+	it('keeps the key another window gave the workspace while its old cloud copy was deleted', async () => {
+		const active = workspace('rekeyed', true);
+		const rekeyed = { ...active, syncKey: createSyncIdentity().syncKey };
+		syncStore.profiles = [active];
+		syncStore.activateProfile(active);
+		stubChange();
+		vi.spyOn(relay, 'authorizedFetch').mockImplementation(async () => {
+			localStorage.setItem(LS_PROFILES, JSON.stringify([rekeyed]));
+			return new Response(null, { status: 204 });
+		});
+
+		const result = await new ProfileCoordinator().unlink(active.id, true);
+
+		expect(result.success).toBe(false);
+		expect(JSON.parse(localStorage.getItem(LS_PROFILES)!)).toEqual([rekeyed]);
+	});
+
 	it('keeps the workspace synced when cloud deletion fails', async () => {
 		const active = workspace('delete-cloud-fails', true);
 		syncStore.profiles = [active];
@@ -360,6 +397,38 @@ describe('workspace changes', () => {
 			expect(localStorage.getItem(key), key).toBeNull();
 			expect(localStorage.getItem(`${base}:${other.id}`), base).not.toBeNull();
 		}
+	});
+
+	it('reports a deleted workspace gone only once the keyring no longer names it', async () => {
+		const target = workspace('keyring-stuck', true, 0);
+		const other = workspace('remaining-stuck', false, 2);
+		await saveProfile(target);
+		await saveProfile(other);
+		syncStore.profiles = [target, other];
+		syncStore.activateProfile(other);
+		await putNote(target.id, note('removed-note'));
+		writeNotesMirror([note('removed-note')], target.id);
+		stubChange();
+		const setItem = Storage.prototype.setItem;
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+			this: Storage,
+			key,
+			value
+		) {
+			if (key === LS_PROFILES) throw new DOMException('full', 'QuotaExceededError');
+			setItem.call(this, key, value);
+		});
+
+		expect((await new ProfileCoordinator().remove(target.id)).success).toBe(false);
+
+		// Its sync key is still stored, so it stays listed; its notes are gone all the same.
+		expect(syncStore.profiles).toEqual([target, other]);
+		expect(readNotesMirror(target.id)).toEqual([]);
+
+		full.mockRestore();
+		expect(await new ProfileCoordinator().remove(target.id)).toEqual({ success: true });
+		expect(syncStore.profiles).toEqual([other]);
+		expect(readProfiles()).toEqual([other]);
 	});
 
 	it('leaves a fresh empty workspace when the last one is deleted', async () => {
@@ -430,6 +499,27 @@ describe('workspace changes', () => {
 		expect(await new ProfileCoordinator().switchTo(synced.id)).toEqual({ success: true });
 		expect(syncStore.activeId).toBe(synced.id);
 		expect(sync).toHaveBeenCalledOnce();
+	});
+
+	it('keeps what is typed until the switch happens in the workspace being left', async () => {
+		const synced = workspace('switch-typed', true);
+		const local = workspace(TEST_WORKSPACE, false, 0);
+		syncStore.profiles = [local, synced];
+		syncStore.activateProfile(local);
+		stubChange();
+		vi.spyOn(syncScheduler, 'catchUp').mockResolvedValue(true);
+		const mark = idb.markSyncOutbox;
+		vi.spyOn(idb, 'markSyncOutbox').mockImplementation(async (...args) => {
+			notesStore.notes = [note('typed-late')];
+			notesStore.saving.persistTyping('typed-late');
+			notesStore.saving.writeTyped();
+			return mark(...args);
+		});
+
+		expect(await new ProfileCoordinator().switchTo(synced.id)).toEqual({ success: true });
+
+		expect(await noteIds(synced.id)).toEqual([]);
+		expect(await noteIds(local.id)).toContain('typed-late');
 	});
 
 	it('force pushes another synced workspace without leaving the open one', async () => {
@@ -619,6 +709,37 @@ describe('a workspace removed in another window', () => {
 		expect(syncStore.activeId).toBe(open.id);
 		expect(syncStore.profiles.map((entry) => entry.id)).toEqual([open.id, added.id]);
 		expect(reload).not.toHaveBeenCalled();
+	});
+
+	it('keeps its unsaved first workspace when another window writes a keyring without it', async () => {
+		const added = workspace('second-window', false, Date.now() + 60_000);
+		const setItem = Storage.prototype.setItem;
+		localStorage.clear();
+		sessionStorage.clear();
+		syncStore.activeId = '';
+		syncStore['profilesReady'] = null;
+		stubChange();
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		await syncStore.ensureProfilesLoaded();
+		const unsaved = syncStore.activeProfile!;
+		await putNote(unsaved.id, note('only-here'));
+		setItem.call(localStorage, LS_PROFILES, JSON.stringify([added]));
+		const coordinator = new ProfileCoordinator();
+
+		// Still no room here: the window stays where its notes are.
+		await coordinator.adoptKeyring();
+		expect(syncStore.activeId).toBe(unsaved.id);
+		expect(syncStore.profiles).toEqual([unsaved, added]);
+		expect(await noteIds(unsaved.id)).toEqual(['only-here']);
+		expect((await coordinator.switchTo(added.id)).success).toBe(false);
+		expect(syncStore.activeId).toBe(unsaved.id);
+
+		full.mockRestore();
+		await coordinator.adoptKeyring();
+		expect(syncStore.workspaceUnsaved).toBe(false);
+		expect(readProfiles()).toEqual([unsaved, added]);
 	});
 
 	it('listens for the keyring and for nothing else', () => {

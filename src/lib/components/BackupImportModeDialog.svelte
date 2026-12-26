@@ -31,7 +31,7 @@
 
 	let keepButton: HTMLButtonElement | null = $state(null);
 
-	const d = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const d = dialog({ presentation: 'appOverlay' });
 </script>
 
 <AppDialog

@@ -8,8 +8,6 @@ export type ActivityCounts = Omit<ProcessActivity, 'rateLimited'>;
 export type TelemetryReport = {
 	/** False when this deployment has no counters to report. */
 	available: boolean;
-	/** Null when the numbers are process-lifetime rather than windowed. */
-	windowHours: number | null;
 	activity: ActivityCounts | null;
 	/** Callers being refused right now, read from the rate-limit buckets. */
 	throttledNow: number | null;
@@ -25,14 +23,12 @@ async function throttledNow(): Promise<number | null> {
 	}
 }
 
-/** One process has seen every request it served, so the window is its own
- * lifetime and there is nothing to query. Workers keeps no counters. */
-export async function queryTelemetry(_windowHours: number): Promise<TelemetryReport> {
+/** Totals since this process started. Workers keeps no counters. */
+export async function queryTelemetry(): Promise<TelemetryReport> {
 	const snapshot = metricsSnapshot();
 	if (!snapshot) {
 		return {
 			available: false,
-			windowHours: null,
 			activity: null,
 			throttledNow: await throttledNow(),
 			http: [],
@@ -42,7 +38,6 @@ export async function queryTelemetry(_windowHours: number): Promise<TelemetryRep
 	const counters = snapshot.activity;
 	return {
 		available: true,
-		windowHours: null,
 		activity: {
 			syncRequests: counters.syncRequests,
 			syncUploadEnvelopes: counters.syncUploadEnvelopes,

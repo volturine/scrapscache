@@ -22,6 +22,7 @@ import {
 	nextProfileName,
 	LS_PROFILES,
 	profileForSyncKey,
+	readProfiles,
 	type StoredProfile
 } from '#lib/profiles.js';
 import { randomOpaqueId, identityFromSyncKey } from '#lib/syncPairing.js';
@@ -49,11 +50,13 @@ export class ProfileCoordinator {
 	}
 
 	private async activate(target: StoredProfile): Promise<void> {
-		syncStore.activateProfile(target);
 		// Queue the encrypted profile-name record so a fresh key's account learns
 		// its local name (baseline dedupe makes repeat switches free). Queued before
 		// the load, whose catch-up then sends it in the same sync.
 		if (target.syncKey) await markSyncOutbox(target.id, [PROFILE_META_KEY]);
+		// Nothing is awaited between these two: until the load lets go of the notes of
+		// the workspace being left, a save would put them in the one arrived in.
+		syncStore.activateProfile(target);
 		await notesStore.reloadForProfile();
 	}
 
@@ -216,12 +219,14 @@ export class ProfileCoordinator {
 		if (blocked) return { success: false, error: blocked };
 		this.switching = true;
 		try {
+			let deletedKey: string | null = null;
 			if (deleteCloud) {
 				const asked = this.find(profileId);
 				if (isLocalWorkspace(asked)) return { success: true };
 				// The relay is asked before anything is held, like registering a new key.
 				const deleted = await relay.deleteAccount(identityFromSyncKey(asked.syncKey));
 				if (!deleted.success) return deleted;
+				deletedKey = asked.syncKey;
 			}
 			return await withWorkspaceLock(async () => {
 				await notesStore.waitForPendingProfileWrites();
@@ -229,6 +234,15 @@ export class ProfileCoordinator {
 				return syncScheduler.rewrite(profileId, async () => {
 					const profile = this.find(profileId);
 					if (isLocalWorkspace(profile)) return { success: true };
+					// The keyring, not this window's list: another window may only just have
+					// given the workspace a new key, and this could be its one copy.
+					const kept = readProfiles().find((entry) => entry.id === profileId) ?? profile;
+					if (deletedKey !== null && kept.syncKey !== deletedKey)
+						return {
+							success: false,
+							error:
+								'The old cloud copy was deleted. The workspace has a new sync key and keeps syncing.'
+						};
 					await syncStore.unlinkProfile(profile);
 					// Its push subscription goes either way. Best effort: an unreachable relay
 					// (or one that already deleted the account) must not surface as an
@@ -255,7 +269,10 @@ export class ProfileCoordinator {
 	 */
 	async remove(profileId: string): Promise<Outcome> {
 		return this.change('Could not delete workspace', async () => {
-			const profile = this.find(profileId);
+			const unfinished = syncStore.unfinishedRemovals.has(profileId)
+				? syncStore.profiles.find((entry) => entry.id === profileId)
+				: undefined;
+			const profile = unfinished ?? this.find(profileId);
 			if (syncStore.activeId === profileId) {
 				const next = syncStore.profiles.find(
 					(entry) => entry.id !== profileId && !isProfileReleased(entry.id)
@@ -277,6 +294,12 @@ export class ProfileCoordinator {
 			clearFiredReminderMirror(profileId);
 			clearRecentNotes(profileId);
 			if (profile.syncKey) void unregisterReminderDevice(profile).catch(() => undefined);
+			if (removal === 'listed')
+				return {
+					success: false,
+					error:
+						'The notes were deleted, but the workspace could not be taken off this device. Try deleting it again.'
+				};
 			if (removal === 'pending')
 				return {
 					success: false,
@@ -292,6 +315,9 @@ export class ProfileCoordinator {
 	 * it no longer names, and leave the open one if it is among them.
 	 */
 	async adoptKeyring(): Promise<void> {
+		await syncStore.saveUnsavedWorkspace().catch((err) => {
+			console.error('[profiles] could not save the first workspace:', err);
+		});
 		const known = syncStore.profiles.map((entry) => entry.id);
 		const open = syncStore.activeProfile;
 		const named = new Set(syncStore.reloadKeyring().map((entry) => entry.id));
@@ -356,6 +382,8 @@ export class ProfileCoordinator {
 		let shouldSync = false;
 		const result = await this.change('Could not switch workspace', async () => {
 			const target = this.find(profileId);
+			// Left unsaved, its notes could not be found again.
+			await syncStore.saveUnsavedWorkspace();
 			await this.activate(target);
 			shouldSync = !isLocalWorkspace(target);
 			return { success: true };
@@ -377,6 +405,7 @@ export class ProfileCoordinator {
 		this.switching = true;
 		try {
 			const received = await withWorkspaceLock(async () => {
+				await syncStore.saveUnsavedWorkspace();
 				const held = profileForSyncKey(syncStore.profiles, syncKey);
 				if (held) return held;
 				const added: StoredProfile = {

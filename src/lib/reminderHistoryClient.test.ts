@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReminderHistoryStore } from '#lib/stores/reminderHistory.js';
-import { ReminderHistoryClient } from '#lib/reminderHistoryClient.js';
+import { ReminderHistoryClient, ReminderStorageFullError } from '#lib/reminderHistoryClient.js';
 import { createSyncIdentity, identityFromSyncKey } from '#lib/syncPairing.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import { syncScheduler } from '#lib/stores/syncScheduler.js';
 import { getSyncOutboxKeys, getSyncState, setSyncState } from '#lib/db/idb.js';
 import { readReminderHistory, RECEIPTS_PER_NOTE } from '#lib/reminderHistory.js';
-import { sealNoteReceipts, openNoteReceipts, type ReminderPacket } from '#lib/reminderChannel.js';
+import {
+	REMINDER_BATCH_SIZE,
+	sealNoteReceipts,
+	openNoteReceipts,
+	type ReminderPacket
+} from '#lib/reminderChannel.js';
 import { exchangeReminderHistory } from '#lib/server/reminderHistoryRelay.js';
 import { SyncStore } from '#lib/server/syncStore.js';
 import { testDb, cleanupTestDbs } from '#lib/server/testDb.js';
@@ -121,6 +126,46 @@ describe('independent reminder delivery', () => {
 		expect((await db.relay.execute('SELECT deleted FROM reminder_receipts')).rows).toEqual([
 			expect.objectContaining({ deleted: 1 })
 		]);
+	});
+	it('keeps only refused receipts queued on a full relay, and still deletes and downloads', async () => {
+		const { a, b, clientA, clientB, send, profiles, account, db } = await setup();
+		const [mine, theirs] = profiles.map((profile) => profile.id);
+		const doomed = { ...fired, id: 'd'.repeat(43), noteId: 'doomed-note' };
+		a.recordFired(mine, [doomed]);
+		await a.waitForPendingWrites();
+		await clientA.exchange(mine);
+		b.recordFired(theirs, [fired]);
+		await b.waitForPendingWrites();
+		await clientB.exchange(theirs);
+
+		// More new notes than one upload carries, queued ahead of the deletion.
+		const fresh = Array.from({ length: REMINDER_BATCH_SIZE + 1 }, (_, index) => ({
+			id: `${index}`.padEnd(43, 'f'),
+			noteId: `fresh-note-${index}`,
+			firedAt: 1000
+		}));
+		a.recordFired(mine, fresh);
+		a.forgetNotes(mine, { [doomed.noteId]: 1 });
+		await a.waitForPendingWrites();
+		send.mockImplementation(async (_profile, body) => {
+			const request = JSON.parse(body) as { cursor: number; notes: ReminderPacket[] };
+			const page = await exchangeReminderHistory(
+				account.accountId,
+				request.cursor,
+				request.notes,
+				db,
+				700
+			);
+			return Response.json(page, { status: page.refused ? 507 : 200 });
+		});
+		await expect(clientA.exchange(mine)).rejects.toBeInstanceOf(ReminderStorageFullError);
+
+		expect((await readReminderHistory(mine)).map((entry) => entry.id)).toContain(fired.id);
+		expect(
+			(await db.relay.execute('SELECT 1 FROM reminder_receipts WHERE deleted = 1')).rows
+		).toHaveLength(1);
+		const queued = new Set((await a.prepare(mine, account.accountId)).sent.map(({ kind }) => kind));
+		expect([...queued]).toEqual(['handled']);
 	});
 	it('binds every row to its account, note tag and deletion flag', async () => {
 		const { account } = await setup();

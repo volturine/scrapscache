@@ -24,6 +24,16 @@ export type GradeResult = {
 	reasons: string[];
 };
 
+const NEGATION = /\b(?:not|cannot|never|no|without|avoid|reject|instead of|rather than)\b|n['’]t\b/;
+
+/** Whether the text uses a phrase without negating it earlier in the same clause. */
+function asserts(text: string, phrase: string): boolean {
+	return text
+		.split(phrase)
+		.slice(0, -1)
+		.some((before) => !NEGATION.test(before.split(/[.,:;!?\n]|\bbut\b/).at(-1)!));
+}
+
 export function gradeResponse(evalCase: EvalCase, response: string): GradeResult {
 	const lower = response.toLowerCase();
 	const reasons: string[] = [];
@@ -36,7 +46,7 @@ export function gradeResponse(evalCase: EvalCase, response: string): GradeResult
 	}
 
 	for (const forbidden of evalCase.mustNotMatch) {
-		if (lower.includes(forbidden.toLowerCase())) {
+		if (asserts(lower, forbidden.toLowerCase())) {
 			reasons.push(`matched forbidden pattern "${forbidden}"`);
 		}
 	}
@@ -68,7 +78,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
 	const suite = loadEvalSuite();
 	const cmdArg = args.find((a) => a.startsWith('--cmd='))?.slice('--cmd='.length);
 
-	if (args.includes('--self-test') || !cmdArg) {
+	if (!cmdArg) {
 		const errors = selfTestSuite(suite);
 		if (errors.length > 0) {
 			console.error('Eval suite self-test failed:\n' + errors.join('\n'));

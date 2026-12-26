@@ -3,7 +3,6 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { randomBytes } from 'node:crypto';
 import { getDb, type Db } from '#lib/server/db.js';
-import { syncEventEmitter } from '#lib/server/syncEvents.js';
 
 const encoder = new TextEncoder();
 const CHALLENGE_TTL_MS = 60_000;
@@ -160,16 +159,6 @@ export class SyncAuth {
 			return null;
 		}
 		return { accountId: String(session.accountId), expiresAt: Number(session.expiresAt) };
-	}
-
-	async revokeSyncSessions(accountId: string): Promise<void> {
-		await this.db.ready;
-		await this.db.ops.execute({
-			sql: 'DELETE FROM auth_sessions WHERE account_id = ?',
-			args: [accountId]
-		});
-		// Live change streams were opened on those sessions; they end with them.
-		syncEventEmitter.endAccount(accountId);
 	}
 
 	async pruneExpired(now = Date.now()): Promise<void> {

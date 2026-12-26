@@ -14,10 +14,20 @@ type Reply =
 	| { network: true }
 	// The relay never answers: the request ends only when it is dropped.
 	| { silent: true }
+	| { status: number; html: string }
 	| { status: number; body?: Record<string, unknown>; headers?: Record<string, string> };
 
 const native = vi.hoisted(() => ({ on: false }));
 vi.mock('#lib/native.js', () => ({ isNativeApp: () => native.on }));
+
+/** What the relay answers a round with when it has nothing to say. */
+const nothingNew = {
+	cursor: 0,
+	envelopes: [],
+	conflicts: [],
+	hasMore: false,
+	writesAccepted: true
+};
 
 let replies: Reply[] = [];
 let opened: string[] = [];
@@ -52,13 +62,13 @@ class FakeXhr {
 		lastXhr = this;
 		sends += 1;
 		sentHeaders.push({ ...this.headers });
-		const reply = replies.shift() ?? { status: 200, body: {} };
+		const reply = replies.shift() ?? { status: 200, body: nothingNew };
 		if ('silent' in reply) return;
 		queueMicrotask(() => {
 			if ('network' in reply) return this.onerror?.();
 			this.status = reply.status;
-			this.responseText = JSON.stringify(reply.body ?? {});
-			this.headers = reply.headers ?? {};
+			this.responseText = 'html' in reply ? reply.html : JSON.stringify(reply.body ?? {});
+			this.headers = ('headers' in reply && reply.headers) || {};
 			this.onload?.();
 		});
 	}
@@ -160,11 +170,29 @@ describe('sync transport', () => {
 	});
 
 	it('sends a round again after the relay was not reached', async () => {
-		replies = [{ network: true }, { status: 502 }, { status: 200, body: { cursor: 3 } }];
+		replies = [
+			{ network: true },
+			{ status: 502 },
+			{ status: 200, body: { ...nothingNew, cursor: 3 } }
+		];
 		const result = await send(store);
 		expect(result).toMatchObject({ success: true, data: { cursor: 3 } });
 		expect(sends).toBe(3);
 	});
+
+	it('takes a page something in front of the relay answered with for a relay not reached', async () => {
+		replies = [{ status: 200, html: '<!doctype html><title>Sign in to the network</title>' }];
+		expect(await send(store)).toMatchObject({ success: false, unreachable: true });
+		expect(sends).toBe(1);
+	});
+
+	it.each(['{}', '[]', '{"error":"Sign in to the network"}'])(
+		'takes JSON that is no answer to a round for a relay not reached: %s',
+		async (json) => {
+			replies = [{ status: 200, html: json }];
+			expect(await send(store)).toMatchObject({ success: false, unreachable: true });
+		}
+	);
 
 	it('stops after three retries and reports the last failure', async () => {
 		replies = Array.from({ length: 6 }, () => ({
@@ -319,7 +347,7 @@ describe('sync transport', () => {
 
 			const xhr = lastXhr!;
 			xhr.status = 200;
-			xhr.responseText = JSON.stringify({ cursor: 7 });
+			xhr.responseText = JSON.stringify({ ...nothingNew, cursor: 7 });
 			xhr.onload?.();
 
 			expect(await pending).toMatchObject({ success: true, data: { cursor: 7 } });

@@ -15,7 +15,7 @@ function normalizedNote(body: string, bodyDoc?: string) {
 		boardTombstones: {},
 		canvasLibrary: [],
 		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes' }
+		ui: { sidebarOpen: true, dark: null, layout: 'grid' }
 	});
 	return backup?.notes[0];
 }

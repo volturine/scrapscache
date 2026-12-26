@@ -41,7 +41,6 @@ export type OperatorSnapshot = {
 
 export type TelemetryReport = {
 	available: boolean;
-	windowHours: number | null;
 	activity: Record<string, number> | null;
 	throttledNow: number | null;
 	http: Array<{ route: string; status: string; count: number; durationMs: number }>;
@@ -117,8 +116,8 @@ export class AdminClient {
 		return this.call<OperatorSnapshot>('/api/admin/status');
 	}
 
-	telemetry(hours: number): Promise<TelemetryReport> {
-		return this.call<TelemetryReport>(`/api/admin/telemetry?hours=${hours}`);
+	telemetry(): Promise<TelemetryReport> {
+		return this.call<TelemetryReport>('/api/admin/telemetry');
 	}
 
 	settings(): Promise<RuntimeSettingsState> {

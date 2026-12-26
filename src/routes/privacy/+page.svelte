@@ -28,7 +28,7 @@
 				Privacy by Design
 			</div>
 			<h1 class={styles.pageTitle}>Privacy Policy</h1>
-			<p class={styles.updated}>Last updated: November 2026</p>
+			<p class={styles.updated}>Last updated: December 2026</p>
 		</div>
 
 		<div class={styles.sections}>
@@ -124,7 +124,7 @@
 					<li>
 						<strong>Abuse Limits:</strong> To slow down abuse, the relay counts requests per IP address
 						(per /64 network for IPv6) and per workspace. A counter is deleted within about an hour once
-						it has been idle for 10 minutes, except a workspace's count of sync writes (uploads and deletions),
+						it has been idle for an hour, except a workspace's count of sync writes (uploads and deletions),
 						which is kept for 5 days after its last use.
 					</li>
 				</ul>

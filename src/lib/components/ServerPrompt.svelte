@@ -16,7 +16,7 @@
 
 	let { onClose }: { onClose: () => void } = $props();
 
-	const d = dialog({ size: 'sm', presentation: 'appOverlay' });
+	const d = dialog({ presentation: 'appOverlay' });
 	const id = $props.id();
 	const hostedHost = new URL(DEFAULT_SERVER_ORIGIN).host;
 
@@ -86,7 +86,15 @@
 	<div class={d.header}>
 		<Dialog.Title class={d.title}>Where should your notes sync?</Dialog.Title>
 	</div>
-	<div class={d.body}>
+	<!-- `normalizeServerOrigin` judges the address: the browser's own check wants a scheme typed. -->
+	<form
+		class={d.body}
+		novalidate
+		onsubmit={(event) => {
+			event.preventDefault();
+			confirm();
+		}}
+	>
 		<Dialog.Description class={d.description}>
 			Notes live on this device either way. Pick the server this app talks to when you turn sync on.
 			You can change it any time under Settings › Server.
@@ -152,14 +160,9 @@
 		</div>
 		<div class={styles.actions}>
 			<button type="button" class={styles.later} onclick={onClose}>Decide later</button>
-			<button
-				type="button"
-				class={button({ variant: 'primary', size: 'md' })}
-				disabled={!origin}
-				onclick={confirm}
-			>
+			<button type="submit" class={button({ variant: 'primary', size: 'md' })} disabled={!origin}>
 				{choice === 'hosted' ? 'Use Scraps Cache' : 'Use this server'}
 			</button>
 		</div>
-	</div>
+	</form>
 </AppDialog>

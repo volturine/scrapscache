@@ -4,7 +4,6 @@ import {
 	applyNoteEdit,
 	createEditContext,
 	describeRepeat,
-	firstRepeatTime,
 	localTimeZone,
 	normalizeRepeat,
 	isReadableBodyDoc,
@@ -12,6 +11,7 @@ import {
 	mergeTwoNotes,
 	relayReminderWakes,
 	stampNewNote,
+	startRepeat,
 	SyncClock,
 	type Label,
 	type Note,
@@ -91,6 +91,12 @@ function reminderRepeat(value: unknown): ReminderRepeat | null | undefined {
 	return repeat;
 }
 
+/** Whether both times fall on one calendar date in `zone`. */
+function sameDate(left: number, right: number | null, zone: string): boolean {
+	const date = (at: number) => new Date(at).toLocaleDateString('en-US', { timeZone: zone });
+	return right != null && date(left) === date(right);
+}
+
 /** "every day", or null for a reminder that comes once. */
 function repeatWords(note: Note): string | null {
 	return note.reminder != null && note.repeat ? describeRepeat(note.reminder, note.repeat) : null;
@@ -128,6 +134,28 @@ const REPEAT_INPUT = {
 	required: ['unit']
 } as const;
 
+const NOTE_COLORS = Object.keys({
+	default: true,
+	red: true,
+	orange: true,
+	yellow: true,
+	green: true,
+	teal: true,
+	blue: true,
+	darkblue: true,
+	purple: true,
+	pink: true,
+	brown: true,
+	gray: true
+} satisfies Record<NoteColor, true>);
+
+function noteColor(value: string): NoteColor {
+	if (!NOTE_COLORS.includes(value)) {
+		throw new Error(`Unknown color. Use one of: ${NOTE_COLORS.join(', ')}.`);
+	}
+	return value as NoteColor;
+}
+
 /** Hidden unless the flag is plainly absent or false: a value this server does not understand must not reveal a body. */
 function isSecret(note: Note): boolean {
 	const flag: unknown = note.secret;
@@ -139,7 +167,6 @@ function listedTitle(note: Note): string {
 	return note.title?.trim() || 'Untitled';
 }
 
-// None of these texts may contain "not found" or "Invalid resource": VaultSession swallows errors that do.
 const SECRET_NOTE_REFUSAL =
 	'This note is marked secret in Scraps Cache (its preview is hidden), so open_note does not return it. To read it, call open_secret_note with the same id and the title that search_notes or list_notes returned; the user may be asked to approve that call.';
 const SECRET_TITLE_MISMATCH =
@@ -358,7 +385,8 @@ export const MCP_TOOLS = [
 				repeat: REPEAT_INPUT,
 				color: {
 					type: 'string',
-					description: 'Color palette name (e.g. "default", "sand", "sage", "clay", "lavender")'
+					enum: NOTE_COLORS,
+					description: 'Background color of the note'
 				}
 			}
 		},
@@ -393,8 +421,8 @@ export const MCP_TOOLS = [
 				},
 				color: {
 					type: 'string',
-					description:
-						'Change note color palette name (e.g. "default", "sand", "sage", "clay", "lavender")'
+					enum: NOTE_COLORS,
+					description: 'New background color of the note'
 				},
 				pinned: { type: 'boolean', description: 'Pin or unpin the note' },
 				archived: { type: 'boolean', description: 'Archive or unarchive the note' },
@@ -442,6 +470,12 @@ export function getMcpTools(multipleWorkspaces: boolean) {
 					}
 				}
 	);
+}
+
+export function noteIdFromUri(uri: string): string {
+	const match = uri.match(/^scrapscache:\/\/notes\/([^/]+)$/);
+	if (!match) throw new Error(`Invalid resource URI format: ${uri}`);
+	return match[1];
 }
 
 export class McpSession {
@@ -788,6 +822,12 @@ export class McpSession {
 		return this.searchNotes({ limit: args.limit });
 	}
 
+	async hasNote(id: string): Promise<boolean> {
+		await this.ensureHydrated();
+		const note = this.notes.get(id);
+		return note !== undefined && !this.isTrashed(note);
+	}
+
 	private async findNote(id: string): Promise<Note> {
 		await this.ensureHydrated();
 		const note = this.notes.get(id);
@@ -845,9 +885,10 @@ export class McpSession {
 		const now = this.clock.now();
 		const noteId = randomOpaqueId();
 		const picked = reminderTimestamp(args.reminder) ?? null;
-		const repeat = reminderRepeat(args.repeat);
-		if (repeat && picked == null) throw new Error('A repeat needs a reminder to start from.');
-		const reminder = picked != null && repeat ? firstRepeatTime(picked, repeat, now) : picked;
+		const asked = reminderRepeat(args.repeat);
+		if (asked && picked == null) throw new Error('A repeat needs a reminder to start from.');
+		const { first: reminder, repeat } =
+			picked != null && asked ? startRepeat(picked, asked, now) : { first: picked, repeat: null };
 
 		let noteBody = args.body || '';
 		if (args.checklist && args.checklist.length > 0) {
@@ -863,7 +904,7 @@ export class McpSession {
 				title: args.title?.trim() || '',
 				body: noteBody,
 				labels: labels.ids,
-				color: (args.color || 'default') as NoteColor,
+				color: noteColor(args.color || 'default'),
 				pinned: !!args.pinned,
 				archived: false,
 				trashed: false,
@@ -966,14 +1007,28 @@ export class McpSession {
 		}
 
 		const picked = reminderTimestamp(args.reminder);
-		const repeat = reminderRepeat(args.repeat);
-		const first = picked === undefined ? (existing.reminder ?? null) : picked;
-		if (repeat && first == null) throw new Error('A repeat needs a reminder to start from.');
-		// A newly set repeat starts at its next time when the first one has gone.
-		const reminder =
-			repeat && first != null && (picked !== undefined || !existing.repeat)
-				? firstRepeatTime(first, repeat, this.clock.now())
-				: picked;
+		let reminder = picked;
+		let repeat = reminderRepeat(args.repeat);
+		if (repeat) {
+			const first = picked === undefined ? existing.reminder : picked;
+			if (first == null) throw new Error('A repeat needs a reminder to start from.');
+			// The 31st stays the 31st while the first time, in a shorter month, keeps its date.
+			const day = existing.repeat?.day;
+			if (
+				day &&
+				repeat.unit === existing.repeat?.unit &&
+				sameDate(first, existing.reminder, repeat.zone)
+			) {
+				repeat = { ...repeat, day };
+			}
+			// A newly set repeat starts at its next time when the first one has gone.
+			if (picked !== undefined || !existing.repeat) {
+				({ first: reminder, repeat } = startRepeat(first, repeat, this.clock.now()));
+			}
+		} else if (repeat === undefined && picked != null && existing.repeat?.day) {
+			const { day: _day, ...rest } = existing.repeat;
+			if (!sameDate(picked, existing.reminder, rest.zone)) repeat = rest;
+		}
 		const labels = args.labels !== undefined ? this.resolveLabelIds(args.labels) : null;
 
 		const before: Note = {
@@ -985,7 +1040,7 @@ export class McpSession {
 			body: updatedBody,
 			...(args.title !== undefined && !secret ? { title: args.title } : {}),
 			...(labels ? { labels: labels.ids } : {}),
-			...(args.color !== undefined ? { color: args.color as NoteColor } : {}),
+			...(args.color !== undefined ? { color: noteColor(args.color) } : {}),
 			...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
 			...(args.archived !== undefined ? { archived: args.archived } : {}),
 			...(reminder !== undefined ? { reminder } : {}),
@@ -1065,11 +1120,7 @@ export class McpSession {
 	}
 
 	async readResource(uri: string) {
-		const match = uri.match(/^scrapscache:\/\/notes\/([^/]+)$/);
-		if (!match) {
-			throw new Error(`Invalid resource URI format: ${uri}`);
-		}
-		const note = await this.readNote({ id: match[1] });
+		const note = await this.readNote({ id: noteIdFromUri(uri) });
 		return {
 			contents: [
 				{

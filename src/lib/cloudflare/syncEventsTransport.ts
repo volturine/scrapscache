@@ -45,8 +45,9 @@ export async function openSyncEvents(connection: SyncEventsConnection): Promise<
 			}
 		};
 		socket.onclose = (event) => {
-			// A refused handshake or an expired session: sign in afresh next time.
-			if (!opened || event.code === SESSION_EXPIRED) session.refused();
+			// A refused handshake or an expired session: sign in afresh next time. A handshake
+			// given up here was refused by nobody.
+			if ((!opened && !signal.aborted) || event.code === SESSION_EXPIRED) session.refused();
 			if (ping !== undefined) clearInterval(ping);
 			signal.removeEventListener('abort', close);
 			resolve();

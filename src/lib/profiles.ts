@@ -8,6 +8,7 @@ import {
 	hydrateNoteAttachments,
 	setRegisteredWorkspaces
 } from '#lib/db/idb.js';
+import { dropNotesMirror } from '#lib/noteStorage.js';
 import type { Note } from '#lib/types.js';
 import { randomWorkspaceName } from '#lib/workspaceNames.js';
 
@@ -50,13 +51,23 @@ async function listStoredProfiles(): Promise<StoredProfile[]> {
 	return readStoredProfiles();
 }
 
-/** Write the keyring and bring the service worker's workspace list in line with it. */
+/**
+ * Write the keyring and bring the service worker's workspace list in line with it.
+ * The fast-boot copies of the notes make room for it. Throws when it still could not
+ * be saved: a workspace or key missing from it is lost at the next start.
+ */
 function writeStoredProfiles(profiles: StoredProfile[]): void {
 	if (typeof localStorage === 'undefined') return;
+	const keyring = JSON.stringify(profiles);
 	try {
-		localStorage.setItem(LS_PROFILES, JSON.stringify(profiles));
+		localStorage.setItem(LS_PROFILES, keyring);
 	} catch {
-		// local storage quota or error
+		try {
+			for (const { id } of profiles) dropNotesMirror(id);
+			localStorage.setItem(LS_PROFILES, keyring);
+		} catch (cause) {
+			throw new Error('The workspace could not be saved on this device.', { cause });
+		}
 	}
 	void setRegisteredWorkspaces(profiles).catch(() => undefined);
 }
@@ -90,18 +101,16 @@ function removeProfileFromLocalStorage(id: string): void {
  * the data stayed would leave every note on the device, reachable by nothing and
  * removable by no one. A delete that errors leaves both, and the workspace
  * whole. A delete that is blocked has only been put off — the browser finishes
- * it once the other connection closes — so the entry goes when it lands.
+ * it once the other connection closes — so the entry goes when it lands, and
+ * `completion` covers both. An entry that cannot be taken off is an error too: a
+ * synced workspace would be downloaded again at the next start.
  */
 async function deleteStoredProfile(id: string): Promise<void> {
 	try {
 		await deleteProfileDatabase(id);
 	} catch (error) {
-		if (error instanceof DeleteBlockedError)
-			void error.completion.then(
-				() => removeProfileFromLocalStorage(id),
-				() => undefined
-			);
-		throw error;
+		if (!(error instanceof DeleteBlockedError)) throw error;
+		throw new DeleteBlockedError(error.completion.then(() => removeProfileFromLocalStorage(id)));
 	}
 	removeProfileFromLocalStorage(id);
 }

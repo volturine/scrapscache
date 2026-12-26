@@ -112,6 +112,13 @@ describe('Markdown notes export', () => {
 		expect((await buildNoteMarkdownFile(note({ title: '🎉🎉' }))).name).toBe('Untitled.md');
 	});
 
+	it('keeps the extension of an attachment whose name has nothing a file name takes', async () => {
+		const file = await buildNoteMarkdownFile(note({ images: [attachment({ name: '🎉.png' })] }));
+		expect(Object.keys(unzipSync(new Uint8Array(await file.arrayBuffer())))).toContain(
+			'Trip/attachments/Trip-attachment-1.png'
+		);
+	});
+
 	it('fails instead of silently omitting an attachment with unavailable bytes', async () => {
 		await expect(
 			buildNotesMarkdownZip([

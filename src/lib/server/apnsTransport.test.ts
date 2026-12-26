@@ -157,6 +157,24 @@ describe("the relay's requests to Apple's push service", () => {
 		expect(connections).toHaveLength(2);
 	});
 
+	it('lets a push under way finish on a connection another push timed out on', async () => {
+		const { connections, send } = await apple((stream, asked) => {
+			if (asked.path !== '/3/device/silent') setTimeout(() => accept(stream), 300);
+		});
+		stopOnTeardown(connections);
+		const [silent, slow] = await Promise.allSettled([
+			send('/3/device/silent', 100),
+			send('/3/device/slow')
+		]);
+		expect(silent.status).toBe('rejected');
+		expect(slow).toMatchObject({ status: 'fulfilled', value: { status: 200 } });
+	});
+
+	it('fails a push whose connection is cut before Apple answers it', async () => {
+		const { connections, send } = await apple(() => connections[0].destroy());
+		await expect(send()).rejects.toThrow();
+	});
+
 	it('fails a push when Apple cannot be reached, and reaches it again the next time', async () => {
 		const { connections, port } = await apple();
 		stopOnTeardown(connections);

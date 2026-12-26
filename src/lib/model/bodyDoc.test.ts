@@ -148,6 +148,11 @@ describe('a task changed on two devices', () => {
 		expect(mergedBody(code, ['```\n[x] a\n```'], ['```\n[x] a\n```'])).toBe('```\n[xx] a\n```');
 	});
 
+	it('stays a task below a line of inline code written with three backticks', () => {
+		const ticked = '```npm i```\n- [x] a';
+		expect(mergedBody('```npm i```\n- [ ] a', [ticked], [ticked])).toBe(ticked);
+	});
+
 	it('leaves such brackets alone when both devices edit their line', () => {
 		expect(mergedBody('[xxx] rating', ['[xxx] star rating'], ['[xxx] rating 1'])).toBe(
 			'[xxx] star rating 1'

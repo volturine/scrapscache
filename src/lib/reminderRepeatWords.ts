@@ -3,7 +3,7 @@
 // words are taken out of the text and the rest is read for the first time, so
 // "every monday at 9" repeats weekly on Monday from the next Monday at 9.
 import type { ReminderRepeat, RepeatUnit } from '#lib/model/index.js';
-import type { ReminderLanguage } from './reminderPhrase.js';
+import type { ReminderLanguage, Vague } from './reminderPhrase.js';
 
 export type TypedRepeat = Omit<ReminderRepeat, 'zone'>;
 
@@ -13,6 +13,10 @@ export type FoundRepeat = {
 	end: number;
 	/** The day of the month named with a monthly repeat: "every month on the 15th". */
 	monthDay?: number;
+	/** The part of the day named with a daily repeat: "every evening". */
+	part?: Vague;
+	/** Where that part of the day begins. */
+	partIndex?: number;
 };
 
 interface RepeatWords {
@@ -45,8 +49,8 @@ interface RepeatWords {
 	dayPhrases?: string[][];
 	/** After a count and unit: "2 viikon välein", "2週間ごと". */
 	after?: string[];
-	/** Parts of the day after "every": the repeat is daily and the part is left for the time. */
-	partsOfDay?: string[];
+	/** Parts of the day after "every": the repeat is daily. */
+	partsOfDay?: Partial<Record<Vague, string[]>>;
 }
 
 const WORKWEEK = [1, 2, 3, 4, 5];
@@ -98,7 +102,12 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['fridays'],
 			['saturdays']
 		],
-		partsOfDay: ['morning', 'afternoon', 'evening', 'night']
+		partsOfDay: {
+			morning: ['morning'],
+			afternoon: ['afternoon'],
+			evening: ['evening'],
+			night: ['night']
+		}
 	},
 	sk: {
 		every: ['každý', 'každá', 'každé', 'každú', 'každých', 'každom'],
@@ -145,7 +154,12 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['v piatky'],
 			['v soboty']
 		],
-		partsOfDay: ['ráno', 'doobedie', 'popoludnie', 'poobedie', 'večer', 'noc']
+		partsOfDay: {
+			morning: ['ráno', 'doobedie'],
+			afternoon: ['popoludnie', 'poobedie'],
+			evening: ['večer'],
+			night: ['noc']
+		}
 	},
 	cs: {
 		every: ['každý', 'každá', 'každé', 'každou', 'každých', 'každém'],
@@ -192,7 +206,12 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['v pátky'],
 			['v soboty']
 		],
-		partsOfDay: ['ráno', 'dopoledne', 'odpoledne', 'večer', 'noc']
+		partsOfDay: {
+			morning: ['ráno', 'dopoledne'],
+			afternoon: ['odpoledne'],
+			evening: ['večer'],
+			night: ['noc']
+		}
 	},
 	de: {
 		every: ['jeden', 'jede', 'jedes', 'alle'],
@@ -229,7 +248,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['freitags'],
 			['samstags']
 		],
-		partsOfDay: ['morgen', 'vormittag', 'nachmittag', 'abend']
+		partsOfDay: { morning: ['morgen', 'vormittag'], afternoon: ['nachmittag'], evening: ['abend'] }
 	},
 	es: {
 		every: ['cada', 'todos los', 'todas las'],
@@ -263,7 +282,11 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['mensualmente'], 'month'],
 			[['anualmente'], 'year']
 		],
-		partsOfDay: ['mañana', 'mañanas', 'tarde', 'tardes', 'noche', 'noches']
+		partsOfDay: {
+			morning: ['mañana', 'mañanas'],
+			afternoon: ['tarde', 'tardes'],
+			night: ['noche', 'noches']
+		}
 	},
 	fr: {
 		every: ['chaque', 'tous les', 'toutes les'],
@@ -297,7 +320,11 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['mensuellement'], 'month'],
 			[['annuellement'], 'year']
 		],
-		partsOfDay: ['matin', 'matins', 'après-midi', 'soir', 'soirs']
+		partsOfDay: {
+			morning: ['matin', 'matins'],
+			afternoon: ['après-midi', 'après-midis'],
+			evening: ['soir', 'soirs']
+		}
 	},
 	it: {
 		every: ['ogni', 'tutti i', 'tutte le', 'tutti gli'],
@@ -330,7 +357,11 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['mensilmente'], 'month'],
 			[['annualmente'], 'year']
 		],
-		partsOfDay: ['mattina', 'mattine', 'pomeriggio', 'sera', 'sere']
+		partsOfDay: {
+			morning: ['mattina', 'mattine'],
+			afternoon: ['pomeriggio', 'pomeriggi'],
+			evening: ['sera', 'sere']
+		}
 	},
 	nl: {
 		every: ['elke', 'elk', 'iedere', 'ieder', 'om de'],
@@ -367,7 +398,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			["'s vrijdags", 'vrijdags'],
 			["'s zaterdags", 'zaterdags']
 		],
-		partsOfDay: ['ochtend', 'middag', 'avond']
+		partsOfDay: { morning: ['ochtend'], afternoon: ['middag'], evening: ['avond'] }
 	},
 	pt: {
 		every: ['a cada', 'cada', 'todo', 'toda', 'todos os', 'todas as'],
@@ -395,7 +426,11 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['mensalmente'], 'month'],
 			[['anualmente'], 'year']
 		],
-		partsOfDay: ['manhã', 'manhãs', 'tarde', 'tardes', 'noite', 'noites']
+		partsOfDay: {
+			morning: ['manhã', 'manhãs'],
+			afternoon: ['tarde', 'tardes'],
+			night: ['noite', 'noites']
+		}
 	},
 	fi: {
 		every: ['joka', 'jokainen'],
@@ -433,7 +468,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['lauantaisin']
 		],
 		after: ['välein'],
-		partsOfDay: ['aamu', 'ilta', 'yö']
+		partsOfDay: { morning: ['aamu'], evening: ['ilta'], night: ['yö'] }
 	},
 	id: {
 		every: ['setiap', 'tiap'],
@@ -462,7 +497,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['bulanan'], 'month'],
 			[['tahunan'], 'year']
 		],
-		partsOfDay: ['pagi', 'siang', 'sore', 'malam']
+		partsOfDay: { morning: ['pagi'], noon: ['siang'], afternoon: ['sore'], night: ['malam'] }
 	},
 	ru: {
 		every: ['каждый', 'каждую', 'каждое', 'каждые', 'каждых'],
@@ -505,7 +540,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['по пятницам'],
 			['по субботам']
 		],
-		partsOfDay: ['утро', 'вечер', 'день']
+		partsOfDay: { morning: ['утро'], evening: ['вечер'] }
 	},
 	uk: {
 		every: ['кожен', 'кожний', 'кожного', 'кожну', 'кожне', 'кожні', 'кожних'],
@@ -522,7 +557,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['вівторок', 'вівторка'],
 			['середу', 'середи', 'середа'],
 			['четвер', 'четверга'],
-			["п'ятницю", 'пʼятницю', "п'ятниці", 'пʼятниці'],
+			["п'ятницю", "п'ятниці"],
 			['суботу', 'суботи', 'субота']
 		],
 		and: ['і', 'й', 'та'],
@@ -539,10 +574,10 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			['щовівторка', 'по вівторках'],
 			['щосереди', 'по середах'],
 			['щочетверга', 'по четвергах'],
-			["щоп'ятниці", 'щопʼятниці', "по п'ятницях", 'по пʼятницях'],
+			["щоп'ятниці", "по п'ятницях"],
 			['щосуботи', 'по суботах']
 		],
-		partsOfDay: ['ранку', 'вечора', 'ранок', 'вечір']
+		partsOfDay: { morning: ['ранку', 'ранок'], evening: ['вечора', 'вечір'] }
 	},
 	ar: {
 		every: ['كل'],
@@ -572,7 +607,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['سنويا', 'سنوياً'], 'year'],
 			[['كل سنتين', 'كل عامين'], 'year', 2]
 		],
-		partsOfDay: ['صباح', 'مساء', 'ليلة']
+		partsOfDay: { morning: ['صباح'], evening: ['مساء'], night: ['ليلة'] }
 	},
 	ja: {
 		tight: true,
@@ -602,7 +637,7 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 			[['隔年'], 'year', 2]
 		],
 		after: ['ごと', '毎', 'おき'],
-		partsOfDay: ['朝', '晩', '夜', '夕方']
+		partsOfDay: { morning: ['朝'], evening: ['夕方'], night: ['晩', '夜'] }
 	},
 	zh: {
 		tight: true,
@@ -622,17 +657,20 @@ const WORDS: Record<ReminderLanguage, RepeatWords> = {
 		phrases: [
 			[['隔天', '每隔一天'], 'day', 2],
 			[['隔周', '隔週', '每隔一周', '每隔一週'], 'week', 2]
-		]
+		],
+		partsOfDay: { morning: ['早', '早上'], night: ['晚', '晚上'] }
 	}
 };
 
 const MARK = /^\p{M}$/u;
+/** The apostrophes a keyboard, smart punctuation or a Ukrainian text puts for the plain one. */
+const APOSTROPHE = /^[’ʼ]$/;
 
 /**
- * Lowercase without diacritics, and where in the text each folded character came from.
+ * Lowercase without diacritics and with one kind of apostrophe, and where in the text each folded character came from.
  * A mark typed after its letter (decomposed text) is dropped and its place goes with the letter.
  */
-function folding(text: string): { folded: string; from: number[] } {
+export function folding(text: string): { folded: string; from: number[] } {
 	let folded = '';
 	const from: number[] = [];
 	let at = 0;
@@ -640,8 +678,13 @@ function folding(text: string): { folded: string; from: number[] } {
 		if (!MARK.test(char)) {
 			const plain = char.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 			const lower = char.toLowerCase();
-			const kept =
-				plain.length === char.length ? plain : lower.length === char.length ? lower : char;
+			const kept = APOSTROPHE.test(char)
+				? "'"
+				: plain.length === char.length
+					? plain
+					: lower.length === char.length
+						? lower
+						: char;
 			folded += kept;
 			for (let i = 0; i < kept.length; i++) from.push(at + i);
 		}
@@ -672,12 +715,14 @@ type Pattern = {
 	read: (match: RegExpExecArray) => TypedRepeat | null;
 	/** The day of the month the match named. */
 	monthDay?: (match: RegExpExecArray) => number;
+	/** The part of the day the match named. */
+	part?: (match: RegExpExecArray) => Vague | undefined;
 };
 
 function compile(lexicon: RepeatWords): Pattern[] {
 	const tight = !!lexicon.tight;
 	const start = tight ? '' : '(?<![\\p{L}\\p{N}])';
-	const stop = tight ? '' : "(?![\\p{L}\\p{N}'ʼ])";
+	const stop = tight ? '' : "(?![\\p{L}\\p{N}'])";
 	const gap = tight ? '\\s*' : '\\s+';
 	const flags = 'iu';
 	const every = words([[lexicon.every, true]]).pattern;
@@ -690,7 +735,8 @@ function compile(lexicon: RepeatWords): Pattern[] {
 	const week = words([[lexicon.units.week, true]]).pattern;
 	const days = words(lexicon.days.map((forms, day) => [forms, day]));
 	const on = lexicon.on?.length ? `(?:${words([[lexicon.on, true]]).pattern}${gap})?` : '';
-	const and = `(?:\\s*,\\s*|${gap}${words([[lexicon.and ?? [], true]]).pattern}${gap}|\\s*、\\s*)`;
+	// Arabic writes its "and" joined to the day after it.
+	const and = `(?:\\s*,\\s*|${gap}${words([[lexicon.and ?? [], true]]).pattern}\\s*|\\s*、\\s*)`;
 	const toCount = (word: string | undefined) =>
 		word === undefined ? 1 : /^\d+$/.test(word) ? Number(word) : (numbers.of.get(fold(word)) ?? 1);
 	const dayList = (text: string) =>
@@ -813,12 +859,17 @@ function compile(lexicon: RepeatWords): Pattern[] {
 			}
 		});
 	}
-	if (lexicon.partsOfDay?.length) {
-		const parts = words([[lexicon.partsOfDay, true]]).pattern;
-		// Only "every" is taken: the part of the day stays for the time.
+	if (lexicon.partsOfDay) {
+		const parts = words(
+			(Object.entries(lexicon.partsOfDay) as [Vague, string[]][]).map(([part, forms]) => [
+				forms,
+				part
+			])
+		);
 		patterns.push({
-			regex: new RegExp(`${start}${every}(?=${gap}${parts}${stop})`, flags),
-			read: () => ({ unit: 'day', every: 1 })
+			regex: new RegExp(`${start}${every}${gap}(${parts.pattern})${stop}`, flags),
+			read: () => ({ unit: 'day', every: 1 }),
+			part: (match) => parts.of.get(match[1])
 		});
 	}
 	return patterns;
@@ -847,7 +898,13 @@ export function findRepeat(text: string, language: ReminderLanguage): FoundRepea
 			repeat,
 			index: from[match.index],
 			end: from[match.index + match[0].length],
-			...(pattern.monthDay ? { monthDay: pattern.monthDay(match) } : {})
+			...(pattern.monthDay ? { monthDay: pattern.monthDay(match) } : {}),
+			...(pattern.part
+				? {
+						part: pattern.part(match),
+						partIndex: from[match.index + match[0].length - match[1].length]
+					}
+				: {})
 		};
 		const length = found.end - found.index;
 		if (
@@ -870,14 +927,15 @@ export function endsInEvery(text: string, language: ReminderLanguage): boolean {
 
 /**
  * Whether the text between a repeat and its time only joins them: "every year on March 5",
- * "todos los lunes a las 9". A word of two letters ("at", "um", "в") is taken for one that does.
+ * "todos los lunes a las 9". A word of two letters ("at", "um", "в") is taken for one that does,
+ * but not "and", which adds something the one reminder does not have.
  */
 export function joins(text: string, language: ReminderLanguage): boolean {
-	const { tight, on = [], partsOfDay = [], monthDay } = WORDS[language];
-	// "každú noc o 23": the part of the day was left for the time, which has a better one.
-	const known = words([[[...on, ...partsOfDay, ...(monthDay?.before ?? [])], true]]).pattern;
+	const { tight, on = [], and = [], monthDay } = WORDS[language];
+	const known = words([[[...on, ...(monthDay?.before ?? [])], true]]).pattern;
+	const more = words([[and, true]]).pattern;
 	const joining = tight
-		? `${known}|\\p{L}(?!\\p{L})`
-		: `(?<!\\p{L})(?:${known}|\\p{L}{1,2})(?!\\p{L})`;
+		? `${known}|(?!${more})\\p{L}(?!\\p{L})`
+		: `(?<!\\p{L})(?!${more}(?!\\p{L}))(?:${known}|\\p{L}{1,2})(?!\\p{L})`;
 	return new RegExp(`^(?:[^\\p{L}\\p{N}]|${joining})*$`, 'iu').test(fold(text));
 }

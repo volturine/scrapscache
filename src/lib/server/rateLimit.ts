@@ -8,8 +8,11 @@ export type RateLimitPolicy = {
 
 export type RateLimitResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
-/** A bucket unused this long has refilled, so dropping it loses nothing. */
-export const RATE_BUCKET_STALE_MS = 10 * 60_000;
+/** The longest refill window of any policy but the churn one: a bucket unused this
+ * long has refilled, so dropping it loses nothing. */
+const RATE_BUCKET_STALE_MS = 60 * 60_000;
+/** How recently a refused caller must have been seen to count as throttled now. */
+const THROTTLED_RECENTLY_MS = 10 * 60_000;
 
 /**
  * Each account's sync writes, charged one token per upload or delete. Sync runs
@@ -23,7 +26,7 @@ export const SYNC_CHURN_POLICY: RateLimitPolicy = {
 	capacity: 10_000,
 	refillWindowMs: 5 * 24 * 60 * 60_000
 };
-/** Churn buckets refill over days, so the sweep keeps them that long, not ten minutes. */
+/** Churn buckets refill over days, so the sweep keeps them that long, not an hour. */
 const SYNC_CHURN_PREFIX = 'sync-churn:';
 
 const CHECK_SQL = `
@@ -71,7 +74,14 @@ export class TokenBucketLimiter {
 				Math.ceil((charge - bucket.tokens) / refillPerMs / 1000)
 			);
 			return { allowed: false, retryAfterSeconds };
-		} catch {
+		} catch (error) {
+			console.error(
+				JSON.stringify({
+					level: 'error',
+					event: 'rate_limit_check_failed',
+					message: error instanceof Error ? error.message : 'Rate limit check failed'
+				})
+			);
 			return { allowed: false, retryAfterSeconds: 1 };
 		}
 	}
@@ -161,17 +171,16 @@ export async function refundSyncChurn(accountId: string, mutations: number): Pro
 }
 
 /**
- * Callers whose latest request was refused and who have been seen recently
- * enough that their bucket still exists. A current picture rather than a count
- * over time: recording each refusal would cost a write per refused request,
- * which is exactly what a flood should not get.
+ * Callers whose latest request was refused in the last ten minutes. A current
+ * picture rather than a count over time: recording each refusal would cost a
+ * write per refused request, which is exactly what a flood should not get.
  */
 export async function countThrottledCallers(db: Db, now = Date.now()): Promise<number> {
 	await db.ready;
 	const row = (
 		await db.ops.execute({
 			sql: 'SELECT COUNT(*) AS callers FROM rate_buckets WHERE last_allowed = 0 AND last_seen_at > ?',
-			args: [now - RATE_BUCKET_STALE_MS]
+			args: [now - THROTTLED_RECENTLY_MS]
 		})
 	).rows[0] as { callers?: number } | undefined;
 	return Number(row?.callers ?? 0);

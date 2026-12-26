@@ -449,6 +449,26 @@ it('keeps the rename dialog open for a name another label has', async () => {
 	await waitFor(() => expect(column('Next')).toBeTruthy());
 });
 
+it('writes no new version of a label whose name was left as it was', async () => {
+	render(KanbanView);
+	await pick(screen.getByRole('button', { name: 'Todo column actions' }), 'Rename label…');
+	await fireEvent.click(await screen.findByRole('button', { name: 'Rename' }));
+	await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label name' })).toBeNull());
+	expect(notesStore.labelsById.get('todo')?.updatedAt).toBe(1);
+});
+
+it('keeps a rename from another device when the open dialog is confirmed unedited', async () => {
+	render(KanbanView);
+	await pick(screen.getByRole('button', { name: 'Todo column actions' }), 'Rename label…');
+	await screen.findByRole('textbox', { name: 'Label name' });
+	notesStore.labels = notesStore.labels.map((label) =>
+		label.id === 'todo' ? { ...label, name: 'Next', updatedAt: 2 } : label
+	);
+	await tick();
+	await fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+	expect(notesStore.labelsById.get('todo')).toMatchObject({ name: 'Next', updatedAt: 2 });
+});
+
 it('leaves the move to the undo bar to announce, not the columns', () => {
 	render(KanbanView);
 	expect(document.querySelector('.kanban-columns [aria-live]')).toBeNull();

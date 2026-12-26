@@ -224,6 +224,32 @@ describe('MCP OAuth 2.1 manager', () => {
 		expect(await manager.refreshAccessToken(token!.refreshToken)).toBeNull();
 	});
 
+	it('refreshes after the access token has expired, and again after the refreshed one has', async () => {
+		const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+		const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+		const code = await manager.createAuthorizationCode({
+			clientId: 'claude',
+			redirectUri,
+			codeChallenge: sha256Base64Url(verifier),
+			syncKey: bytesToBase64Url(randomBytes(32)),
+			accountId: 'acc_refresh'
+		});
+		const first = await manager.exchangeCode({
+			code,
+			clientId: 'claude',
+			redirectUri,
+			codeVerifier: verifier
+		});
+
+		expect(await manager.resolveToken(first!.accessToken, first!.expiresAt)).toBeNull();
+		const second = await manager.refreshAccessToken(first!.refreshToken, first!.expiresAt);
+		expect(second).not.toBeNull();
+		expect(await manager.resolveToken(second!.accessToken, first!.expiresAt)).not.toBeNull();
+		expect(
+			await manager.refreshAccessToken(second!.refreshToken, second!.expiresAt)
+		).not.toBeNull();
+	});
+
 	it('allows only one concurrent exchange of an authorization code', async () => {
 		const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
 		const code = await manager.createAuthorizationCode({

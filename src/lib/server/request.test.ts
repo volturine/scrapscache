@@ -49,6 +49,11 @@ describe('readJsonBody', () => {
 		await expect(readJsonBody(streamed, 10)).rejects.toBeInstanceOf(InvalidRequestBody);
 	});
 
+	it.each(['null', '5', '"text"', '[]'])('rejects %s, which is not a JSON object', async (body) => {
+		const request = new Request('https://example.test', { method: 'POST', body });
+		await expect(readJsonBody(request, 100)).rejects.toBeInstanceOf(InvalidRequestBody);
+	});
+
 	it('rejects malformed JSON', async () => {
 		const request = new Request('https://example.test', { method: 'POST', body: '{' });
 		await expect(readJsonBody(request, 100)).rejects.toBeInstanceOf(InvalidRequestBody);

@@ -7,6 +7,14 @@ import { SYNC_DELTA_PATH } from '#lib/model/protocol.js';
 
 type Reply = { status: number; body?: Record<string, unknown> };
 
+const nothingNew = {
+	cursor: 1,
+	envelopes: [],
+	conflicts: [],
+	hasMore: false,
+	writesAccepted: true
+};
+
 let replies: Reply[] = [];
 
 /** Answers each send with the next scripted reply, the way the browser reports it. */
@@ -26,7 +34,7 @@ class FakeXhr {
 		return null;
 	}
 	send(): void {
-		const reply = replies.shift() ?? { status: 200, body: {} };
+		const reply = replies.shift() ?? { status: 200, body: nothingNew };
 		queueMicrotask(() => {
 			this.status = reply.status;
 			this.responseText = JSON.stringify(reply.body ?? {});
@@ -73,7 +81,7 @@ describe('relay clock from sync replies', () => {
 	});
 
 	it('takes the relay time from a successful reply', async () => {
-		replies = [{ status: 200, body: { cursor: 1, serverTime: 1_060_000 } }];
+		replies = [{ status: 200, body: { ...nothingNew, serverTime: 1_060_000 } }];
 		await expect(send(store)).resolves.toMatchObject({ success: true });
 		expect(syncClock.offset).toBe(60_000);
 	});
@@ -84,8 +92,14 @@ describe('relay clock from sync replies', () => {
 		expect(syncClock.offset).toBe(0);
 	});
 
+	it('leaves the clock alone when the reply is not the relay\u2019s', async () => {
+		replies = [{ status: 200, body: { serverTime: 1_060_000 } }];
+		await expect(send(store)).resolves.toMatchObject({ success: false });
+		expect(syncClock.offset).toBe(0);
+	});
+
 	it('leaves the clock alone when the reply names no time', async () => {
-		replies = [{ status: 200, body: { cursor: 1 } }];
+		replies = [{ status: 200, body: nothingNew }];
 		await expect(send(store)).resolves.toMatchObject({ success: true });
 		expect(syncClock.offset).toBe(0);
 	});

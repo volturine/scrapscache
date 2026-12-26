@@ -21,8 +21,7 @@ vi.mock('#lib/server/syncStore.js', () => ({
 }));
 vi.mock('#lib/server/syncAuth.js', () => ({
 	getSyncAuth: () => ({
-		authenticateSyncRequest: mocks.authenticate,
-		revokeSyncSessions: async () => undefined
+		authenticateSyncRequest: mocks.authenticate
 	})
 }));
 vi.mock('#lib/server/rateLimit.js', () => ({

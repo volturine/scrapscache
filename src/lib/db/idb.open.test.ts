@@ -8,7 +8,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDB, unwrap } from 'idb';
 import { forceCloseDatabase } from 'fake-indexeddb';
-import { getAllNotesMetadata, getDB, onWorkspaceOutdated, putNote, resolveDbName } from './idb';
+import {
+	DEVICE_DB_NAME,
+	dropDatabase,
+	getAllNotesMetadata,
+	getDB,
+	onWorkspaceOutdated,
+	putNote,
+	resolveDbName,
+	setRegisteredWorkspaces
+} from './idb';
+import { getDeviceDB } from './connection';
 import type { Note } from '#lib/types.js';
 
 const PROFILE = 'workspace-open';
@@ -105,5 +115,27 @@ describe('opening a workspace database', () => {
 
 		await putNote(PROFILE, note('kept'));
 		expect((await getAllNotesMetadata(PROFILE)).map((item) => item.id)).toEqual(['kept']);
+	});
+});
+
+describe('opening the device database', () => {
+	const registered = async () => (await getDeviceDB()).getAllKeys('workspaces');
+
+	it('opens afresh after an open that failed', async () => {
+		(await openDB(DEVICE_DB_NAME, 99)).close();
+		await expect(setRegisteredWorkspaces([])).rejects.toThrow();
+		await dropDatabase(DEVICE_DB_NAME);
+
+		await setRegisteredWorkspaces([{ id: PROFILE, syncKey: '' }]);
+		expect(await registered()).toEqual([PROFILE]);
+	});
+
+	it('reopens after the browser closed the connection on its own', async () => {
+		const db = await getDeviceDB();
+		forceCloseDatabase(unwrap(db) as unknown as Parameters<typeof forceCloseDatabase>[0]);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		await setRegisteredWorkspaces([{ id: PROFILE, syncKey: '' }]);
+		expect(await registered()).toEqual([PROFILE]);
 	});
 });

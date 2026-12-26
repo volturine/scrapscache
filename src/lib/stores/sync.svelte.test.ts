@@ -1,5 +1,5 @@
 import { saveProfile } from '#lib/profiles.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Note, NoteImage } from '#lib/types.js';
 import {
 	createSyncIdentity,
@@ -27,6 +27,20 @@ import { syncSnapshot, type SyncSnapshot } from '#lib/syncRecords.js';
 import { unboundSyncEnvelope } from '../../tests/unboundEnvelope';
 import { seedTestKeyring, TEST_WORKSPACE } from '../../tests/workspace';
 import { syncOpen, syncParts } from '../../tests/openSync';
+
+const limits = vi.hoisted(() => ({ requestBytes: 0, envelopeBytes: 0 }));
+vi.mock('#lib/syncLimits.js', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/syncLimits.js')>();
+	return {
+		...actual,
+		get MAX_SYNC_REQUEST_BYTES() {
+			return limits.requestBytes || actual.MAX_SYNC_REQUEST_BYTES;
+		},
+		get MAX_SYNC_ENVELOPE_BYTES() {
+			return limits.envelopeBytes || actual.MAX_SYNC_ENVELOPE_BYTES;
+		}
+	};
+});
 
 type RequestPayload = {
 	cursor: number;
@@ -1330,6 +1344,107 @@ describe('client sync state machine', () => {
 		]);
 	});
 
+	it('splits a round that would be larger than the relay reads', async () => {
+		limits.requestBytes = 100_000;
+		onTestFinished(() => {
+			limits.requestBytes = 0;
+		});
+		const file = (id: string) =>
+			attachment(id, `data:application/pdf;base64,${'QUFB'.repeat(11_500)}`);
+		// The two files do not fit one request, nor do all the long notes beside either.
+		const notes = [
+			note('files', {}, [file('pdf-1'), file('pdf-2')]),
+			...Array.from({ length: 4 }, (_, index) =>
+				note(`long-${index}`, { body: '\u00e9'.repeat(5_000) })
+			)
+		];
+		const { store, requests } = createHarness((request, index) =>
+			JSON.stringify(request).length > limits.requestBytes
+				? { success: false, status: 400, error: 'Invalid JSON body' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result.success, result.error).toBe(true);
+		expect(requests).toHaveLength(3);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual([]);
+	});
+
+	it('leaves out what no request can hold, sends the rest and says so', async () => {
+		limits.requestBytes = 100_000;
+		onTestFinished(() => {
+			limits.requestBytes = 0;
+		});
+		const file = attachment('pdf', `data:application/pdf;base64,${'QUFB'.repeat(11_500)}`);
+		const notes = [
+			// Fits alone, but not with its file beside it.
+			note('listing', { body: '\u00e9'.repeat(15_000) }, [file]),
+			note('huge', { body: '\u00e9'.repeat(60_000) }),
+			note('small')
+		];
+		const { store, account, requests } = createHarness((request, index) =>
+			JSON.stringify(request).length > limits.requestBytes
+				? { success: false, status: 400, error: 'Invalid JSON body' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result).toMatchObject({
+			success: false,
+			refused: true,
+			error: 'Sync incomplete: some items are too large to upload'
+		});
+		const sent = requests
+			.flatMap((request) => request.envelopes)
+			.map(
+				(item) =>
+					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
+						value: { id: string };
+					}
+			);
+		expect(sent.map(({ value }) => value.id).sort()).toEqual(['listing', 'small']);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
+			expect.arrayContaining(['attachment:pdf', 'note:huge'])
+		);
+	});
+
+	it('leaves out a record larger than the relay takes of one, though a request could hold it', async () => {
+		limits.envelopeBytes = 20_000;
+		onTestFinished(() => {
+			limits.envelopeBytes = 0;
+		});
+		const file = (id: string, repeats: number) =>
+			attachment(id, `data:application/pdf;base64,${'QUFB'.repeat(repeats)}`);
+		const notes = [
+			note('files', {}, [file('large-pdf', 5_000), file('small-pdf', 10)]),
+			note('huge', { body: 'x'.repeat(20_000) }),
+			note('small')
+		];
+		const { store, account, requests } = createHarness((request, index) =>
+			request.envelopes.some(({ ciphertext }) => ciphertext.length > limits.envelopeBytes)
+				? { success: false, status: 400, error: 'Invalid encrypted envelope batch' }
+				: { success: true, data: emptyData({ cursor: index }) }
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes }), passthrough);
+
+		expect(result.error).toBe('Sync incomplete: some items are too large to upload');
+		const sent = requests
+			.flatMap((request) => request.envelopes)
+			.map(
+				(item) =>
+					decryptSyncPayload(account.syncKey, item.ciphertext, item.slot) as {
+						value: { id: string };
+					}
+			);
+		expect(sent.map(({ value }) => value.id).sort()).toEqual(['files', 'small', 'small-pdf']);
+		expect(await idb.getSyncOutboxKeys(TEST_WORKSPACE)).toEqual(
+			expect.arrayContaining(['attachment:large-pdf', 'note:huge'])
+		);
+	});
+
 	it('does not delete the old photo until the replacement upload is accepted', async () => {
 		const local = note('note-1', {}, [attachment('new')]);
 		const { store, account, requests } = createHarness((_request, index) => ({
@@ -1413,6 +1528,31 @@ describe('client sync state machine', () => {
 		expect(await idb.getSyncState(TEST_WORKSPACE, syncControlKeys(account.accountId).cursor)).toBe(
 			1
 		);
+	});
+
+	it('says storage is full even when a record could not be read either', async () => {
+		const { store } = createHarness((request) =>
+			request.envelopes.length > 0
+				? { success: false, status: 507, error: 'Sync account storage quota exceeded' }
+				: {
+						success: true,
+						data: emptyData({
+							cursor: 1,
+							envelopes:
+								request.cursor === 0
+									? [{ seq: 1, id: 'poison', slot: 'f'.repeat(64), ciphertext: 'not-decryptable' }]
+									: []
+						})
+					}
+		);
+
+		const result = await syncOpen(store, syncSnapshot({ notes: [note()] }), passthrough);
+
+		expect(result.success).toBe(false);
+		expect(store.lastError).toBe(
+			'Sync incomplete: account storage quota prevented some uploads. Skipped 1 unreadable sync record'
+		);
+		expect(store.lastSync).toBe(0);
 	});
 
 	it('adopts an identifiable unreadable slot so the upload replaces it', async () => {
@@ -1840,6 +1980,26 @@ describe('client sync state machine', () => {
 		expect(store3.profiles.filter((profile) => profile.syncKey)).toEqual([]);
 		expect(store3.isLoggedIn).toBe(false);
 		expect(store3.activeProfile).toEqual({ ...p1, syncKey: '' });
+	});
+
+	it('knows its first workspace is not kept until the keyring names it', async () => {
+		localStorage.clear();
+		sessionStorage.clear();
+		const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		const store = new SyncStore();
+		await store.ensureProfilesLoaded();
+		full.mockRestore();
+
+		// The app opens all the same.
+		expect(store.activeProfile).not.toBeNull();
+		expect(store.workspaceUnsaved).toBe(true);
+
+		const second = { id: 'second', name: 'Second', syncKey: '', createdAt: Date.now() + 1 };
+		await store.addKeyringEntry(second);
+		expect(store.workspaceUnsaved).toBe(false);
+		expect(new SyncStore().reloadKeyring().map(({ id }) => id)).toEqual([store.activeId, 'second']);
 	});
 
 	it('marks reachable synced workspaces as MCP-ready', async () => {

@@ -13,8 +13,9 @@ import type { Note } from '#lib/types.js';
 /**
  * Local content over the cloud copy. Body and attachments merge rather than
  * replace, so the local version must also delete what only the cloud holds:
- * the merged body is edited back to the local text, and cloud-only attachments
- * are removed.
+ * the merged body is edited back to the local text, cloud-only attachments are
+ * removed, and an attachment the cloud holds in another version is stamped as
+ * edited after it.
  */
 function overCloudCopy(local: Note, cloud: Note | undefined, context: EditContext): Note {
 	if (!cloud) return local;
@@ -22,13 +23,20 @@ function overCloudCopy(local: Note, cloud: Note | undefined, context: EditContex
 		local.bodyDoc || cloud.bodyDoc
 			? context.author.edit(local.id, mergeTwoNotes(local, cloud), local.body)
 			: { body: local.body };
-	const kept = new Set((local.images ?? []).map((image) => image.id));
 	const at = context.now();
+	const inCloud = new Map((cloud.images ?? []).map((image) => [image.id, image]));
+	const images = (local.images ?? []).map((image) => {
+		const other = inCloud.get(image.id);
+		if (!other || other.contentHash === image.contentHash) return image;
+		return { ...image, editedAt: Math.max(at, (other.editedAt ?? other.createdAt ?? 0) + 1) };
+	});
+	const kept = new Set(images.map((image) => image.id));
 	const imageTombstones = { ...cloud.imageTombstones, ...local.imageTombstones };
 	for (const image of cloud.images ?? []) if (!kept.has(image.id)) imageTombstones[image.id] = at;
 	return {
 		...local,
 		...body,
+		images,
 		...(Object.keys(imageTombstones).length ? { imageTombstones } : {})
 	};
 }

@@ -23,6 +23,10 @@ export type NoteDiffLine = { kind: 'added' | 'removed'; text: string };
 
 const CHECKBOX = /^\s*(?:[-*+]\s+)?\[([ xX])\]\s+/;
 
+function isChecked(row: string): boolean {
+	return CHECKBOX.exec(row)?.[1] !== ' ';
+}
+
 function lines(body: string): string[] {
 	return body === '' ? [] : body.split('\n');
 }
@@ -127,12 +131,14 @@ export function describeNoteVersionChange(
 	const toggled = addedLines.find((line) => {
 		const text = plain(line);
 		return (
-			CHECKBOX.test(line) && removedLines.some((old) => CHECKBOX.test(old) && plain(old) === text)
+			CHECKBOX.test(line) &&
+			removedLines.some(
+				(old) => CHECKBOX.test(old) && plain(old) === text && isChecked(old) !== isChecked(line)
+			)
 		);
 	});
 	if (toggled) {
-		const checked = CHECKBOX.exec(toggled)?.[1] !== ' ';
-		return describe(`${checked ? 'Checked' : 'Unchecked'} “${plain(toggled)}”`);
+		return describe(`${isChecked(toggled) ? 'Checked' : 'Unchecked'} “${plain(toggled)}”`);
 	}
 	const added = addedLines.find((line) => !blank(line));
 	if (added) return describe(plain(added) || 'Edited', true);

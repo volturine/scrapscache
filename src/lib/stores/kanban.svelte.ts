@@ -9,6 +9,7 @@ import {
 	type KanbanColumn
 } from '#lib/kanban.js';
 import { workspaceKey, writeMirror } from '#lib/localMirror.js';
+import { isProfileReleased } from '#lib/db/idb.js';
 import { recordKey } from '#lib/syncRecords.js';
 import { syncStore } from '#lib/stores/sync.svelte.js';
 import {
@@ -132,10 +133,20 @@ export class KanbanStore {
 		this.#persistable = true;
 	}
 
+	/**
+	 * The workspace a change made now belongs to. A switch names the next workspace
+	 * before its boards are here, and what is on show until then is still the last one's.
+	 */
+	private get pid(): string {
+		return this.holding || syncStore.activePid;
+	}
+
 	/** The fast-boot mirror; IndexedDB holds the durable copy, so a full localStorage only skips it. */
 	#persist() {
-		const pid = syncStore.activePid;
+		const pid = this.pid;
 		if (!this.#persistable || typeof localStorage === 'undefined' || !pid) return;
+		// One that is gone from this device gets no mirror back.
+		if (isProfileReleased(pid)) return;
 		writeMirror(workspaceKey(BOARDS_KEY, pid), JSON.stringify(this.#boards));
 		writeMirror(workspaceKey(ACTIVE_BOARD_KEY, pid), this.#activeBoardId);
 		writeMirror(workspaceKey(BOARD_TOMBSTONES_KEY, pid), JSON.stringify(this.#boardTombstones));
@@ -158,6 +169,10 @@ export class KanbanStore {
 		// to the workspace being left.
 		const mirroredBoards = readBoards(pid);
 		const mirroredTombstones = readTombstones(pid);
+		const selected =
+			typeof localStorage === 'undefined'
+				? null
+				: localStorage.getItem(workspaceKey(ACTIVE_BOARD_KEY, pid));
 		const boardsBefore = new Set(this.boards);
 		const tombstonesBefore = this.boardTombstones;
 		// Board changes whose save never landed: the board as changed, or when it was deleted.
@@ -201,8 +216,7 @@ export class KanbanStore {
 		const standIn = held && this.madeUp ? this.boards : [createKanbanBoard()];
 		this.madeUp = false;
 		this.holding = pid;
-		this.boardTombstones = tombstones;
-		this.boards = mergeKanbanBoards(
+		const boards = mergeKanbanBoards(
 			mergeKanbanBoards(
 				mergeKanbanBoards(mirroredBoards, unsavedBoards, tombstones),
 				fromIdb,
@@ -211,9 +225,13 @@ export class KanbanStore {
 			changed,
 			tombstones
 		);
-		if (!this.boards.length) this.boards = standIn;
-		if (!this.boards.some((board) => board.id === this.activeBoardId))
-			this.activeBoardId = this.boards[0].id;
+		this.#boardTombstones = tombstones;
+		this.#boards = boards.length ? boards : standIn;
+		const active = [held ? this.#activeBoardId : null, selected].find((id) =>
+			this.#boards.some((board) => board.id === id)
+		);
+		this.#activeBoardId = active ?? this.#boards[0].id;
+		this.#persist();
 		const idbById = new Map(fromIdb.map((board) => [board.id, board]));
 		const recovered = this.boards.filter((board) => {
 			const current = idbById.get(board.id);
@@ -509,7 +527,7 @@ export class KanbanStore {
 		keys: Iterable<string> = [],
 		replayed?: Pending<PendingChange<KanbanBoard>>
 	): Promise<boolean> {
-		const pid = syncStore.activePid;
+		const pid = this.pid;
 		const marks = this.unsaved.begin(pid, keys);
 		const saved = this.save(pid, marks, replayed).then(
 			() => {

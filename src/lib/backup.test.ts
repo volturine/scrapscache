@@ -40,7 +40,7 @@ describe('backup normalization', () => {
 			boardTombstones: {},
 			canvasLibrary: [],
 			reminderHistory: [],
-			ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes' }
+			ui: { sidebarOpen: true, dark: null, layout: 'grid' }
 		});
 		expect(backup).toMatchObject({ version: 5, exportedAt: 123, notes: [sourceNote] });
 		expect(backup?.ui.rawMarkdown).toBe(false);
@@ -57,7 +57,7 @@ describe('backup normalization', () => {
 			boardTombstones: {},
 			canvasLibrary: [],
 			reminderHistory: [],
-			ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes', rawMarkdown: true }
+			ui: { sidebarOpen: true, dark: null, layout: 'grid', rawMarkdown: true }
 		});
 		expect(backupWithRawMarkdown?.ui.rawMarkdown).toBe(true);
 	});
@@ -75,7 +75,7 @@ describe('backup normalization', () => {
 			boardTombstones: {},
 			canvasLibrary: [],
 			reminderHistory: [],
-			ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes' },
+			ui: { sidebarOpen: true, dark: null, layout: 'grid' },
 			sync: { syncKey: 'root-secret', lastSync: 42 }
 		});
 		expect(backup).not.toHaveProperty('sync');
@@ -183,7 +183,7 @@ describe('backup library and reminder history', () => {
 		boardTombstones: {},
 		canvasLibrary: [],
 		reminderHistory: [],
-		ui: { sidebarOpen: true, dark: null, layout: 'grid', view: 'notes' }
+		ui: { sidebarOpen: true, dark: null, layout: 'grid' }
 	};
 
 	it('rejects a backup without them, and drops malformed entries', () => {

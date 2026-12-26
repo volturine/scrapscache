@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from '@libsql/client/node';
-import type { D1Database } from '@cloudflare/workers-types';
+import type { D1Database, DurableObjectState } from '@cloudflare/workers-types';
 import { applyMigrations, testD1, testR2 } from './testBindings';
 
 const bindings = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock('./env', () => ({ cloudflareBindings: () => bindings.value }));
 
 import { PENDING_UPLOAD_GRACE_MS, SyncStore } from './syncStore';
+import { AccountCoordinator } from '../../../../cf/accountCoordinator';
 
 const NOW = 1_800_000_000_000;
 const ACCOUNT = 'account-abcdefghij';
@@ -215,5 +216,104 @@ describe('history of records deleted for good', () => {
 
 		expect(await historyIds()).toEqual(['newest']);
 		expect([...objects.keys()]).toEqual(['v1/prefix/newest']);
+	});
+});
+
+describe('deleting inactive accounts', () => {
+	it('spares one whose owner came back while the sweep was deleting the others', async () => {
+		const cutoff = NOW - 1_000;
+		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];
+		const state = { getWebSockets: () => [] } as unknown as DurableObjectState;
+		let deletions = 0;
+		bindings.value = {
+			...env,
+			ACCOUNT_COORDINATOR: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					fetch: async (url: string, init: RequestInit) => {
+						const response = await new AccountCoordinator(state, env).fetch(
+							new Request(url, init) as never
+						);
+						// The other account syncs once the first is gone.
+						if (++deletions === 1)
+							await client.execute({ sql: 'UPDATE accounts SET last_seen_at = ?', args: [NOW] });
+						return response;
+					}
+				})
+			}
+		};
+		await client.execute({
+			sql: 'INSERT INTO accounts(account_id,credential_hash,updated_at,last_seen_at) VALUES (?,?,?,?)',
+			args: ['account-returning', 'public-key', 0, 0]
+		});
+		await client.execute('UPDATE accounts SET last_seen_at = 0');
+		await addEnvelope('kept', 'a'.repeat(64), 'v1/prefix/kept');
+		await client.execute("UPDATE envelopes SET account_id = 'account-returning'");
+
+		expect(await new SyncStore().deleteInactiveAccounts(cutoff)).toBe(1);
+
+		const accounts = (await client.execute('SELECT account_id AS id FROM accounts')).rows;
+		expect(accounts).toHaveLength(1);
+		expect(deletions).toBe(2);
+	});
+
+	/** One stale account with one object, and the coordinator that deletes it. */
+	async function staleAccount() {
+		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];
+		const state = { getWebSockets: () => [] } as unknown as DurableObjectState;
+		const coordinator = new AccountCoordinator(state, env);
+		const post = (path: string, body: object) =>
+			coordinator.fetch(
+				new Request(`https://coordinator${path}`, {
+					method: 'POST',
+					body: JSON.stringify({ accountId: ACCOUNT, ...body })
+				}) as never
+			);
+		await client.execute('UPDATE accounts SET last_seen_at = 0');
+		await addEnvelope('record', 'a'.repeat(64), 'v1/prefix/record');
+		return { post, bucket: env.SCRAPSCACHE_ENVELOPES };
+	}
+
+	it('serves no pull once it starts removing the objects', async () => {
+		const { post, bucket } = await staleAccount();
+		const remove = bucket.delete.bind(bucket);
+		let pulled = 0;
+		vi.spyOn(bucket, 'delete').mockImplementationOnce(async (keys) => {
+			const pull = {
+				cursor: 0,
+				uploads: [],
+				deletions: [],
+				downloadLimit: 12,
+				maxAccountBytes: 1e8
+			};
+			pulled = (await post('/sync', pull)).status;
+			await remove(keys);
+		});
+
+		expect(await (await post('/delete', { staleBefore: NOW })).json()).toEqual({ deleted: true });
+
+		expect(pulled).toBe(404);
+		expect(objects.size).toBe(0);
+		expect(await pendingIds()).toEqual([]);
+	});
+
+	it('deletes the account and its sessions through an object outage, leaving the objects for the daily sweep', async () => {
+		const { post, bucket } = await staleAccount();
+		await client.execute({
+			sql: 'INSERT INTO auth_sessions(token_hash, account_id, expires_at) VALUES (?, ?, ?)',
+			args: ['hash', ACCOUNT, Date.now() + 60_000]
+		});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const failing = vi.spyOn(bucket, 'delete').mockRejectedValue(new Error('storage unavailable'));
+		expect(await (await post('/delete', { staleBefore: NOW })).json()).toEqual({ deleted: true });
+		expect((await client.execute('SELECT 1 FROM auth_sessions')).rows).toEqual([]);
+		const later = Date.now() + PENDING_UPLOAD_GRACE_MS + 1;
+		await expect(store.reclaimStorage(later)).rejects.toThrow('storage unavailable');
+		failing.mockRestore();
+
+		await store.reclaimStorage(later);
+
+		expect(objects.size).toBe(0);
+		expect(await pendingIds()).toEqual([]);
 	});
 });

@@ -82,6 +82,16 @@ describe('a sign-in the relay answers with a no', () => {
 		expect(answer.signInRefused).toBeUndefined();
 	});
 
+	it('is a relay that was not reached, when something in front of it answered with a page', async () => {
+		const relay = new RelayClient();
+		signInAnswers(200, '<!doctype html>');
+
+		const answer = await send(relay, createSyncIdentity());
+
+		expect(answer).toMatchObject({ success: false, unreachable: true });
+		expect(answer.signInRefused).toBeUndefined();
+	});
+
 	it('says so when the relay would not sign in a key it knows', async () => {
 		const relay = new RelayClient();
 		signInAnswers(403, { error: 'Invalid signature' });
@@ -89,5 +99,36 @@ describe('a sign-in the relay answers with a no', () => {
 		const answer = await send(relay, createSyncIdentity());
 
 		expect(answer).toMatchObject({ success: false, status: 403, signInRefused: true });
+	});
+});
+
+describe('deleting an account from the relay', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	/** A relay that signs the account in, then ends that sign-in and answers the next one with `refusal`. */
+	const deleteWithLostSession = async (refusal: unknown) => {
+		const challenges = [
+			() => Response.json({ challengeId: 'challenge', challenge: 'text' }),
+			() => Response.json(refusal, { status: 410 })
+		];
+		const request = vi.fn(async (input: RequestInfo | URL) => {
+			const path = String(input);
+			if (path.endsWith('/auth/challenge')) return challenges.shift()!();
+			if (path.endsWith('/auth/session'))
+				return Response.json({ accessToken: 'token', expiresAt: Date.now() + 60_000 });
+			return Response.json({ error: 'Account could not be deleted' }, { status: 401 });
+		});
+		vi.stubGlobal('fetch', request);
+		const result = await new RelayClient().deleteAccount(createSyncIdentity());
+		expect(request).toHaveBeenCalledTimes(4);
+		return result;
+	};
+
+	it('succeeds when an earlier delete went through but its answer was lost', async () => {
+		expect(await deleteWithLostSession({ retired: true })).toEqual({ success: true });
+	});
+
+	it('fails when the refusal does not say the key was deleted', async () => {
+		expect(await deleteWithLostSession({})).toMatchObject({ success: false });
 	});
 });

@@ -107,12 +107,19 @@ const legacyPkcs12 = /^OpenSSL [3-9]/.test(openssl('version')) ? ['-legacy'] : [
 // 1. Where the secrets go, and what this script made last time.
 const repo = run('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner']).trim();
 run('gh', ['secret', 'list', '--repo', repo]);
-let previous = null;
-try {
-	previous = run('gh', ['variable', 'get', CERTIFICATE_VARIABLE, '--repo', repo]).trim() || null;
-} catch {
-	// Not set yet: this is the first run, and there is nothing to revoke.
-}
+// Listed rather than read by name: an unset variable (the first run) is then an
+// empty answer, and a failing gh stops the run before anything is made.
+const previous =
+	run('gh', [
+		'variable',
+		'list',
+		'--repo',
+		repo,
+		'--json',
+		'name,value',
+		'--jq',
+		`.[] | select(.name == "${CERTIFICATE_VARIABLE}") | .value`
+	]).trim() || null;
 console.log(`Secrets go to ${repo}${previous ? `; certificate ${previous} is replaced` : ''}`);
 
 const folder = keepAt ?? mkdtempSync(join(tmpdir(), 'scraps-signing-'));

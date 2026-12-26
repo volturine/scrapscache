@@ -81,6 +81,23 @@ describe('force push workspace', () => {
 		expect(received.images).toEqual([]);
 	});
 
+	it('replaces the crop another device made of a photo this one still has whole', () => {
+		const photo = { id: 'photo', mime: 'image/png', dataUrl: '', createdAt: 2 };
+		const whole = { ...note('shared', 'Shared', 10), images: [{ ...photo, contentHash: 'whole' }] };
+		const cropped = applyNoteEdit(
+			whole,
+			{ images: [{ ...photo, contentHash: 'crop' }] },
+			createEditContext(() => 60)
+		);
+
+		const forced = buildForcePushSnapshot(
+			snapshot([whole]),
+			snapshot([cropped]),
+			createEditContext(() => 50)
+		);
+		expect(mergeNoteLists([cropped], forced.notes)[0].images?.[0].contentHash).toBe('whole');
+	});
+
 	it.each(['local', 'cloud'])(
 		'keeps the existing body document when only the %s copy has one',
 		(side) => {

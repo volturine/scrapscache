@@ -201,6 +201,7 @@ export async function mergeStoredLabels(
 			} catch {
 				// The transaction may already have aborted after a failed request.
 			}
+			await tx.done.catch(() => undefined);
 			throw error;
 		}
 	});

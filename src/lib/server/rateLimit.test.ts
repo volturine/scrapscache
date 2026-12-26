@@ -124,7 +124,7 @@ describe('daily sync churn', () => {
 		expect((await chargeSyncChurn('account', 16, 692_000)).allowed).toBe(true);
 	});
 
-	it('keeps a spent churn bucket through the ten-minute sweep, so a pause does not refill it', async () => {
+	it('keeps a spent churn bucket through the hourly sweep, so a pause does not refill it', async () => {
 		const db = testDb();
 		const limiter = new TokenBucketLimiter(db);
 		const churn = (writes: number, now: number) =>
@@ -134,17 +134,45 @@ describe('daily sync churn', () => {
 			true
 		);
 
-		await pruneRateBuckets(db, 11 * 60_000);
+		await pruneRateBuckets(db, 61 * 60_000);
 		const keys = (await db.ops.execute('SELECT bucket_key AS key FROM rate_buckets')).rows.map(
 			(row) => row.key
 		);
 		expect(keys).toEqual(['sync-churn:account']);
-		// Eleven minutes have refilled about fifteen writes, not the burst.
-		expect((await churn(10, 11 * 60_000)).allowed).toBe(true);
-		expect((await churn(1_000, 11 * 60_000)).allowed).toBe(false);
+		// An hour has refilled about eighty writes, not the burst.
+		expect((await churn(10, 61 * 60_000)).allowed).toBe(true);
+		expect((await churn(1_000, 61 * 60_000)).allowed).toBe(false);
 
-		await pruneRateBuckets(db, SYNC_CHURN_POLICY.refillWindowMs + 11 * 60_000);
+		await pruneRateBuckets(db, SYNC_CHURN_POLICY.refillWindowMs + 61 * 60_000);
 		expect((await db.ops.execute('SELECT COUNT(*) AS n FROM rate_buckets')).rows[0].n).toBe(0);
+	});
+});
+
+describe('keeping an hourly allowance', () => {
+	it('does not refill spent registrations when the sweep runs before the hour is up', async () => {
+		for (let i = 0; i < 5; i++) await checkRegisterLimit(() => '192.0.2.1', 0);
+		await pruneRateBuckets(mockDb, 15 * 60_000);
+		expect((await checkRegisterLimit(() => '192.0.2.1', 15 * 60_000)).allowed).toBe(true);
+		expect((await checkRegisterLimit(() => '192.0.2.1', 15 * 60_000)).allowed).toBe(false);
+	});
+});
+
+describe('a failing store', () => {
+	it('refuses the caller and records the cause', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const db = testDb();
+		await db.ready;
+		await db.ops.execute('DROP TABLE rate_buckets');
+
+		expect((await new TokenBucketLimiter(db).check('a', REGISTER_GLOBAL_POLICY)).allowed).toBe(
+			false
+		);
+		expect(logged).toHaveBeenCalledOnce();
+		expect(JSON.parse(String(logged.mock.calls[0][0]))).toMatchObject({
+			event: 'rate_limit_check_failed',
+			message: expect.stringContaining('rate_buckets')
+		});
+		logged.mockRestore();
 	});
 });
 

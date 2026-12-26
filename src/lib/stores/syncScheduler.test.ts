@@ -458,6 +458,18 @@ describe('the sync scheduler', () => {
 			);
 		});
 
+		it('sends what was written after the relay refused a sync that had not reached it before', async () => {
+			for (const outcome of ['failed', 'refused'] as const) {
+				driver.sync.mockResolvedValueOnce(outcome);
+				expect(await syncScheduler.request(other.id)).toBe(false);
+			}
+			syncScheduler.changed(other.id);
+
+			show('hidden');
+
+			await vi.waitFor(() => expect(rounds).toEqual(['other']));
+		});
+
 		it('leaves a workspace alone that has nothing waiting, or waits to try the relay again', async () => {
 			driver.sync.mockImplementationOnce(async (profile) => {
 				rounds.push(name(profile.id) ?? '?');

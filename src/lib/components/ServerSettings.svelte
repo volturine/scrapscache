@@ -99,6 +99,7 @@
 {#if expanded}
 	<form
 		class={styles.serverForm}
+		novalidate
 		onsubmit={(event) => {
 			event.preventDefault();
 			save();

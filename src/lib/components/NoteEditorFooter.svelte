@@ -158,6 +158,8 @@
 	let canvasEditorOpen = $state(false);
 	let focusedCanvas = $state<NoteImage | null>(null);
 	let attachError = $state('');
+	/** Counts what was asked to open: bytes that arrive late never replace what was opened since. */
+	let openings = 0;
 	let filesAwaitingQuality = $state<File[] | null>(null);
 	let placementAwaitingQuality: PhotoPlacement | null = null;
 	let focusBeforeQuality: Element | null = null;
@@ -672,6 +674,7 @@
 	}
 
 	export async function openPhoto(id: string) {
+		const opening = ++openings;
 		if (noteId) {
 			await notesStore.ensureNoteAttachments(noteId);
 			const hydratedNote = notesStore.notes.find((note) => note.id === noteId);
@@ -679,11 +682,13 @@
 				images = mergeHydratedImages(images, hydratedNote.images);
 			}
 		}
+		if (opening !== openings) return;
 		const idx = photoIndexById.get(id) ?? photos.findIndex((photo) => photo.id === id);
 		if (idx >= 0) focusedImageIndex = idx;
 	}
 
 	async function openFile(file: NoteImage) {
+		const opening = ++openings;
 		attachError = '';
 		let source = file;
 		if (!source.dataUrl && noteId) {
@@ -694,15 +699,24 @@
 				source = images.find((item) => item.id === file.id) ?? source;
 			}
 		}
+		if (opening !== openings) return;
 		if (!source.dataUrl) {
 			attachError = 'File is not available on this device.';
 			return;
 		}
-		if (isInlinePreviewable(source)) focusedAttachment = { ...source };
-		else void openAttachment(source);
+		if (isInlinePreviewable(source)) {
+			focusedAttachment = { ...source };
+			return;
+		}
+		try {
+			await openAttachment(source);
+		} catch (err) {
+			attachError = err instanceof Error ? err.message : 'Could not open this file.';
+		}
 	}
 
 	export async function openCanvas(attachment?: NoteImage) {
+		const opening = ++openings;
 		attachError = '';
 		if (!attachment) {
 			focusedCanvas = null;
@@ -716,6 +730,7 @@
 			const hydratedNote = notesStore.notes.find((note) => note.id === noteId);
 			source = hydratedNote?.images?.find((item) => item.id === attachment.id) ?? source;
 		}
+		if (opening !== openings) return;
 		if (!source.dataUrl) {
 			attachError = 'Canvas data is not available on this device.';
 			return;

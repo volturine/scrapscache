@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { extractDngJpeg, isDngFile, jpegName } from './dngCanonical';
 
-function jpeg(width: number, height: number): Uint8Array {
+function jpeg(width: number, height: number, marker = 0xc0, precision = 8): Uint8Array {
 	return Uint8Array.from([
 		0xff,
 		0xd8,
 		0xff,
-		0xc0,
+		marker,
 		0x00,
 		0x11,
-		0x08,
+		precision,
 		(height >> 8) & 0xff,
 		height & 0xff,
 		(width >> 8) & 0xff,
@@ -69,6 +69,16 @@ describe('extractDngJpeg', () => {
 			expect(extractDngJpeg(dng(littleEndian, [small, large]))).toEqual(large);
 		}
 	);
+
+	it.each([
+		['lossless', 0xc3, 14],
+		['12-bit', 0xc1, 12]
+	])('never takes %s raw data for a preview', (_kind, marker, precision) => {
+		const raw = jpeg(6000, 4000, marker, precision);
+		const preview = jpeg(1024, 683);
+		expect(extractDngJpeg(dng(true, [raw, preview]))).toEqual(preview);
+		expect(() => extractDngJpeg(dng(true, [raw]))).toThrow(/JPEG/);
+	});
 
 	it('rejects a TIFF without a declared JPEG', () => {
 		expect(() => extractDngJpeg(dng(true, []))).toThrow(/JPEG/);

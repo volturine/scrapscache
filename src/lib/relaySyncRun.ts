@@ -46,8 +46,17 @@ import {
 	type RelayAttachments
 } from '#lib/syncEngine.js';
 import { sha256 } from '#lib/syncHash.js';
-import { MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST } from '#lib/syncLimits.js';
-import { decryptSyncPayload, encryptSyncPayload, randomOpaqueId } from '#lib/syncPairing.js';
+import {
+	MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST,
+	MAX_SYNC_ENVELOPE_BYTES,
+	MAX_SYNC_REQUEST_BYTES
+} from '#lib/syncLimits.js';
+import {
+	decryptSyncPayload,
+	encryptSyncPayload,
+	randomOpaqueId,
+	sealedPayloadLength
+} from '#lib/syncPairing.js';
 import {
 	PROFILE_META_KEY,
 	attachmentToImage,
@@ -66,6 +75,8 @@ import { wait } from '#lib/syncRetry.js';
 import { newestTombstones, sanitizeTombstones, type Tombstones } from '#lib/syncTombstones.js';
 
 const ATTACHMENT_UPLOAD_BUDGET = 2;
+/** At most what a request says of one upload or delete besides its ciphertext: ids, slot and JSON. */
+const MUTATION_FRAME_BYTES = 400;
 /**
  * A large page is bounded by the relay's own byte cap, so notes pull tens at once
  * while photos keep their own rounds small.
@@ -148,7 +159,8 @@ export class SyncRun {
 	private bootstrap = false;
 	private resetRetries = 0;
 	private throttledWaits = 0;
-	private readonly quotaBlockedKeys = new Set<string>();
+	/** Uploads this sync leaves out, and why: the account is full, or no request can hold them. */
+	private readonly blockedKeys = new Map<string, 'quota' | 'size'>();
 	private quotaSingleUpload = false;
 	private readonly acknowledgedOutbox = new Set<string>();
 	private readonly uploadedThisSync = new Map<string, string>();
@@ -375,7 +387,7 @@ export class SyncRun {
 			!this.read &&
 			this.downloadsDrained &&
 			this.outboxKeys.has(PROFILE_META_KEY) &&
-			!this.quotaBlockedKeys.has(PROFILE_META_KEY) &&
+			!this.blockedKeys.has(PROFILE_META_KEY) &&
 			(uploadKeys === undefined || uploadKeys.has(PROFILE_META_KEY));
 		if (metaUploadDue) {
 			const metaPayload = this.namePayload();
@@ -471,12 +483,13 @@ export class SyncRun {
 	 * Which of the records due go in this round. The relay never lists an attachment
 	 * version it does not hold: a request commits whole, so bytes travel in the same
 	 * one as the notes that list them, and every note is sent listing only what the
-	 * relay holds once it commits.
+	 * relay holds once it commits. Records past what the relay reads of one request
+	 * wait for the next round.
 	 */
 	private async chooseUploads(
 		uploading: SyncRecord[]
 	): Promise<{ outgoing: SyncRecord[]; uploadsLeft: number }> {
-		const { quotaBlockedKeys, quotaSingleUpload } = this;
+		const { blockedKeys, quotaSingleUpload } = this;
 		const relayHeld = relayHeldVersions(this.onRelay);
 		const noteRecords = uploading.filter((record) => record.payload.kind === 'note');
 		const listsAttachment = (record: SyncRecord, id: string, hash: string): boolean =>
@@ -484,9 +497,12 @@ export class SyncRun {
 			(record.payload.value.images ?? []).some((image) => image.id === id && image.hash === hash);
 		const sendingAttachments: SyncRecord[] = [];
 		const carriers: SyncRecord[] = [];
+		const byteBudget =
+			MAX_SYNC_REQUEST_BYTES - (MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST + 1) * MUTATION_FRAME_BYTES;
+		let bytes = 0;
 		for (const record of uploading) {
 			if (sendingAttachments.length >= (quotaSingleUpload ? 1 : ATTACHMENT_UPLOAD_BUDGET)) break;
-			if (record.payload.kind !== 'attachment' || quotaBlockedKeys.has(record.key)) continue;
+			if (record.payload.kind !== 'attachment' || blockedKeys.has(record.key)) continue;
 			const { id, hash } = record.payload.value;
 			if (relayHeld.get(id) === hash) continue;
 			// Every note the relay has listing this attachment is rewritten with it, and
@@ -502,12 +518,21 @@ export class SyncRun {
 			if (
 				listing.length === 0 ||
 				rewritten.length < listedOnRelay.length ||
-				needed.some((note) => quotaBlockedKeys.has(note.key)) ||
+				needed.some((note) => blockedKeys.has(note.key)) ||
 				together > MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST
 			)
 				continue;
+			const joining = needed.filter((note) => !carriers.includes(note));
+			const sizes = [record, ...joining].map(({ payload }) => sealedPayloadLength(payload));
+			const added = sizes.reduce((sum, size) => sum + size, 0);
+			const neverFits = sizes.some((size) => size > MAX_SYNC_ENVELOPE_BYTES);
+			if (neverFits || bytes + added > byteBudget) {
+				if (neverFits || sendingAttachments.length === 0) await this.leaveOut(record.key, 'size');
+				continue;
+			}
+			bytes += added;
 			sendingAttachments.push(record);
-			for (const note of needed) if (!carriers.includes(note)) carriers.push(note);
+			carriers.push(...joining);
 		}
 		const heldAfter = new Map(relayHeld);
 		for (const record of sendingAttachments) {
@@ -523,32 +548,46 @@ export class SyncRun {
 			)
 		).filter(
 			// A note the relay already holds as it would be sent needs no sending.
-			({ sent }) => !quotaBlockedKeys.has(sent.key) && this.baseline[sent.key] !== sent.fingerprint
+			({ sent }) => !blockedKeys.has(sent.key) && this.baseline[sent.key] !== sent.fingerprint
 		);
 		// The notes an attachment travels with go first, so the request holds them.
 		const first = changed.filter(({ held }) => carriers.includes(held));
 		const rest = changed.filter(({ held }) => !carriers.includes(held));
 		// Under quota pressure a round sends the least that commits alone: one
 		// attachment with its notes, or one other record.
-		const outgoing: SyncRecord[] = quotaSingleUpload
-			? sendingAttachments.length
-				? [...sendingAttachments, ...first.map(({ sent }) => sent)]
-				: rest.slice(0, 1).map(({ sent }) => sent)
-			: [...sendingAttachments, ...[...first, ...rest].map(({ sent }) => sent)].slice(
-					0,
-					MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST
-				);
+		const outgoing: SyncRecord[] = [...sendingAttachments, ...first.map(({ sent }) => sent)];
+		const most = quotaSingleUpload ? 1 : MAX_CLIENT_SYNC_MUTATIONS_PER_REQUEST;
+		for (const { sent } of rest) {
+			if (outgoing.length >= most) break;
+			const added = sealedPayloadLength(sent.payload);
+			const neverFits = added > MAX_SYNC_ENVELOPE_BYTES;
+			if (neverFits || bytes + added > byteBudget) {
+				if (!neverFits && outgoing.length > 0) break;
+				await this.leaveOut(sent.key, 'size');
+				continue;
+			}
+			bytes += added;
+			outgoing.push(sent);
+		}
 		// Attachments past this round's budget go in the next one, once this one is in.
 		const dueAttachments = uploading.filter(
 			(record) =>
 				record.payload.kind === 'attachment' &&
-				!quotaBlockedKeys.has(record.key) &&
+				!blockedKeys.has(record.key) &&
 				relayHeld.get(record.payload.value.id) !== record.payload.value.hash
 		).length;
+		const dueRecords = changed.filter(({ sent }) => !blockedKeys.has(sent.key)).length;
 		return {
 			outgoing,
-			uploadsLeft: outgoing.length > 0 ? dueAttachments + changed.length - outgoing.length : 0
+			uploadsLeft: outgoing.length > 0 ? dueAttachments + dueRecords - outgoing.length : 0
 		};
+	}
+
+	/** Send the rest without this record, which stays queued. */
+	private async leaveOut(key: string, why: 'quota' | 'size'): Promise<void> {
+		this.blockedKeys.set(key, why);
+		await markSyncOutbox(this.pid, [key]);
+		this.outboxKeys.add(key);
 	}
 
 	/** The account is full for what the round sent: the next one sends less, or leaves a record out. */
@@ -557,10 +596,7 @@ export class SyncRun {
 			this.quotaSingleUpload = true;
 			return;
 		}
-		const blockedKey = round.outgoing[0].key;
-		this.quotaBlockedKeys.add(blockedKey);
-		await markSyncOutbox(this.pid, [blockedKey]);
-		this.outboxKeys.add(blockedKey);
+		await this.leaveOut(round.outgoing[0].key, 'quota');
 		this.quotaSingleUpload = false;
 	}
 
@@ -932,7 +968,7 @@ export class SyncRun {
 		data: Record<string, unknown>
 	): Promise<boolean> {
 		const pendingOutboxUpload = [...this.outboxKeys].some(
-			(key) => !this.acknowledgedOutbox.has(key) && !this.quotaBlockedKeys.has(key)
+			(key) => !this.acknowledgedOutbox.has(key) && !this.blockedKeys.has(key)
 		);
 		const remainingUploads =
 			!this.read &&
@@ -961,24 +997,29 @@ export class SyncRun {
 					[keys.relayAttachments]: this.onRelay
 				}
 			};
-		if (this.quotaBlockedKeys.size > 0 && poisonCount === 0)
+		const skipped =
+			poisonCount > 0
+				? `Skipped ${poisonCount} unreadable sync record${poisonCount === 1 ? '' : 's'}`
+				: null;
+		const blocked = new Set(this.blockedKeys.values());
+		if (blocked.size > 0)
 			return this.fail(
 				{
 					success: false,
-					error: 'Sync incomplete: account storage quota prevented some uploads',
+					error: [
+						`Sync incomplete: ${[
+							...(blocked.has('quota') ? ['account storage quota prevented some uploads'] : []),
+							...(blocked.has('size') ? ['some items are too large to upload'] : [])
+						].join(', and ')}`,
+						...(skipped ? [skipped] : [])
+					].join('. '),
 					refused: true
 				},
 				'warning'
 			);
 		const syncedAt = Date.now();
 		const state = this.state();
-		state.issue =
-			poisonCount > 0
-				? {
-						kind: 'warning',
-						message: `Skipped ${poisonCount} unreadable sync record${poisonCount === 1 ? '' : 's'}`
-					}
-				: null;
+		state.issue = skipped ? { kind: 'warning', message: skipped } : null;
 		state.lastSync = syncedAt;
 		this.deps.host.settled(this.pid, syncedAt);
 		return {

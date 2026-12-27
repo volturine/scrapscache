@@ -17,13 +17,13 @@ function checkSyncProtocol(): { ok: boolean; summary: string } {
 		);
 		if (res.error) return { ok: false, summary: `tlc could not run: ${res.error.message}` };
 		const output = res.stdout + res.stderr;
-		const distinct = Number(/(\d+) distinct states found/.exec(output)?.[1] ?? 0);
+		// The final summary line; Progress(...) lines print the counts with thousands separators.
+		const summary = /^\d+ states generated, (\d+) distinct states found.*$/m.exec(output);
 		const ok =
 			res.status === 0 &&
 			output.includes('Model checking completed. No error has been found.') &&
-			distinct > MIN_DISTINCT_STATES;
-		const summary = /^\d+ states generated, \d+ distinct states found.*$/m.exec(output)?.[0];
-		return { ok, summary: ok && summary ? summary : output };
+			Number(summary?.[1] ?? 0) > MIN_DISTINCT_STATES;
+		return { ok, summary: ok && summary ? summary[0] : output };
 	} finally {
 		rmSync(metadir, { recursive: true, force: true });
 	}

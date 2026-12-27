@@ -7,7 +7,7 @@ Contributor-oriented notes for working on Scraps Cache. Also read
 
 - Node.js **24** (`.nvmrc`, `package.json` `engines`)
 - npm
-- Z3 on your `PATH`, for `npm run validate` and `npm run verify:formal`
+- Z3 and a `tlc` command on your `PATH`, for `npm run validate` and `npm run verify:formal`: `tlc` runs the TLA+ tools v1.7.4 `tla2tools.jar` with Java (`java -cp tla2tools.jar tlc2.TLC`)
 - Optional: Docker for Compose workflows
 
 ## Scripts

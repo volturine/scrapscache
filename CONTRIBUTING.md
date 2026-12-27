@@ -23,7 +23,7 @@ not learn note plaintext.
 
 - **Node.js 24** (see [`.nvmrc`](.nvmrc) and `engines` in `package.json`)
 - npm (comes with Node)
-- [Z3](https://github.com/Z3Prover/z3) on your `PATH`, for `npm run validate`
+- [Z3](https://github.com/Z3Prover/z3) and a `tlc` command on your `PATH`, for `npm run validate`: `tlc` runs the [TLA+ tools](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4) v1.7.4 `tla2tools.jar` with Java (`java -cp tla2tools.jar tlc2.TLC`)
 
 ### Install and run
 

@@ -16,5 +16,5 @@
 		"e2e/**/*.ts"
 	],
 	"ignoreDependencies": ["@zag-js/tooltip", "@zag-js/file-utils", "miniflare"],
-	"ignoreBinaries": ["z3"]
+	"ignoreBinaries": ["z3", "tlc"]
 }

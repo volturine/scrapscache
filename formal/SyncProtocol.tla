@@ -95,5 +95,30 @@ NoTombstonedRelayAttachment ==
 NoDeviceOrphanAttachment ==
   \A d \in Devices : (devNote[d] # "live") => ~devHasAtt[d]
 
-Spec == Init /\ [][Next]_vars
+TypeOK ==
+  /\ devNote \in [Devices -> {"absent", "live", "tombstoned"}]
+  /\ devTime \in [Devices -> 0..MaxClock]
+  /\ devHasAtt \in [Devices -> BOOLEAN]
+  /\ devDrained \in [Devices -> BOOLEAN]
+  /\ relayNote \in {"absent", "live", "tombstoned"}
+  /\ relayNoteTime \in 0..MaxClock
+  /\ relayNoteListsAtt \in BOOLEAN
+  /\ relayAttExists \in BOOLEAN
+
+\* Safety property 4: a deleted note stays deleted, on every device and on the relay
+NoSilentResurrection ==
+  [][/\ relayNote = "tombstoned" => relayNote' = "tombstoned"
+     /\ \A d \in Devices : devNote[d] = "tombstoned" => devNote'[d] = "tombstoned"]_vars
+
+Converged ==
+  \A d, e \in Devices :
+    /\ devNote[d] = devNote[e]
+    /\ devTime[d] = devTime[e]
+    /\ devHasAtt[d] = devHasAtt[e]
+
+\* Liveness property 5: edits and deletes are bounded by MaxClock, so once every
+\* device keeps syncing, all devices end up agreeing and stay that way
+EventualConvergence == <>[]Converged
+
+Spec == Init /\ [][Next]_vars /\ \A d \in Devices : WF_vars(SyncRound(d))
 =============================================================================

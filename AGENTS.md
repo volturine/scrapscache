@@ -12,7 +12,7 @@ npm run dev                 # start the Vite/SvelteKit development server
 npm run check               # Svelte and TypeScript diagnostics
 npm run lint                # AST static analysis (iOS 16.4 floor, Panda rules, module boundaries, console logging of secret identifiers)
 npm run lint:dead           # Knip dead files, unused exports, and unused dependencies
-npm run verify:formal       # Exhaustive SyncProtocol model check + Z3 SMT proofs of the pickLatest ordering (needs z3 on PATH)
+npm run verify:formal       # TLC model check of formal/SyncProtocol.tla + Z3 proofs of the pickLatest ordering
 npm run check:fast          # Fast deterministic inner loop (check + lint + dead code + formal + core/property/sim tests)
 npm run format              # Prettier write
 npm run format:check        # Prettier check
@@ -23,6 +23,7 @@ npm run build               # production build
 npm run validate            # full gate: check + lint + dead code + formal + format + tests + build + browser smoke tests
 ```
 
+- `verify:formal` needs `z3` and a `tlc` command on PATH (TLA+ tools v1.7.4 `tla2tools.jar` run as `java -cp tla2tools.jar tlc2.TLC`); CI installs both.
 - Use npm commands for dependency changes; do not hand-edit `package.json` or the lockfile.
 - Prefer the existing npm scripts over ad-hoc scripts.
 - Use two browser profiles when developing or testing device pairing and sync.

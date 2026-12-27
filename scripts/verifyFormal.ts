@@ -1,235 +1,62 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
-type NoteState = 'absent' | 'live' | 'tombstoned';
+/** A run that explored next to nothing proves nothing. */
+const MIN_DISTINCT_STATES = 100;
 
-type DeviceModel = {
-	note: NoteState;
-	time: number;
-	hasAtt: boolean;
-	drained: boolean;
-};
-
-type ProtocolState = {
-	devices: [DeviceModel, DeviceModel];
-	relayNote: NoteState;
-	relayTime: number;
-	relayListsAtt: boolean;
-	relayAttExists: boolean;
-};
-
-export type ModelCheckSummary = {
-	exploredStates: number;
-	transitions: number;
-	violations: string[];
-};
-
-function encodeState(s: ProtocolState): string {
-	const [d0, d1] = s.devices;
-	return [
-		d0.note,
-		d0.time,
-		Number(d0.hasAtt),
-		Number(d0.drained),
-		d1.note,
-		d1.time,
-		Number(d1.hasAtt),
-		Number(d1.drained),
-		s.relayNote,
-		s.relayTime,
-		Number(s.relayListsAtt),
-		Number(s.relayAttExists)
-	].join('|');
+/** Model-check formal/SyncProtocol.tla with TLC: every reachable state, every invariant and property in its .cfg. */
+function checkSyncProtocol(): { ok: boolean; summary: string } {
+	const metadir = mkdtempSync(join(tmpdir(), 'scrapscache-tlc-'));
+	try {
+		const res = spawnSync(
+			'tlc',
+			['-workers', '1', '-cleanup', '-metadir', metadir, 'SyncProtocol.tla'],
+			{ cwd: resolve('formal'), encoding: 'utf8' }
+		);
+		if (res.error) return { ok: false, summary: `tlc could not run: ${res.error.message}` };
+		const output = res.stdout + res.stderr;
+		// The final summary line; Progress(...) lines print the counts with thousands separators.
+		const summary = /^\d+ states generated, (\d+) distinct states found.*$/m.exec(output);
+		const ok =
+			res.status === 0 &&
+			output.includes('Model checking completed. No error has been found.') &&
+			Number(summary?.[1] ?? 0) > MIN_DISTINCT_STATES;
+		return { ok, summary: ok && summary ? summary[0] : output };
+	} finally {
+		rmSync(metadir, { recursive: true, force: true });
+	}
 }
 
-function checkInvariants(prev: ProtocolState | null, curr: ProtocolState): string[] {
-	const errors: string[] = [];
-	// Invariant 1: NoDanglingRelayAttachment
-	if (curr.relayListsAtt && !curr.relayAttExists) {
-		errors.push(`NoDanglingRelayAttachment violated: ${encodeState(curr)}`);
-	}
-	// Invariant 2: NoTombstonedRelayAttachment
-	if (curr.relayNote === 'tombstoned' && curr.relayListsAtt) {
-		errors.push(`NoTombstonedRelayAttachment violated: ${encodeState(curr)}`);
-	}
-	// Invariant 3: NoDeviceOrphanAttachment
-	for (let i = 0; i < curr.devices.length; i++) {
-		if (curr.devices[i].note !== 'live' && curr.devices[i].hasAtt) {
-			errors.push(`NoDeviceOrphanAttachment violated on d${i}: ${encodeState(curr)}`);
-		}
-	}
-	// Action Invariant 4: NoSilentResurrection (monotone tombstones)
-	if (prev) {
-		if (prev.relayNote === 'tombstoned' && curr.relayNote !== 'tombstoned') {
-			errors.push(`NoSilentResurrection violated on relay: ${encodeState(curr)}`);
-		}
-		for (let i = 0; i < curr.devices.length; i++) {
-			if (prev.devices[i].note === 'tombstoned' && curr.devices[i].note !== 'tombstoned') {
-				errors.push(`NoSilentResurrection violated on d${i}: ${encodeState(curr)}`);
-			}
-		}
-	}
-	return errors;
-}
-
-function withDevice(s: ProtocolState, i: 0 | 1, next: DeviceModel): [DeviceModel, DeviceModel] {
-	return i === 0 ? [next, s.devices[1]] : [s.devices[0], next];
-}
-
-/** SyncRound(d): mirrors formal/SyncProtocol.tla. */
-function syncRound(s: ProtocolState, i: 0 | 1): ProtocolState {
-	const d = s.devices[i];
-	const mergedNote: NoteState =
-		d.note === 'tombstoned' || s.relayNote === 'tombstoned'
-			? 'tombstoned'
-			: d.note === 'live' || s.relayNote === 'live'
-				? 'live'
-				: 'absent';
-	const mergedTime = Math.max(d.time, s.relayTime);
-	const mergedHasAtt =
-		mergedNote !== 'live'
-			? false
-			: d.time > s.relayTime
-				? d.hasAtt
-				: s.relayTime > d.time
-					? s.relayListsAtt
-					: d.hasAtt || s.relayListsAtt;
-	const uploadAtt = mergedHasAtt || s.relayAttExists;
-	const canGcAtt = d.drained && !mergedHasAtt && s.relayAttExists;
-	const nextAttExists = canGcAtt ? false : uploadAtt;
-
-	return {
-		devices: withDevice(s, i, {
-			note: mergedNote,
-			time: mergedTime,
-			hasAtt: mergedHasAtt,
-			drained: true
-		}),
-		relayNote: mergedNote,
-		relayTime: mergedTime,
-		relayListsAtt: mergedHasAtt,
-		relayAttExists: nextAttExists
-	};
-}
-
-function nextStates(s: ProtocolState, maxClock: number): ProtocolState[] {
-	const out: ProtocolState[] = [];
-	for (const i of [0, 1] as const) {
-		const d = s.devices[i];
-
-		// LocalEdit(d, FALSE | TRUE)
-		if (d.note !== 'tombstoned' && d.time < maxClock) {
-			for (const withAtt of [false, true]) {
-				out.push({
-					...s,
-					devices: withDevice(s, i, { ...d, note: 'live', time: d.time + 1, hasAtt: withAtt })
-				});
-			}
-		}
-
-		// LocalDelete(d)
-		if (d.note === 'live') {
-			out.push({
-				...s,
-				devices: withDevice(s, i, { ...d, note: 'tombstoned', hasAtt: false })
-			});
-		}
-
-		out.push(syncRound(s, i));
-	}
-	return out;
-}
-
-/**
- * Exhaustive breadth-first state-space model checker mirroring formal/SyncProtocol.tla.
- * Explores every reachable state up to `maxClock` and checks all safety + convergence properties.
- */
-export function modelCheckSyncProtocol(maxClock = 2): ModelCheckSummary {
-	const init: ProtocolState = {
-		devices: [
-			{ note: 'absent', time: 0, hasAtt: false, drained: false },
-			{ note: 'absent', time: 0, hasAtt: false, drained: false }
-		],
-		relayNote: 'absent',
-		relayTime: 0,
-		relayListsAtt: false,
-		relayAttExists: false
-	};
-
-	const visited = new Set<string>([encodeState(init)]);
-	const queue: ProtocolState[] = [init];
-	const violations: string[] = [...checkInvariants(null, init)];
-	let transitions = 0;
-
-	while (queue.length > 0 && violations.length === 0) {
-		const curr = queue.shift()!;
-		for (const next of nextStates(curr, maxClock)) {
-			transitions += 1;
-			violations.push(...checkInvariants(curr, next));
-			if (violations.length > 0) break;
-			const key = encodeState(next);
-			if (!visited.has(key)) {
-				visited.add(key);
-				queue.push(next);
-			}
-		}
-		// Convergence check: from every reachable state, syncing d0 -> d1 -> d0 leaves d0 == d1
-		let healed = curr;
-		for (const idx of [0, 1, 0] as const) healed = syncRound(healed, idx);
-		if (
-			healed.devices[0].note !== healed.devices[1].note ||
-			healed.devices[0].time !== healed.devices[1].time ||
-			healed.devices[0].hasAtt !== healed.devices[1].hasAtt
-		) {
-			violations.push(`EventualConvergence violated from ${encodeState(curr)}`);
-			break;
-		}
-	}
-
-	return { exploredStates: visited.size, transitions, violations };
-}
-
-export function verifyZ3Proofs(smtPath = resolve('formal/sync_invariants.smt2')): {
-	ok: boolean;
-	proved: number;
-	expected: number;
-	output: string;
-} {
+/** Run formal/sync_invariants.smt2 with Z3: every (check-sat) must come back unsat. */
+function proveSmtTheorems(): { ok: boolean; summary: string } {
+	const smtPath = resolve('formal/sync_invariants.smt2');
 	const expected = readFileSync(smtPath, 'utf8').match(/^\(check-sat\)/gm)?.length ?? 0;
 	const res = spawnSync('z3', [smtPath], { encoding: 'utf8' });
-	if (res.error) {
-		return { ok: false, proved: 0, expected, output: `z3 could not run: ${res.error.message}` };
-	}
-	const lines = (res.stdout ?? '')
+	if (res.error) return { ok: false, summary: `z3 could not run: ${res.error.message}` };
+	const lines = res.stdout
 		.split('\n')
-		.map((l) => l.trim())
+		.map((line) => line.trim())
 		.filter(Boolean);
 	const proved = lines.filter((line) => line === 'unsat').length;
 	const ok = res.status === 0 && expected > 0 && lines.length === expected && proved === expected;
-	return { ok, proved, expected, output: res.stdout + res.stderr };
+	return {
+		ok,
+		summary: ok ? `${proved}/${expected} theorems proved (all unsat)` : res.stdout + res.stderr
+	};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-	const mc = modelCheckSyncProtocol(2);
-	if (mc.violations.length > 0) {
-		console.error('Protocol model-check failed:\n' + mc.violations.join('\n'));
-		process.exit(1);
-	}
-	// A check that explored next to nothing proves nothing.
-	if (mc.exploredStates <= 100) {
-		console.error(`Protocol model-check explored only ${mc.exploredStates} states.`);
-		process.exit(1);
-	}
-	console.log(
-		`Protocol model-check passed: ${mc.exploredStates} reachable states, ${mc.transitions} transitions verified.`
-	);
-
-	const z3 = verifyZ3Proofs();
-	if (!z3.ok) {
-		console.error('Z3 formal verification failed:\n' + z3.output);
-		process.exit(1);
-	}
-	console.log(`Z3 SMT proofs verified: ${z3.proved}/${z3.expected} theorems proved (all unsat).`);
+const tlc = checkSyncProtocol();
+if (!tlc.ok) {
+	console.error('TLC model check of formal/SyncProtocol.tla failed:\n' + tlc.summary);
+	process.exit(1);
 }
+console.log(`TLC model check passed: ${tlc.summary}`);
+
+const z3 = proveSmtTheorems();
+if (!z3.ok) {
+	console.error('Z3 proofs in formal/sync_invariants.smt2 failed:\n' + z3.summary);
+	process.exit(1);
+}
+console.log(`Z3 proofs passed: ${z3.summary}`);

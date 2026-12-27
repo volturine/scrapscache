@@ -53,10 +53,18 @@ jobs:
 
       # Only Ubuntu's own package lists: an outage of another repository the runner
       # lists (packages.microsoft.com) fails a plain `apt-get update`.
-      - name: Install Z3
+      - name: Install Z3 and TLC
+        env:
+          TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
         run: |
           sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-
           sudo apt-get install -y --no-install-recommends z3
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL -o "$jar" "$TLA2TOOLS_URL"
+          echo "$TLA2TOOLS_SHA256  $jar" | sha256sum -c -
+          printf '#!/bin/sh\nexec java -XX:+UseParallelGC -cp "%s" tlc2.TLC "$@"\n' "$jar" | sudo tee /usr/local/bin/tlc >/dev/null
+          sudo chmod +x /usr/local/bin/tlc
 
       - name: Formal protocol verification
         run: npm run verify:formal

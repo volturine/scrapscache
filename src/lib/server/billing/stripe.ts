@@ -37,6 +37,11 @@ export class StripeError extends Error {
 		super(message);
 		this.name = 'StripeError';
 	}
+
+	/** Stripe was down or busy (a rate limit): the same call may succeed later. */
+	get passing(): boolean {
+		return this.status >= 500 || this.status === 429;
+	}
 }
 
 async function call<T>(
@@ -191,7 +196,7 @@ export async function stopRenewal(config: BillingConfig, externalId: string): Pr
 	try {
 		await call(config.stripe, 'POST', path, new URLSearchParams({ cancel_at_period_end: 'true' }));
 	} catch (error) {
-		if (!(error instanceof StripeError) || error.status >= 500) throw error;
+		if (!(error instanceof StripeError) || error.passing) throw error;
 		if (error.code === 'resource_missing') return;
 		// Stripe refuses to change a subscription that has ended; ask it whether this one has.
 		const held = await call<StripeSubscription>(config.stripe, 'GET', path).catch(() => null);

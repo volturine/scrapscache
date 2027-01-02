@@ -597,19 +597,19 @@ describe('DELETE /api/sync/account with a plan', () => {
 		expect(said.mock.calls.flat().join(' ')).toContain('billing_renewal_not_stopped');
 	});
 
-	it('keeps the account when Stripe could not be reached', async () => {
+	it.each([500, 429])('keeps the account when Stripe answers %i', async (status) => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const { id, token } = await workspace();
 		await getBillingStore().cover(
 			id,
 			await getBillingStore().record(
-				paid({ source: 'stripe', externalId: 'sub_8', customerId: 'cus_8' })
+				paid({ source: 'stripe', externalId: `sub_${status}`, customerId: 'cus_8' })
 			),
 			3
 		);
 		stripeAnswers.set(
-			'POST /v1/subscriptions/sub_8',
-			Response.json({ error: { type: 'api_error' } }, { status: 500 })
+			`POST /v1/subscriptions/sub_${status}`,
+			Response.json({ error: { type: 'api_error' } }, { status })
 		);
 		expect((await remove(token)).status).toBe(503);
 		expect(await getSyncStore().getAuthCredential(id)).toBe('credential');

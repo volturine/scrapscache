@@ -22,8 +22,8 @@ async function stopSoleSubscription(accountId: string): Promise<void> {
 	try {
 		await stopRenewal(config, held.externalId);
 	} catch (error) {
-		// Stripe could not be reached: the deletion is tried again.
-		if (!(error instanceof StripeError) || error.status >= 500) throw error;
+		// Stripe could not be reached or is limiting requests: the deletion is tried again.
+		if (!(error instanceof StripeError) || error.passing) throw error;
 		// Stripe refuses this server (a key that was revoked or lacks the right):
 		// trying again changes nothing, and a person's data is not kept against
 		// their wish over it. The operator is told to cancel by hand.

@@ -99,6 +99,7 @@ const RELAY_DDL = `
 		period_end INTEGER NOT NULL,
 		entitled_until INTEGER NOT NULL,
 		renews INTEGER NOT NULL,
+		started_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS account_subscriptions (

@@ -72,6 +72,9 @@ export const variables = defineEnvVars({
 	SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS: optional(
 		'Extra Stripe Checkout Session parameters, URL-encoded, e.g. managed_payments[enabled]=true'
 	),
+	SCRAPSCACHE_SELLER: optional(
+		'Who sells the plans, shown in the Terms: name, address, register and VAT numbers, parts separated by " | "'
+	),
 	TURNSTILE_SITEKEY: optional('Cloudflare Turnstile site key'),
 	TURNSTILE_SECRET: optional('Cloudflare Turnstile secret key'),
 	TURNSTILE_HOSTNAMES: optional('Comma-separated hostnames Turnstile tokens may be issued for'),

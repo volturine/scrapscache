@@ -46,9 +46,11 @@ export class StripeError extends Error {
 
 async function call<T>(
 	stripe: StripeConfig,
-	method: 'GET' | 'POST',
+	method: 'GET' | 'POST' | 'DELETE',
 	path: string,
-	params?: URLSearchParams
+	params?: URLSearchParams,
+	/** Names a change, so that sending it twice makes it once. */
+	idempotencyKey?: string
 ): Promise<T> {
 	const query = method === 'GET' && params ? `?${params}` : '';
 	const response = await fetch(`${API}${path}${query}`, {
@@ -56,7 +58,8 @@ async function call<T>(
 		headers: {
 			authorization: `Bearer ${stripe.secretKey}`,
 			'stripe-version': STRIPE_API_VERSION,
-			...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {})
+			...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+			...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {})
 		},
 		body: method === 'POST' ? (params ?? new URLSearchParams()).toString() : undefined,
 		// A request for the plans waits on this; Stripe answers in well under a second.
@@ -108,15 +111,17 @@ export async function planPrices(config: BillingConfig, now = Date.now()): Promi
 	const cacheKey = `${stripe.secretKey.slice(-6)}:${keys.join(',')}`;
 	if (priceCache && priceCache.key === cacheKey && now - priceCache.at < PRICE_CACHE_MS)
 		return priceCache.prices;
-	const params = new URLSearchParams({ active: 'true', limit: '100' });
-	for (const key of keys) params.append('lookup_keys[]', key);
-	const listed = await call<{ data: StripePrice[] }>(stripe, 'GET', '/prices', params);
+	// Stripe takes ten lookup keys in one request.
+	const listed: StripePrice[] = [];
+	for (let first = 0; first < keys.length; first += 10) {
+		const params = new URLSearchParams({ active: 'true', limit: '100' });
+		for (const key of keys.slice(first, first + 10)) params.append('lookup_keys[]', key);
+		listed.push(...(await call<{ data: StripePrice[] }>(stripe, 'GET', '/prices', params)).data);
+	}
 	const prices: PlanPrices = new Map();
 	for (const plan of config.plans) {
 		for (const interval of BILLING_INTERVALS) {
-			const price = listed.data.find(
-				(entry) => entry.lookup_key === stripeLookupKey(plan.id, interval)
-			);
+			const price = listed.find((entry) => entry.lookup_key === stripeLookupKey(plan.id, interval));
 			// A price for another period than its key says is not offered.
 			if (
 				!price ||
@@ -205,9 +210,58 @@ export async function stopRenewal(config: BillingConfig, externalId: string): Pr
 	}
 }
 
+/**
+ * Carry out a buyer's withdrawal from a web purchase: every payment made for
+ * the subscription is refunded in full and the subscription ends now. Each
+ * checkout makes its own Stripe customer, so the customer's payments are the
+ * subscription's. Safe to run again after a failure part of the way.
+ */
+export async function withdraw(
+	config: BillingConfig,
+	store: BillingStore,
+	held: { externalId: string; customerId: string },
+	now = Date.now()
+): Promise<void> {
+	const stripe = config.stripe;
+	if (!stripe) throw new StripeError(503, 'Stripe is not configured');
+	const payments = await call<{ data: Array<{ id: string; status: string }> }>(
+		stripe,
+		'GET',
+		'/payment_intents',
+		new URLSearchParams({ customer: held.customerId, limit: '100' })
+	);
+	for (const payment of payments.data) {
+		if (payment.status !== 'succeeded') continue;
+		try {
+			await call(
+				stripe,
+				'POST',
+				'/refunds',
+				new URLSearchParams({ payment_intent: payment.id, reason: 'requested_by_customer' }),
+				`withdraw-${payment.id}`
+			);
+		} catch (error) {
+			if (!(error instanceof StripeError) || error.code !== 'charge_already_refunded') throw error;
+		}
+	}
+	const path = `/subscriptions/${encodeURIComponent(held.externalId)}`;
+	try {
+		await call(stripe, 'DELETE', path);
+	} catch (error) {
+		if (!(error instanceof StripeError) || error.passing) throw error;
+		// Ended already, by an earlier try or in Stripe's dashboard: read below.
+	}
+	const subscription = await call<StripeSubscription>(stripe, 'GET', path);
+	if (RUNNING.has(subscription.status))
+		throw new StripeError(409, 'Stripe did not end the subscription');
+	const state = stripeState(subscription, config, now);
+	if (state) await store.record(state);
+}
+
 type StripeSubscription = {
 	id: string;
 	status: string;
+	start_date?: number;
 	customer: string | { id: string };
 	cancel_at_period_end?: boolean;
 	cancel_at?: number | null;
@@ -259,6 +313,7 @@ export function stripeState(
 		periodEnd,
 		entitledUntil: running ? periodEnd + config.graceMs : periodEnd,
 		renews: running && !subscription.cancel_at_period_end && subscription.cancel_at == null,
+		startedAt: (subscription.start_date ?? 0) * 1000,
 		at
 	};
 }

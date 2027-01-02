@@ -236,6 +236,11 @@ storage back; it never reaches note content or keys.
   over, and a purchase is dated by its transaction, so handing in the purchase
   as it was signed before the refund changes nothing. Sandbox purchases are
   accepted (App Review buys in the sandbox) and get no grace.
+- **Withdrawal.** For 14 days the buyer of a web purchase can withdraw from it
+  with a sync session of a workspace under it. The server refunds only the
+  payments of that subscription's own Stripe customer, under an idempotency key
+  for each, and ends the subscription; nothing in the request names an amount
+  or a payment.
 - **What each side learns.** The relay stores the store's subscription id, the
   plan, the paid-through date and the covered workspace IDs: no name, email or
   card. Stripe receives a random name for each checkout in place of the

@@ -14,7 +14,8 @@ import {
 	planPrices,
 	stopRenewal,
 	stripeState,
-	verifyWebhook
+	verifyWebhook,
+	withdraw
 } from './stripe';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -231,11 +232,82 @@ describe('createPortal and stopRenewal', () => {
 	});
 });
 
+describe('withdraw', () => {
+	const held = { externalId: 'sub_1', customerId: 'cus_1' };
+	const ended = () => subscription({ status: 'canceled', ended_at: Math.floor(Date.now() / 1000) });
+
+	it('refunds every payment made, ends the subscription and records that it ended', async () => {
+		const store = new BillingStore(testDb());
+		const now = Date.now();
+		const id = await store.record(stripeState(subscription(), config, now - 1000)!);
+		answers.set('GET /v1/payment_intents', {
+			data: [
+				{ id: 'pi_1', status: 'succeeded' },
+				{ id: 'pi_2', status: 'requires_payment_method' }
+			]
+		});
+		answers.set('POST /v1/refunds', { id: 're_1' });
+		answers.set('DELETE /v1/subscriptions/sub_1', ended());
+		answers.set('GET /v1/subscriptions/sub_1', ended());
+		await withdraw(config, store, held, now);
+		const refunds = calls.filter((call) => call.url.pathname === '/v1/refunds');
+		expect(refunds.map((call) => Object.fromEntries(call.body))).toEqual([
+			{ payment_intent: 'pi_1', reason: 'requested_by_customer' }
+		]);
+		// Sent twice, the refund is made once.
+		expect(refunds[0].headers.get('idempotency-key')).toBe('withdraw-pi_1');
+		expect(
+			calls
+				.find((call) => call.method === 'GET' && call.url.pathname === '/v1/payment_intents')
+				?.url.searchParams.get('customer')
+		).toBe('cus_1');
+		expect((await store.find(id))!.entitledUntil).toBeLessThanOrEqual(now);
+	});
+
+	it('goes on when a payment was refunded already and the subscription has ended', async () => {
+		const store = new BillingStore(testDb());
+		answers.set('GET /v1/payment_intents', { data: [{ id: 'pi_1', status: 'succeeded' }] });
+		answers.set(
+			'POST /v1/refunds',
+			Response.json({ error: { code: 'charge_already_refunded' } }, { status: 400 })
+		);
+		answers.set(
+			'DELETE /v1/subscriptions/sub_1',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 400 })
+		);
+		answers.set('GET /v1/subscriptions/sub_1', ended());
+		await withdraw(config, store, held);
+	});
+
+	it('fails when a refund is refused, before it ends anything', async () => {
+		const store = new BillingStore(testDb());
+		answers.set('GET /v1/payment_intents', { data: [{ id: 'pi_1', status: 'succeeded' }] });
+		answers.set(
+			'POST /v1/refunds',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
+		);
+		await expect(withdraw(config, store, held)).rejects.toMatchObject({ status: 403 });
+		expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
+	});
+
+	it('fails when Stripe leaves the subscription running', async () => {
+		const store = new BillingStore(testDb());
+		answers.set('GET /v1/payment_intents', { data: [] });
+		answers.set(
+			'DELETE /v1/subscriptions/sub_1',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
+		);
+		answers.set('GET /v1/subscriptions/sub_1', subscription());
+		await expect(withdraw(config, store, held)).rejects.toMatchObject({ status: 409 });
+	});
+});
+
 describe('stripeState', () => {
 	const at = Date.now();
 
 	it('gives the plan through the paid period and the grace after it', () => {
-		const active = subscription();
+		const bought = Math.floor(at / 1000) - 86_400;
+		const active = subscription({ start_date: bought });
 		const periodEnd = active.items.data[0].current_period_end * 1000;
 		expect(stripeState(active, config, at)).toEqual({
 			source: 'stripe',
@@ -246,6 +318,7 @@ describe('stripeState', () => {
 			periodEnd,
 			entitledUntil: periodEnd + 7 * DAY_MS,
 			renews: true,
+			startedAt: bought * 1000,
 			at
 		});
 	});

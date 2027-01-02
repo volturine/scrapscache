@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { Format } from '@ark-ui/svelte/format';
 	import { HardDrive } from '@lucide/svelte';
 	import { css, cx } from 'styled-system/css';
@@ -71,15 +71,21 @@
 		}
 	}
 
-	// Back from the payment provider: the plan shows once the provider has told the server.
+	// Back from the payment provider: the plan shows once the provider has told
+	// the server. Asked once for a return, not each time this screen is opened.
+	let awaited = false;
 	$effect(() => {
 		const account = syncStore.account;
-		if (view !== 'plans' || returned !== 'paid' || !account) return;
-		void run('payment', async () => {
-			if (await billingStore.awaitPayment(account, leaving.signal)) resync();
-			else if (!leaving.signal.aborted)
-				info = 'Thank you. The payment is still being confirmed; the plan shows here once it is.';
-		});
+		if (view !== 'plans' || returned !== 'paid' || !account || awaited) return;
+		awaited = true;
+		// `run` reads what it is busy with, which must not start this over.
+		untrack(() =>
+			run('payment', async () => {
+				if (await billingStore.awaitPayment(account, leaving.signal)) resync();
+				else if (!leaving.signal.aborted)
+					info = 'Thank you. The payment is still being confirmed; the plan shows here once it is.';
+			})
+		);
 	});
 
 	function day(time: number): string {
@@ -139,6 +145,28 @@
 		if (!account) return;
 		void run('manage', async () => {
 			await billingStore.manage(account);
+		});
+	}
+
+	/** The step between asking to withdraw and doing it. */
+	let withdrawing = $state(false);
+
+	function moment(time: number): string {
+		return new Date(time).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' });
+	}
+
+	function withdraw() {
+		const account = syncStore.account;
+		if (!account) return;
+		void run('withdraw', async () => {
+			const receipt = await billingStore.withdraw(account);
+			withdrawing = false;
+			resync();
+			info = `Your withdrawal was received on ${moment(receipt.receivedAt)}. ${
+				receipt.refunded
+					? 'The plan has ended and the payment is refunded in full to the card or account you paid with.'
+					: 'The plan will be ended and the payment refunded in full within 14 days.'
+			} The payment provider confirms the refund by email.`;
 		});
 	}
 
@@ -245,6 +273,45 @@
 				When a plan ends, nothing is deleted from your devices. A workspace holding more than
 				<Format.Byte value={status.freeBytes} /> stops syncing new changes until it fits again.
 			</p>
+			{#if subscription.withdrawUntil && !native}
+				{#if withdrawing}
+					<div class={vstack({ gap: 'sm', alignItems: 'stretch' })} data-withdrawal>
+						<p>
+							Withdraw from the purchase of {plan.name}? The plan ends now for every workspace under
+							it, and the payment is refunded in full.
+						</p>
+						<button
+							type="button"
+							disabled={disabled || working !== null}
+							class={cx(button({ variant: 'danger', size: 'md' }), styles.fullButton)}
+							onclick={withdraw}
+						>
+							{working === 'withdraw' ? 'Withdrawing…' : 'Confirm withdrawal'}
+						</button>
+						<button
+							type="button"
+							disabled={disabled || working !== null}
+							class={link}
+							onclick={() => (withdrawing = false)}
+						>
+							Keep the plan
+						</button>
+					</div>
+				{:else}
+					<p class={caption}>
+						You bought this plan less than 14 days ago and may withdraw from the purchase until
+						{day(subscription.withdrawUntil)}.
+					</p>
+					<button
+						type="button"
+						disabled={disabled || working !== null}
+						class={link}
+						onclick={() => (withdrawing = true)}
+					>
+						Withdraw from the contract here
+					</button>
+				{/if}
+			{/if}
 		{:else}
 			<p class={muted}>
 				Every synced workspace has <Format.Byte value={status.freeBytes} /> of encrypted cloud storage

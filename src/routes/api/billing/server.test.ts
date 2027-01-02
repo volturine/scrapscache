@@ -40,6 +40,7 @@ import { POST as cover } from './cover/+server';
 import { POST as purchase } from './apple/transactions/+server';
 import { POST as notify } from './apple/notifications/+server';
 import { POST as webhook } from './stripe/webhook/+server';
+import { POST as withdrawal } from './withdraw/+server';
 import { DELETE as deleteAccount } from '../sync/account/+server';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -210,7 +211,8 @@ describe('GET /api/billing', () => {
 			periodEnd: state.periodEnd,
 			entitledUntil: state.entitledUntil,
 			renews: true,
-			workspaces: 1
+			workspaces: 1,
+			withdrawUntil: null
 		});
 		expect((await call(status, '/api/billing', { token: 'x'.repeat(43) })).status).toBe(401);
 	});
@@ -313,6 +315,99 @@ describe('POST /api/billing/portal', () => {
 		expect(
 			(await call(portal, '/api/billing/portal', { token: none.token, method: 'POST' })).status
 		).toBe(404);
+	});
+});
+
+describe('POST /api/billing/withdraw', () => {
+	const ended = {
+		id: 'sub_w',
+		status: 'canceled',
+		customer: 'cus_w',
+		ended_at: 1,
+		items: { data: [] }
+	};
+
+	/** A workspace under a web purchase made so many days ago. */
+	async function bought(daysAgo: number, externalId = 'sub_w') {
+		const web = await workspace();
+		await getBillingStore().cover(
+			web.id,
+			await getBillingStore().record(
+				paid({
+					source: 'stripe',
+					externalId,
+					customerId: 'cus_w',
+					startedAt: Date.now() - daysAgo * DAY_MS
+				})
+			),
+			3
+		);
+		return web;
+	}
+	const ask = (token: string) =>
+		call(withdrawal, '/api/billing/withdraw', { token, method: 'POST' });
+
+	it('offers withdrawal for 14 days after a web purchase, and carries it out', async () => {
+		const web = await bought(3);
+		const before = Date.now();
+		const told = (await (await call(status, '/api/billing', { token: web.token })).json()) as {
+			subscription: { withdrawUntil: number };
+		};
+		expect(told.subscription.withdrawUntil).toBeGreaterThan(before + 11 * DAY_MS);
+		stripeAnswers.set('GET /v1/payment_intents', { data: [{ id: 'pi_w', status: 'succeeded' }] });
+		stripeAnswers.set('POST /v1/refunds', { id: 're_w' });
+		stripeAnswers.set('DELETE /v1/subscriptions/sub_w', ended);
+		stripeAnswers.set('GET /v1/subscriptions/sub_w', {
+			...ended,
+			items: { data: [{ price: { metadata: { scrapscache_plan: 'plus' } } }] }
+		});
+		const response = await ask(web.token);
+		expect(response.status).toBe(200);
+		const receipt = (await response.json()) as { receivedAt: number; refunded: boolean };
+		expect(receipt.refunded).toBe(true);
+		expect(receipt.receivedAt).toBeGreaterThanOrEqual(before);
+		expect(
+			stripeCalls.find((sent) => sent.path === '/v1/refunds')?.body.get('payment_intent')
+		).toBe('pi_w');
+		// The plan is over, so there is nothing left to withdraw from.
+		expect((await getBillingStore().subscriptionOf(web.id))!.entitledUntil).toBeLessThanOrEqual(
+			Date.now()
+		);
+		expect((await ask(web.token)).status).toBe(409);
+	});
+
+	it('refuses after the time has passed, for an App Store purchase and without a plan', async () => {
+		const late = await bought(16, 'sub_late');
+		expect((await ask(late.token)).status).toBe(409);
+		const phone = await workspace();
+		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()), 3);
+		expect((await ask(phone.token)).status).toBe(409);
+		expect((await ask((await workspace()).token)).status).toBe(409);
+		expect((await call(withdrawal, '/api/billing/withdraw', { method: 'POST' })).status).toBe(401);
+		expect(stripeCalls).toEqual([]);
+	});
+
+	it('takes the statement and tells the operator when Stripe refuses this server', async () => {
+		const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const web = await bought(1, 'sub_refused');
+		stripeAnswers.set(
+			'GET /v1/payment_intents',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
+		);
+		const response = await ask(web.token);
+		expect(response.status).toBe(200);
+		expect(((await response.json()) as { refunded: boolean }).refunded).toBe(false);
+		expect(said.mock.calls.flat().join(' ')).toContain('billing_withdrawal_not_carried_out');
+	});
+
+	it('receives nothing when Stripe cannot be reached, so the buyer tries again', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const web = await bought(1, 'sub_down');
+		stripeAnswers.set(
+			'GET /v1/payment_intents',
+			Response.json({ error: { type: 'api_error' } }, { status: 500 })
+		);
+		expect((await ask(web.token)).status).toBe(503);
 	});
 });
 

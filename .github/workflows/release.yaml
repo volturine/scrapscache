@@ -140,6 +140,9 @@ jobs:
           if [ -n "$SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS" ]; then
             printf '%s' "$SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS" | npx wrangler secret put SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS --env=""
           fi
+          if [ -n "$SCRAPSCACHE_SELLER" ]; then
+            printf '%s' "$SCRAPSCACHE_SELLER" | npx wrangler secret put SCRAPSCACHE_SELLER --env=""
+          fi
           npx wrangler deploy --config cf/wrangler.cron.jsonc --env=""
           printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --config cf/wrangler.cron.jsonc --env=""
           npx wrangler deploy --config recipes/mcp-server/cloudflare/wrangler.jsonc --env=""
@@ -160,6 +163,7 @@ jobs:
           SCRAPSCACHE_STRIPE_SECRET_KEY: ${{ secrets.SCRAPSCACHE_STRIPE_SECRET_KEY }}
           SCRAPSCACHE_STRIPE_WEBHOOK_SECRET: ${{ secrets.SCRAPSCACHE_STRIPE_WEBHOOK_SECRET }}
           SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS: ${{ vars.SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS }}
+          SCRAPSCACHE_SELLER: ${{ vars.SCRAPSCACHE_SELLER }}
 
       - name: Verify production deployment
         run: >-

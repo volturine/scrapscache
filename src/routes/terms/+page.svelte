@@ -5,6 +5,8 @@
 	import { publicPageStyles as styles } from '$panda/styles';
 	import { cx } from 'styled-system/css';
 	import { FileText, CheckCircle2, AlertTriangle, ShieldCheck, HardDrive } from '@lucide/svelte';
+
+	let { data } = $props();
 </script>
 
 <PageMeta
@@ -150,6 +152,15 @@
 						Apple Account, and Apple's terms apply to the payment. On the web it is bought on the checkout
 						page of our payment provider, which names the seller and sends your receipts.
 					</li>
+					{#if data.seller.length}
+						<li>
+							<strong>Who provides the service:</strong>
+							{data.seller.join(', ')}. Contact:
+							<a href="mailto:support@scrapscache.com" class={styles.inlineLink}>
+								support@scrapscache.com
+							</a>.
+						</li>
+					{/if}
 					<li>
 						<strong>Cancelling:</strong> You can cancel at any time: in your Apple Account settings under
 						Subscriptions for a plan bought in the iPhone app, or from Sync › Storage plan in the web
@@ -157,15 +168,36 @@
 						already paid for and does not renew.
 					</li>
 					<li>
-						<strong>Refunds and withdrawal:</strong> If you bought a plan on the web and change your
-						mind within 14 days of the purchase, write to
+						<strong>Starting at once:</strong> A plan's storage is yours from the moment the payment is
+						confirmed. By buying you ask for the service to begin straight away, within the time in which
+						you may still withdraw.
+					</li>
+					<li>
+						<strong>Withdrawal:</strong> If you bought a plan on the web, you may withdraw from the
+						purchase within 14 days of it without giving a reason. Open Sync › Storage plan in the
+						web app and choose "Withdraw from the contract here", or send any clear statement to
 						<a href="mailto:support@scrapscache.com" class={styles.inlineLink}>
 							support@scrapscache.com
-						</a>
-						and the payment is refunded in full. This is in addition to any right of withdrawal the law
-						of your country gives you. Refunds for a plan bought in the iPhone app are decided and paid
-						by Apple, at reportaproblem.apple.com. Apart from this, and from what the law requires, payments
+						</a>, for example: "I withdraw from my contract for the storage plan bought on [date]",
+						with the email address you paid with. Your statement is in time if you send it before
+						the 14 days are over. We confirm that we received it, the plan ends, and everything you
+						paid is refunded without delay, at the latest within 14 days, to the means of payment
+						you used and at no cost to you. We do not charge for the days the plan was in use. A
+						plan bought in the iPhone app is sold by Apple: withdrawal and refunds for it are
+						decided and paid by Apple, at reportaproblem.apple.com.
+					</li>
+					<li>
+						<strong>Other refunds:</strong> Apart from withdrawal, and from what the law requires, payments
 						for a period that has begun are not refunded.
+					</li>
+					<li>
+						<strong>Complaints:</strong> If something about a plan is not as it should be, write to
+						<a href="mailto:support@scrapscache.com" class={styles.inlineLink}>
+							support@scrapscache.com
+						</a>. We answer within 30 days. If you are a consumer and we cannot settle it, you may
+						turn to an alternative dispute resolution body or the consumer authority of your
+						country. Nothing in these terms limits the rights the consumer law of your country gives
+						you.
 					</li>
 					<li>
 						<strong>When a plan ends:</strong> If a renewal payment fails, the plan's storage stays for

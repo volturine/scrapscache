@@ -1,5 +1,6 @@
 {
 	"currency": "eur",
+	"stripeTaxCode": "txcd_10103000",
 	"appleTerritory": "SVK",
 	"group": "Storage",
 	"plans": [

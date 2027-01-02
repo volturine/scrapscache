@@ -59,7 +59,8 @@ const held = (source: 'apple' | 'stripe'): BillingStatus => ({
 		periodEnd: Date.now() + 30 * DAY_MS,
 		entitledUntil: Date.now() + 37 * DAY_MS,
 		renews: true,
-		workspaces: 1
+		workspaces: 1,
+		withdrawUntil: null
 	}
 });
 

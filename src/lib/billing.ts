@@ -34,7 +34,15 @@ export type BillingSubscription = {
 	renews: boolean;
 	/** How many workspaces it covers, this one included. */
 	workspaces: number;
+	/** A purchase made on the web can be withdrawn from until then; null for any other. */
+	withdrawUntil: number | null;
 };
+
+/**
+ * How long after a web purchase its buyer may withdraw from it: the 14 days of
+ * EU consumer law, and a day more so the last day is whole in every time zone.
+ */
+export const WITHDRAWAL_MS = 15 * 24 * 60 * 60 * 1000;
 
 export type BillingStatus = {
 	plans: BillingPlan[];

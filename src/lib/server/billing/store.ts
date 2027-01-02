@@ -20,6 +20,8 @@ export type SubscriptionState = {
 	entitledUntil: number;
 	/** Unknown when the store's message does not say; the recorded answer stays. */
 	renews?: boolean;
+	/** When a web purchase was made. Kept from the first report. */
+	startedAt?: number;
 	/** When the store said so. An older report never replaces a newer one. */
 	at: number;
 };
@@ -34,6 +36,8 @@ export type HeldSubscription = {
 	periodEnd: number;
 	entitledUntil: number;
 	renews: boolean;
+	/** When a web purchase was made; 0 for the App Store. */
+	startedAt: number;
 	/** The accounts it covers. */
 	workspaces: number;
 };
@@ -48,6 +52,7 @@ const HELD_COLUMNS = `held.subscription_id AS id, held.source AS source,
 	held.external_id AS externalId, held.customer_id AS customerId, held.plan_id AS planId,
 	held.max_bytes AS maxBytes,
 	held.period_end AS periodEnd, held.entitled_until AS entitledUntil, held.renews AS renews,
+	held.started_at AS startedAt,
 	(SELECT COUNT(*) FROM account_subscriptions AS covered
 		WHERE covered.subscription_id = held.subscription_id) AS workspaces`;
 
@@ -64,6 +69,7 @@ function toHeld(row: unknown): HeldSubscription | null {
 		periodEnd: Number(value.periodEnd),
 		entitledUntil: Number(value.entitledUntil),
 		renews: Number(value.renews) === 1,
+		startedAt: Number(value.startedAt),
 		workspaces: Number(value.workspaces)
 	};
 }
@@ -104,8 +110,8 @@ export class BillingStore {
 		await this.db.relay.execute({
 			sql: `INSERT INTO subscriptions(
 					subscription_id, source, external_id, customer_id, plan_id, max_bytes,
-					period_end, entitled_until, renews, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 1), ?)
+					period_end, entitled_until, renews, updated_at, started_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 1), ?, ?)
 				ON CONFLICT(subscription_id) DO UPDATE SET
 					customer_id = COALESCE(excluded.customer_id, subscriptions.customer_id),
 					plan_id = excluded.plan_id,
@@ -130,6 +136,7 @@ export class BillingStore {
 				state.entitledUntil,
 				renews,
 				state.at,
+				state.startedAt ?? 0,
 				renews
 			]
 		});

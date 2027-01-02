@@ -587,6 +587,11 @@ sandbox from TestFlight without charge.
    `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`. To sell with Stripe as the merchant of
    record, also set the variable `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS` to
    `managed_payments[enabled]=true`.
+   Also set the variable `SCRAPSCACHE_SELLER` to who sells (name, address,
+   register and VAT numbers, separated by `|`): the Terms of Service show it.
+   In Stripe, switch on the email for refunds, which is the buyer's written
+   confirmation of a withdrawal. Who sells and who owes the VAT is in
+   [self-hosting](self-hosting.md#selling-storage-plans).
 
    ```bash
    STRIPE_SECRET_KEY=… npm run billing:stripe -- --origin https://dev.scrapscache.com --apply

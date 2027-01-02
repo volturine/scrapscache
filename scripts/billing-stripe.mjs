@@ -39,6 +39,8 @@ const EVENTS = [
 	'customer.subscription.resumed'
 ];
 const INTERVALS = ['month', 'year'];
+// Stripe's own stand-in (stripe/stripe-mock) checks requests without an account.
+const API = `${process.env.STRIPE_API_BASE ?? 'https://api.stripe.com'}/v1`;
 
 const argument = (name) => {
 	const index = process.argv.indexOf(name);
@@ -55,14 +57,11 @@ const catalog = JSON.parse(readFileSync(new URL('./billing-plans.json', import.m
 
 async function stripe(method, path, params) {
 	const body = params ? new URLSearchParams(params) : undefined;
-	const response = await fetch(
-		`https://api.stripe.com/v1${path}${method === 'GET' && body ? `?${body}` : ''}`,
-		{
-			method,
-			headers: { authorization: `Bearer ${key}`, 'stripe-version': API_VERSION },
-			body: method === 'GET' ? undefined : body
-		}
-	);
+	const response = await fetch(`${API}${path}${method === 'GET' && body ? `?${body}` : ''}`, {
+		method,
+		headers: { authorization: `Bearer ${key}`, 'stripe-version': API_VERSION },
+		body: method === 'GET' ? undefined : body
+	});
 	const answer = await response.json();
 	if (response.status === 404) return null;
 	if (!response.ok) throw new Error(`${method} ${path}: ${answer.error?.message}`);
@@ -81,11 +80,21 @@ const priceIds = [];
 for (const plan of catalog.plans) {
 	const productId = `scrapscache-${plan.id}`;
 	const product = await stripe('GET', `/products/${productId}`);
-	const wanted = { name: `Scraps Cache ${plan.name}`, description: plan.description };
+	// The tax code says what is sold, for Stripe Tax and for Stripe as the merchant of record.
+	const wanted = {
+		name: `Scraps Cache ${plan.name}`,
+		description: plan.description,
+		...(catalog.stripeTaxCode ? { tax_code: catalog.stripeTaxCode } : {})
+	};
+	const taxCode = typeof product?.tax_code === 'string' ? product.tax_code : product?.tax_code?.id;
 	if (!product)
 		await change(`make product ${productId}`, 'POST', '/products', { id: productId, ...wanted });
-	else if (product.name !== wanted.name || product.description !== wanted.description)
-		await change(`rename product ${productId}`, 'POST', `/products/${productId}`, wanted);
+	else if (
+		product.name !== wanted.name ||
+		product.description !== wanted.description ||
+		(wanted.tax_code && taxCode !== wanted.tax_code)
+	)
+		await change(`update product ${productId}`, 'POST', `/products/${productId}`, wanted);
 
 	for (const interval of INTERVALS) {
 		const amount = plan.prices[interval];
@@ -198,5 +207,6 @@ Server settings (GitHub Actions: variables and secrets of the environment that d
 			: 'shown here once the endpoint is made')
 	}
 
-The server needs a restricted key with: Prices read, Checkout Sessions write,
-Customer portal write, Subscriptions write. It needs nothing else.`);
+The server needs a restricted key with: Prices read (listed under Plans),
+Checkout Sessions write, Customer portal write, Subscriptions write,
+PaymentIntents read and Refunds write. It needs nothing else.`);

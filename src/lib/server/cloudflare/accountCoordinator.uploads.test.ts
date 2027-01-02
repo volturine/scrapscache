@@ -299,8 +299,8 @@ describe('uploads that do not fit', () => {
 
 		await client.execute(
 			`INSERT INTO subscriptions(subscription_id, source, external_id, plan_id,
-				max_bytes, period_end, entitled_until, renews, updated_at)
-				VALUES ('apple:1', 'apple', '1', 'plus', 50000, 0, 0, 1, 0)`
+				max_bytes, period_end, entitled_until, renews, started_at, updated_at)
+				VALUES ('apple:1', 'apple', '1', 'plus', 50000, 0, 0, 1, 0, 0)`
 		);
 		await plan(Date.now() + 60_000);
 		await client.execute({

@@ -1,7 +1,8 @@
 -- Paid storage. A subscription is one purchase at the App Store or at the web
 -- checkout. The relay keeps that store's id for it and what it pays for, never
 -- who pays. Its plan's size stands in for the shared quota until entitled_until:
--- the end of the paid period plus the grace after it.
+-- the end of the paid period plus the grace after it. started_at is when a web
+-- purchase was made, which its right of withdrawal counts from; 0 for the App Store.
 CREATE TABLE subscriptions (
 	subscription_id TEXT PRIMARY KEY,
 	source TEXT NOT NULL CHECK(source IN ('apple', 'stripe')),
@@ -12,6 +13,7 @@ CREATE TABLE subscriptions (
 	period_end INTEGER NOT NULL,
 	entitled_until INTEGER NOT NULL,
 	renews INTEGER NOT NULL,
+	started_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
 

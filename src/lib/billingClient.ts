@@ -66,6 +66,17 @@ export async function openBillingPortal(account: SyncAccount): Promise<string> {
 }
 
 /**
+ * Withdraw from a plan bought on the web: it ends and is refunded. The answer
+ * says when the server received the statement, and whether the refund was made
+ * at once or is left to the operator.
+ */
+export async function withdrawFromPlan(
+	account: SyncAccount
+): Promise<{ receivedAt: number; refunded: boolean }> {
+	return ask(account, '/api/billing/withdraw', { method: 'POST' });
+}
+
+/**
  * Put a workspace under the plan of another workspace on this device. Holding
  * both keys is what shows the server they belong to one person.
  */

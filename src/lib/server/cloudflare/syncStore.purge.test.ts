@@ -266,8 +266,8 @@ describe('deleting inactive accounts', () => {
 		await client.execute('UPDATE accounts SET last_seen_at = 0');
 		await client.execute({
 			sql: `INSERT INTO subscriptions(subscription_id, source, external_id, plan_id, max_bytes,
-				period_end, entitled_until, renews, updated_at)
-				VALUES ('stripe:sub_1', 'stripe', 'sub_1', 'plus', 5000000000, ?, ?, 1, 0)`,
+				period_end, entitled_until, renews, started_at, updated_at)
+				VALUES ('stripe:sub_1', 'stripe', 'sub_1', 'plus', 5000000000, ?, ?, 1, 0, 0)`,
 			args: [Date.now() + 60_000, Date.now() + 60_000]
 		});
 		await client.execute({

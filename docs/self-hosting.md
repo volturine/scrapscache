@@ -205,6 +205,7 @@ client-address settings above so rate limits see real client IPs.
 | `SCRAPSCACHE_STRIPE_SECRET_KEY`            |                          unset | Stripe API key for web checkout; set with the webhook secret                                                            |
 | `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`        |                          unset | Signing secret of the Stripe webhook endpoint `/api/billing/stripe/webhook`                                             |
 | `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`       |                          unset | Extra Checkout Session parameters, URL-encoded, e.g. `managed_payments[enabled]=true`                                   |
+| `SCRAPSCACHE_SELLER`                       |                          unset | Who sells the plans, shown in the Terms: name, address, register and VAT numbers, separated by `\|`                     |
 | `PUBLIC_TURNSTILE_ORIGIN`                  |                          unset | Separate origin that serves the Turnstile widget, e.g. `https://verify.example.com`; never the app's own                |
 | `TURNSTILE_SITEKEY`                        |                          unset | Cloudflare Turnstile sitekey, used only by the challenge page                                                           |
 | `TURNSTILE_SECRET`                         |                          unset | Turnstile secret used for server-side siteverify                                                                        |
@@ -296,6 +297,7 @@ store, the plan, the paid-through date and which workspaces it covers.
 | `POST /api/billing/apple/transactions`  | sync token          | Hand over an App Store purchase for verification          |
 | `POST /api/billing/apple/notifications` | Apple's signature   | App Store Server Notifications, version 2                 |
 | `POST /api/billing/stripe/webhook`      | Stripe's signature  | Stripe events                                             |
+| `POST /api/billing/withdraw`            | sync token          | Withdraw from a web purchase made in the last 14 days     |
 
 **Web checkout (Stripe).** The buyer pays on Stripe's hosted page and manages
 the subscription in Stripe's customer portal; no Stripe script runs on the app's
@@ -304,11 +306,40 @@ origin. `npm run billing:stripe -- --origin https://notes.example` reads
 endpoint and the portal settings (it only reports until you add `--apply`), then
 prints the settings to make. The server finds a plan's prices by the lookup key
 `scrapscache-<plan>-<month|year>` and ties a subscription to a plan by the price's
-metadata `scrapscache_plan`. Give the server a restricted key: Prices read,
-Checkout Sessions write, Customer portal write, Subscriptions write. Stripe is
-told a random name for each checkout, never the workspace's ID. Tax, merchant of
-record and similar choices are yours: pass them with
-`SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`.
+metadata `scrapscache_plan`. Give the server a restricted key: Prices read
+(Stripe lists it under Plans), Checkout Sessions write, Customer portal write,
+Subscriptions write, PaymentIntents read and Refunds write. Stripe is told a
+random name for each checkout, never the workspace's ID.
+
+For 14 days after a web purchase the plan screen offers "Withdraw from the
+contract here", as EU consumer law asks of an online seller. Confirming it
+refunds every payment of the subscription in full and ends it at once
+(`POST /api/billing/withdraw`). If Stripe refuses the server, the buyer is still
+told the withdrawal was received and the log says
+`billing_withdrawal_not_carried_out` with the subscription's ID: end and refund
+it in Stripe by hand. Switch on Stripe's email for refunds so the buyer gets
+the confirmation in writing.
+
+Who sells, and who owes the tax, is yours to decide, and it is the one choice
+to settle before selling:
+
+- **Stripe sells for you** (merchant of record, Stripe Managed Payments). Stripe
+  is the seller the buyer sees, works out and pays the VAT of each country, and
+  sends the invoices. Activate it in the Stripe dashboard and set
+  `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS` to `managed_payments[enabled]=true`. The
+  product needs an eligible tax code, which `stripeTaxCode` in
+  `scripts/billing-plans.json` gives it. It cannot be combined with
+  `automatic_tax`, `tax_id_collection` or `custom_text[submit]`.
+- **You sell.** The VAT of the buyer's country is yours to charge and report.
+  Stripe Tax can work it out: `automatic_tax[enabled]=true`.
+
+To have the buyer tick that they accept the terms, set your terms' address in
+Stripe's public details and add `consent_collection[terms_of_service]=required`.
+Several parameters are joined with `&`.
+
+Set `SCRAPSCACHE_SELLER` to who sells: name, address, register number and VAT
+number, separated by `|`. The Terms of Service show it, as the law of most
+countries asks of a seller.
 
 **App Store.** An iPhone app of your own sells through the App Store, and only
 when it syncs with the server it was built for. The server takes purchases from

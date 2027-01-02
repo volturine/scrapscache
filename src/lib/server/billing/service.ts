@@ -1,5 +1,5 @@
 // What the billing routes share: who is asking, and what to tell them.
-import type { BillingPlan, BillingStatus } from '#lib/billing.js';
+import { WITHDRAWAL_MS, type BillingPlan, type BillingStatus } from '#lib/billing.js';
 import { clientAddress, getPublicApiLimiter, rateLimitResponse } from '#lib/server/rateLimit.js';
 import { getRuntimeSettings } from '#lib/server/runtimeSettings.js';
 import { getSyncAuth } from '#lib/server/syncAuth.js';
@@ -39,6 +39,16 @@ export async function billingCaller(
 	return { accountId, config };
 }
 
+/**
+ * Until when the buyer of a web purchase may withdraw from it, or null: not a
+ * web purchase, too long ago, or over already.
+ */
+export function withdrawUntil(held: HeldSubscription | null, now = Date.now()): number | null {
+	if (held?.source !== 'stripe' || !held.startedAt || held.entitledUntil <= now) return null;
+	const until = held.startedAt + WITHDRAWAL_MS;
+	return until > now ? until : null;
+}
+
 function toSubscription(held: HeldSubscription | null): BillingStatus['subscription'] {
 	if (!held) return null;
 	return {
@@ -47,7 +57,8 @@ function toSubscription(held: HeldSubscription | null): BillingStatus['subscript
 		periodEnd: held.periodEnd,
 		entitledUntil: held.entitledUntil,
 		renews: held.renews,
-		workspaces: held.workspaces
+		workspaces: held.workspaces,
+		withdrawUntil: withdrawUntil(held)
 	};
 }
 

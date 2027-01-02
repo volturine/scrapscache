@@ -47,6 +47,7 @@ describe('BillingStore', () => {
 			id: 'apple:1000',
 			planId: 'plus',
 			renews: true,
+			startedAt: 0,
 			workspaces: 1
 		});
 
@@ -117,6 +118,16 @@ describe('BillingStore', () => {
 		// One that was never recorded, to a plan not listed, is not recorded now.
 		const unknown = await billing.record(paid({ externalId: '2000', maxBytes: null }));
 		expect(await billing.find(unknown)).toBeNull();
+	});
+
+	it('keeps when a web purchase was made from the first report of it', async () => {
+		const { billing } = stores();
+		const now = Date.now();
+		const bought = now - 3 * DAY_MS;
+		const web = { source: 'stripe' as const, externalId: 'sub_1' };
+		const id = await billing.record(paid({ ...web, startedAt: bought, at: now - 1000 }));
+		await billing.record(paid({ ...web, at: now }));
+		expect((await billing.find(id))?.startedAt).toBe(bought);
 	});
 
 	it('keeps the period that runs now when an earlier one is refunded', async () => {

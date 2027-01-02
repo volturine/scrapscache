@@ -11,7 +11,8 @@ import {
 	loadBillingStatus,
 	openBillingPortal,
 	sendApplePurchase,
-	startCheckout
+	startCheckout,
+	withdrawFromPlan
 } from '#lib/billingClient.js';
 import { isNativeApp } from '#lib/native.js';
 import { Purchases, type StorePurchase } from '#lib/native/purchases.js';
@@ -224,6 +225,13 @@ class BillingStore {
 			return true;
 		}
 		return false;
+	}
+
+	/** Withdraw from a plan bought on the web; the answer is the server's receipt. */
+	async withdraw(account: SyncAccount): Promise<{ receivedAt: number; refunded: boolean }> {
+		const receipt = await withdrawFromPlan(account);
+		await this.refresh(account);
+		return receipt;
 	}
 
 	/**

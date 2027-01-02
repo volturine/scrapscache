@@ -36,7 +36,9 @@ const subscribed = {
 		periodEnd: Date.now() + 30 * DAY_MS,
 		entitledUntil: Date.now() + 37 * DAY_MS,
 		renews: true,
-		workspaces: 1
+		workspaces: 1,
+		// Bought a moment ago, so the buyer may still withdraw.
+		withdrawUntil: Date.now() + 15 * DAY_MS
 	}
 };
 
@@ -63,7 +65,7 @@ async function openSyncedWorkspace(page: Page) {
 }
 
 // One test, one workspace: the relay lets an address register only a few an hour.
-test('plans show only where they are sold; a refusal is said; a purchase comes back with the plan', async ({
+test('plans show only where they are sold; a refusal is said; a purchase comes back with the plan and can be withdrawn from', async ({
 	page
 }) => {
 	const dialog = await openSyncedWorkspace(page);
@@ -105,4 +107,20 @@ test('plans show only where they are sold; a refusal is said; a purchase comes b
 	await dialog.getByRole('button', { name: '← Back to workspaces' }).click();
 	await expect(dialog.getByRole('button', { name: 'Storage plan' })).toBeVisible();
 	await expect(dialog.getByText('Cloud storage · Plus')).toBeVisible();
+
+	// Withdrawal takes two steps, and the first can be taken back.
+	await page.route('**/api/billing/withdraw', (route) => {
+		state.paid = false;
+		return route.fulfill({ json: { receivedAt: Date.now(), refunded: true } });
+	});
+	await dialog.getByRole('button', { name: 'Storage plan' }).click();
+	await dialog.getByRole('button', { name: 'Withdraw from the contract here' }).click();
+	await dialog.getByRole('button', { name: 'Keep the plan' }).click();
+	await expect(dialog.getByRole('button', { name: 'Change or cancel' })).toBeVisible();
+	await dialog.getByRole('button', { name: 'Withdraw from the contract here' }).click();
+	await dialog.getByRole('button', { name: 'Confirm withdrawal' }).click();
+	await expect(dialog.getByRole('status')).toContainText(
+		/Your withdrawal was received on .+ The plan has ended and the payment is refunded in full/
+	);
+	await expect(dialog.getByRole('button', { name: /Plus · Monthly/ })).toBeVisible();
 });

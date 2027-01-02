@@ -10,6 +10,7 @@ import {
 	parseHistoryVersions,
 	parseMaxAccountBytes
 } from '#lib/server/operatorConfig.js';
+import { ACCOUNT_LIMIT, ACCOUNT_LIMIT_JOINS, PAID_ACCOUNTS } from '#lib/server/accountLimit.js';
 import { getDb, withTxn, type Db } from '#lib/server/db.js';
 import { syncEventEmitter } from '#lib/server/syncEvents.js';
 import type { HistoryEnvelope, HistoryList } from '#lib/syncHistory.js';
@@ -192,11 +193,10 @@ export class SyncStore extends SyncStoreBase<Db> {
 		accountId: string
 	): Promise<{ maxBytes: number | null } | undefined> {
 		const result = await client.execute({
-			sql: `SELECT quotas.max_bytes AS maxBytes
-				 FROM accounts
-				 LEFT JOIN account_quotas AS quotas USING(account_id)
-				 WHERE account_id = ?`,
-			args: [accountId]
+			sql: `SELECT ${ACCOUNT_LIMIT} AS maxBytes
+				 FROM accounts ${ACCOUNT_LIMIT_JOINS}
+				 WHERE accounts.account_id = ?`,
+			args: [Date.now(), accountId]
 		});
 		return result.rows[0] as unknown as { maxBytes: number | null } | undefined;
 	}
@@ -623,8 +623,11 @@ export class SyncStore extends SyncStoreBase<Db> {
 		const deleted = await withTxn(this.relay, async (tx) => {
 			const rows = (
 				await tx.execute({
-					sql: 'DELETE FROM accounts WHERE last_seen_at < ? RETURNING account_id AS accountId',
-					args: [staleBefore]
+					// A paid-up account is kept however long it stays away.
+					sql: `DELETE FROM accounts WHERE last_seen_at < ?
+						AND account_id NOT IN (${PAID_ACCOUNTS})
+						RETURNING account_id AS accountId`,
+					args: [staleBefore, Date.now()]
 				})
 			).rows as unknown as Array<{ accountId: string }>;
 			await executeInBatches(

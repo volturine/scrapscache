@@ -21,7 +21,7 @@
 				Privacy by Design
 			</div>
 			<h1 class={styles.pageTitle}>Privacy Policy</h1>
-			<p class={styles.updated}>Last updated: December 2026</p>
+			<p class={styles.updated}>Last updated: January 2027</p>
 		</div>
 
 		<div class={styles.sections}>
@@ -110,6 +110,18 @@
 						None of them is your name, email or phone number.
 					</li>
 					<li>
+						<strong>Storage Plans:</strong> If you buy a storage plan, the payment is handled by Apple
+						(in the iPhone app) or by our payment provider (on the web). They receive what a payment needs,
+						such as your name, email address, country and card details, under their own privacy policies.
+						The relay receives none of that. It keeps the identifiers Apple or the payment provider gave
+						the subscription and its buyer, which plan it is, the date it is paid through, and the random
+						IDs of the workspaces it covers. From this the relay can tell that those workspaces have the
+						same buyer. The payment provider is not told which workspaces a plan covers. Someone with
+						both the relay's records and the payment provider's could match a workspace's random ID to
+						its buyer. A subscription that has ended and covers no workspace is deleted from the relay
+						after 90 days.
+					</li>
+					<li>
 						<strong>Reminder Times:</strong> For the reminders in a synced workspace, the relay stores
 						the time each upcoming one is due, without its note or title, so that it can wake your devices.
 						Each time is deleted a day after it has passed.
@@ -131,10 +143,11 @@
 					permanent deletion, immediately wiping the cloud ciphertext record.
 				</p>
 				<p class={styles.sectionCopy}>
-					A synced workspace that has not been used for 365 days is deleted from the hosted relay.
-					When you remove a workspace from the cloud, the relay deletes its data at once and keeps
-					its random ID and the date, so that a lost device that still holds the workspace's key
-					cannot create it again. Its count of sync writes goes after 5 days, as above.
+					A synced workspace that has not been used for 365 days is deleted from the hosted relay,
+					unless a storage plan that is paid up covers it. When you remove a workspace from the
+					cloud, the relay deletes its data at once and keeps its random ID and the date, so that a
+					lost device that still holds the workspace's key cannot create it again. Its count of sync
+					writes goes after 5 days, as above.
 				</p>
 			</section>
 

@@ -57,7 +57,9 @@
 		"ios": "cap open ios",
 		"ios:testflight": "scripts/ios-testflight.sh",
 		"ios:signing": "node scripts/ios-signing.mjs",
-		"icons": "node scripts/app-icons.mjs"
+		"icons": "node scripts/app-icons.mjs",
+		"ios:subscriptions": "node scripts/ios-subscriptions.mjs",
+		"billing:stripe": "node scripts/billing-stripe.mjs"
 	},
 	"devDependencies": {
 		"@capacitor/cli": "^9.2.0",

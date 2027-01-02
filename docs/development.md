@@ -568,6 +568,50 @@ in place during the cutover. The development deploy ends by running the browser
 smoke tests against `dev.scrapscache.com`, so a labeled pull request is a full
 release rehearsal: a red run there means the change is not ready for `master`.
 
+## Storage plans
+
+Paid storage is built in and off: production sells nothing until the
+`production` environment has the variable `SCRAPSCACHE_BILLING_PLANS`. How it
+works is in [self-hosting](self-hosting.md#selling-storage-plans) and
+[security](security.md#paid-storage-plans). The plans, their sizes and prices
+live in `scripts/billing-plans.json`; two scripts carry that file to the stores
+and both only report until they are given `--apply`.
+
+Rehearse on dev first. The `development` environment takes the same variable and
+secrets, with a Stripe sandbox key, and the dev iPhone app buys in the App Store
+sandbox from TestFlight without charge.
+
+1. **Stripe**. Run the script, then set what it prints on the GitHub
+   environment: the variable `SCRAPSCACHE_BILLING_PLANS` and the secrets
+   `SCRAPSCACHE_STRIPE_SECRET_KEY` (a restricted key) and
+   `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`. To sell with Stripe as the merchant of
+   record, also set the variable `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS` to
+   `managed_payments[enabled]=true`.
+
+   ```bash
+   STRIPE_SECRET_KEY=… npm run billing:stripe -- --origin https://dev.scrapscache.com --apply
+   ```
+
+2. **App Store**. Run the script with the key variables of `ios:signing`, then
+   add a review screenshot to each subscription in App Store Connect. Apple
+   sells nothing until the Paid Apps agreement is in force.
+
+   ```bash
+   npm run ios:subscriptions -- --app com.scrapscache.app.dev --origin https://dev.scrapscache.com --apply
+   ```
+
+3. Deploy (label the pull request `deploy-dev`, or for production re-run the
+   release) so the Workers pick the settings up.
+4. Buy a plan in the web app with a Stripe test card and in the dev app from
+   TestFlight. The dashboard's account list shows the plan next to the quota.
+
+Production is the same with `https://scrapscache.com`, `com.scrapscache.app` and
+live Stripe keys. The first subscriptions of an app are reviewed together with an
+app version: add them to the version under In-App Purchases and Subscriptions
+before submitting it. To stop selling, set `SCRAPSCACHE_BILLING_PLANS` to `[]`
+and deploy; subscriptions already sold keep running at the stores until they are
+cancelled there.
+
 ## Releasing and rolling back
 
 `.github/workflows/release.yaml` runs when CI/CD passes on `master` and releases

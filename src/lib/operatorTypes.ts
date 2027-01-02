@@ -8,6 +8,8 @@ export type AccountSummary = {
 	lastSeenAt: number;
 	maxBytes: number;
 	maxBytesOverridden: boolean;
+	/** The paid plan that covers the account now, and until when; null without one. */
+	plan: { id: string; until: number } | null;
 	syncPerMinute: number;
 	syncPerMinuteOverridden: boolean;
 };

@@ -88,6 +88,28 @@ const RELAY_DDL = `
 		bytes INTEGER NOT NULL DEFAULT 0,
 		FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE
 	);
+	-- Paid storage: see cf/migrations/0008_subscriptions.sql.
+	CREATE TABLE IF NOT EXISTS subscriptions (
+		subscription_id TEXT PRIMARY KEY,
+		source TEXT NOT NULL CHECK(source IN ('apple', 'stripe')),
+		external_id TEXT NOT NULL,
+		customer_id TEXT,
+		plan_id TEXT NOT NULL,
+		max_bytes INTEGER NOT NULL CHECK(max_bytes > 0),
+		period_end INTEGER NOT NULL,
+		entitled_until INTEGER NOT NULL,
+		renews INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS account_subscriptions (
+		account_id TEXT PRIMARY KEY,
+		subscription_id TEXT NOT NULL,
+		attached_at INTEGER NOT NULL,
+		FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
+		FOREIGN KEY (subscription_id) REFERENCES subscriptions(subscription_id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS account_subscriptions_subscription
+		ON account_subscriptions(subscription_id);
 CREATE TABLE IF NOT EXISTS reminder_receipts (
  seq INTEGER PRIMARY KEY AUTOINCREMENT,
  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
@@ -114,6 +136,11 @@ const OPS_DDL = `
 	);
 	-- Unindexed: each check rewrites last_seen_at, and only the hourly prune reads by it.
 	DROP INDEX IF EXISTS rate_buckets_last_seen;
+	CREATE TABLE IF NOT EXISTS billing_checkouts (
+		checkout_id TEXT PRIMARY KEY,
+		account_id TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS auth_challenges (
 		challenge_id TEXT PRIMARY KEY,
 		account_id TEXT NOT NULL,

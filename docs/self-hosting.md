@@ -199,6 +199,12 @@ client-address settings above so rate limits see real client IPs.
 | `SCRAPSCACHE_APNS_TEAM_ID`                 |                          unset | Apple Developer team the key belongs to                                                                                 |
 | `SCRAPSCACHE_APNS_TOPICS`                  |                          unset | Comma-separated bundle ids of the apps the key may send to                                                              |
 | `SCRAPSCACHE_IOS_APP_IDS`                  |                          unset | App IDs (`TEAMID.bundle.id`, comma-separated) of your own iPhone app builds whose links to this server open in the app  |
+| `SCRAPSCACHE_BILLING_PLANS`                |                          unset | Storage plans on sale, as JSON: `[{"id":"plus","name":"Plus","bytes":5000000000}]`. Unset or `[]` sells nothing         |
+| `SCRAPSCACHE_BILLING_GRACE_DAYS`           |                            `7` | Days a plan's storage stays after its paid period ends without a renewal                                                |
+| `SCRAPSCACHE_BILLING_MAX_WORKSPACES`       |                            `3` | Synced workspaces one subscription may cover                                                                            |
+| `SCRAPSCACHE_STRIPE_SECRET_KEY`            |                          unset | Stripe API key for web checkout; set with the webhook secret                                                            |
+| `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`        |                          unset | Signing secret of the Stripe webhook endpoint `/api/billing/stripe/webhook`                                             |
+| `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`       |                          unset | Extra Checkout Session parameters, URL-encoded, e.g. `managed_payments[enabled]=true`                                   |
 | `PUBLIC_TURNSTILE_ORIGIN`                  |                          unset | Separate origin that serves the Turnstile widget, e.g. `https://verify.example.com`; never the app's own                |
 | `TURNSTILE_SITEKEY`                        |                          unset | Cloudflare Turnstile sitekey, used only by the challenge page                                                           |
 | `TURNSTILE_SECRET`                         |                          unset | Turnstile secret used for server-side siteverify                                                                        |
@@ -266,6 +272,62 @@ Direct `docker run` may override them.
 the app accepts: one sync round, capped at 17,000,000 bytes (a 16 MB encrypted
 attachment plus 1 MB of JSON). `18M` is 18,874,368 bytes, so the app's own limit
 decides and the adapter refuses anything far beyond it before reading it.
+
+## Selling storage plans
+
+A server sells nothing unless `SCRAPSCACHE_BILLING_PLANS` names a plan. Until
+then the plan routes answer 404, the app shows nothing about plans, and every
+synced workspace has `SCRAPSCACHE_SYNC_MAX_ACCOUNT_BYTES`.
+
+A plan is a larger storage limit. A subscription pays for one plan and covers up
+to `SCRAPSCACHE_BILLING_MAX_WORKSPACES` synced workspaces of its buyer. A
+workspace's limit is, in this order: the quota an operator set for it in the
+dashboard, its plan's size while the plan is paid up (and for
+`SCRAPSCACHE_BILLING_GRACE_DAYS` after a failed renewal), the shared default.
+The relay learns nothing about the buyer: it keeps the subscription's id at the
+store, the plan, the paid-through date and which workspaces it covers.
+
+| Endpoint                                | Auth                | Purpose                                                   |
+| --------------------------------------- | ------------------- | --------------------------------------------------------- |
+| `GET /api/billing`                      | none, or sync token | The plans and their web prices; the caller's subscription |
+| `POST /api/billing/checkout`            | sync token          | Start a web checkout; answers with the provider's page    |
+| `POST /api/billing/portal`              | sync token          | Open the provider's page to change or cancel              |
+| `POST /api/billing/cover`               | sync token          | Put a workspace under another workspace's plan            |
+| `POST /api/billing/apple/transactions`  | sync token          | Hand over an App Store purchase for verification          |
+| `POST /api/billing/apple/notifications` | Apple's signature   | App Store Server Notifications, version 2                 |
+| `POST /api/billing/stripe/webhook`      | Stripe's signature  | Stripe events                                             |
+
+**Web checkout (Stripe).** The buyer pays on Stripe's hosted page and manages
+the subscription in Stripe's customer portal; no Stripe script runs on the app's
+origin. `npm run billing:stripe -- --origin https://notes.example` reads
+`scripts/billing-plans.json` and makes the product, its prices, the webhook
+endpoint and the portal settings (it only reports until you add `--apply`), then
+prints the settings to make. The server finds a plan's prices by the lookup key
+`scrapscache-<plan>-<month|year>` and ties a subscription to a plan by the price's
+metadata `scrapscache_plan`. Give the server a restricted key: Prices read,
+Checkout Sessions write, Customer portal write, Subscriptions write. Stripe is
+told a random name for each checkout, never the workspace's ID. Tax, merchant of
+record and similar choices are yours: pass them with
+`SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`.
+
+**App Store.** An iPhone app of your own sells through the App Store, and only
+when it syncs with the server it was built for. The server takes purchases from
+the apps named in `SCRAPSCACHE_IOS_APP_IDS` and verifies Apple's signature on
+each itself, so it needs no Apple key. Products are named
+`<bundle id>.<plan>.<month|year>`; `npm run ios:subscriptions -- --app <bundle id>
+--origin https://notes.example` makes them and points the app's App Store Server
+Notifications (version 2) at the server.
+
+A place under a subscription is freed only when its workspace is removed from
+the cloud. A workspace whose plan ended keeps its cloud copy and takes no new
+changes while it is over the free limit. When you refund a web payment, cancel
+the subscription in Stripe as well: a refund or a dispute alone does not end it.
+App Store sandbox purchases, which TestFlight builds make without charge, are
+accepted so that App Review can buy; keep TestFlight to testers you trust.
+
+Changing a plan's `bytes` reaches the subscriptions already sold within the hour.
+Removing a plan from the setting stops its sale; subscriptions that hold it keep
+the size they had.
 
 ## Health, metrics, and administration
 

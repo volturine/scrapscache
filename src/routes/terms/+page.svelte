@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import { publicPageStyles as styles } from '$panda/styles';
 	import { cx } from 'styled-system/css';
-	import { FileText, CheckCircle2, AlertTriangle, ShieldCheck } from '@lucide/svelte';
+	import { FileText, CheckCircle2, AlertTriangle, ShieldCheck, HardDrive } from '@lucide/svelte';
 </script>
 
 <PageMeta
@@ -22,7 +22,7 @@
 				Legal & Usage
 			</div>
 			<h1 class={styles.pageTitle}>Terms of Service</h1>
-			<p class={styles.updated}>Last updated: November 2026</p>
+			<p class={styles.updated}>Last updated: January 2027</p>
 		</div>
 
 		<div class={styles.sections}>
@@ -126,6 +126,61 @@
 					continue to work normally and remain completely accessible to you regardless of hosted
 					service availability.
 				</p>
+			</section>
+
+			<section class={styles.section}>
+				<h2 class={styles.sectionHeading}>
+					<HardDrive class={styles.sectionIcon} aria-hidden="true" />
+					7. Paid Storage Plans
+				</h2>
+				<p class={styles.sectionCopy}>
+					Scraps Cache and all of its features are free. Every synced workspace comes with an
+					allowance of encrypted cloud storage. Where the hosted service offers storage plans, a
+					plan raises that allowance for the workspaces you put under it, up to the number the app
+					shows. A plan changes nothing else.
+				</p>
+				<ul class={styles.sectionList}>
+					<li>
+						<strong>Billing:</strong> A plan is a subscription paid in advance, by the month or by the
+						year. The price, with any tax included in it, is shown before you buy. The subscription renews
+						automatically for the same period at the price then in force until you cancel it.
+					</li>
+					<li>
+						<strong>Where you buy:</strong> In the iPhone app a plan is bought from Apple through your
+						Apple Account, and Apple's terms apply to the payment. On the web it is bought on the checkout
+						page of our payment provider, which names the seller and sends your receipts.
+					</li>
+					<li>
+						<strong>Cancelling:</strong> You can cancel at any time: in your Apple Account settings under
+						Subscriptions for a plan bought in the iPhone app, or from Sync › Storage plan in the web
+						app for a plan bought on the web. The plan then stays in place until the end of the period
+						already paid for and does not renew.
+					</li>
+					<li>
+						<strong>Refunds and withdrawal:</strong> If you bought a plan on the web and change your
+						mind within 14 days of the purchase, write to
+						<a href="mailto:support@scrapscache.com" class={styles.inlineLink}>
+							support@scrapscache.com
+						</a>
+						and the payment is refunded in full. This is in addition to any right of withdrawal the law
+						of your country gives you. Refunds for a plan bought in the iPhone app are decided and paid
+						by Apple, at reportaproblem.apple.com. Apart from this, and from what the law requires, payments
+						for a period that has begun are not refunded.
+					</li>
+					<li>
+						<strong>When a plan ends:</strong> If a renewal payment fails, the plan's storage stays for
+						a few more days while the payment is tried again. After a plan has ended, or has been refunded,
+						the workspaces it covered return to the free allowance. Nothing is deleted from your devices.
+						A workspace that holds more than the free allowance keeps its cloud copy, but the service
+						stops accepting new changes for it until it fits again or a plan covers it; older versions
+						kept for note history may be removed to make room.
+					</li>
+					<li>
+						<strong>Changes:</strong> If the price or the size of a plan changes, you are told ahead of
+						your next renewal, and the change applies from that renewal at the earliest. If the hosted
+						service is discontinued, the unused part of a period already paid for is refunded.
+					</li>
+				</ul>
 			</section>
 		</div>
 

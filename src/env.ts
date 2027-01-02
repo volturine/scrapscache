@@ -54,6 +54,24 @@ export const variables = defineEnvVars({
 	SCRAPSCACHE_IOS_APP_IDS: optional(
 		'Comma-separated App IDs (TEAMID.bundle.id) of the iPhone apps that open links to this server'
 	),
+	SCRAPSCACHE_BILLING_PLANS: optional(
+		'Paid storage plans as JSON, e.g. [{"id":"plus","name":"Plus","bytes":5000000000}]; unset sells nothing'
+	),
+	SCRAPSCACHE_BILLING_GRACE_DAYS: optional(
+		'Days a plan keeps its storage after its paid period ends; 7 when unset'
+	),
+	SCRAPSCACHE_BILLING_MAX_WORKSPACES: optional(
+		'Synced workspaces one subscription may cover; 3 when unset'
+	),
+	SCRAPSCACHE_STRIPE_SECRET_KEY: optional(
+		'Stripe API key for web checkout; set with the webhook secret'
+	),
+	SCRAPSCACHE_STRIPE_WEBHOOK_SECRET: optional(
+		'Signing secret of the Stripe webhook endpoint at /api/billing/stripe/webhook'
+	),
+	SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS: optional(
+		'Extra Stripe Checkout Session parameters, URL-encoded, e.g. managed_payments[enabled]=true'
+	),
 	TURNSTILE_SITEKEY: optional('Cloudflare Turnstile site key'),
 	TURNSTILE_SECRET: optional('Cloudflare Turnstile secret key'),
 	TURNSTILE_HOSTNAMES: optional('Comma-separated hostnames Turnstile tokens may be issued for'),

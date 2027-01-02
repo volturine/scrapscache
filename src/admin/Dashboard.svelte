@@ -420,7 +420,11 @@
 									</td>
 									<td class={styles.tableCell}>{formatBytes(account.storageBytes)}</td>
 									<td class={styles.tableCell}>
-										{formatBytes(account.maxBytes)}{account.maxBytesOverridden ? ' *' : ''}
+										{formatBytes(account.maxBytes)}{account.maxBytesOverridden
+											? ' *'
+											: account.plan
+												? ` · ${account.plan.id}`
+												: ''}
 									</td>
 									<td class={styles.tableCell}>
 										{account.syncPerMinute}{account.syncPerMinuteOverridden ? ' *' : ''}

@@ -8,6 +8,7 @@ import type {
 } from '@cloudflare/workers-types';
 import { batch, execute, type SqlStatement } from '../src/lib/server/cloudflare/d1';
 import { ACCOUNT_SEEN_INTERVAL_MS, parseHistoryVersions } from '../src/lib/server/operatorConfig';
+import { ACCOUNT_LIMIT, ACCOUNT_LIMIT_JOINS } from '../src/lib/server/accountLimit';
 import {
 	deleteHistoryRows,
 	deleteObjects,
@@ -372,17 +373,18 @@ export class AccountCoordinator {
 			{
 				// The quota is joined here rather than fetched separately: a round
 				// pays one D1 trip, not two, before it can decide anything.
-				sql: `SELECT next_seq AS nextSeq, envelope_count AS envelopeCount,
-					ciphertext_bytes AS ciphertextBytes, updated_at AS updatedAt,
-					last_seen_at AS lastSeenAt,
-					COALESCE(quota.max_bytes, ?) AS maxBytes,
+				sql: `SELECT accounts.next_seq AS nextSeq, accounts.envelope_count AS envelopeCount,
+					accounts.ciphertext_bytes AS ciphertextBytes, accounts.updated_at AS updatedAt,
+					accounts.last_seen_at AS lastSeenAt,
+					COALESCE(${ACCOUNT_LIMIT}, ?) AS maxBytes,
 					COALESCE(history.versions, 0) AS historyVersions,
 					COALESCE(history.bytes, 0) AS historyBytes
 					FROM accounts
-					LEFT JOIN account_quotas AS quota USING (account_id)
-					LEFT JOIN account_history_usage AS history USING (account_id)
-					WHERE account_id = ?`,
-				args: [input.maxAccountBytes, input.accountId]
+					LEFT JOIN account_history_usage AS history
+						ON history.account_id = accounts.account_id
+					${ACCOUNT_LIMIT_JOINS}
+					WHERE accounts.account_id = ?`,
+				args: [input.maxAccountBytes, Date.now(), input.accountId]
 			},
 			{
 				sql: `SELECT seq, id, slot, r2_key AS r2Key, ciphertext_bytes AS ciphertextBytes

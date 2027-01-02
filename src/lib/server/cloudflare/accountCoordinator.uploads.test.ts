@@ -287,6 +287,51 @@ describe('uploads that have to be retried', () => {
 });
 
 describe('uploads that do not fit', () => {
+	it('takes the storage limit from a paid plan, until the plan lapses', async () => {
+		const DEFAULT = 512 + 4;
+		const record = { id: 'first', slot: SLOT, ciphertext: 'x'.repeat(2_000) };
+		const plan = (entitledUntil: number) =>
+			client.execute({
+				sql: 'UPDATE subscriptions SET entitled_until = ?',
+				args: [entitledUntil]
+			});
+		expect((await sync([record], DEFAULT)).status).toBe(507);
+
+		await client.execute(
+			`INSERT INTO subscriptions(subscription_id, source, external_id, plan_id,
+				max_bytes, period_end, entitled_until, renews, updated_at)
+				VALUES ('apple:1', 'apple', '1', 'plus', 50000, 0, 0, 1, 0)`
+		);
+		await plan(Date.now() + 60_000);
+		await client.execute({
+			sql: 'INSERT INTO account_subscriptions(account_id, subscription_id, attached_at) VALUES (?, ?, 0)',
+			args: [ACCOUNT, 'apple:1']
+		});
+		const paid = await sync([record], DEFAULT);
+		expect(paid.status).toBe(200);
+		expect(((await paid.json()) as { usage: { maxBytes: number } }).usage.maxBytes).toBe(50_000);
+
+		// Lapsed: what is stored stays, and nothing larger is taken.
+		await plan(Date.now() - 1);
+		const lapsed = (await (await sync([], DEFAULT)).json()) as {
+			cursor: number;
+			usage: { maxBytes: number };
+		};
+		expect(lapsed.usage.maxBytes).toBe(DEFAULT);
+		expect(objects.size).toBe(1);
+		const more = { id: 'more', slot: 'b'.repeat(64), ciphertext: 'y'.repeat(2_000) };
+		expect((await sync([more], DEFAULT, lapsed.cursor)).status).toBe(507);
+
+		// The operator's own limit for the account stands over the plan.
+		await plan(Date.now() + 60_000);
+		await client.execute({
+			sql: 'INSERT INTO account_quotas(account_id, max_bytes) VALUES (?, 777)',
+			args: [ACCOUNT]
+		});
+		const overridden = await sync([], DEFAULT);
+		expect(((await overridden.json()) as { usage: { maxBytes: number } }).usage.maxBytes).toBe(777);
+	});
+
 	it('rejects over quota without writing or reserving anything', async () => {
 		// One envelope plus its 512-byte accounting overhead already exceeds this.
 		const response = await sync([{ id: 'too-big', slot: SLOT, ciphertext: 'x'.repeat(200) }], 600);

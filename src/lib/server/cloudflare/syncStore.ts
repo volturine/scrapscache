@@ -1,5 +1,6 @@
 import { SYNC_EVENTS_PROTOCOL } from '#lib/syncEventsProtocol.js';
 import { parseHistoryVersions, parseMaxAccountBytes } from '#lib/server/operatorConfig.js';
+import { PAID_ACCOUNTS } from '../accountLimit';
 import type { SqlStatement } from './d1';
 import { getDb, type Db } from './db';
 import { cloudflareBindings } from './env';
@@ -169,8 +170,10 @@ export class SyncStore extends SyncStoreBase<Db> {
 	async deleteInactiveAccounts(staleBefore: number): Promise<number> {
 		const rows = (
 			await this.db.relay.execute({
-				sql: 'SELECT account_id AS accountId FROM accounts WHERE last_seen_at < ?',
-				args: [staleBefore]
+				// A paid-up account is kept however long it stays away.
+				sql: `SELECT account_id AS accountId FROM accounts WHERE last_seen_at < ?
+					AND account_id NOT IN (${PAID_ACCOUNTS})`,
+				args: [staleBefore, Date.now()]
 			})
 		).rows;
 		let deleted = 0;

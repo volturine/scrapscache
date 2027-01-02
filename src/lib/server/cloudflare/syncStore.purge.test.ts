@@ -250,6 +250,37 @@ describe('deleting inactive accounts', () => {
 		expect(deletions).toBe(2);
 	});
 
+	it('spares an account a paid-up plan covers, however long it stayed away', async () => {
+		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];
+		const state = { getWebSockets: () => [] } as unknown as DurableObjectState;
+		bindings.value = {
+			...env,
+			ACCOUNT_COORDINATOR: {
+				idFromName: (name: string) => name,
+				get: () => ({
+					fetch: (url: string, init: RequestInit) =>
+						new AccountCoordinator(state, env).fetch(new Request(url, init) as never)
+				})
+			}
+		};
+		await client.execute('UPDATE accounts SET last_seen_at = 0');
+		await client.execute({
+			sql: `INSERT INTO subscriptions(subscription_id, source, external_id, plan_id, max_bytes,
+				period_end, entitled_until, renews, updated_at)
+				VALUES ('stripe:sub_1', 'stripe', 'sub_1', 'plus', 5000000000, ?, ?, 1, 0)`,
+			args: [Date.now() + 60_000, Date.now() + 60_000]
+		});
+		await client.execute({
+			sql: 'INSERT INTO account_subscriptions(account_id, subscription_id, attached_at) VALUES (?, ?, 0)',
+			args: [ACCOUNT, 'stripe:sub_1']
+		});
+
+		expect(await new SyncStore().deleteInactiveAccounts(NOW)).toBe(0);
+
+		await client.execute('UPDATE subscriptions SET entitled_until = 1');
+		expect(await new SyncStore().deleteInactiveAccounts(NOW)).toBe(1);
+	});
+
 	/** One stale account with one object, and the coordinator that deletes it. */
 	async function staleAccount() {
 		const env = bindings.value as ConstructorParameters<typeof AccountCoordinator>[1];

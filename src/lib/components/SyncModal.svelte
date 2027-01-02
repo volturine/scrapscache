@@ -7,6 +7,8 @@
 	import { button, dialog, iconButton, input, text } from 'styled-system/recipes';
 	import { hstack, vstack } from 'styled-system/patterns';
 	import WorkspaceRow from './WorkspaceRow.svelte';
+	import StoragePlan from './StoragePlan.svelte';
+	import { billingStore } from '#lib/stores/billing.svelte.js';
 	import TurnstileWidget from './TurnstileWidget.svelte';
 	import PairingQrScanner from './PairingQrScanner.svelte';
 	import { loadTurnstileNeed, type TurnstileNeed } from '#lib/turnstileOrigin.js';
@@ -46,10 +48,21 @@
 	import { portalToAppOverlay } from '#lib/appViewport.js';
 	import { layerWhile } from '#lib/backLayers.svelte.js';
 
-	let { onClose, initialPairingCode = '' }: { onClose: () => void; initialPairingCode?: string } =
-		$props();
-	let mode = $state<'menu' | 'new' | 'register' | 'link' | 'waiting' | 'pairing' | 'confirm'>(
-		'menu'
+	let {
+		onClose,
+		initialPairingCode = '',
+		planReturn = null
+	}: {
+		onClose: () => void;
+		initialPairingCode?: string;
+		/** How a visit to the payment provider's page ended, when the window has just come back from one. */
+		planReturn?: 'paid' | 'cancelled' | 'managed' | null;
+	} = $props();
+	let mode = $state<
+		'menu' | 'new' | 'register' | 'link' | 'waiting' | 'pairing' | 'confirm' | 'plan'
+	>(
+		// svelte-ignore state_referenced_locally
+		planReturn ? 'plan' : 'menu'
 	);
 	/** The heading of the step shown, which names it. */
 	let stepTitle = $state<HTMLElement | null>(null);
@@ -113,6 +126,14 @@
 	let registerToken = $state('');
 	let confirmCheck = $state<TurnstileWidget>();
 	let confirmToken = $state('');
+
+	// What the server sells and what covers the open workspace: asked in the
+	// background, and the dialog shows nothing about plans until it is known.
+	$effect(() => {
+		const account = syncStore.account;
+		if (account) void billingStore.refresh(account);
+		else billingStore.show(null);
+	});
 
 	const authenticationFailed = $derived(syncStore.issue?.kind === 'sign-in');
 	let syncError = $derived(syncStore.lastError ?? '');
@@ -652,17 +673,19 @@
 								? 'New workspace'
 								: mode === 'link'
 									? 'Join synced workspace'
-									: mode === 'register'
-										? 'Sync workspace'
-										: mode === 'confirm'
-											? confirmation === 'force'
-												? 'Replace the cloud copy?'
-												: confirmation === 'new-key'
-													? 'Create a new sync key?'
-													: confirmation === 'remove'
-														? `Delete “${confirmProfile?.name}” from this device?`
-														: `Remove “${confirmProfile?.name}” from the cloud?`
-											: 'Connect another device'}
+									: mode === 'plan'
+										? 'Cloud storage'
+										: mode === 'register'
+											? 'Sync workspace'
+											: mode === 'confirm'
+												? confirmation === 'force'
+													? 'Replace the cloud copy?'
+													: confirmation === 'new-key'
+														? 'Create a new sync key?'
+														: confirmation === 'remove'
+															? `Delete “${confirmProfile?.name}” from this device?`
+															: `Remove “${confirmProfile?.name}” from the cloud?`
+												: 'Connect another device'}
 					</Dialog.Title>
 					<button
 						type="button"
@@ -881,6 +904,15 @@
 									</Progress.Root>
 								{/if}
 							</div>
+							<StoragePlan
+								view="summary"
+								disabled={busy}
+								onopen={() => {
+									mode = 'plan';
+									error = '';
+									info = '';
+								}}
+							/>
 						{/if}
 						{#if !error && syncStore.relayUnreachable}<p class={syncMuted} role="status">
 								Saved on this device · Waiting to sync
@@ -892,6 +924,13 @@
 								{info}
 							</p>{/if}
 					</div>
+				{:else if mode === 'plan'}
+					<StoragePlan
+						view="plans"
+						returned={planReturn}
+						disabled={busy}
+						onback={() => backTo('menu')}
+					/>
 				{:else if mode === 'confirm'}
 					<div class={vstack({ gap: 'lg', alignItems: 'stretch' })}>
 						<p class={syncMutedBody}>
@@ -910,6 +949,11 @@
 							{:else}
 								The cloud copy is deleted for good and syncing stops on all your devices. This
 								device keeps its notes as a private workspace.
+								{#if confirmTarget === syncStore.activeId && billingStore.plan}
+									{billingStore.status?.subscription?.source === 'apple'
+										? 'Its storage plan is billed by the App Store and keeps renewing until you cancel it in your Apple Account settings.'
+										: 'Its storage plan will not renew, unless it covers another workspace.'}
+								{/if}
 							{/if}
 						</p>
 						{#if (confirmation === 'force' || confirmation === 'new-key') && turnstileOrigin}

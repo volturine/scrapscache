@@ -12,6 +12,7 @@ const account = (accountId: string): AccountSummary => ({
 	lastSeenAt: 0,
 	maxBytes: 100,
 	maxBytesOverridden: false,
+	plan: null,
 	syncPerMinute: 10,
 	syncPerMinuteOverridden: false
 });

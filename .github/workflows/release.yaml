@@ -127,6 +127,19 @@ jobs:
             printf '%s' "$SCRAPSCACHE_APNS_TEAM_ID" | npx wrangler secret put SCRAPSCACHE_APNS_TEAM_ID --env=""
             printf '%s' "$SCRAPSCACHE_APNS_TOPICS" | npx wrangler secret put SCRAPSCACHE_APNS_TOPICS --env=""
           fi
+          # Optional: paid storage. The server sells nothing until the plans are named
+          # (an Actions variable of this environment; `[]` stops selling). Web checkout
+          # needs both Stripe values as well; the App Store needs none.
+          if [ -n "$SCRAPSCACHE_BILLING_PLANS" ]; then
+            printf '%s' "$SCRAPSCACHE_BILLING_PLANS" | npx wrangler secret put SCRAPSCACHE_BILLING_PLANS --env=""
+          fi
+          if [ -n "$SCRAPSCACHE_STRIPE_SECRET_KEY" ] && [ -n "$SCRAPSCACHE_STRIPE_WEBHOOK_SECRET" ]; then
+            printf '%s' "$SCRAPSCACHE_STRIPE_SECRET_KEY" | npx wrangler secret put SCRAPSCACHE_STRIPE_SECRET_KEY --env=""
+            printf '%s' "$SCRAPSCACHE_STRIPE_WEBHOOK_SECRET" | npx wrangler secret put SCRAPSCACHE_STRIPE_WEBHOOK_SECRET --env=""
+          fi
+          if [ -n "$SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS" ]; then
+            printf '%s' "$SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS" | npx wrangler secret put SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS --env=""
+          fi
           npx wrangler deploy --config cf/wrangler.cron.jsonc --env=""
           printf '%s' "$SCRAPSCACHE_TICK_SECRET" | npx wrangler secret put SCRAPSCACHE_TICK_SECRET --config cf/wrangler.cron.jsonc --env=""
           npx wrangler deploy --config recipes/mcp-server/cloudflare/wrangler.jsonc --env=""
@@ -143,6 +156,10 @@ jobs:
           SCRAPSCACHE_APNS_KEY_ID: ${{ secrets.SCRAPSCACHE_APNS_KEY_ID }}
           SCRAPSCACHE_APNS_TEAM_ID: ${{ secrets.SCRAPSCACHE_APNS_TEAM_ID }}
           SCRAPSCACHE_APNS_TOPICS: ${{ secrets.SCRAPSCACHE_APNS_TOPICS }}
+          SCRAPSCACHE_BILLING_PLANS: ${{ vars.SCRAPSCACHE_BILLING_PLANS }}
+          SCRAPSCACHE_STRIPE_SECRET_KEY: ${{ secrets.SCRAPSCACHE_STRIPE_SECRET_KEY }}
+          SCRAPSCACHE_STRIPE_WEBHOOK_SECRET: ${{ secrets.SCRAPSCACHE_STRIPE_WEBHOOK_SECRET }}
+          SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS: ${{ vars.SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS }}
 
       - name: Verify production deployment
         run: >-

@@ -1,5 +1,6 @@
 import Capacitor
 import ObjectiveC
+import StoreKit
 import UIKit
 import os
 
@@ -13,6 +14,7 @@ final class ScrapsBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(reservedRegions)
         bridge?.registerPluginInstance(AppIconPlugin())
+        bridge?.registerPluginInstance(PurchasesPlugin())
         Self.removeFormBar()
         // Until the page paints, the web view shows through; it keeps the launch
         // screen's colour, which is the page's own in light and in dark.
@@ -165,5 +167,143 @@ final class AppIconPlugin: CAPPlugin, CAPBridgedPlugin {
                 if let error { call.reject(error.localizedDescription) } else { call.resolve() }
             }
         }
+    }
+}
+
+/// Storage plans bought through the App Store. The page asks for products by id,
+/// starts a purchase, and gets back what the App Store signed; the sync server
+/// verifies that signature itself, so nothing here decides who has paid.
+/// `Purchases.info()` names the app, whose bundle id prefixes its product ids.
+final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "PurchasesPlugin"
+    let jsName = "Purchases"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "info", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "products", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise)
+    ]
+
+    private var updates: Task<Void, Never>?
+
+    /// Renewals and purchases approved elsewhere arrive here while the app runs.
+    /// The server hears of them from the App Store itself; the app only has to
+    /// mark them delivered, or the App Store keeps handing them over.
+    override func load() {
+        updates = Task.detached {
+            for await update in Transaction.updates {
+                if case .verified(let transaction) = update { await transaction.finish() }
+            }
+        }
+    }
+
+    deinit { updates?.cancel() }
+
+    @objc func info(_ call: CAPPluginCall) {
+        call.resolve([
+            "bundleId": Bundle.main.bundleIdentifier ?? "",
+            "canPay": AppStore.canMakePayments
+        ])
+    }
+
+    @objc func products(_ call: CAPPluginCall) {
+        let ids = call.getArray("ids", String.self) ?? []
+        Task {
+            do {
+                let products = try await Product.products(for: ids)
+                call.resolve([
+                    "products": products.map { ["id": $0.id, "price": $0.displayPrice] }
+                ])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func purchase(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else { return call.reject("No product was named") }
+        Task {
+            do {
+                guard let product = try await Product.products(for: [id]).first else {
+                    return call.reject("The App Store does not offer this plan")
+                }
+                switch try await product.purchase() {
+                case .success(let result):
+                    guard case .verified(let transaction) = result else {
+                        return call.reject("The App Store could not confirm this purchase")
+                    }
+                    var answer = await Self.signed(result, transaction)
+                    answer["outcome"] = "purchased"
+                    await transaction.finish()
+                    call.resolve(answer)
+                case .pending:
+                    call.resolve(["outcome": "pending"])
+                case .userCancelled:
+                    call.resolve(["outcome": "cancelled"])
+                @unknown default:
+                    call.reject("The App Store answered in a way this version does not know")
+                }
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func current(_ call: CAPPluginCall) {
+        Task {
+            var purchases: [[String: Any]] = []
+            for await result in Transaction.currentEntitlements {
+                guard case .verified(let transaction) = result,
+                    transaction.productType == .autoRenewable
+                else { continue }
+                purchases.append(await Self.signed(result, transaction))
+            }
+            call.resolve(["purchases": purchases])
+        }
+    }
+
+    @objc func restore(_ call: CAPPluginCall) {
+        Task {
+            do {
+                try await AppStore.sync()
+                call.resolve()
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func manage(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let scene = self.bridge?.viewController?.view.window?.windowScene else {
+                return call.reject("The subscription settings could not be opened")
+            }
+            do {
+                try await AppStore.showManageSubscriptions(in: scene)
+                call.resolve()
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    /// A purchase as the App Store signed it, with the renewal state of its
+    /// subscription when the App Store has one to give.
+    private static func signed(
+        _ result: VerificationResult<Transaction>, _ transaction: Transaction
+    ) async -> [String: Any] {
+        var answer: [String: Any] = ["signedTransaction": result.jwsRepresentation]
+        guard let group = transaction.subscriptionGroupID,
+            let statuses = try? await Product.SubscriptionInfo.status(for: group)
+        else { return answer }
+        for status in statuses {
+            guard case .verified(let held) = status.transaction,
+                held.originalID == transaction.originalID
+            else { continue }
+            answer["signedRenewal"] = status.renewalInfo.jwsRepresentation
+        }
+        return answer
     }
 }

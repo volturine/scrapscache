@@ -147,7 +147,7 @@ beforeEach(async () => {
 			const answer = stripeAnswers.get(`${method} ${url.pathname}`);
 			if (answer === undefined)
 				return Response.json({ error: { code: 'resource_missing' } }, { status: 404 });
-			return answer instanceof Response ? answer : Response.json(answer);
+			return answer instanceof Response ? answer.clone() : Response.json(answer);
 		})
 	);
 	const db = getDb();
@@ -162,6 +162,20 @@ describe('GET /api/billing', () => {
 	it('answers 404 on a server that sells nothing', async () => {
 		delete privateEnv.SCRAPSCACHE_BILLING_PLANS;
 		expect((await call(status, '/api/billing')).status).toBe(404);
+		const { token } = await workspace();
+		expect((await call(status, '/api/billing', { token })).status).toBe(404);
+	});
+
+	it('still shows a plan to the workspace that holds it after it was taken off sale', async () => {
+		const { id, token } = await workspace();
+		await getBillingStore().cover(id, await getBillingStore().record(paid()), 3);
+		privateEnv.SCRAPSCACHE_BILLING_PLANS = '[]';
+		const body = (await (await call(status, '/api/billing', { token })).json()) as {
+			plans: unknown[];
+			subscription: { planId: string };
+		};
+		expect(body.plans).toEqual([{ id: 'plus', name: 'Plus', bytes: PLAN_BYTES, prices: {} }]);
+		expect(body.subscription.planId).toBe('plus');
 	});
 
 	it('lists the plans and their web prices to anyone, and no subscription', async () => {
@@ -565,7 +579,25 @@ describe('DELETE /api/sync/account with a plan', () => {
 		expect(await getSyncStore().getAuthCredential(id)).toBeNull();
 	});
 
-	it('keeps the account when the subscription could not be stopped', async () => {
+	it('deletes the account and tells the operator when Stripe refuses this server', async () => {
+		const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const { id, token } = await workspace();
+		await getBillingStore().cover(
+			id,
+			await getBillingStore().record(
+				paid({ source: 'stripe', externalId: 'sub_5', customerId: 'cus_5' })
+			),
+			3
+		);
+		const refusal = Response.json({ error: { type: 'invalid_request_error' } }, { status: 401 });
+		stripeAnswers.set('POST /v1/subscriptions/sub_5', refusal);
+		stripeAnswers.set('GET /v1/subscriptions/sub_5', refusal);
+		expect((await remove(token)).status).toBe(204);
+		expect(await getSyncStore().getAuthCredential(id)).toBeNull();
+		expect(said.mock.calls.flat().join(' ')).toContain('billing_renewal_not_stopped');
+	});
+
+	it('keeps the account when Stripe could not be reached', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const { id, token } = await workspace();
 		await getBillingStore().cover(

@@ -1,5 +1,6 @@
-// What this server sells, read from its settings. With no plans it sells nothing:
-// the billing routes answer that, and every account keeps the shared quota.
+// What this server sells, read from its settings. With no plans it sells nothing
+// and every account without a subscription keeps the shared quota. What was
+// sold before is honoured all the same.
 import {
 	SCRAPSCACHE_BILLING_GRACE_DAYS,
 	SCRAPSCACHE_BILLING_MAX_WORKSPACES,
@@ -81,8 +82,10 @@ export function billingConfig(): BillingConfig {
 		plans,
 		graceMs: wholeNumber(SCRAPSCACHE_BILLING_GRACE_DAYS, DEFAULT_GRACE_DAYS, 0) * DAY_MS,
 		maxWorkspaces: wholeNumber(SCRAPSCACHE_BILLING_MAX_WORKSPACES, DEFAULT_MAX_WORKSPACES, 1),
+		// Neither depends on what is on sale: a subscription sold earlier renews, is
+		// managed and is cancelled whether or not its plan can still be bought.
 		stripe:
-			plans.length && secretKey && webhookSecret
+			secretKey && webhookSecret
 				? {
 						secretKey,
 						webhookSecret,
@@ -90,7 +93,7 @@ export function billingConfig(): BillingConfig {
 					}
 				: null,
 		// An App ID is the team prefix, a dot, and the bundle id.
-		appleBundleIds: plans.length ? iosAppIds().map((id) => id.slice(id.indexOf('.') + 1)) : []
+		appleBundleIds: iosAppIds().map((id) => id.slice(id.indexOf('.') + 1))
 	};
 }
 

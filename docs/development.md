@@ -609,8 +609,8 @@ Production is the same with `https://scrapscache.com`, `com.scrapscache.app` and
 live Stripe keys. The first subscriptions of an app are reviewed together with an
 app version: add them to the version under In-App Purchases and Subscriptions
 before submitting it. To stop selling, set `SCRAPSCACHE_BILLING_PLANS` to `[]`
-and deploy; subscriptions already sold keep running at the stores until they are
-cancelled there.
+and deploy; subscriptions already sold keep running, and keep their storage, until they
+are cancelled at the stores. Leave the Stripe secrets in place while any runs.
 
 ## Releasing and rolling back
 

@@ -288,8 +288,8 @@ export function readRenewal(payload: Record<string, unknown>): AppleRenewal {
 /**
  * What a transaction pays for. A refunded or revoked one pays for nothing from
  * that moment, and still names the period it was for; otherwise the plan's
- * storage lasts through the paid period, the App Store's own billing grace, and
- * this server's. A sandbox purchase costs nothing and gets no grace from here.
+ * storage lasts through the paid period and the App Store's own billing grace,
+ * and through this server's while a renewal is due.
  */
 export function appleState(
 	transaction: AppleTransaction,
@@ -298,18 +298,20 @@ export function appleState(
 	at: number
 ): SubscriptionState {
 	const product = planOfAppleProduct(transaction.bundleId, transaction.productId);
-	const plan = product && planById(config, product.planId);
-	if (!plan) return refuse('Purchase is for a plan this server does not sell');
+	if (!product) return refuse('Purchase is not a storage plan');
 	if (renewal && renewal.originalTransactionId !== transaction.originalTransactionId)
 		return refuse('Renewal is for another purchase');
 	const periodEnd = transaction.expiresDate;
 	const revoked = transaction.revocationDate !== null;
-	const graceMs = transaction.sandbox ? 0 : config.graceMs;
+	// The grace is for a renewal that is due and has not come through: not for a
+	// subscription its buyer set to end, and not for a sandbox purchase.
+	const graceMs = renewal?.autoRenews && !transaction.sandbox ? config.graceMs : 0;
 	return {
 		source: 'apple',
 		externalId: transaction.originalTransactionId,
-		planId: plan.id,
-		maxBytes: plan.bytes,
+		planId: product.planId,
+		// A plan no longer listed has no size here; the subscription keeps the one it was sold with.
+		maxBytes: planById(config, product.planId)?.bytes ?? null,
 		periodEnd,
 		entitledUntil: revoked
 			? Math.min(transaction.revocationDate as number, periodEnd)

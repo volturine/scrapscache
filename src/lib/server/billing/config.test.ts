@@ -26,11 +26,15 @@ describe('parsePlans', () => {
 });
 
 describe('billingConfig', () => {
-	it('sells nothing, by any route, on a server with no plans', () => {
+	it('still hears from the stores with no plan on sale, for what was sold before', () => {
 		privateEnv.SCRAPSCACHE_STRIPE_SECRET_KEY = 'sk_live_1';
 		privateEnv.SCRAPSCACHE_STRIPE_WEBHOOK_SECRET = 'whsec_1';
 		privateEnv.SCRAPSCACHE_IOS_APP_IDS = 'ABCDE12345.com.example.notes';
-		expect(billingConfig()).toMatchObject({ plans: [], stripe: null, appleBundleIds: [] });
+		expect(billingConfig()).toMatchObject({
+			plans: [],
+			stripe: { secretKey: 'sk_live_1', webhookSecret: 'whsec_1' },
+			appleBundleIds: ['com.example.notes']
+		});
 	});
 
 	it('takes web payments only with both Stripe secrets', () => {

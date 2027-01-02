@@ -81,8 +81,9 @@ export async function sendApplePurchase(
 	account: SyncAccount,
 	purchase: { signedTransaction: string; signedRenewal?: string }
 ): Promise<BillingStatus> {
+	const { signedTransaction, signedRenewal } = purchase;
 	return ask<BillingStatus>(account, '/api/billing/apple/transactions', {
 		method: 'POST',
-		body: JSON.stringify(purchase)
+		body: JSON.stringify({ signedTransaction, signedRenewal })
 	});
 }

@@ -16,7 +16,7 @@ import type { BillingStore, SubscriptionState } from './store';
 const API = 'https://api.stripe.com/v1';
 /** The API version the shapes read here belong to. */
 export const STRIPE_API_VERSION = '2026-12-16.endive';
-/** The price metadata key that names the plan a price pays for (scripts/stripe-setup.mjs sets it). */
+/** The price metadata key that names the plan a price pays for (scripts/billing-stripe.mjs sets it). */
 export const PLAN_METADATA_KEY = 'scrapscache_plan';
 /** The subscription metadata key that carries the checkout's name. */
 const CHECKOUT_METADATA_KEY = 'scrapscache_checkout';
@@ -30,7 +30,9 @@ type StripeConfig = NonNullable<BillingConfig['stripe']>;
 export class StripeError extends Error {
 	constructor(
 		readonly status: number,
-		message: string
+		message: string,
+		/** Stripe's own word for the refusal, such as `resource_missing`. */
+		readonly code = ''
 	) {
 		super(message);
 		this.name = 'StripeError';
@@ -62,7 +64,8 @@ async function call<T>(
 		} | null;
 		throw new StripeError(
 			response.status,
-			`Stripe refused ${method} ${path.split('/')[1]}: ${body?.error?.code ?? body?.error?.type ?? response.status}`
+			`Stripe refused ${method} ${path.split('/')[1]}: ${body?.error?.code ?? body?.error?.type ?? response.status}`,
+			body?.error?.code
 		);
 	}
 	return (await response.json()) as T;
@@ -93,7 +96,7 @@ export function clearPriceCache(): void {
  */
 export async function planPrices(config: BillingConfig, now = Date.now()): Promise<PlanPrices> {
 	const stripe = config.stripe;
-	if (!stripe) return new Map();
+	if (!stripe || !config.plans.length) return new Map();
 	const keys = config.plans.flatMap((plan) =>
 		BILLING_INTERVALS.map((interval) => stripeLookupKey(plan.id, interval))
 	);
@@ -178,15 +181,23 @@ export async function createPortal(
 	return session.url;
 }
 
-/** Let a subscription run out at its period's end instead of renewing. */
+/**
+ * Let a subscription run out at its period's end instead of renewing. One that
+ * Stripe no longer has, or that has ended there already, has nothing to stop.
+ */
 export async function stopRenewal(config: BillingConfig, externalId: string): Promise<void> {
 	if (!config.stripe) throw new StripeError(503, 'Stripe is not configured');
-	await call(
-		config.stripe,
-		'POST',
-		`/subscriptions/${encodeURIComponent(externalId)}`,
-		new URLSearchParams({ cancel_at_period_end: 'true' })
-	);
+	const path = `/subscriptions/${encodeURIComponent(externalId)}`;
+	try {
+		await call(config.stripe, 'POST', path, new URLSearchParams({ cancel_at_period_end: 'true' }));
+	} catch (error) {
+		if (!(error instanceof StripeError) || error.status >= 500) throw error;
+		if (error.code === 'resource_missing') return;
+		// Stripe refuses to change a subscription that has ended; ask it whether this one has.
+		const held = await call<StripeSubscription>(config.stripe, 'GET', path).catch(() => null);
+		if (held?.status === 'canceled' || held?.status === 'incomplete_expired') return;
+		throw error;
+	}
 }
 
 type StripeSubscription = {
@@ -210,8 +221,9 @@ type StripeSubscription = {
 const RUNNING = new Set(['active', 'trialing', 'past_due']);
 
 /**
- * What a Stripe subscription pays for; null when its price names no plan of this
- * server. A payment that is overdue keeps the storage for the grace after the
+ * What a Stripe subscription pays for; null when its price names no plan at
+ * all. A plan this server no longer lists has no size here: the subscription
+ * keeps the one it was recorded with. A payment that is overdue keeps the storage for the grace after the
  * period it failed to pay for began, not for that whole period.
  */
 export function stripeState(
@@ -220,8 +232,8 @@ export function stripeState(
 	at: number
 ): SubscriptionState | null {
 	const item = subscription.items?.data[0];
-	const plan = planById(config, item?.price?.metadata?.[PLAN_METADATA_KEY] ?? '');
-	if (!item || !plan) return null;
+	const planId = item?.price?.metadata?.[PLAN_METADATA_KEY];
+	if (!item || !planId) return null;
 	const running = RUNNING.has(subscription.status);
 	const periodStart = (item.current_period_start ?? 0) * 1000;
 	const periodEnd = running
@@ -237,8 +249,8 @@ export function stripeState(
 		externalId: subscription.id,
 		customerId:
 			typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id,
-		planId: plan.id,
-		maxBytes: plan.bytes,
+		planId,
+		maxBytes: planById(config, planId)?.bytes ?? null,
 		periodEnd,
 		entitledUntil: running ? periodEnd + config.graceMs : periodEnd,
 		renews: running && !subscription.cancel_at_period_end && subscription.cancel_at == null,

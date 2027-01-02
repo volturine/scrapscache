@@ -68,6 +68,7 @@ beforeEach(() => {
 				body: new URLSearchParams(String(init.body ?? ''))
 			});
 			const answer = answers.get(`${method} ${url.pathname}`);
+			if (answer instanceof Response) return answer.clone();
 			return answer === undefined
 				? Response.json(
 						{ error: { type: 'invalid_request_error', code: 'resource_missing' } },
@@ -207,6 +208,26 @@ describe('createPortal and stopRenewal', () => {
 		answers.set('POST /v1/subscriptions/sub_1', subscription());
 		await stopRenewal(config, 'sub_1');
 		expect(Object.fromEntries(calls.at(-1)!.body)).toEqual({ cancel_at_period_end: 'true' });
+	});
+
+	it('has nothing to stop when Stripe no longer has it, or it has ended there', async () => {
+		await stopRenewal(config, 'sub_gone');
+		const refusal = Response.json({ error: { type: 'invalid_request_error' } }, { status: 400 });
+		answers.set('POST /v1/subscriptions/sub_1', refusal);
+		answers.set('GET /v1/subscriptions/sub_1', subscription({ status: 'canceled' }));
+		await stopRenewal(config, 'sub_1');
+	});
+
+	it('fails on a refusal that leaves the subscription renewing', async () => {
+		const refusal = Response.json({ error: { type: 'invalid_request_error' } }, { status: 400 });
+		answers.set('POST /v1/subscriptions/sub_1', refusal);
+		answers.set('GET /v1/subscriptions/sub_1', subscription());
+		await expect(stopRenewal(config, 'sub_1')).rejects.toMatchObject({ status: 400 });
+		answers.set(
+			'POST /v1/subscriptions/sub_1',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
+		);
+		await expect(stopRenewal(config, 'sub_1')).rejects.toMatchObject({ status: 403 });
 	});
 });
 
@@ -365,6 +386,32 @@ describe('applyStripeEvent', () => {
 			billing
 		);
 		expect((await billing.subscriptionOf('a'))?.planId).toBe('plus');
+	});
+
+	it('records a renewal after the plan was taken off sale', async () => {
+		const { billing, sync } = setup();
+		await sync.createAccount('a', 'credential');
+		const metadata = { scrapscache_checkout: await billing.startCheckout('a') };
+		answers.set('GET /v1/subscriptions/sub_1', subscription({ metadata }));
+		await applyStripeEvent(
+			event('customer.subscription.created', { id: 'sub_1' }),
+			config,
+			billing
+		);
+		const before = (await billing.subscriptionOf('a'))!.entitledUntil;
+
+		const later = Math.floor(Date.now() / 1000) + 60 * 86_400;
+		const renewed = subscription({ metadata });
+		renewed.items.data[0].current_period_end = later;
+		answers.set('GET /v1/subscriptions/sub_1', renewed);
+		await applyStripeEvent(
+			event('customer.subscription.updated', { id: 'sub_1' }),
+			{ ...config, plans: [] },
+			billing
+		);
+		const held = (await billing.subscriptionOf('a'))!;
+		expect(held.entitledUntil).toBeGreaterThan(before);
+		expect(held).toMatchObject({ planId: 'plus', maxBytes: 5_000_000_000 });
 	});
 
 	it('uses a checkout once', async () => {

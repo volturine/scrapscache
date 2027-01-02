@@ -14,7 +14,8 @@ export type SubscriptionState = {
 	/** Stripe's customer, which its billing portal is opened for. */
 	customerId?: string;
 	planId: string;
-	maxBytes: number;
+	/** The plan's size; null for a plan this server no longer lists, whose recorded size stays. */
+	maxBytes: number | null;
 	periodEnd: number;
 	entitledUntil: number;
 	/** Unknown when the store's message does not say; the recorded answer stays. */
@@ -29,6 +30,7 @@ export type HeldSubscription = {
 	externalId: string;
 	customerId: string | null;
 	planId: string;
+	maxBytes: number;
 	periodEnd: number;
 	entitledUntil: number;
 	renews: boolean;
@@ -44,6 +46,7 @@ const CHECKOUT_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 
 const HELD_COLUMNS = `held.subscription_id AS id, held.source AS source,
 	held.external_id AS externalId, held.customer_id AS customerId, held.plan_id AS planId,
+	held.max_bytes AS maxBytes,
 	held.period_end AS periodEnd, held.entitled_until AS entitledUntil, held.renews AS renews,
 	(SELECT COUNT(*) FROM account_subscriptions AS covered
 		WHERE covered.subscription_id = held.subscription_id) AS workspaces`;
@@ -57,6 +60,7 @@ function toHeld(row: unknown): HeldSubscription | null {
 		externalId: String(value.externalId),
 		customerId: value.customerId == null ? null : String(value.customerId),
 		planId: String(value.planId),
+		maxBytes: Number(value.maxBytes),
 		periodEnd: Number(value.periodEnd),
 		entitledUntil: Number(value.entitledUntil),
 		renews: Number(value.renews) === 1,
@@ -74,12 +78,29 @@ export class BillingStore {
 	/**
 	 * Keep what a store reported, unless a newer report is already kept. A report
 	 * that an earlier period was taken back (a refund of last month) does not end
-	 * the period kept since.
+	 * the period kept since. A subscription to a plan that is no longer listed
+	 * keeps the plan and size it was sold with; one that was never recorded, to a
+	 * plan this server does not list, is not recorded now.
 	 */
 	async record(state: SubscriptionState): Promise<string> {
 		await this.db.ready;
 		const id = subscriptionId(state.source, state.externalId);
 		const renews = state.renews === undefined ? null : Number(state.renews);
+		if (state.maxBytes === null) {
+			await this.db.relay.execute({
+				sql: `UPDATE subscriptions SET
+						customer_id = COALESCE(?2, customer_id),
+						period_end = ?3,
+						entitled_until = ?4,
+						renews = COALESCE(?5, renews),
+						updated_at = ?6
+					WHERE subscription_id = ?1
+						AND ?6 >= updated_at
+						AND NOT (?4 < ?3 AND ?3 < period_end)`,
+				args: [id, state.customerId ?? null, state.periodEnd, state.entitledUntil, renews, state.at]
+			});
+			return id;
+		}
 		await this.db.relay.execute({
 			sql: `INSERT INTO subscriptions(
 					subscription_id, source, external_id, customer_id, plan_id, max_bytes,

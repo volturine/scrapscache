@@ -9,8 +9,8 @@ import { StripeError, stopRenewal } from '#lib/server/billing/stripe.js';
 /**
  * A web subscription that covers only this account would go on charging for
  * storage nobody can reach, so it is set to end with its paid period before the
- * account goes. If that cannot be done the account stays, and the deletion is
- * tried again. An App Store subscription can only be cancelled by its buyer,
+ * account goes. If Stripe cannot be reached the account stays, and the deletion
+ * is tried again. An App Store subscription can only be cancelled by its buyer,
  * in the App Store, and can be used for another workspace.
  */
 async function stopSoleSubscription(accountId: string): Promise<void> {
@@ -22,9 +22,19 @@ async function stopSoleSubscription(accountId: string): Promise<void> {
 	try {
 		await stopRenewal(config, held.externalId);
 	} catch (error) {
-		// Stripe no longer has it, or it is cancelled there already: nothing left to stop.
-		if (error instanceof StripeError && (error.status === 404 || error.status === 400)) return;
-		throw error;
+		// Stripe could not be reached: the deletion is tried again.
+		if (!(error instanceof StripeError) || error.status >= 500) throw error;
+		// Stripe refuses this server (a key that was revoked or lacks the right):
+		// trying again changes nothing, and a person's data is not kept against
+		// their wish over it. The operator is told to cancel by hand.
+		console.error(
+			JSON.stringify({
+				level: 'error',
+				event: 'billing_renewal_not_stopped',
+				message: `${error.message}. A deleted workspace's subscription still renews: cancel it in Stripe.`,
+				subscription: held.externalId
+			})
+		);
 	}
 }
 

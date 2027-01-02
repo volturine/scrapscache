@@ -174,7 +174,7 @@ describe('verifyAppleJws', () => {
 });
 
 describe('stateFromPurchase', () => {
-	it('gives the plan through the paid period and the grace after it', async () => {
+	it('gives the plan through the paid period', async () => {
 		const chain = appleTestChain();
 		const payload = transaction();
 		const state = await stateFromPurchase(chain.signed(payload), undefined, config, {
@@ -186,7 +186,7 @@ describe('stateFromPurchase', () => {
 			planId: 'plus',
 			maxBytes: 5_000_000_000,
 			periodEnd: payload.expiresDate,
-			entitledUntil: Number(payload.expiresDate) + 7 * DAY_MS,
+			entitledUntil: payload.expiresDate,
 			renews: undefined,
 			at: payload.signedDate
 		});
@@ -207,8 +207,21 @@ describe('stateFromPurchase', () => {
 			config,
 			{ roots: chain.roots }
 		);
+		// Set to end by its buyer: the App Store's grace, and none from here.
 		expect(state.renews).toBe(false);
-		expect(state.entitledUntil).toBe(graceEnd + 7 * DAY_MS);
+		expect(state.entitledUntil).toBe(graceEnd);
+		const renewing = await stateFromPurchase(
+			chain.signed(payload),
+			chain.signed({
+				originalTransactionId: payload.originalTransactionId,
+				autoRenewStatus: 1,
+				signedDate: Date.now() - 500
+			}),
+			config,
+			{ roots: chain.roots }
+		);
+		// A renewal is due and has not come through: this server's grace.
+		expect(renewing.entitledUntil).toBe(Number(payload.expiresDate) + 7 * DAY_MS);
 		// As old as the transaction: a renewal status signed afresh must not make a
 		// transaction that was refunded since look newer than the refund.
 		expect(state.at).toBe(payload.signedDate);
@@ -238,7 +251,7 @@ describe('stateFromPurchase', () => {
 		expect(state.periodEnd).toBeGreaterThan(revokedAt);
 	});
 
-	it('refuses purchases from another app, of another kind, or of a plan not sold here', async () => {
+	it('refuses purchases from another app or of another kind', async () => {
 		const chain = appleTestChain();
 		const purchase = (overrides: Record<string, unknown>) =>
 			stateFromPurchase(chain.signed(transaction(overrides)), undefined, config, {
@@ -247,7 +260,13 @@ describe('stateFromPurchase', () => {
 		await refused(purchase({ bundleId: 'com.other.app' }));
 		await refused(purchase({ type: 'Non-Consumable' }));
 		await refused(purchase({ inAppOwnershipType: 'FAMILY_SHARED' }));
-		await refused(purchase({ productId: `${BUNDLE}.max.month` }));
+		await refused(purchase({ productId: `${BUNDLE}.max.week` }));
+		// A plan this server does not list has no size: only a subscription recorded
+		// while it was listed goes on.
+		expect(await purchase({ productId: `${BUNDLE}.max.month` })).toMatchObject({
+			planId: 'max',
+			maxBytes: null
+		});
 		await refused(purchase({ productId: 'com.other.app.plus.month' }));
 		await refused(purchase({ environment: 'Xcode' }));
 		await refused(purchase({ originalTransactionId: 'abc' }));

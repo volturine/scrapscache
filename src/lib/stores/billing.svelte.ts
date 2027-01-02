@@ -14,7 +14,7 @@ import {
 	startCheckout
 } from '#lib/billingClient.js';
 import { isNativeApp } from '#lib/native.js';
-import { Purchases } from '#lib/native/purchases.js';
+import { Purchases, type StorePurchase } from '#lib/native/purchases.js';
 import type { SyncAccount } from '#lib/relayClient.js';
 import { serverSetting } from '#lib/serverOrigin.svelte.js';
 import { wait } from '#lib/syncRetry.js';
@@ -46,6 +46,12 @@ function webPrice(price: { amount: number; currency: string; taxExclusive: boole
 class BillingStore {
 	/** Null until the server has answered, and on a server that sells nothing. */
 	status = $state<BillingStatus | null>(null);
+	/**
+	 * The Apple Account holds a subscription that does not cover this workspace:
+	 * one paid for when the server could not be told, approved after the app was
+	 * left, or bought for another workspace.
+	 */
+	unapplied = $state(false);
 	/** App Store prices by product id. */
 	#storePrices = $state<Record<string, string>>({});
 	#bundleId = $state('');
@@ -86,6 +92,7 @@ class BillingStore {
 		if (account?.accountId === this.#accountId) return;
 		this.#accountId = account?.accountId ?? '';
 		this.status = null;
+		this.unapplied = false;
 	}
 
 	/** Ask the server afresh. A failure keeps what was known; the dialog works without it. */
@@ -99,7 +106,15 @@ class BillingStore {
 		}
 		if (account.accountId !== this.#accountId) return;
 		this.status = status;
-		if (status && this.shop === 'apple') await this.loadStorePrices(status).catch(() => undefined);
+		if (!status || this.shop !== 'apple') return;
+		await this.loadStorePrices(status).catch(() => undefined);
+		const held = this.plan
+			? []
+			: await Purchases.current().then(
+					({ purchases }) => purchases,
+					() => []
+				);
+		if (account.accountId === this.#accountId) this.unapplied = held.length > 0;
 	}
 
 	private async loadStorePrices(status: BillingStatus): Promise<void> {
@@ -132,19 +147,28 @@ class BillingStore {
 		const result = await Purchases.purchase({
 			id: appleProductId(this.#bundleId, offer.plan.id, offer.interval)
 		});
-		if (result.outcome !== 'purchased' || !result.signedTransaction) return result.outcome;
-		this.deliver(
-			account,
-			await sendApplePurchase(account, {
-				signedTransaction: result.signedTransaction,
-				signedRenewal: result.signedRenewal
-			})
-		);
+		if (result.outcome !== 'purchased' || !result.signedTransaction || !result.originalId)
+			return result.outcome;
+		await this.handOver(account, {
+			signedTransaction: result.signedTransaction,
+			signedRenewal: result.signedRenewal,
+			originalId: result.originalId
+		});
 		return 'purchased';
 	}
 
-	private deliver(account: SyncAccount, status: BillingStatus): void {
-		if (account.accountId === this.#accountId) this.status = status;
+	/**
+	 * Give the server a purchase, and only then tell the App Store it was
+	 * delivered: one the server never got stays with the App Store, and is
+	 * offered again the next time this screen opens.
+	 */
+	private async handOver(account: SyncAccount, purchase: StorePurchase): Promise<void> {
+		const status = await sendApplePurchase(account, purchase);
+		if (account.accountId === this.#accountId) {
+			this.status = status;
+			this.unapplied = false;
+		}
+		await Purchases.finish({ originalId: purchase.originalId }).catch(() => undefined);
 	}
 
 	/**
@@ -158,7 +182,7 @@ class BillingStore {
 		let refusal: unknown = null;
 		for (const purchase of purchases) {
 			try {
-				this.deliver(account, await sendApplePurchase(account, purchase));
+				await this.handOver(account, purchase);
 				return true;
 			} catch (error) {
 				refusal = error;

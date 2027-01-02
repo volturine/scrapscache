@@ -39,6 +39,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		);
 		const store = getBillingStore();
 		const id = await store.record(state);
+		if (!(await store.find(id)))
+			return privateResponse({ error: 'This plan is not sold here' }, 404);
 		const result = await store.cover(accountId, id, config.maxWorkspaces);
 		if (result === 'full')
 			return privateResponse(

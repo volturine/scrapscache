@@ -34,7 +34,6 @@ export async function billingCaller(
 	const limited = await overAddressLimit(getClientAddress);
 	if (limited) return limited;
 	const config = billingConfig();
-	if (!config.plans.length) return notSold();
 	const accountId = await getSyncAuth().authenticateSyncRequest(request);
 	if (!accountId) return privateResponse({ error: 'Invalid sync session' }, 401);
 	return { accountId, config };
@@ -52,11 +51,16 @@ function toSubscription(held: HeldSubscription | null): BillingStatus['subscript
 	};
 }
 
-/** What is for sale, and what the account holds; plans only for a caller that is not signed in. */
+/**
+ * What is for sale, and what the account holds; plans only for a caller that is
+ * not signed in. Null when there is nothing to say: no plan is sold, and the
+ * account holds none. A held plan that is no longer sold is listed for its
+ * holder, without a price, under the name it was sold by.
+ */
 export async function billingStatus(
 	config: BillingConfig,
 	accountId: string | null
-): Promise<BillingStatus> {
+): Promise<BillingStatus | null> {
 	// Prices come from Stripe. When it cannot be asked the plans are still shown,
 	// without a web price, so an App Store purchase and a held plan stay readable.
 	const prices = await planPrices(config).catch((error) => {
@@ -85,6 +89,14 @@ export async function billingStatus(
 		getRuntimeSettings(),
 		accountId ? getBillingStore().subscriptionOf(accountId) : null
 	]);
+	if (held && !plans.some((plan) => plan.id === held.planId))
+		plans.push({
+			id: held.planId,
+			name: held.planId.charAt(0).toUpperCase() + held.planId.slice(1),
+			bytes: held.maxBytes,
+			prices: {}
+		});
+	if (!plans.length) return null;
 	return {
 		plans,
 		freeBytes: settings.maxAccountBytes,

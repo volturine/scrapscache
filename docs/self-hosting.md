@@ -326,8 +326,11 @@ App Store sandbox purchases, which TestFlight builds make without charge, are
 accepted so that App Review can buy; keep TestFlight to testers you trust.
 
 Changing a plan's `bytes` reaches the subscriptions already sold within the hour.
-Removing a plan from the setting stops its sale; subscriptions that hold it keep
-the size they had.
+Removing a plan from the setting, or every plan, only stops its sale. The
+webhook, the App Store notifications, the portal and cancellation on deletion
+depend on the Stripe secrets and the app IDs alone, so subscriptions sold before
+go on renewing at the size they had, and their holders still see and manage
+them. Keep those settings for as long as a subscription runs.
 
 ## Health, metrics, and administration
 

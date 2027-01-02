@@ -72,7 +72,7 @@ export function planOfAppleProduct(
 	return { planId, interval };
 }
 
-/** The lookup key of a plan's price at Stripe (scripts/stripe-setup.mjs makes prices under it). */
+/** The lookup key of a plan's price at Stripe (scripts/billing-stripe.mjs makes prices under it). */
 export function stripeLookupKey(planId: string, interval: BillingInterval): string {
 	return `scrapscache-${planId}-${interval}`;
 }

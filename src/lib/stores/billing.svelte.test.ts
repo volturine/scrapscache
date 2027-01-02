@@ -27,6 +27,7 @@ const shop = vi.hoisted(() => ({
 	purchase: vi.fn(),
 	current: vi.fn(),
 	restore: vi.fn(),
+	finish: vi.fn(),
 	manage: vi.fn()
 }));
 vi.mock('#lib/native/purchases.js', () => ({ Purchases: shop }));
@@ -74,6 +75,8 @@ beforeEach(async () => {
 	vi.stubGlobal('window', { location: { assign: (url: string) => (leftFor = url) } });
 	client.loadBillingStatus.mockResolvedValue(sells);
 	shop.info.mockResolvedValue({ bundleId: 'com.example.notes', canPay: true });
+	shop.current.mockResolvedValue({ purchases: [] });
+	shop.finish.mockResolvedValue(undefined);
 	shop.products.mockResolvedValue({
 		products: [{ id: 'com.example.notes.plus.year', price: '29,99 €' }]
 	});
@@ -159,7 +162,8 @@ describe('buying', () => {
 		shop.purchase.mockResolvedValue({
 			outcome: 'purchased',
 			signedTransaction: 'transaction.jws',
-			signedRenewal: 'renewal.jws'
+			signedRenewal: 'renewal.jws',
+			originalId: '2000'
 		});
 		client.sendApplePurchase.mockResolvedValue(held('apple'));
 		await billingStore.refresh(account('a'));
@@ -167,9 +171,34 @@ describe('buying', () => {
 		expect(shop.purchase).toHaveBeenCalledWith({ id: 'com.example.notes.plus.year' });
 		expect(client.sendApplePurchase).toHaveBeenCalledWith(account('a'), {
 			signedTransaction: 'transaction.jws',
-			signedRenewal: 'renewal.jws'
+			signedRenewal: 'renewal.jws',
+			originalId: '2000'
 		});
 		expect(billingStore.plan?.id).toBe('plus');
+		expect(shop.finish).toHaveBeenCalledWith({ originalId: '2000' });
+	});
+
+	it('leaves a purchase with the App Store when the server did not take it, and offers it again', async () => {
+		native.app = true;
+		shop.purchase.mockResolvedValue({
+			outcome: 'purchased',
+			signedTransaction: 'transaction.jws',
+			originalId: '2000'
+		});
+		client.sendApplePurchase.mockRejectedValue(new Error('offline'));
+		await billingStore.refresh(account('a'));
+		await expect(billingStore.buy(account('a'), billingStore.offers[0])).rejects.toThrow('offline');
+		expect(shop.finish).not.toHaveBeenCalled();
+
+		shop.current.mockResolvedValue({
+			purchases: [{ signedTransaction: 'transaction.jws', originalId: '2000' }]
+		});
+		await billingStore.refresh(account('a'));
+		expect(billingStore.unapplied).toBe(true);
+		client.sendApplePurchase.mockResolvedValue(held('apple'));
+		expect(await billingStore.restore(account('a'), false)).toBe(true);
+		expect(billingStore.unapplied).toBe(false);
+		expect(shop.finish).toHaveBeenCalledWith({ originalId: '2000' });
 	});
 
 	it('tells the server nothing about a purchase that was cancelled or waits for approval', async () => {
@@ -190,7 +219,10 @@ describe('restoring', () => {
 
 	it('puts the workspace under a subscription the Apple account holds', async () => {
 		shop.current.mockResolvedValue({
-			purchases: [{ signedTransaction: 'old.jws' }, { signedTransaction: 'live.jws' }]
+			purchases: [
+				{ signedTransaction: 'old.jws', originalId: '1' },
+				{ signedTransaction: 'live.jws', originalId: '2' }
+			]
 		});
 		client.sendApplePurchase
 			.mockRejectedValueOnce(new Error('The purchase could not be verified'))
@@ -208,7 +240,9 @@ describe('restoring', () => {
 	});
 
 	it('passes on the server’s refusal when it took none of them', async () => {
-		shop.current.mockResolvedValue({ purchases: [{ signedTransaction: 'x.jws' }] });
+		shop.current.mockResolvedValue({
+			purchases: [{ signedTransaction: 'x.jws', originalId: '1' }]
+		});
 		client.sendApplePurchase.mockRejectedValue(new Error('This plan already covers 3 workspaces'));
 		await expect(billingStore.restore(account('a'), false)).rejects.toThrow(
 			'This plan already covers 3 workspaces'

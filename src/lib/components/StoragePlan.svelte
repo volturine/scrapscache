@@ -107,15 +107,17 @@
 			const outcome = await billingStore.buy(account, offer);
 			if (outcome === 'purchased') resync();
 			else if (outcome === 'pending' && native)
-				info = 'The purchase is waiting for approval. The plan shows here once it is approved.';
+				info =
+					'The purchase is waiting for approval. Once it is approved, open this screen again to use the plan.';
 		});
 	}
 
-	function restore() {
+	/** `afresh` asks the App Store again first, which may ask for a sign-in. */
+	function restore(afresh: boolean) {
 		const account = syncStore.account;
 		if (!account) return;
-		void run('restore', async () => {
-			if (await billingStore.restore(account, true)) resync();
+		void run(afresh ? 'restore' : 'apply', async () => {
+			if (await billingStore.restore(account, afresh)) resync();
 			else info = 'This Apple Account has no storage plan to restore.';
 		});
 	}
@@ -248,7 +250,17 @@
 				Every synced workspace has <Format.Byte value={status.freeBytes} /> of encrypted cloud storage
 				for free. A plan gives more, for up to {status.maxWorkspaces} of your workspaces.
 			</p>
-			{#if billingStore.offers.length}
+			{#if billingStore.unapplied}
+				<p>This Apple Account has a storage plan that does not cover this workspace yet.</p>
+				<button
+					type="button"
+					disabled={disabled || working !== null}
+					class={cx(button({ variant: 'primary', size: 'md' }), styles.fullButton)}
+					onclick={() => restore(false)}
+				>
+					{working === 'apply' ? 'Applying…' : 'Use it for this workspace'}
+				</button>
+			{:else if billingStore.offers.length}
 				<div class={css({ display: 'grid', gap: 'sm' })}>
 					{#each billingStore.offers as offer (`${offer.plan.id}-${offer.interval}`)}
 						<ChoiceCard
@@ -286,7 +298,7 @@
 					type="button"
 					disabled={disabled || working !== null}
 					class={link}
-					onclick={restore}
+					onclick={() => restore(true)}
 				>
 					{working === 'restore' ? 'Restoring…' : 'Restore purchases'}
 				</button>

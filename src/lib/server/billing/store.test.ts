@@ -102,6 +102,23 @@ describe('BillingStore', () => {
 		expect((await billing.find(id))?.workspaces).toBe(2);
 	});
 
+	it('renews a subscription whose plan is no longer listed, at the size it was sold with', async () => {
+		const { billing, sync } = stores();
+		await sync.createAccount('a', 'credential');
+		const now = Date.now();
+		const id = await billing.record(paid({ at: now - 1000 }));
+		await billing.cover('a', id, 3);
+		const renewed = now + 60 * DAY_MS;
+		await billing.record(
+			paid({ maxBytes: null, periodEnd: renewed, entitledUntil: renewed + 7 * DAY_MS, at: now })
+		);
+		expect(await billing.find(id)).toMatchObject({ planId: 'plus', periodEnd: renewed });
+		expect(await limitOf(sync, 'a')).toBe(PLAN_BYTES);
+		// One that was never recorded, to a plan not listed, is not recorded now.
+		const unknown = await billing.record(paid({ externalId: '2000', maxBytes: null }));
+		expect(await billing.find(unknown)).toBeNull();
+	});
+
 	it('keeps the period that runs now when an earlier one is refunded', async () => {
 		const { billing } = stores();
 		const now = Date.now();

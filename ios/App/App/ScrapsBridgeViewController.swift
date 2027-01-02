@@ -172,7 +172,8 @@ final class AppIconPlugin: CAPPlugin, CAPBridgedPlugin {
 
 /// Storage plans bought through the App Store. The page asks for products by id,
 /// starts a purchase, and gets back what the App Store signed; the sync server
-/// verifies that signature itself, so nothing here decides who has paid.
+/// verifies that signature itself, so nothing here decides who has paid. A
+/// purchase stays unfinished until the page says the server has it.
 /// `Purchases.info()` names the app, whose bundle id prefixes its product ids.
 final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "PurchasesPlugin"
@@ -182,24 +183,10 @@ final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "products", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "current", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise)
     ]
-
-    private var updates: Task<Void, Never>?
-
-    /// Renewals and purchases approved elsewhere arrive here while the app runs.
-    /// The server hears of them from the App Store itself; the app only has to
-    /// mark them delivered, or the App Store keeps handing them over.
-    override func load() {
-        updates = Task.detached {
-            for await update in Transaction.updates {
-                if case .verified(let transaction) = update { await transaction.finish() }
-            }
-        }
-    }
-
-    deinit { updates?.cancel() }
 
     @objc func info(_ call: CAPPluginCall) {
         call.resolve([
@@ -234,9 +221,9 @@ final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
                     guard case .verified(let transaction) = result else {
                         return call.reject("The App Store could not confirm this purchase")
                     }
+                    // Left unfinished: the page finishes it once the server has taken it.
                     var answer = await Self.signed(result, transaction)
                     answer["outcome"] = "purchased"
-                    await transaction.finish()
                     call.resolve(answer)
                 case .pending:
                     call.resolve(["outcome": "pending"])
@@ -261,6 +248,21 @@ final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
                 purchases.append(await Self.signed(result, transaction))
             }
             call.resolve(["purchases": purchases])
+        }
+    }
+
+    /// Marks a subscription's transactions delivered, once the server has
+    /// accepted it. Until then the App Store keeps them, so a purchase the server
+    /// never heard of is not lost with a closed app or a dropped connection.
+    @objc func finish(_ call: CAPPluginCall) {
+        guard let id = call.getString("originalId") else { return call.reject("No purchase was named") }
+        Task {
+            for await result in Transaction.unfinished {
+                if case .verified(let transaction) = result, String(transaction.originalID) == id {
+                    await transaction.finish()
+                }
+            }
+            call.resolve()
         }
     }
 
@@ -294,7 +296,10 @@ final class PurchasesPlugin: CAPPlugin, CAPBridgedPlugin {
     private static func signed(
         _ result: VerificationResult<Transaction>, _ transaction: Transaction
     ) async -> [String: Any] {
-        var answer: [String: Any] = ["signedTransaction": result.jwsRepresentation]
+        var answer: [String: Any] = [
+            "signedTransaction": result.jwsRepresentation,
+            "originalId": String(transaction.originalID)
+        ]
         guard let group = transaction.subscriptionGroupID,
             let statuses = try? await Product.SubscriptionInfo.status(for: group)
         else { return answer }

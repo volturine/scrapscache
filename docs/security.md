@@ -229,7 +229,8 @@ storage back; it never reaches note content or keys.
 - **Who shares a plan.** A purchase covers the workspace whose sync session
   hands it over, and a workspace joins another's plan only by presenting sync
   sessions for both, which takes both keys. A plan's size is one amount for
-  all the workspaces under it, and a workspace leaves a plan only by deleting
+  all the workspaces under it, a workspace that does not fit in what is left is
+  refused, and a workspace leaves a plan only by deleting
   its cloud copy, so workspaces cannot be rotated to store more than was paid
   for.
 - **Refunds.** A refunded App Store purchase is kept, ended, until its period is

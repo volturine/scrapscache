@@ -285,6 +285,10 @@ size is one amount for all of them together. A workspace's limit is, in this
 order: the quota an operator set for it in the dashboard, what is left of its
 plan's size beside the plan's other workspaces while the plan is paid up (and
 for `SCRAPSCACHE_BILLING_GRACE_DAYS` after a failed renewal), the free default.
+A workspace with an operator quota stands apart: it neither uses up the plan nor
+is limited by it. A workspace that holds more than the plan has room for cannot
+join it. When a plan is full, a workspace's older note versions give way to its
+live records, as they do at the free limit, whichever workspace filled the plan.
 Two workspaces that upload at the same moment can pass a plan's size by one
 sync round between them.
 The relay learns nothing about the buyer: it keeps the subscription's id at the

@@ -32,7 +32,11 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		const held = await store.subscriptionOf(holder.accountId);
 		if (!held || held.entitledUntil <= Date.now())
 			return privateResponse({ error: 'That workspace has no plan' }, 404);
-		await store.cover(accountId, held.id);
+		if ((await store.cover(accountId, held.id)) === 'full')
+			return privateResponse(
+				{ error: 'This workspace holds more than the plan has room for' },
+				409
+			);
 		return privateResponse({ covered: true });
 	} catch (error) {
 		return billingFailure('billing_cover_failed', error);

@@ -509,6 +509,27 @@ describe('/api/billing/cover', () => {
 		await getBillingStore().cover(holder.id, lapsed);
 		expect((await post()).status).toBe(404);
 	});
+
+	it('refuses a workspace that holds more than the plan has room for', async () => {
+		const holder = await workspace();
+		const other = await workspace();
+		await getBillingStore().cover(
+			holder.id,
+			await getBillingStore().record(paid({ maxBytes: 600 }))
+		);
+		await getSyncStore().sync(
+			other.id,
+			0,
+			[{ id: 'r', slot: 'a'.repeat(64), ciphertext: 'x'.repeat(200) }],
+			[]
+		);
+		const response = await call(cover, '/api/billing/cover', {
+			token: other.token,
+			body: { from: holder.token }
+		});
+		expect(response.status).toBe(409);
+		expect(await getBillingStore().subscriptionOf(other.id)).toBeNull();
+	});
 });
 
 describe('POST /api/billing/apple/transactions', () => {

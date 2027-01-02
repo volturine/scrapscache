@@ -127,18 +127,46 @@ describe('BillingStore', () => {
 			maxBytes: DEFAULT_MAX_ACCOUNT_BYTES
 		});
 
-		// An account with a limit of its own keeps it to itself, and still counts for the plan.
+		// An account with a limit of its own stands apart from the plan, both ways.
 		await sync.setAccountByteQuota('c', 700);
 		expect((await sync.sync('c', 0, [record('4', 100)], [])).usage).toMatchObject({
 			storageBytes: 612,
 			maxBytes: 700
 		});
-		expect((await sync.sync('b', second.cursor, [], [])).usage.storageBytes).toBe(4_536);
+		expect((await sync.sync('b', second.cursor, [], [])).usage.storageBytes).toBe(3_924);
 
 		// What a deleted account held is free again.
 		await sync.deleteAccount('a');
-		await sync.deleteAccount('c');
 		expect((await sync.sync('b', second.cursor, [], [])).usage.storageBytes).toBe(1_412);
+	});
+
+	it('refuses an account that holds more than the plan has room for', async () => {
+		const { billing, sync } = stores();
+		for (const account of ['a', 'b', 'c']) await sync.createAccount(account, 'credential');
+		const upload = (account: string, bytes: number) =>
+			sync.sync(
+				account,
+				0,
+				[{ id: account, slot: account.repeat(64), ciphertext: 'x'.repeat(bytes) }],
+				[]
+			);
+		await upload('a', 3_000);
+		await upload('b', 1_000);
+		await upload('c', 400);
+		// The first account is taken whatever it holds: the plan was bought for it.
+		const id = await billing.record(paid({ maxBytes: 3_000 }));
+		expect(await billing.cover('a', id)).toBe('covered');
+		expect(await billing.cover('b', id)).toBe('full');
+		expect(await billing.subscriptionOf('b')).toBeNull();
+		expect(await limitOf(sync, 'b')).toBe(DEFAULT_MAX_ACCOUNT_BYTES);
+		expect(await billing.cover('a', id)).toBe('covered');
+
+		await billing.record(paid({ maxBytes: 5_000, at: Date.now() + 1 }));
+		expect(await billing.cover('b', id)).toBe('full');
+		expect(await billing.cover('c', id)).toBe('covered');
+		// An account with a limit of its own takes no room, so it always fits.
+		await sync.setAccountByteQuota('b', 9_000);
+		expect(await billing.cover('b', id)).toBe('covered');
 	});
 
 	it('renews a subscription whose plan is no longer listed, at the size it was sold with', async () => {

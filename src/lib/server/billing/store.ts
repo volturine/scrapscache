@@ -3,6 +3,7 @@
 // an account's storage limit (ACCOUNT_LIMIT_JOINS in accountLimit).
 import { randomBytes } from 'node:crypto';
 import type { BillingSource } from '#lib/billing.js';
+import { ACCOUNT_HELD } from '#lib/server/accountLimit.js';
 import { getDb, type Db } from '#lib/server/db.js';
 import type { PlanConfig } from './config';
 
@@ -42,8 +43,31 @@ export type HeldSubscription = {
 	workspaces: number;
 };
 
-/** `covered`; `kept` when the account holds another subscription that is paid up for longer. */
-export type CoverResult = 'covered' | 'kept';
+/**
+ * `covered`; `full` when what the account holds does not fit in what the
+ * subscription's other accounts leave; `kept` when the account holds another
+ * subscription that is paid up for longer.
+ */
+export type CoverResult = 'covered' | 'full' | 'kept';
+
+/**
+ * Whether account ?1 fits under subscription ?2: it is there already, or is the
+ * first, or the plan's size holds it along with the others. Accounts with a
+ * limit of their own are not counted, as in ACCOUNT_SHARED.
+ */
+const FITS = `(
+	NOT EXISTS (SELECT 1 FROM account_subscriptions
+		WHERE subscription_id = ?2 AND account_id != ?1)
+	OR EXISTS (SELECT 1 FROM account_subscriptions
+		WHERE subscription_id = ?2 AND account_id = ?1)
+	OR (
+		SELECT COALESCE(SUM(${ACCOUNT_HELD}), 0) FROM accounts AS other
+		LEFT JOIN account_history_usage AS older ON older.account_id = other.account_id
+		WHERE (other.account_id = ?1 OR other.account_id IN (
+				SELECT account_id FROM account_subscriptions WHERE subscription_id = ?2))
+			AND NOT EXISTS (SELECT 1 FROM account_quotas AS own WHERE own.account_id = other.account_id)
+	) <= (SELECT max_bytes FROM subscriptions WHERE subscription_id = ?2)
+)`;
 
 /** An abandoned checkout is forgotten after Stripe has closed its page. */
 const CHECKOUT_TTL_MS = 2 * 24 * 60 * 60 * 1000;
@@ -167,8 +191,10 @@ export class BillingStore {
 
 	/**
 	 * Put an account under a subscription, which may cover any number: its size
-	 * is one amount for all of them (ACCOUNT_SHARED). An account already under
-	 * another subscription moves, unless that one is paid up for at least as long.
+	 * is one amount for all of them (ACCOUNT_SHARED). An account that holds more
+	 * than the others leave is refused: it would give up its free allowance for
+	 * no room at all, and could not leave again. An account already under another
+	 * subscription moves, unless that one is paid up for at least as long.
 	 */
 	async cover(accountId: string, id: string, now = Date.now()): Promise<CoverResult> {
 		await this.db.ready;
@@ -177,6 +203,7 @@ export class BillingStore {
 				SELECT ?1, ?2, ?3
 				WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
 					AND EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ?2)
+					AND ${FITS}
 				ON CONFLICT(account_id) DO UPDATE SET
 					subscription_id = excluded.subscription_id,
 					attached_at = excluded.attached_at
@@ -193,7 +220,12 @@ export class BillingStore {
 			args: [accountId, id, now]
 		});
 		const held = await this.subscriptionOf(accountId);
-		return held?.id === id ? 'covered' : 'kept';
+		if (held?.id === id) return 'covered';
+		const fits = await this.db.relay.execute({
+			sql: `SELECT ${FITS} AS fits`,
+			args: [accountId, id]
+		});
+		return Number(fits.rows[0]?.fits) === 1 ? 'kept' : 'full';
 	}
 
 	/** Whether a purchase covering this account was withdrawn from before. */

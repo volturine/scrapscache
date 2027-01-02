@@ -233,7 +233,8 @@ describe('createPortal and stopRenewal', () => {
 
 describe('withdraw', () => {
 	const held = { externalId: 'sub_1', customerId: 'cus_1' };
-	const ended = () => subscription({ status: 'canceled', ended_at: Math.floor(Date.now() / 1000) });
+	const ended = (at = Date.now()) =>
+		subscription({ status: 'canceled', ended_at: Math.floor(at / 1000) });
 
 	it('refunds every payment made, ends the subscription and records that it ended', async () => {
 		const store = new BillingStore(testDb());
@@ -246,8 +247,8 @@ describe('withdraw', () => {
 			]
 		});
 		answers.set('POST /v1/refunds', { id: 're_1' });
-		answers.set('DELETE /v1/subscriptions/sub_1', ended());
-		answers.set('GET /v1/subscriptions/sub_1', ended());
+		answers.set('DELETE /v1/subscriptions/sub_1', ended(now));
+		answers.set('GET /v1/subscriptions/sub_1', ended(now));
 		expect(await withdraw(config, store, held, now)).toEqual({ pending: false, ended: true });
 		const refunds = calls.filter((call) => call.url.pathname === '/v1/refunds');
 		expect(refunds.map((call) => Object.fromEntries(call.body))).toEqual([

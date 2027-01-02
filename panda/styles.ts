@@ -3287,8 +3287,8 @@ export const noteEditorStyles = {
 				insetInline: 'max(-2px, min(0px, calc((100% - 44px) / 2)))'
 			},
 			...compactTouchKeyboard({
-				py: '3xs',
-				'& .scrapscache-icon-btn': { h: '1.75rem' }
+				py: '2xs',
+				'& .scrapscache-icon-btn': { h: '2rem' }
 			}),
 			// A phone on its side can leave a line or two above the keys. The header would
 			// take them all and cover the line being typed.
@@ -3316,8 +3316,8 @@ export const noteEditorStyles = {
 				insetInline: 'max(-3px, min(0px, calc((100% - 44px) / 2)))'
 			},
 			...compactTouchKeyboard({
-				py: '3xs',
-				'& .scrapscache-icon-btn': { h: '1.75rem' }
+				py: '2xs',
+				'& .scrapscache-icon-btn': { h: '2rem' }
 			}),
 			// When the visible frame above the keyboard is very short (e.g. phone landscape),
 			// hide the footer while typing so the text gets the room; header ✓ stays visible.

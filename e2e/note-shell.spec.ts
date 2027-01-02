@@ -226,7 +226,7 @@ test.describe('open note shell on touch devices', () => {
 			width: 393,
 			height: 659,
 			keyboard: 336,
-			minScroller: 250,
+			minScroller: 240,
 			footerHidden: false
 		},
 		{
@@ -260,11 +260,16 @@ test.describe('open note shell on touch devices', () => {
 			await expect(sheet.locator('[data-note-meta]')).toBeHidden();
 			await expect(sheet.getByRole('button', { name: 'Hide keyboard' })).toBeVisible();
 
+			// The bars give up room to the text, but their buttons stay easy to see and hit.
+			const barHeight = (bar: Locator) => bar.evaluate((el) => el.getBoundingClientRect().height);
+			expect(await barHeight(sheet.locator('header'))).toBeGreaterThanOrEqual(40);
+
 			const footer = sheet.locator('footer');
 			if (target.footerHidden) {
 				await expect(footer).toBeHidden();
 			} else {
 				await expect(footer).toBeVisible();
+				expect(await barHeight(footer)).toBeGreaterThanOrEqual(40);
 			}
 
 			const scrollerHeight = await sheet

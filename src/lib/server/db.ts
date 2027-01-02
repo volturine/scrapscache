@@ -111,6 +111,11 @@ const RELAY_DDL = `
 	);
 	CREATE INDEX IF NOT EXISTS account_subscriptions_subscription
 		ON account_subscriptions(subscription_id);
+	CREATE TABLE IF NOT EXISTS billing_withdrawals (
+		account_id TEXT PRIMARY KEY,
+		withdrawn_at INTEGER NOT NULL,
+		FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE
+	);
 CREATE TABLE IF NOT EXISTS reminder_receipts (
  seq INTEGER PRIMARY KEY AUTOINCREMENT,
  account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,

@@ -363,8 +363,12 @@ describe('POST /api/billing/withdraw', () => {
 		});
 		const response = await ask(web.token);
 		expect(response.status).toBe(200);
-		const receipt = (await response.json()) as { receivedAt: number; refunded: boolean };
-		expect(receipt.refunded).toBe(true);
+		const receipt = (await response.json()) as {
+			receivedAt: number;
+			refunded: boolean;
+			ended: boolean;
+		};
+		expect(receipt).toMatchObject({ refunded: true, ended: true });
 		expect(receipt.receivedAt).toBeGreaterThanOrEqual(before);
 		expect(
 			stripeCalls.find((sent) => sent.path === '/v1/refunds')?.body.get('payment_intent')
@@ -385,6 +389,66 @@ describe('POST /api/billing/withdraw', () => {
 		expect((await ask((await workspace()).token)).status).toBe(409);
 		expect((await call(withdrawal, '/api/billing/withdraw', { method: 'POST' })).status).toBe(401);
 		expect(stripeCalls).toEqual([]);
+	});
+
+	it('leaves a second withdrawal of the same workspace to the operator', async () => {
+		const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const web = await bought(2, 'sub_first');
+		stripeAnswers.set('GET /v1/payment_intents', { data: [] });
+		stripeAnswers.set('DELETE /v1/subscriptions/sub_first', ended);
+		stripeAnswers.set('GET /v1/subscriptions/sub_first', {
+			...ended,
+			id: 'sub_first',
+			items: { data: [{ price: { metadata: { scrapscache_plan: 'plus' } } }] }
+		});
+		expect(await (await ask(web.token)).json()).toMatchObject({ refunded: true, ended: true });
+
+		// Bought again, and withdrawn from again.
+		await getBillingStore().cover(
+			web.id,
+			await getBillingStore().record(
+				paid({
+					source: 'stripe',
+					externalId: 'sub_second',
+					customerId: 'cus_2',
+					startedAt: Date.now()
+				})
+			),
+			3
+		);
+		stripeCalls.length = 0;
+		const response = await ask(web.token);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ refunded: false, ended: false });
+		expect(stripeCalls).toEqual([]);
+		expect(said.mock.calls.flat().join(' ')).toContain('billing_withdrawal_repeated');
+	});
+
+	it('reports a refund that went through when Stripe does not end the subscription, and a payment on its way', async () => {
+		const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const running = {
+			id: 'sub_stays',
+			status: 'active',
+			customer: 'cus_w',
+			items: { data: [{ price: { metadata: { scrapscache_plan: 'plus' } } }] }
+		};
+		const web = await bought(1, 'sub_stays');
+		stripeAnswers.set('GET /v1/payment_intents', { data: [{ id: 'pi_s', status: 'succeeded' }] });
+		stripeAnswers.set('POST /v1/refunds', { id: 're_s' });
+		stripeAnswers.set(
+			'DELETE /v1/subscriptions/sub_stays',
+			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
+		);
+		stripeAnswers.set('GET /v1/subscriptions/sub_stays', running);
+		expect(await (await ask(web.token)).json()).toMatchObject({ refunded: true, ended: false });
+		expect(said.mock.calls.flat().join(' ')).toContain('billing_withdrawal_not_ended');
+
+		const debit = await bought(1, 'sub_debit');
+		stripeAnswers.set('GET /v1/payment_intents', { data: [{ id: 'pi_d', status: 'processing' }] });
+		stripeAnswers.set('DELETE /v1/subscriptions/sub_debit', ended);
+		stripeAnswers.set('GET /v1/subscriptions/sub_debit', { ...ended, id: 'sub_debit' });
+		expect(await (await ask(debit.token)).json()).toMatchObject({ refunded: false, ended: true });
+		expect(said.mock.calls.flat().join(' ')).toContain('billing_withdrawal_payment_pending');
 	});
 
 	it('takes the statement and tells the operator when Stripe refuses this server', async () => {

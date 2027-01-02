@@ -314,10 +314,14 @@ random name for each checkout, never the workspace's ID.
 For 14 days after a web purchase the plan screen offers "Withdraw from the
 contract here", as EU consumer law asks of an online seller. Confirming it
 refunds every payment of the subscription in full and ends it at once
-(`POST /api/billing/withdraw`). If Stripe refuses the server, the buyer is still
-told the withdrawal was received and the log says
-`billing_withdrawal_not_carried_out` with the subscription's ID: end and refund
-it in Stripe by hand. Switch on Stripe's email for refunds so the buyer gets
+(`POST /api/billing/withdraw`). What the server could not do is left to you:
+the buyer is still told the withdrawal was received, and the log names the
+subscription under one of `billing_withdrawal_not_carried_out` (Stripe refused
+the server), `billing_withdrawal_not_ended` (refunded, still running),
+`billing_withdrawal_payment_pending` (a bank debit that had not arrived yet)
+or `billing_withdrawal_repeated`. The last is a workspace's second withdrawal:
+only the first is carried out at once, so that buying and withdrawing over and
+over is not a way to free storage. End and refund these in Stripe by hand. Switch on Stripe's email for refunds so the buyer gets
 the confirmation in writing.
 
 Who sells, and who owes the tax, is yours to decide, and it is the one choice

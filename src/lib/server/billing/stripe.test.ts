@@ -249,7 +249,7 @@ describe('withdraw', () => {
 		answers.set('POST /v1/refunds', { id: 're_1' });
 		answers.set('DELETE /v1/subscriptions/sub_1', ended());
 		answers.set('GET /v1/subscriptions/sub_1', ended());
-		await withdraw(config, store, held, now);
+		expect(await withdraw(config, store, held, now)).toEqual({ pending: false, ended: true });
 		const refunds = calls.filter((call) => call.url.pathname === '/v1/refunds');
 		expect(refunds.map((call) => Object.fromEntries(call.body))).toEqual([
 			{ payment_intent: 'pi_1', reason: 'requested_by_customer' }
@@ -290,7 +290,16 @@ describe('withdraw', () => {
 		expect(calls.some((call) => call.method === 'DELETE')).toBe(false);
 	});
 
-	it('fails when Stripe leaves the subscription running', async () => {
+	it('says so when a payment is still on its way, and ends the subscription all the same', async () => {
+		const store = new BillingStore(testDb());
+		answers.set('GET /v1/payment_intents', { data: [{ id: 'pi_1', status: 'processing' }] });
+		answers.set('DELETE /v1/subscriptions/sub_1', ended());
+		answers.set('GET /v1/subscriptions/sub_1', ended());
+		expect(await withdraw(config, store, held)).toEqual({ pending: true, ended: true });
+		expect(calls.some((call) => call.url.pathname === '/v1/refunds')).toBe(false);
+	});
+
+	it('says so when Stripe leaves the subscription running after the refund', async () => {
 		const store = new BillingStore(testDb());
 		answers.set('GET /v1/payment_intents', { data: [] });
 		answers.set(
@@ -298,7 +307,7 @@ describe('withdraw', () => {
 			Response.json({ error: { type: 'invalid_request_error' } }, { status: 403 })
 		);
 		answers.set('GET /v1/subscriptions/sub_1', subscription());
-		await expect(withdraw(config, store, held)).rejects.toMatchObject({ status: 409 });
+		expect(await withdraw(config, store, held)).toEqual({ pending: false, ended: false });
 	});
 });
 

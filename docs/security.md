@@ -240,7 +240,8 @@ storage back; it never reaches note content or keys.
   with a sync session of a workspace under it. The server refunds only the
   payments of that subscription's own Stripe customer, under an idempotency key
   for each, and ends the subscription; nothing in the request names an amount
-  or a payment.
+  or a payment. Only a workspace's first withdrawal is carried out at once; a
+  later one is left to the operator.
 - **What each side learns.** The relay stores the store's subscription id, the
   plan, the paid-through date and the covered workspace IDs: no name, email or
   card. Stripe receives a random name for each checkout in place of the

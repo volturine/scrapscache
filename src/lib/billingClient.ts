@@ -65,14 +65,14 @@ export async function openBillingPortal(account: SyncAccount): Promise<string> {
 	return url;
 }
 
+/** The server's word on a withdrawal: when it got it, and what it did at once. */
+export type WithdrawalReceipt = { receivedAt: number; refunded: boolean; ended: boolean };
+
 /**
- * Withdraw from a plan bought on the web: it ends and is refunded. The answer
- * says when the server received the statement, and whether the refund was made
- * at once or is left to the operator.
+ * Withdraw from a plan bought on the web: it ends and is refunded. What the
+ * server did not do at once is left to the operator.
  */
-export async function withdrawFromPlan(
-	account: SyncAccount
-): Promise<{ receivedAt: number; refunded: boolean }> {
+export async function withdrawFromPlan(account: SyncAccount): Promise<WithdrawalReceipt> {
 	return ask(account, '/api/billing/withdraw', { method: 'POST' });
 }
 

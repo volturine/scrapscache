@@ -111,7 +111,7 @@ test('plans show only where they are sold; a refusal is said; a purchase comes b
 	// Withdrawal takes two steps, and the first can be taken back.
 	await page.route('**/api/billing/withdraw', (route) => {
 		state.paid = false;
-		return route.fulfill({ json: { receivedAt: Date.now(), refunded: true } });
+		return route.fulfill({ json: { receivedAt: Date.now(), refunded: true, ended: true } });
 	});
 	await dialog.getByRole('button', { name: 'Storage plan' }).click();
 	await dialog.getByRole('button', { name: 'Withdraw from the contract here' }).click();

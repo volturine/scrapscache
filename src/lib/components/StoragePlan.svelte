@@ -163,9 +163,11 @@
 			withdrawing = false;
 			resync();
 			info = `Your withdrawal was received on ${moment(receipt.receivedAt)}. ${
-				receipt.refunded
+				receipt.refunded && receipt.ended
 					? 'The plan has ended and the payment is refunded in full to the card or account you paid with.'
-					: 'The plan will be ended and the payment refunded in full within 14 days.'
+					: receipt.refunded
+						? 'The payment is refunded in full to the card or account you paid with, and the plan ends shortly.'
+						: 'The plan ends and the payment is refunded in full within 14 days.'
 			} The payment provider confirms the refund by email.`;
 		});
 	}

@@ -27,6 +27,14 @@ CREATE TABLE account_subscriptions (
 );
 CREATE INDEX account_subscriptions_subscription ON account_subscriptions(subscription_id);
 
+-- A workspace whose web purchase was withdrawn from. A first withdrawal is
+-- carried out at once; one after it is left to the operator.
+CREATE TABLE billing_withdrawals (
+	account_id TEXT PRIMARY KEY,
+	withdrawn_at INTEGER NOT NULL,
+	FOREIGN KEY (account_id) REFERENCES accounts(account_id) ON DELETE CASCADE
+);
+
 -- Which account a web checkout under way is for. The payment provider is told
 -- the checkout's random name, so it never learns an account id.
 CREATE TABLE billing_checkouts (

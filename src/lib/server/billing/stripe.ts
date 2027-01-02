@@ -214,14 +214,17 @@ export async function stopRenewal(config: BillingConfig, externalId: string): Pr
  * Carry out a buyer's withdrawal from a web purchase: every payment made for
  * the subscription is refunded in full and the subscription ends now. Each
  * checkout makes its own Stripe customer, so the customer's payments are the
- * subscription's. Safe to run again after a failure part of the way.
+ * subscription's. Safe to run again after a failure part of the way. It throws
+ * when a refund could not be made. The answer says what is left for the
+ * operator: `pending` payments still on their way (a bank debit), which cannot
+ * be refunded yet, and whether Stripe `ended` the subscription.
  */
 export async function withdraw(
 	config: BillingConfig,
 	store: BillingStore,
 	held: { externalId: string; customerId: string },
 	now = Date.now()
-): Promise<void> {
+): Promise<{ pending: boolean; ended: boolean }> {
 	const stripe = config.stripe;
 	if (!stripe) throw new StripeError(503, 'Stripe is not configured');
 	const payments = await call<{ data: Array<{ id: string; status: string }> }>(
@@ -244,6 +247,7 @@ export async function withdraw(
 			if (!(error instanceof StripeError) || error.code !== 'charge_already_refunded') throw error;
 		}
 	}
+	const pending = payments.data.some((payment) => payment.status === 'processing');
 	const path = `/subscriptions/${encodeURIComponent(held.externalId)}`;
 	try {
 		await call(stripe, 'DELETE', path);
@@ -252,10 +256,10 @@ export async function withdraw(
 		// Ended already, by an earlier try or in Stripe's dashboard: read below.
 	}
 	const subscription = await call<StripeSubscription>(stripe, 'GET', path);
-	if (RUNNING.has(subscription.status))
-		throw new StripeError(409, 'Stripe did not end the subscription');
-	const state = stripeState(subscription, config, now);
+	const ended = !RUNNING.has(subscription.status);
+	const state = ended ? stripeState(subscription, config, now) : null;
 	if (state) await store.record(state);
+	return { pending, ended };
 }
 
 type StripeSubscription = {

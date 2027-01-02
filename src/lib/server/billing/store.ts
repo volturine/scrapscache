@@ -205,6 +205,27 @@ export class BillingStore {
 		return wanted && wanted.workspaces >= maxWorkspaces ? 'full' : 'kept';
 	}
 
+	/** Whether a purchase covering this account was withdrawn from before. */
+	async hasWithdrawn(accountId: string): Promise<boolean> {
+		await this.db.ready;
+		const result = await this.db.relay.execute({
+			sql: 'SELECT 1 FROM billing_withdrawals WHERE account_id = ?',
+			args: [accountId]
+		});
+		return result.rows.length > 0;
+	}
+
+	/** Remember, for every account under a subscription, that it was withdrawn from. */
+	async noteWithdrawal(id: string, now = Date.now()): Promise<void> {
+		await this.db.ready;
+		await this.db.relay.execute({
+			sql: `INSERT INTO billing_withdrawals(account_id, withdrawn_at)
+				SELECT account_id, ?2 FROM account_subscriptions WHERE subscription_id = ?1
+				ON CONFLICT(account_id) DO UPDATE SET withdrawn_at = excluded.withdrawn_at`,
+			args: [id, now]
+		});
+	}
+
 	/**
 	 * Remember which account a web checkout is for, under a name that says nothing
 	 * about it: the payment provider is told the name, never the account.

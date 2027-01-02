@@ -41,12 +41,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		const id = await store.record(state);
 		if (!(await store.find(id)))
 			return privateResponse({ error: 'This plan is not sold here' }, 404);
-		const result = await store.cover(accountId, id, config.maxWorkspaces);
-		if (result === 'full')
-			return privateResponse(
-				{ error: `This plan already covers ${config.maxWorkspaces} workspaces` },
-				409
-			);
+		await store.cover(accountId, id);
 		return privateResponse(await billingStatus(config, accountId));
 	} catch (error) {
 		if (error instanceof AppleVerificationError)

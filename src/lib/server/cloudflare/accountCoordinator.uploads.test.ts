@@ -332,6 +332,31 @@ describe('uploads that do not fit', () => {
 		expect(((await overridden.json()) as { usage: { maxBytes: number } }).usage.maxBytes).toBe(777);
 	});
 
+	it('shares a plan’s size with the other workspaces under it', async () => {
+		await client.execute(
+			`INSERT INTO subscriptions(subscription_id, source, external_id, plan_id,
+				max_bytes, period_end, entitled_until, renews, started_at, updated_at)
+				VALUES ('apple:1', 'apple', '1', 'plus', 6000, 0, ${Date.now() + 60_000}, 1, 0, 0)`
+		);
+		// Another workspace under the plan holds 3000 bytes in two records and one older version.
+		await client.batch([
+			`INSERT INTO accounts(account_id, credential_hash, updated_at, last_seen_at,
+				envelope_count, ciphertext_bytes) VALUES ('other', 'public-key', 0, 0, 2, 1464)`,
+			`INSERT INTO account_history_usage(account_id, versions, bytes) VALUES ('other', 1, 0)`,
+			`INSERT INTO account_subscriptions(account_id, subscription_id, attached_at)
+				VALUES ('${ACCOUNT}', 'apple:1', 0), ('other', 'apple:1', 0)`
+		]);
+		const fits = await sync([{ id: 'first', slot: SLOT, ciphertext: 'x'.repeat(2_000) }]);
+		expect(fits.status).toBe(200);
+		const { usage, cursor } = (await fits.json()) as {
+			cursor: number;
+			usage: { ciphertextBytes: number; storageBytes: number; maxBytes: number };
+		};
+		expect(usage).toMatchObject({ ciphertextBytes: 2_000, storageBytes: 5_512, maxBytes: 6_000 });
+		const more = { id: 'more', slot: 'b'.repeat(64), ciphertext: 'y' };
+		expect((await sync([more], 100_000_000, cursor)).status).toBe(507);
+	});
+
 	it('rejects over quota without writing or reserving anything', async () => {
 		// One envelope plus its 512-byte accounting overhead already exceeds this.
 		const response = await sync([{ id: 'too-big', slot: SLOT, ciphertext: 'x'.repeat(200) }], 600);

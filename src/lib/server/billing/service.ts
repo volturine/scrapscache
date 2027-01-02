@@ -111,7 +111,6 @@ export async function billingStatus(
 	return {
 		plans,
 		freeBytes: settings.maxAccountBytes,
-		maxWorkspaces: config.maxWorkspaces,
 		appleBundleIds: config.appleBundleIds,
 		subscription: toSubscription(held)
 	};

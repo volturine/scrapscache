@@ -240,7 +240,10 @@
 		{:else if subscription && plan}
 			<div class={vstack({ gap: 'xs', alignItems: 'stretch' })}>
 				<p>
-					<strong>{plan.name}</strong> · <Format.Byte value={plan.bytes} /> for this workspace
+					<strong>{plan.name}</strong> · <Format.Byte value={plan.bytes} />
+					{subscription.workspaces > 1
+						? `shared by ${subscription.workspaces} workspaces`
+						: 'for this workspace'}
 				</p>
 				<p class={muted}>
 					{#if subscription.periodEnd <= Date.now()}
@@ -251,7 +254,6 @@
 					{:else}
 						Ends on {day(subscription.periodEnd)} and does not renew.
 					{/if}
-					Covers {subscription.workspaces} of {status.maxWorkspaces} workspaces.
 				</p>
 			</div>
 			{#if manageable}
@@ -317,7 +319,7 @@
 		{:else}
 			<p class={muted}>
 				Every synced workspace has <Format.Byte value={status.freeBytes} /> of encrypted cloud storage
-				for free. A plan gives more, for up to {status.maxWorkspaces} of your workspaces.
+				for free. A plan gives more, and any of your workspaces can share it.
 			</p>
 			{#if billingStore.unapplied}
 				<p>This Apple Account has a storage plan that does not cover this workspace yet.</p>

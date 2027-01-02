@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanupTestDbs, testDb } from '../testDb';
 import { SyncStore } from '../syncStore';
+import { SyncQuotaExceededError } from '../syncStoreBase';
 import { DEFAULT_MAX_ACCOUNT_BYTES } from '../operatorConfig';
 import { BillingStore, type SubscriptionState } from './store';
 
@@ -41,7 +42,7 @@ describe('BillingStore', () => {
 		expect(await limitOf(sync, 'a')).toBe(DEFAULT_MAX_ACCOUNT_BYTES);
 
 		const id = await billing.record(paid());
-		expect(await billing.cover('a', id, 3)).toBe('covered');
+		expect(await billing.cover('a', id)).toBe('covered');
 		expect(await limitOf(sync, 'a')).toBe(PLAN_BYTES);
 		expect(await billing.subscriptionOf('a')).toMatchObject({
 			id: 'apple:1000',
@@ -62,7 +63,7 @@ describe('BillingStore', () => {
 	it('lets the operator’s own limit for an account stand over its plan', async () => {
 		const { billing, sync } = stores();
 		await sync.createAccount('a', 'credential');
-		await billing.cover('a', await billing.record(paid()), 3);
+		await billing.cover('a', await billing.record(paid()));
 		await sync.setAccountByteQuota('a', 1_234);
 		expect(await limitOf(sync, 'a')).toBe(1_234);
 	});
@@ -72,7 +73,7 @@ describe('BillingStore', () => {
 		await sync.createAccount('a', 'credential');
 		const now = Date.now();
 		const id = await billing.record(paid({ at: now, entitledUntil: now + 60 * DAY_MS }));
-		await billing.cover('a', id, 3);
+		await billing.cover('a', id);
 		// A refund reported later, then the purchase handed over again by a phone.
 		await billing.record(paid({ at: now + 10, periodEnd: now, entitledUntil: now, renews: false }));
 		await billing.record(paid({ at: now, entitledUntil: now + 60 * DAY_MS }));
@@ -90,17 +91,54 @@ describe('BillingStore', () => {
 		).toBe(true);
 	});
 
-	it('covers as many accounts as a subscription may, and no more', async () => {
+	it('shares one plan’s size between any number of accounts', async () => {
 		const { billing, sync } = stores();
-		for (const account of ['a', 'b', 'c']) await sync.createAccount(account, 'credential');
-		const id = await billing.record(paid());
-		expect(await billing.cover('a', id, 2)).toBe('covered');
-		expect(await billing.cover('b', id, 2)).toBe('covered');
-		expect(await billing.cover('c', id, 2)).toBe('full');
-		expect(await limitOf(sync, 'c')).toBe(DEFAULT_MAX_ACCOUNT_BYTES);
-		// Covering an account again takes no second place.
-		expect(await billing.cover('a', id, 2)).toBe('covered');
-		expect((await billing.find(id))?.workspaces).toBe(2);
+		for (const account of ['a', 'b', 'c', 'free']) await sync.createAccount(account, 'credential');
+		const id = await billing.record(paid({ maxBytes: 4_000 }));
+		for (const account of ['a', 'b', 'c']) expect(await billing.cover(account, id)).toBe('covered');
+		// Covering an account again counts it once.
+		expect(await billing.cover('a', id)).toBe('covered');
+		expect((await billing.find(id))?.workspaces).toBe(3);
+
+		const record = (name: string, bytes: number) => ({
+			id: name,
+			slot: name.repeat(64),
+			ciphertext: 'x'.repeat(bytes)
+		});
+		const first = await sync.sync('a', 0, [record('1', 2_000)], []);
+		expect(first.usage).toMatchObject({ storageBytes: 2_512, maxBytes: 4_000 });
+		// The others are told what the plan holds, and have what is left of it.
+		expect((await sync.sync('b', 0, [], [])).usage).toMatchObject({
+			ciphertextBytes: 0,
+			storageBytes: 2_512,
+			maxBytes: 4_000
+		});
+		await expect(sync.sync('b', 0, [record('2', 1_000)], [])).rejects.toThrow(
+			SyncQuotaExceededError
+		);
+		const second = await sync.sync('b', 0, [record('2', 900)], []);
+		expect(second.usage).toMatchObject({ ciphertextBytes: 900, storageBytes: 3_924 });
+		await expect(sync.sync('a', first.cursor, [record('3', 1)], [])).rejects.toThrow(
+			SyncQuotaExceededError
+		);
+		// An account outside the plan neither counts nor is counted.
+		expect((await sync.sync('free', 0, [], [])).usage).toMatchObject({
+			storageBytes: 0,
+			maxBytes: DEFAULT_MAX_ACCOUNT_BYTES
+		});
+
+		// An account with a limit of its own keeps it to itself, and still counts for the plan.
+		await sync.setAccountByteQuota('c', 700);
+		expect((await sync.sync('c', 0, [record('4', 100)], [])).usage).toMatchObject({
+			storageBytes: 612,
+			maxBytes: 700
+		});
+		expect((await sync.sync('b', second.cursor, [], [])).usage.storageBytes).toBe(4_536);
+
+		// What a deleted account held is free again.
+		await sync.deleteAccount('a');
+		await sync.deleteAccount('c');
+		expect((await sync.sync('b', second.cursor, [], [])).usage.storageBytes).toBe(1_412);
 	});
 
 	it('renews a subscription whose plan is no longer listed, at the size it was sold with', async () => {
@@ -108,7 +146,7 @@ describe('BillingStore', () => {
 		await sync.createAccount('a', 'credential');
 		const now = Date.now();
 		const id = await billing.record(paid({ at: now - 1000 }));
-		await billing.cover('a', id, 3);
+		await billing.cover('a', id);
 		const renewed = now + 60 * DAY_MS;
 		await billing.record(
 			paid({ maxBytes: null, periodEnd: renewed, entitledUntil: renewed + 7 * DAY_MS, at: now })
@@ -163,8 +201,8 @@ describe('BillingStore', () => {
 		const { billing, sync } = stores();
 		await sync.createAccount('a', 'credential');
 		const id = await billing.record(paid());
-		expect(await billing.cover('ghost', id, 3)).toBe('kept');
-		expect(await billing.cover('a', 'apple:unknown', 3)).toBe('kept');
+		expect(await billing.cover('ghost', id)).toBe('kept');
+		expect(await billing.cover('a', 'apple:unknown')).toBe('kept');
 		expect(await billing.subscriptionOf('a')).toBeNull();
 	});
 
@@ -179,31 +217,20 @@ describe('BillingStore', () => {
 			paid({ source: 'stripe', externalId: 'sub_year', entitledUntil: now + 365 * DAY_MS })
 		);
 		const month = await billing.record(paid({ externalId: 'month' }));
-		await billing.cover('a', lapsed, 3);
-		expect(await billing.cover('a', year, 3)).toBe('covered');
-		expect(await billing.cover('a', month, 3)).toBe('kept');
+		await billing.cover('a', lapsed);
+		expect(await billing.cover('a', year)).toBe('covered');
+		expect(await billing.cover('a', month)).toBe('kept');
 		expect((await billing.subscriptionOf('a'))?.id).toBe(year);
-	});
-
-	it('frees the place of an account that is deleted', async () => {
-		const { billing, sync } = stores();
-		await sync.createAccount('a', 'credential');
-		await sync.createAccount('b', 'credential');
-		const id = await billing.record(paid());
-		await billing.cover('a', id, 1);
-		await sync.deleteAccount('a');
-		expect(await billing.cover('b', id, 1)).toBe('covered');
 	});
 
 	it('spares a paid-up account from the inactivity sweep, and only while it is paid up', async () => {
 		const { billing, sync, db } = stores();
 		for (const account of ['free', 'paid', 'lapsed'])
 			await sync.createAccount(account, 'credential');
-		await billing.cover('paid', await billing.record(paid()), 3);
+		await billing.cover('paid', await billing.record(paid()));
 		await billing.cover(
 			'lapsed',
-			await billing.record(paid({ externalId: 'gone', entitledUntil: Date.now() - 1 })),
-			3
+			await billing.record(paid({ externalId: 'gone', entitledUntil: Date.now() - 1 }))
 		);
 		await db.relay.execute({ sql: 'UPDATE accounts SET last_seen_at = 1', args: [] });
 		expect(await sync.deleteInactiveAccounts(Date.now())).toBe(2);
@@ -217,7 +244,7 @@ describe('BillingStore', () => {
 		await sync.createAccount('a', 'credential');
 		await sync.createAccount('b', 'credential');
 		const state = paid();
-		await billing.cover('a', await billing.record(state), 3);
+		await billing.cover('a', await billing.record(state));
 		const accounts = (await sync.listAccounts()).accounts;
 		expect(accounts.find((account) => account.accountId === 'a')).toMatchObject({
 			maxBytes: PLAN_BYTES,
@@ -250,7 +277,7 @@ describe('BillingStore', () => {
 	it('brings subscriptions already sold to a plan’s new size', async () => {
 		const { billing, sync } = stores();
 		await sync.createAccount('a', 'credential');
-		await billing.cover('a', await billing.record(paid()), 3);
+		await billing.cover('a', await billing.record(paid()));
 		await billing.alignPlans([{ id: 'plus', name: 'Plus', bytes: 10_000_000_000 }]);
 		expect(await limitOf(sync, 'a')).toBe(10_000_000_000);
 	});
@@ -265,7 +292,7 @@ describe('BillingStore', () => {
 		const recent = await billing.record(
 			paid({ externalId: 'recent', entitledUntil: NOW - DAY_MS, periodEnd: NOW - DAY_MS })
 		);
-		await billing.cover('a', used, 3);
+		await billing.cover('a', used);
 		await billing.pruneEnded(NOW - 90 * DAY_MS);
 		expect(await billing.find(unused)).toBeNull();
 		expect(await billing.find(used)).not.toBeNull();

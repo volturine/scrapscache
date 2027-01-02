@@ -60,9 +60,6 @@ export const variables = defineEnvVars({
 	SCRAPSCACHE_BILLING_GRACE_DAYS: optional(
 		'Days a plan keeps its storage after its paid period ends; 7 when unset'
 	),
-	SCRAPSCACHE_BILLING_MAX_WORKSPACES: optional(
-		'Synced workspaces one subscription may cover; 3 when unset'
-	),
 	SCRAPSCACHE_STRIPE_SECRET_KEY: optional(
 		'Stripe API key for web checkout; set with the webhook secret'
 	),

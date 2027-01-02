@@ -228,10 +228,10 @@ storage back; it never reaches note content or keys.
   replayed purchase can only restate what the store already said.
 - **Who shares a plan.** A purchase covers the workspace whose sync session
   hands it over, and a workspace joins another's plan only by presenting sync
-  sessions for both, which takes both keys. A subscription covers a fixed
-  number of workspaces, enforced in one SQL statement, and a place is freed only
-  by deleting its workspace's cloud copy, so places cannot be rotated to store
-  more workspaces than were paid for.
+  sessions for both, which takes both keys. A plan's size is one amount for
+  all the workspaces under it, and a workspace leaves a plan only by deleting
+  its cloud copy, so workspaces cannot be rotated to store more than was paid
+  for.
 - **Refunds.** A refunded App Store purchase is kept, ended, until its period is
   over, and a purchase is dated by its transaction, so handing in the purchase
   as it was signed before the refund changes nothing. Sandbox purchases are

@@ -47,7 +47,6 @@ const sells: BillingStatus = {
 		}
 	],
 	freeBytes: 100_000_000,
-	maxWorkspaces: 3,
 	appleBundleIds: ['com.example.notes'],
 	subscription: null
 };
@@ -244,9 +243,9 @@ describe('restoring', () => {
 		shop.current.mockResolvedValue({
 			purchases: [{ signedTransaction: 'x.jws', originalId: '1' }]
 		});
-		client.sendApplePurchase.mockRejectedValue(new Error('This plan already covers 3 workspaces'));
+		client.sendApplePurchase.mockRejectedValue(new Error('This plan is not sold here'));
 		await expect(billingStore.restore(account('a'), false)).rejects.toThrow(
-			'This plan already covers 3 workspaces'
+			'This plan is not sold here'
 		);
 	});
 });

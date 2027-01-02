@@ -3,7 +3,6 @@
 // sold before is honoured all the same.
 import {
 	SCRAPSCACHE_BILLING_GRACE_DAYS,
-	SCRAPSCACHE_BILLING_MAX_WORKSPACES,
 	SCRAPSCACHE_BILLING_PLANS,
 	SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS,
 	SCRAPSCACHE_STRIPE_SECRET_KEY,
@@ -17,7 +16,6 @@ export type BillingConfig = {
 	plans: PlanConfig[];
 	/** How long a plan keeps its storage after its paid period ends. */
 	graceMs: number;
-	maxWorkspaces: number;
 	/** Web checkout; null until both Stripe secrets are set. */
 	stripe: { secretKey: string; webhookSecret: string; checkoutParams: string } | null;
 	/** The apps whose App Store purchases are taken, by bundle id. */
@@ -25,7 +23,6 @@ export type BillingConfig = {
 };
 
 export const DEFAULT_GRACE_DAYS = 7;
-export const DEFAULT_MAX_WORKSPACES = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A plan id is part of product ids and lookup keys, so it is a plain word. */
 const PLAN_ID_RE = /^[a-z][a-z0-9]{0,31}$/;
@@ -81,7 +78,6 @@ export function billingConfig(): BillingConfig {
 	return {
 		plans,
 		graceMs: wholeNumber(SCRAPSCACHE_BILLING_GRACE_DAYS, DEFAULT_GRACE_DAYS, 0) * DAY_MS,
-		maxWorkspaces: wholeNumber(SCRAPSCACHE_BILLING_MAX_WORKSPACES, DEFAULT_MAX_WORKSPACES, 1),
 		// Neither depends on what is on sale: a subscription sold earlier renews, is
 		// managed and is cancelled whether or not its plan can still be bought.
 		stripe:

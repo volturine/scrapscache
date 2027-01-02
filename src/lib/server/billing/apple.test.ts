@@ -17,7 +17,6 @@ const BUNDLE = 'com.example.notes';
 const config: BillingConfig = {
 	plans: [{ id: 'plus', name: 'Plus', bytes: 5_000_000_000 }],
 	graceMs: 7 * DAY_MS,
-	maxWorkspaces: 3,
 	stripe: null,
 	appleBundleIds: [BUNDLE]
 };

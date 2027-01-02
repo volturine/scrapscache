@@ -173,7 +173,7 @@ for (const [index, plan] of catalog.plans.entries()) {
 					// A bigger plan ranks above a smaller one; month and year of one plan rank alike.
 					groupLevel: catalog.plans.length - index,
 					familySharable: false,
-					reviewNote: `${plan.description} for each synced workspace, in place of the free allowance. Bought in Sync > Get more storage.`
+					reviewNote: `${plan.description}, shared by the synced workspaces the buyer puts under it, in place of the free allowance. Bought in Sync > Get more storage.`
 				},
 				relationships: { group: one('subscriptionGroups', group?.id) }
 			}

@@ -138,8 +138,8 @@
 				<p class={styles.sectionCopy}>
 					Scraps Cache and all of its features are free. Every synced workspace comes with an
 					allowance of encrypted cloud storage. Where the hosted service offers storage plans, a
-					plan raises that allowance for the workspaces you put under it, up to the number the app
-					shows. A plan changes nothing else.
+					plan replaces that allowance with a larger one, shared by all the workspaces you put under
+					it. A plan changes nothing else.
 				</p>
 				<ul class={styles.sectionList}>
 					<li>

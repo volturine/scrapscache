@@ -1,6 +1,6 @@
 // The relay's record of paid storage: what each subscription pays for and until
 // when, and which accounts it covers. The sync stores read the same rows to find
-// an account's storage limit (ACCOUNT_LIMIT_JOINS in syncStoreBase).
+// an account's storage limit (ACCOUNT_LIMIT_JOINS in accountLimit).
 import { randomBytes } from 'node:crypto';
 import type { BillingSource } from '#lib/billing.js';
 import { getDb, type Db } from '#lib/server/db.js';
@@ -42,8 +42,8 @@ export type HeldSubscription = {
 	workspaces: number;
 };
 
-/** `covered`; `full` when it covers as many accounts as it may; `kept` when the account holds a longer one. */
-export type CoverResult = 'covered' | 'full' | 'kept';
+/** `covered`; `kept` when the account holds another subscription that is paid up for longer. */
+export type CoverResult = 'covered' | 'kept';
 
 /** An abandoned checkout is forgotten after Stripe has closed its page. */
 const CHECKOUT_TTL_MS = 2 * 24 * 60 * 60 * 1000;
@@ -166,24 +166,17 @@ export class BillingStore {
 	}
 
 	/**
-	 * Put an account under a subscription. One statement decides it, so two
-	 * requests at once cannot both take the last place. An account already under
+	 * Put an account under a subscription, which may cover any number: its size
+	 * is one amount for all of them (ACCOUNT_SHARED). An account already under
 	 * another subscription moves, unless that one is paid up for at least as long.
 	 */
-	async cover(
-		accountId: string,
-		id: string,
-		maxWorkspaces: number,
-		now = Date.now()
-	): Promise<CoverResult> {
+	async cover(accountId: string, id: string, now = Date.now()): Promise<CoverResult> {
 		await this.db.ready;
 		await this.db.relay.execute({
 			sql: `INSERT INTO account_subscriptions(account_id, subscription_id, attached_at)
 				SELECT ?1, ?2, ?3
 				WHERE EXISTS (SELECT 1 FROM accounts WHERE account_id = ?1)
 					AND EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ?2)
-					AND (SELECT COUNT(*) FROM account_subscriptions
-						WHERE subscription_id = ?2 AND account_id != ?1) < ?4
 				ON CONFLICT(account_id) DO UPDATE SET
 					subscription_id = excluded.subscription_id,
 					attached_at = excluded.attached_at
@@ -197,12 +190,10 @@ export class BillingStore {
 							WHERE subscription_id = excluded.subscription_id
 						)
 				)`,
-			args: [accountId, id, now, maxWorkspaces]
+			args: [accountId, id, now]
 		});
 		const held = await this.subscriptionOf(accountId);
-		if (held?.id === id) return 'covered';
-		const wanted = await this.find(id);
-		return wanted && wanted.workspaces >= maxWorkspaces ? 'full' : 'kept';
+		return held?.id === id ? 'covered' : 'kept';
 	}
 
 	/** Whether a purchase covering this account was withdrawn from before. */

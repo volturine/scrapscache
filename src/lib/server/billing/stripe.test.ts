@@ -23,7 +23,6 @@ const SECRET = 'whsec_test';
 const config: BillingConfig = {
 	plans: [{ id: 'plus', name: 'Plus', bytes: 5_000_000_000 }],
 	graceMs: 7 * DAY_MS,
-	maxWorkspaces: 3,
 	stripe: {
 		secretKey: 'sk_test_123456',
 		webhookSecret: SECRET,

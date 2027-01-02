@@ -10,7 +10,12 @@ import {
 	parseHistoryVersions,
 	parseMaxAccountBytes
 } from '#lib/server/operatorConfig.js';
-import { ACCOUNT_LIMIT, ACCOUNT_LIMIT_JOINS, PAID_ACCOUNTS } from '#lib/server/accountLimit.js';
+import {
+	ACCOUNT_LIMIT,
+	ACCOUNT_LIMIT_JOINS,
+	ACCOUNT_SHARED,
+	PAID_ACCOUNTS
+} from '#lib/server/accountLimit.js';
 import { getDb, withTxn, type Db } from '#lib/server/db.js';
 import { syncEventEmitter } from '#lib/server/syncEvents.js';
 import type { HistoryEnvelope, HistoryList } from '#lib/syncHistory.js';
@@ -191,14 +196,15 @@ export class SyncStore extends SyncStoreBase<Db> {
 	private async accountByteQuota(
 		client: Client | Transaction,
 		accountId: string
-	): Promise<{ maxBytes: number | null } | undefined> {
+	): Promise<{ maxBytes: number | null; sharedBytes: number } | undefined> {
 		const result = await client.execute({
-			sql: `SELECT ${ACCOUNT_LIMIT} AS maxBytes
+			sql: `SELECT ${ACCOUNT_LIMIT} AS maxBytes, ${ACCOUNT_SHARED} AS sharedBytes
 				 FROM accounts ${ACCOUNT_LIMIT_JOINS}
 				 WHERE accounts.account_id = ?`,
 			args: [Date.now(), accountId]
 		});
-		return result.rows[0] as unknown as { maxBytes: number | null } | undefined;
+		return result.rows[0] as unknown as
+			{ maxBytes: number | null; sharedBytes: number } | undefined;
 	}
 
 	async sync(
@@ -236,6 +242,10 @@ export class SyncStore extends SyncStoreBase<Db> {
 			if (!account) throw new Error('Sync account does not exist');
 			const quotaRow = await this.accountByteQuota(tx, accountId);
 			const maxAccountBytes = quotaRow?.maxBytes ?? defaultMaxAccountBytes;
+			// A plan's size is shared: what its other workspaces hold is taken from
+			// this one's room, and counted in the usage the device is told.
+			const sharedBytes = Number(quotaRow?.sharedBytes ?? 0);
+			const roomBytes = maxAccountBytes - sharedBytes;
 
 			let envelopeCount = account.envelopeCount;
 			let ciphertextBytes = account.ciphertextBytes;
@@ -250,7 +260,7 @@ export class SyncStore extends SyncStoreBase<Db> {
 			const usage = (): UsageRow & { maxBytes: number } => ({
 				envelopeCount,
 				ciphertextBytes,
-				storageBytes: storageBytes() + historyStorageBytes(),
+				storageBytes: storageBytes() + historyStorageBytes() + sharedBytes,
 				maxBytes: maxAccountBytes
 			});
 			if (cursor > account.nextSeq) {
@@ -393,7 +403,7 @@ export class SyncStore extends SyncStoreBase<Db> {
 				const projectedBytes =
 					ciphertextBytes + upload.ciphertext.length - (prior?.ciphertext.length ?? 0);
 				const projectedStorageBytes = storageBytes(projectedCount, projectedBytes);
-				if (projectedStorageBytes > maxAccountBytes && projectedStorageBytes >= storageBytes()) {
+				if (projectedStorageBytes > roomBytes && projectedStorageBytes >= storageBytes()) {
 					throw new SyncQuotaExceededError();
 				}
 				sequence += 1;
@@ -457,7 +467,7 @@ export class SyncStore extends SyncStoreBase<Db> {
 			const olderAfter = await olderVersions(tx, accountId, slots);
 			historyVersions += olderAfter.versions - olderBefore.versions;
 			historyBytes += olderAfter.bytes - olderBefore.bytes;
-			if (storageBytes() + historyStorageBytes() > maxAccountBytes && historyVersions > 0) {
+			if (storageBytes() + historyStorageBytes() > roomBytes && historyVersions > 0) {
 				const oldest = (
 					await tx.execute({
 						sql: `SELECT history_id AS historyId, length(ciphertext) AS bytes
@@ -469,7 +479,7 @@ export class SyncStore extends SyncStoreBase<Db> {
 				).rows as unknown as Array<{ historyId: number; bytes: number }>;
 				const evicted: number[] = [];
 				for (const row of oldest) {
-					if (storageBytes() + historyStorageBytes() <= maxAccountBytes) break;
+					if (storageBytes() + historyStorageBytes() <= roomBytes) break;
 					evicted.push(row.historyId);
 					historyVersions -= 1;
 					historyBytes -= Number(row.bytes);

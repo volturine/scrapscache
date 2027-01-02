@@ -1,7 +1,7 @@
 /**
  * Paid storage, as the relay and the app both speak of it. A plan is a larger
- * storage limit for a synced workspace; a subscription pays for one plan and
- * covers a few of a person's workspaces. The relay never learns who pays: the
+ * storage limit; a subscription pays for one plan, and the workspaces a person
+ * puts under it share that one limit. The relay never learns who pays: the
  * App Store or the payment provider holds that, and the relay holds their id for
  * the subscription.
  */
@@ -17,7 +17,7 @@ export type BillingPrice = { amount: number; currency: string; taxExclusive: boo
 export type BillingPlan = {
 	id: string;
 	name: string;
-	/** The storage limit the plan gives a workspace. */
+	/** The storage limit the plan gives, shared by the workspaces under it. */
 	bytes: number;
 	/** What the web checkout charges; an interval is absent while it cannot be bought there. */
 	prices: Partial<Record<BillingInterval, BillingPrice>>;
@@ -48,8 +48,6 @@ export type BillingStatus = {
 	plans: BillingPlan[];
 	/** The storage limit of a workspace without a plan. */
 	freeBytes: number;
-	/** How many workspaces one subscription may cover. */
-	maxWorkspaces: number;
 	/** The apps whose App Store purchases this server takes, by bundle id. */
 	appleBundleIds: string[];
 	/** This workspace's subscription; null without one, and for a caller that is not signed in. */

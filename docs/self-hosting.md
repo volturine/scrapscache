@@ -201,7 +201,6 @@ client-address settings above so rate limits see real client IPs.
 | `SCRAPSCACHE_IOS_APP_IDS`                  |                          unset | App IDs (`TEAMID.bundle.id`, comma-separated) of your own iPhone app builds whose links to this server open in the app  |
 | `SCRAPSCACHE_BILLING_PLANS`                |                          unset | Storage plans on sale, as JSON: `[{"id":"plus","name":"Plus","bytes":5000000000}]`. Unset or `[]` sells nothing         |
 | `SCRAPSCACHE_BILLING_GRACE_DAYS`           |                            `7` | Days a plan's storage stays after its paid period ends without a renewal                                                |
-| `SCRAPSCACHE_BILLING_MAX_WORKSPACES`       |                            `3` | Synced workspaces one subscription may cover                                                                            |
 | `SCRAPSCACHE_STRIPE_SECRET_KEY`            |                          unset | Stripe API key for web checkout; set with the webhook secret                                                            |
 | `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`        |                          unset | Signing secret of the Stripe webhook endpoint `/api/billing/stripe/webhook`                                             |
 | `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`       |                          unset | Extra Checkout Session parameters, URL-encoded, e.g. `managed_payments[enabled]=true`                                   |
@@ -280,11 +279,14 @@ A server sells nothing unless `SCRAPSCACHE_BILLING_PLANS` names a plan. Until
 then the plan routes answer 404, the app shows nothing about plans, and every
 synced workspace has `SCRAPSCACHE_SYNC_MAX_ACCOUNT_BYTES`.
 
-A plan is a larger storage limit. A subscription pays for one plan and covers up
-to `SCRAPSCACHE_BILLING_MAX_WORKSPACES` synced workspaces of its buyer. A
-workspace's limit is, in this order: the quota an operator set for it in the
-dashboard, its plan's size while the plan is paid up (and for
-`SCRAPSCACHE_BILLING_GRACE_DAYS` after a failed renewal), the shared default.
+A plan is a larger storage limit. A subscription pays for one plan and covers
+the synced workspaces its buyer puts under it, as many as they like: the plan's
+size is one amount for all of them together. A workspace's limit is, in this
+order: the quota an operator set for it in the dashboard, what is left of its
+plan's size beside the plan's other workspaces while the plan is paid up (and
+for `SCRAPSCACHE_BILLING_GRACE_DAYS` after a failed renewal), the free default.
+Two workspaces that upload at the same moment can pass a plan's size by one
+sync round between them.
 The relay learns nothing about the buyer: it keeps the subscription's id at the
 store, the plan, the paid-through date and which workspaces it covers.
 
@@ -353,8 +355,7 @@ each itself, so it needs no Apple key. Products are named
 --origin https://notes.example` makes them and points the app's App Store Server
 Notifications (version 2) at the server.
 
-A place under a subscription is freed only when its workspace is removed from
-the cloud. A workspace whose plan ended keeps its cloud copy and takes no new
+A workspace leaves a subscription only when it is removed from the cloud. A workspace whose plan ended keeps its cloud copy and takes no new
 changes while it is over the free limit. When you refund a web payment, cancel
 the subscription in Stripe as well: a refund or a dispute alone does not end it.
 App Store sandbox purchases, which TestFlight builds make without charge, are

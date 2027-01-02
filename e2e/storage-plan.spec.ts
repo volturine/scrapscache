@@ -23,7 +23,6 @@ const sells = {
 		}
 	],
 	freeBytes: 100_000_000,
-	maxWorkspaces: 3,
 	appleBundleIds: [],
 	subscription: null
 };
@@ -98,7 +97,7 @@ test('plans show only where they are sold; a refusal is said; a purchase comes b
 	});
 	await dialog.getByRole('button', { name: /Plus · Yearly.*€30\.00 a year/ }).click();
 
-	await expect(dialog.getByText(/Renews on .+\. Covers 1 of 3 workspaces\./)).toBeVisible();
+	await expect(dialog.getByText(/Renews on .+\./)).toBeVisible();
 	expect(asked).toEqual({ planId: 'plus', interval: 'year' });
 	// The way back is used up: a reload does not open the dialog again.
 	expect(new URL(page.url()).hash).toBe('');

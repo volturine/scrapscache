@@ -169,7 +169,7 @@ describe('GET /api/billing', () => {
 
 	it('still shows a plan to the workspace that holds it after it was taken off sale', async () => {
 		const { id, token } = await workspace();
-		await getBillingStore().cover(id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(id, await getBillingStore().record(paid()));
 		privateEnv.SCRAPSCACHE_BILLING_PLANS = '[]';
 		const body = (await (await call(status, '/api/billing', { token })).json()) as {
 			plans: unknown[];
@@ -192,7 +192,6 @@ describe('GET /api/billing', () => {
 				}
 			],
 			freeBytes: DEFAULT_MAX_ACCOUNT_BYTES,
-			maxWorkspaces: 3,
 			appleBundleIds: ['com.example.notes'],
 			subscription: null
 		});
@@ -201,7 +200,7 @@ describe('GET /api/billing', () => {
 	it('tells a signed-in workspace what covers it, and refuses a bad sign-in', async () => {
 		const { id, token } = await workspace();
 		const state = paid();
-		await getBillingStore().cover(id, await getBillingStore().record(state), 3);
+		await getBillingStore().cover(id, await getBillingStore().record(state));
 		expect(
 			((await (await call(status, '/api/billing', { token })).json()) as { subscription: unknown })
 				.subscription
@@ -266,7 +265,7 @@ describe('POST /api/billing/checkout', () => {
 
 	it('starts no second subscription for a workspace that has a plan, renewing or set to end', async () => {
 		const { id, token } = await workspace();
-		await getBillingStore().cover(id, await getBillingStore().record(paid({ renews: false })), 3);
+		await getBillingStore().cover(id, await getBillingStore().record(paid({ renews: false })));
 		const response = await call(checkout, '/api/billing/checkout', {
 			token,
 			body: { planId: 'plus', interval: 'month' }
@@ -296,8 +295,7 @@ describe('POST /api/billing/portal', () => {
 			web.id,
 			await getBillingStore().record(
 				paid({ source: 'stripe', externalId: 'sub_9', customerId: 'cus_9' })
-			),
-			3
+			)
 		);
 		const response = await call(portal, '/api/billing/portal', {
 			token: web.token,
@@ -307,7 +305,7 @@ describe('POST /api/billing/portal', () => {
 		expect(stripeCalls.at(-1)!.body.get('customer')).toBe('cus_9');
 
 		const phone = await workspace();
-		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()));
 		expect(
 			(await call(portal, '/api/billing/portal', { token: phone.token, method: 'POST' })).status
 		).toBe(404);
@@ -339,8 +337,7 @@ describe('POST /api/billing/withdraw', () => {
 					customerId: 'cus_w',
 					startedAt: Date.now() - daysAgo * DAY_MS
 				})
-			),
-			3
+			)
 		);
 		return web;
 	}
@@ -384,7 +381,7 @@ describe('POST /api/billing/withdraw', () => {
 		const late = await bought(16, 'sub_late');
 		expect((await ask(late.token)).status).toBe(409);
 		const phone = await workspace();
-		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()));
 		expect((await ask(phone.token)).status).toBe(409);
 		expect((await ask((await workspace()).token)).status).toBe(409);
 		expect((await call(withdrawal, '/api/billing/withdraw', { method: 'POST' })).status).toBe(401);
@@ -413,8 +410,7 @@ describe('POST /api/billing/withdraw', () => {
 					customerId: 'cus_2',
 					startedAt: Date.now()
 				})
-			),
-			3
+			)
 		);
 		stripeCalls.length = 0;
 		const response = await ask(web.token);
@@ -479,7 +475,7 @@ describe('/api/billing/cover', () => {
 	it('brings a plan to another workspace of a device that holds both', async () => {
 		const holder = await workspace();
 		const other = await workspace();
-		await getBillingStore().cover(holder.id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(holder.id, await getBillingStore().record(paid()));
 
 		const response = await call(cover, '/api/billing/cover', {
 			token: other.token,
@@ -493,7 +489,7 @@ describe('/api/billing/cover', () => {
 	it('refuses without a sign-in to the workspace that has the plan', async () => {
 		const holder = await workspace();
 		const other = await workspace();
-		await getBillingStore().cover(holder.id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(holder.id, await getBillingStore().record(paid()));
 		const post = (from: unknown) =>
 			call(cover, '/api/billing/cover', { token: other.token, body: { from } });
 		expect((await post(holder.id)).status).toBe(401);
@@ -502,7 +498,7 @@ describe('/api/billing/cover', () => {
 		expect(await getBillingStore().subscriptionOf(other.id)).toBeNull();
 	});
 
-	it('refuses a workspace with no plan, a lapsed one, and a plan that is full', async () => {
+	it('refuses a workspace with no plan, and one whose plan lapsed', async () => {
 		const holder = await workspace();
 		const other = await workspace();
 		const post = () =>
@@ -510,14 +506,8 @@ describe('/api/billing/cover', () => {
 		expect((await post()).status).toBe(404);
 
 		const lapsed = await getBillingStore().record(paid({ entitledUntil: Date.now() - 1 }));
-		await getBillingStore().cover(holder.id, lapsed, 3);
+		await getBillingStore().cover(holder.id, lapsed);
 		expect((await post()).status).toBe(404);
-
-		privateEnv.SCRAPSCACHE_BILLING_MAX_WORKSPACES = '1';
-		await getBillingStore().cover(holder.id, await getBillingStore().record(paid()), 3);
-		const full = await post();
-		expect(full.status).toBe(409);
-		expect(await full.json()).toEqual({ error: 'This plan already covers 1 workspaces' });
 	});
 });
 
@@ -565,18 +555,16 @@ describe('POST /api/billing/apple/transactions', () => {
 		expect(apple.purchase).not.toHaveBeenCalled();
 	});
 
-	it('says so when the purchase already covers as many workspaces as it may', async () => {
-		privateEnv.SCRAPSCACHE_BILLING_MAX_WORKSPACES = '1';
-		const first = await workspace();
-		const second = await workspace();
+	it('puts any number of workspaces under one purchase', async () => {
 		apple.purchase.mockResolvedValue(paid({ externalId: '2000000000000002' }));
-		const post = (token: string) =>
-			call(purchase, '/api/billing/apple/transactions', {
+		for (const { token, id } of [await workspace(), await workspace(), await workspace()]) {
+			const response = await call(purchase, '/api/billing/apple/transactions', {
 				token,
 				body: { signedTransaction: 'x' }
 			});
-		expect((await post(first.token)).status).toBe(200);
-		expect((await post(second.token)).status).toBe(409);
+			expect(response.status).toBe(200);
+			expect((await getBillingStore().subscriptionOf(id))?.externalId).toBe('2000000000000002');
+		}
 	});
 });
 
@@ -587,7 +575,7 @@ describe('POST /api/billing/apple/notifications', () => {
 	it('records what a genuine notification says about a subscription', async () => {
 		const { id } = await workspace();
 		const state = paid({ externalId: '2000000000000003' });
-		await getBillingStore().cover(id, await getBillingStore().record(state), 3);
+		await getBillingStore().cover(id, await getBillingStore().record(state));
 		apple.verify.mockResolvedValue({ notificationType: 'REFUND', signedDate: Date.now() });
 		apple.notification.mockResolvedValue({
 			...state,
@@ -715,8 +703,7 @@ describe('DELETE /api/sync/account with a plan', () => {
 			id,
 			await getBillingStore().record(
 				paid({ source: 'stripe', externalId: 'sub_7', customerId: 'cus_7' })
-			),
-			3
+			)
 		);
 		stripeAnswers.set('POST /v1/subscriptions/sub_7', {});
 		expect((await remove(token)).status).toBe(204);
@@ -730,8 +717,7 @@ describe('DELETE /api/sync/account with a plan', () => {
 			id,
 			await getBillingStore().record(
 				paid({ source: 'stripe', externalId: 'sub_gone', customerId: 'cus_gone' })
-			),
-			3
+			)
 		);
 		// No answer is set for it: the stand-in says 404, as Stripe does.
 		expect((await remove(token)).status).toBe(204);
@@ -745,8 +731,7 @@ describe('DELETE /api/sync/account with a plan', () => {
 			id,
 			await getBillingStore().record(
 				paid({ source: 'stripe', externalId: 'sub_5', customerId: 'cus_5' })
-			),
-			3
+			)
 		);
 		const refusal = Response.json({ error: { type: 'invalid_request_error' } }, { status: 401 });
 		stripeAnswers.set('POST /v1/subscriptions/sub_5', refusal);
@@ -763,8 +748,7 @@ describe('DELETE /api/sync/account with a plan', () => {
 			id,
 			await getBillingStore().record(
 				paid({ source: 'stripe', externalId: `sub_${status}`, customerId: 'cus_8' })
-			),
-			3
+			)
 		);
 		stripeAnswers.set(
 			`POST /v1/subscriptions/sub_${status}`,
@@ -780,12 +764,12 @@ describe('DELETE /api/sync/account with a plan', () => {
 		const web = await getBillingStore().record(
 			paid({ source: 'stripe', externalId: 'sub_6', customerId: 'cus_6' })
 		);
-		await getBillingStore().cover(first.id, web, 3);
-		await getBillingStore().cover(second.id, web, 3);
+		await getBillingStore().cover(first.id, web);
+		await getBillingStore().cover(second.id, web);
 		expect((await remove(first.token)).status).toBe(204);
 
 		const phone = await workspace();
-		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()), 3);
+		await getBillingStore().cover(phone.id, await getBillingStore().record(paid()));
 		expect((await remove(phone.token)).status).toBe(204);
 		expect(stripeCalls.some((entry) => entry.method === 'POST')).toBe(false);
 	});

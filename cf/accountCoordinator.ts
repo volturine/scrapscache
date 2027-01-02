@@ -8,7 +8,12 @@ import type {
 } from '@cloudflare/workers-types';
 import { batch, execute, type SqlStatement } from '../src/lib/server/cloudflare/d1';
 import { ACCOUNT_SEEN_INTERVAL_MS, parseHistoryVersions } from '../src/lib/server/operatorConfig';
-import { ACCOUNT_LIMIT, ACCOUNT_LIMIT_JOINS } from '../src/lib/server/accountLimit';
+import {
+	ACCOUNT_LIMIT,
+	ACCOUNT_LIMIT_JOINS,
+	ACCOUNT_SHARED,
+	ENVELOPE_STORAGE_OVERHEAD_BYTES as STORAGE_OVERHEAD_BYTES
+} from '../src/lib/server/accountLimit';
 import {
 	deleteHistoryRows,
 	deleteObjects,
@@ -60,7 +65,6 @@ type DeleteInput = {
 	staleBefore?: number;
 };
 
-const STORAGE_OVERHEAD_BYTES = 512;
 /** How long one mutating round may hold the write lock before the object resets.
  * Real rounds average about half a second, so this leaves wide headroom, while a
  * round stuck on a call that never returns fails within 30 seconds instead of
@@ -377,6 +381,7 @@ export class AccountCoordinator {
 					accounts.ciphertext_bytes AS ciphertextBytes, accounts.updated_at AS updatedAt,
 					accounts.last_seen_at AS lastSeenAt,
 					COALESCE(${ACCOUNT_LIMIT}, ?) AS maxBytes,
+					${ACCOUNT_SHARED} AS sharedBytes,
 					COALESCE(history.versions, 0) AS historyVersions,
 					COALESCE(history.bytes, 0) AS historyBytes
 					FROM accounts
@@ -429,11 +434,16 @@ export class AccountCoordinator {
 					historyVersions: number;
 					historyBytes: number;
 					maxBytes: number;
+					sharedBytes: number;
 			  }
 			| undefined;
 		if (!account) return Response.json({ error: 'Sync account does not exist' }, { status: 404 });
 
 		const maxBytes = Number(account.maxBytes) || input.maxAccountBytes;
+		// A plan's size is shared: what its other workspaces hold is taken from
+		// this one's room, and counted in the usage the device is told.
+		const sharedBytes = Number(account.sharedBytes);
+		const roomBytes = maxBytes - sharedBytes;
 		let envelopeCount = Number(account.envelopeCount);
 		let ciphertextBytes = Number(account.ciphertextBytes);
 		// Older versions share the quota with live records but never block them:
@@ -446,7 +456,7 @@ export class AccountCoordinator {
 		const usage = () => ({
 			envelopeCount,
 			ciphertextBytes,
-			storageBytes: storageBytes() + historyStorageBytes(),
+			storageBytes: storageBytes() + historyStorageBytes() + sharedBytes,
 			maxBytes
 		});
 		const now = Math.max(Date.now(), Number(account.updatedAt) + 1);
@@ -592,7 +602,7 @@ export class AccountCoordinator {
 			const projectedStorage = storageBytes(projectedCount, projectedBytes);
 			// Nothing has been reserved or written yet, so a rejection costs no R2
 			// operations and leaves nothing behind to clean up.
-			if (projectedStorage > maxBytes && projectedStorage >= storageBytes()) {
+			if (projectedStorage > roomBytes && projectedStorage >= storageBytes()) {
 				return Response.json({ error: 'quota' }, { status: 507 });
 			}
 			sequence += 1;
@@ -705,7 +715,7 @@ export class AccountCoordinator {
 			const beforeBytes = Number(olderBefore?.bytes ?? 0);
 			historyVersions += olderAfter.versions - beforeVersions;
 			historyBytes += olderAfter.bytes - beforeBytes;
-			if (storageBytes() + historyStorageBytes() > maxBytes && historyVersions > 0) {
+			if (storageBytes() + historyStorageBytes() > roomBytes && historyVersions > 0) {
 				// Live records come first; the oldest counter-weight goes when there
 				// is nothing else the account can spare.
 				const oldest = (
@@ -719,7 +729,7 @@ export class AccountCoordinator {
 				).rows as Array<{ historyId: number; r2Key: string; bytes: number }>;
 				const evicted: typeof oldest = [];
 				for (const row of oldest) {
-					if (storageBytes() + historyStorageBytes() <= maxBytes) break;
+					if (storageBytes() + historyStorageBytes() <= roomBytes) break;
 					evicted.push(row);
 					historyVersions -= 1;
 					historyBytes -= Number(row.bytes);

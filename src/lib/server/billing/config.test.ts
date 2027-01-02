@@ -56,15 +56,13 @@ describe('billingConfig', () => {
 		expect(billingConfig().appleBundleIds).toEqual(['com.example.notes', 'com.example.notes.dev']);
 	});
 
-	it('reads the grace and the workspace limit, with defaults for unset or unusable values', () => {
+	it('reads the grace, with the default for an unset or unusable value', () => {
 		privateEnv.SCRAPSCACHE_BILLING_PLANS = PLANS;
-		expect(billingConfig()).toMatchObject({ graceMs: 7 * DAY_MS, maxWorkspaces: 3 });
+		expect(billingConfig().graceMs).toBe(7 * DAY_MS);
 		privateEnv.SCRAPSCACHE_BILLING_GRACE_DAYS = '0';
-		privateEnv.SCRAPSCACHE_BILLING_MAX_WORKSPACES = '5';
-		expect(billingConfig()).toMatchObject({ graceMs: 0, maxWorkspaces: 5 });
+		expect(billingConfig().graceMs).toBe(0);
 		privateEnv.SCRAPSCACHE_BILLING_GRACE_DAYS = '-1';
-		privateEnv.SCRAPSCACHE_BILLING_MAX_WORKSPACES = '0';
-		expect(billingConfig()).toMatchObject({ graceMs: 7 * DAY_MS, maxWorkspaces: 3 });
+		expect(billingConfig().graceMs).toBe(7 * DAY_MS);
 	});
 
 	it('sells nothing, and says so once, when the plans cannot be read', () => {

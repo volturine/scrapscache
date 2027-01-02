@@ -426,7 +426,7 @@ export async function applyStripeEvent(
 	if (!checkoutId || state.entitledUntil <= now) return;
 	const accountId = await store.checkoutAccount(checkoutId);
 	if (!accountId) return;
-	const result = await store.cover(accountId, id, config.maxWorkspaces, now);
+	const result = await store.cover(accountId, id, now);
 	await store.finishCheckout(checkoutId);
 	// Paid for, and the workspace is under another plan: the operator's to put right.
 	if (result !== 'covered')

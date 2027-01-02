@@ -7,15 +7,15 @@ import { InvalidRequestBody, readJsonBody } from '#lib/server/request.js';
 /**
  * Put this workspace under the subscription of another one. The device proves
  * it holds both: it is signed in to this workspace, and hands over its sign-in
- * to the one that has the plan. A subscription covers a few workspaces at most,
- * and a place is freed only when its workspace is removed from the cloud: a
- * workspace taken off a plan keeps what it stored, so places that could be
- * swapped at will would store any number of workspaces for one payment.
+ * to the one that has the plan. A plan's size is one amount for every workspace
+ * under it, so any number may join. A workspace leaves a plan only when it is
+ * removed from the cloud: one taken off keeps what it stored, so workspaces that
+ * could be swapped at will would store any amount for one payment.
  */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	const caller = await billingCaller(request, getClientAddress);
 	if (caller instanceof Response) return caller;
-	const { accountId, config } = caller;
+	const { accountId } = caller;
 	let body: { from?: unknown };
 	try {
 		body = (await readJsonBody(request, 1_000)) as typeof body;
@@ -32,12 +32,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		const held = await store.subscriptionOf(holder.accountId);
 		if (!held || held.entitledUntil <= Date.now())
 			return privateResponse({ error: 'That workspace has no plan' }, 404);
-		const result = await store.cover(accountId, held.id, config.maxWorkspaces);
-		if (result === 'full')
-			return privateResponse(
-				{ error: `This plan already covers ${config.maxWorkspaces} workspaces` },
-				409
-			);
+		await store.cover(accountId, held.id);
 		return privateResponse({ covered: true });
 	} catch (error) {
 		return billingFailure('billing_cover_failed', error);

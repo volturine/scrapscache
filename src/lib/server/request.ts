@@ -1,10 +1,11 @@
 export class InvalidRequestBody extends Error {}
 
 /**
- * Parse a JSON object without allowing a chunked request to grow without bound before validation.
- * `Request.json()` cannot enforce a byte limit while streaming.
+ * A request's body as text, without allowing a chunked request to grow without
+ * bound: neither `Request.text()` nor `Request.json()` can enforce a byte limit
+ * while streaming.
  */
-export async function readJsonBody(request: Request, maxBytes: number): Promise<unknown> {
+export async function readTextBody(request: Request, maxBytes: number): Promise<string> {
 	const declaredBytes = Number(request.headers.get('content-length'));
 	if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
 		throw new InvalidRequestBody('Request body is too large');
@@ -30,8 +31,12 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
 	} finally {
 		reader.releaseLock();
 	}
-	const text = parts.join('');
+	return parts.join('');
+}
 
+/** Parse a JSON object from a body no larger than `maxBytes`. */
+export async function readJsonBody(request: Request, maxBytes: number): Promise<unknown> {
+	const text = await readTextBody(request, maxBytes);
 	let body: unknown;
 	try {
 		body = JSON.parse(text);

@@ -330,6 +330,7 @@ The keyring itself — id, display name, and sync key per workspace — is held 
 | Reminder wakes    | `src/routes/api/sync/push/*`                                               | Device subscriptions + opaque wake ticks                  |
 | Reminder receipts | `src/routes/api/sync/reminders/`, `src/lib/server/reminderHistoryRelay.ts` | Independent encrypted receipt delivery; 10 MB per account |
 | Account delete    | `src/routes/api/sync/account/`                                             | Wipe cloud ciphertext for an account                      |
+| Storage plans     | `src/lib/server/billing/`, `src/routes/api/billing/`                       | Optional paid storage: App Store and Stripe subscriptions |
 | Rate limits       | `src/lib/server/rateLimit.ts`                                              | Atomic SQL token bucket on ops DB                         |
 | Metrics           | `src/lib/server/metrics.ts`, `/metrics`                                    | Operator metrics (admin token)                            |
 | Operator status   | `src/lib/server/operatorMonitor.ts`, `/api/admin/status`                   | Anonymous JSON usage + activity                           |

@@ -27,6 +27,7 @@ export const HISTORY_RECHECK_MS = 60 * 60_000;
 export interface SyncUsage {
 	ciphertextBytes: number;
 	envelopeCount: number;
+	/** What counts against the limit: this workspace, and the others that share its plan. */
 	storageBytes: number;
 	maxBytes: number;
 }

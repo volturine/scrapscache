@@ -199,6 +199,12 @@ client-address settings above so rate limits see real client IPs.
 | `SCRAPSCACHE_APNS_TEAM_ID`                 |                          unset | Apple Developer team the key belongs to                                                                                 |
 | `SCRAPSCACHE_APNS_TOPICS`                  |                          unset | Comma-separated bundle ids of the apps the key may send to                                                              |
 | `SCRAPSCACHE_IOS_APP_IDS`                  |                          unset | App IDs (`TEAMID.bundle.id`, comma-separated) of your own iPhone app builds whose links to this server open in the app  |
+| `SCRAPSCACHE_BILLING_PLANS`                |                          unset | Storage plans on sale, as JSON: `[{"id":"plus","name":"Plus","bytes":5000000000}]`. Unset or `[]` sells nothing         |
+| `SCRAPSCACHE_BILLING_GRACE_DAYS`           |                            `7` | Days a plan's storage stays after its paid period ends without a renewal                                                |
+| `SCRAPSCACHE_STRIPE_SECRET_KEY`            |                          unset | Stripe API key for web checkout; set with the webhook secret                                                            |
+| `SCRAPSCACHE_STRIPE_WEBHOOK_SECRET`        |                          unset | Signing secret of the Stripe webhook endpoint `/api/billing/stripe/webhook`                                             |
+| `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS`       |                          unset | Extra Checkout Session parameters, URL-encoded, e.g. `managed_payments[enabled]=true`                                   |
+| `SCRAPSCACHE_SELLER`                       |                          unset | Who sells the plans, shown in the Terms: name, address, register and VAT numbers, separated by `\|`                     |
 | `PUBLIC_TURNSTILE_ORIGIN`                  |                          unset | Separate origin that serves the Turnstile widget, e.g. `https://verify.example.com`; never the app's own                |
 | `TURNSTILE_SITEKEY`                        |                          unset | Cloudflare Turnstile sitekey, used only by the challenge page                                                           |
 | `TURNSTILE_SECRET`                         |                          unset | Turnstile secret used for server-side siteverify                                                                        |
@@ -266,6 +272,105 @@ Direct `docker run` may override them.
 the app accepts: one sync round, capped at 17,000,000 bytes (a 16 MB encrypted
 attachment plus 1 MB of JSON). `18M` is 18,874,368 bytes, so the app's own limit
 decides and the adapter refuses anything far beyond it before reading it.
+
+## Selling storage plans
+
+A server sells nothing unless `SCRAPSCACHE_BILLING_PLANS` names a plan. Until
+then the plan routes answer 404, the app shows nothing about plans, and every
+synced workspace has `SCRAPSCACHE_SYNC_MAX_ACCOUNT_BYTES`.
+
+A plan is a larger storage limit. A subscription pays for one plan and covers
+the synced workspaces its buyer puts under it, as many as they like: the plan's
+size is one amount for all of them together. A workspace's limit is, in this
+order: the quota an operator set for it in the dashboard, what is left of its
+plan's size beside the plan's other workspaces while the plan is paid up (and
+for `SCRAPSCACHE_BILLING_GRACE_DAYS` after a failed renewal), the free default.
+A workspace with an operator quota stands apart: it neither uses up the plan nor
+is limited by it. A workspace that holds more than the plan has room for cannot
+join it. When a plan is full, a workspace's older note versions give way to its
+live records, as they do at the free limit, whichever workspace filled the plan.
+Two workspaces that upload at the same moment can pass a plan's size by one
+sync round between them.
+The relay learns nothing about the buyer: it keeps the subscription's id at the
+store, the plan, the paid-through date and which workspaces it covers.
+
+| Endpoint                                | Auth                | Purpose                                                   |
+| --------------------------------------- | ------------------- | --------------------------------------------------------- |
+| `GET /api/billing`                      | none, or sync token | The plans and their web prices; the caller's subscription |
+| `POST /api/billing/checkout`            | sync token          | Start a web checkout; answers with the provider's page    |
+| `POST /api/billing/portal`              | sync token          | Open the provider's page to change or cancel              |
+| `POST /api/billing/cover`               | sync token          | Put a workspace under another workspace's plan            |
+| `POST /api/billing/apple/transactions`  | sync token          | Hand over an App Store purchase for verification          |
+| `POST /api/billing/apple/notifications` | Apple's signature   | App Store Server Notifications, version 2                 |
+| `POST /api/billing/stripe/webhook`      | Stripe's signature  | Stripe events                                             |
+| `POST /api/billing/withdraw`            | sync token          | Withdraw from a web purchase made in the last 14 days     |
+
+**Web checkout (Stripe).** The buyer pays on Stripe's hosted page and manages
+the subscription in Stripe's customer portal; no Stripe script runs on the app's
+origin. `npm run billing:stripe -- --origin https://notes.example` reads
+`scripts/billing-plans.json` and makes the product, its prices, the webhook
+endpoint and the portal settings (it only reports until you add `--apply`), then
+prints the settings to make. The server finds a plan's prices by the lookup key
+`scrapscache-<plan>-<month|year>` and ties a subscription to a plan by the price's
+metadata `scrapscache_plan`. Give the server a restricted key: Prices read
+(Stripe lists it under Plans), Checkout Sessions write, Customer portal write,
+Subscriptions write, PaymentIntents read and Refunds write. Stripe is told a
+random name for each checkout, never the workspace's ID.
+
+For 14 days after a web purchase the plan screen offers "Withdraw from the
+contract here", as EU consumer law asks of an online seller. Confirming it
+refunds every payment of the subscription in full and ends it at once
+(`POST /api/billing/withdraw`). What the server could not do is left to you:
+the buyer is still told the withdrawal was received, and the log names the
+subscription under one of `billing_withdrawal_not_carried_out` (Stripe refused
+the server), `billing_withdrawal_not_ended` (refunded, still running),
+`billing_withdrawal_payment_pending` (a bank debit that had not arrived yet)
+or `billing_withdrawal_repeated`. The last is a workspace's second withdrawal:
+only the first is carried out at once, so that buying and withdrawing over and
+over is not a way to free storage. End and refund these in Stripe by hand. Switch on Stripe's email for refunds so the buyer gets
+the confirmation in writing.
+
+Who sells, and who owes the tax, is yours to decide, and it is the one choice
+to settle before selling:
+
+- **Stripe sells for you** (merchant of record, Stripe Managed Payments). Stripe
+  is the seller the buyer sees, works out and pays the VAT of each country, and
+  sends the invoices. Activate it in the Stripe dashboard and set
+  `SCRAPSCACHE_STRIPE_CHECKOUT_PARAMS` to `managed_payments[enabled]=true`. The
+  product needs an eligible tax code, which `stripeTaxCode` in
+  `scripts/billing-plans.json` gives it. It cannot be combined with
+  `automatic_tax`, `tax_id_collection` or `custom_text[submit]`.
+- **You sell.** The VAT of the buyer's country is yours to charge and report.
+  Stripe Tax can work it out: `automatic_tax[enabled]=true`.
+
+To have the buyer tick that they accept the terms, set your terms' address in
+Stripe's public details and add `consent_collection[terms_of_service]=required`.
+Several parameters are joined with `&`.
+
+Set `SCRAPSCACHE_SELLER` to who sells: name, address, register number and VAT
+number, separated by `|`. The Terms of Service show it, as the law of most
+countries asks of a seller.
+
+**App Store.** An iPhone app of your own sells through the App Store, and only
+when it syncs with the server it was built for. The server takes purchases from
+the apps named in `SCRAPSCACHE_IOS_APP_IDS` and verifies Apple's signature on
+each itself, so it needs no Apple key. Products are named
+`<bundle id>.<plan>.<month|year>`; `npm run ios:subscriptions -- --app <bundle id>
+--origin https://notes.example` makes them and points the app's App Store Server
+Notifications (version 2) at the server.
+
+A workspace leaves a subscription only when it is removed from the cloud. A workspace whose plan ended keeps its cloud copy and takes no new
+changes while it is over the free limit. When you refund a web payment, cancel
+the subscription in Stripe as well: a refund or a dispute alone does not end it.
+App Store sandbox purchases, which TestFlight builds make without charge, are
+accepted so that App Review can buy; keep TestFlight to testers you trust.
+
+Changing a plan's `bytes` reaches the subscriptions already sold within the hour.
+Removing a plan from the setting, or every plan, only stops its sale. The
+webhook, the App Store notifications, the portal and cancellation on deletion
+depend on the Stripe secrets and the app IDs alone, so subscriptions sold before
+go on renewing at the size they had, and their holders still see and manage
+them. Keep those settings for as long as a subscription runs.
 
 ## Health, metrics, and administration
 

@@ -4,6 +4,9 @@ import {
 	DEFAULT_SYNC_PER_MINUTE
 } from '#lib/server/operatorConfig.js';
 import type { AccountSummary } from '#lib/operatorTypes.js';
+import { ENVELOPE_STORAGE_OVERHEAD_BYTES } from '#lib/server/accountLimit.js';
+
+export { ENVELOPE_STORAGE_OVERHEAD_BYTES };
 
 export type UsageRow = {
 	envelopeCount: number;
@@ -17,8 +20,6 @@ export type OperatorUsage = UsageRow & {
 	staleAccounts: number;
 };
 
-/** Conservative allowance for row, key, and index storage beyond the ciphertext itself. */
-export const ENVELOPE_STORAGE_OVERHEAD_BYTES = 512;
 export const MAX_PUSH_DEVICES = 32;
 export const MAX_WAKES_PER_ACCOUNT = 1_000;
 export const WAKE_RETAIN_MS = 24 * 60 * 60 * 1000;
@@ -189,15 +190,19 @@ export abstract class SyncStoreBase<
 				sql: `SELECT a.account_id AS accountId, a.envelope_count AS envelopeCount,
 						a.ciphertext_bytes AS ciphertextBytes, a.last_seen_at AS lastSeenAt,
 						q.max_bytes AS maxBytes, r.sync_per_minute AS syncPerMinute,
-						h.versions AS historyVersions, h.bytes AS historyBytes
+						h.versions AS historyVersions, h.bytes AS historyBytes,
+						p.plan_id AS planId, p.max_bytes AS planBytes, p.entitled_until AS planUntil
 					FROM accounts a
 					LEFT JOIN account_quotas q ON q.account_id = a.account_id
 					LEFT JOIN account_rate_limits r ON r.account_id = a.account_id
 					LEFT JOIN account_history_usage h ON h.account_id = a.account_id
+					LEFT JOIN account_subscriptions c ON c.account_id = a.account_id
+					LEFT JOIN subscriptions p
+						ON p.subscription_id = c.subscription_id AND p.entitled_until > ?
 					${where}
 					ORDER BY a.ciphertext_bytes DESC, a.account_id ASC
 					LIMIT ? OFFSET ?`,
-				args: [...filter, limit, offset]
+				args: [Date.now(), ...filter, limit, offset]
 			})
 		).rows as unknown as Array<Record<string, number | string | null>>;
 		return {
@@ -229,8 +234,9 @@ export abstract class SyncStoreBase<
 				Number(row.historyBytes ?? 0) +
 				Number(row.historyVersions ?? 0) * ENVELOPE_STORAGE_OVERHEAD_BYTES,
 			lastSeenAt: Number(row.lastSeenAt ?? 0),
-			maxBytes: row.maxBytes == null ? defaultMaxAccountBytes : Number(row.maxBytes),
+			maxBytes: Number(row.maxBytes ?? row.planBytes ?? defaultMaxAccountBytes),
 			maxBytesOverridden: row.maxBytes != null,
+			plan: row.planId == null ? null : { id: String(row.planId), until: Number(row.planUntil) },
 			syncPerMinute: row.syncPerMinute == null ? defaultSyncPerMinute : Number(row.syncPerMinute),
 			syncPerMinuteOverridden: row.syncPerMinute != null
 		};

@@ -3,7 +3,7 @@
 	import PublicPageHeader from '#lib/components/PublicPageHeader.svelte';
 	import { resolve } from '$app/paths';
 	import { publicPageStyles as styles } from '$panda/styles';
-	import { LifeBuoy, Mail, Bug, Cloud, Archive, Bell, Trash2 } from '@lucide/svelte';
+	import { LifeBuoy, Mail, Bug, Cloud, Archive, Bell, HardDrive, Trash2 } from '@lucide/svelte';
 
 	const email = 'support@scrapscache.com';
 </script>
@@ -96,6 +96,24 @@
 					Allow notifications for Scraps Cache when the app asks, or later in your device's settings
 					(on iPhone and iPad: Settings › Notifications › Scraps Cache). Then check that Reminder
 					alerts is on in the app's Settings menu (⋮ More on a phone) on that device.
+				</p>
+			</section>
+
+			<section class={styles.section}>
+				<h2 class={styles.sectionHeading}>
+					<HardDrive class={styles.sectionIcon} aria-hidden="true" />
+					Storage plans
+				</h2>
+				<p class={styles.sectionCopy}>
+					The app and everything in it is free, and each synced workspace has free cloud storage. If
+					a workspace needs more, open Sync and choose Get more storage. To change or cancel a plan
+					bought in the iPhone app, open Sync › Storage plan there, or Subscriptions in your Apple
+					Account settings; for a plan bought on the web, open Sync › Storage plan in the web app. A
+					cancelled plan runs to the end of the period already paid for. To use one plan for another
+					of your workspaces, open that workspace on a device that has both, then Sync › Get more
+					storage › Use the plan of another workspace. A workspace leaves a plan when it is removed
+					from the cloud. Refunds are explained in the
+					<a href={resolve('terms')} class={styles.inlineLink}>Terms of Service</a>.
 				</p>
 			</section>
 

@@ -208,6 +208,55 @@ Logs and error responses must not contain:
 
 Structured logs use request IDs; prefer redacted identifiers.
 
+### Paid storage plans
+
+Optional, and off unless the operator names plans. A plan only raises a storage
+limit, so the worst a billing flaw can do is give storage away or take paid
+storage back; it never reaches note content or keys.
+
+- **Nothing the app says is believed.** A workspace gets a plan from one of two
+  signed sources. An App Store purchase or notification is a JWS: the server
+  checks the certificate chain up to Apple's root, which is pinned in
+  `src/lib/server/billing/apple.ts`, the Apple marker extensions of the leaf and
+  intermediate, each certificate's validity at the signing time and the ES256
+  signature, then the bundle id against `SCRAPSCACHE_IOS_APP_IDS` and the
+  environment. A Stripe event is checked against the webhook secret (HMAC-SHA256,
+  constant-time, five-minute window) and then used only as a hint: the server
+  reads the subscription back from Stripe before it records anything.
+- **Replay and order.** A subscription's record carries the time the store
+  signed or created it, and an older message never overwrites a newer one. A
+  replayed purchase can only restate what the store already said.
+- **Who shares a plan.** A purchase covers the workspace whose sync session
+  hands it over, and a workspace joins another's plan only by presenting sync
+  sessions for both, which takes both keys. A plan's size is one amount for
+  all the workspaces under it, a workspace that does not fit in what is left is
+  refused, and a workspace leaves a plan only by deleting
+  its cloud copy, so workspaces cannot be rotated to store more than was paid
+  for.
+- **Refunds.** A refunded App Store purchase is kept, ended, until its period is
+  over, and a purchase is dated by its transaction, so handing in the purchase
+  as it was signed before the refund changes nothing. Sandbox purchases are
+  accepted (App Review buys in the sandbox) and get no grace.
+- **Withdrawal.** For 14 days the buyer of a web purchase can withdraw from it
+  with a sync session of a workspace under it. The server refunds only the
+  payments of that subscription's own Stripe customer, under an idempotency key
+  for each, and ends the subscription; nothing in the request names an amount
+  or a payment. Only a workspace's first withdrawal is carried out at once; a
+  later one is left to the operator.
+- **What each side learns.** The relay stores the store's subscription id, the
+  plan, the paid-through date and the covered workspace IDs: no name, email or
+  card. Stripe receives a random name for each checkout in place of the
+  workspace ID, and Apple receives nothing from the server. Workspaces under one
+  subscription are linkable to each other on the relay.
+- **No third-party code on the key-bearing origin.** Web checkout and the
+  customer portal are pages on Stripe's own origin that the app navigates to; the
+  CSP is unchanged. The iPhone app buys through StoreKit in the app shell.
+- **Logging.** Billing logs carry an event name and a message, never a
+  purchase token, signed payload, customer id or full workspace ID.
+- **Callbacks are unauthenticated by design** and are therefore cheap to refuse:
+  the signature is checked before any database work. The signed-in routes share
+  the sync address limits.
+
 ## Threat model notes
 
 ### Mitigated (design intent)

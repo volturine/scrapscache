@@ -68,6 +68,8 @@
 	let textSettingsOpen = $state(false);
 	let appIconOpen = $state(false);
 	let pairingCode = $state('');
+	/** How a visit to the payment provider's page ended, while Sync shows what came of it. */
+	let planReturn = $state<'paid' | 'cancelled' | 'managed' | null>(null);
 	let importingBackup = $state(false);
 	let backupImportError = $state('');
 	let backupDialogMode = $state<BackupOperation | null>(null);
@@ -188,8 +190,12 @@
 
 	function openPairingLink() {
 		const found = pairingCodeFromUrl(window.location.href);
-		if (!found) return;
-		pairingCode = found;
+		// The payment provider sends the buyer back to `#plan=…`.
+		const plan = new URLSearchParams(window.location.hash.slice(1)).get('plan');
+		const back = plan === 'paid' || plan === 'cancelled' || plan === 'managed' ? plan : null;
+		if (!found && !back) return;
+		pairingCode = found ?? '';
+		planReturn = found ? null : back;
 		settingsOpen = false;
 		uiStore.syncOpen = true;
 		// The entry with the code in it is replaced before Sync gets one of its own.
@@ -632,12 +638,14 @@
 
 {#if uiStore.syncOpen}
 	{#await loadSyncModal() then { default: SyncModal }}
-		{#key pairingCode}
+		{#key `${pairingCode}:${planReturn}`}
 			<SyncModal
 				initialPairingCode={pairingCode}
+				{planReturn}
 				onClose={() => {
 					uiStore.syncOpen = false;
 					pairingCode = '';
+					planReturn = null;
 				}}
 			/>
 		{/key}

@@ -1,0 +1,15 @@
+{
+	"currency": "eur",
+	"stripeTaxCode": "txcd_10103000",
+	"appleTerritory": "SVK",
+	"group": "Storage",
+	"plans": [
+		{
+			"id": "plus",
+			"name": "Plus",
+			"bytes": 5000000000,
+			"description": "5 GB of encrypted cloud storage",
+			"prices": { "month": 300, "year": 3000 }
+		}
+	]
+}
